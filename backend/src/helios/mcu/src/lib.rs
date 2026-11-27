@@ -1,0 +1,159 @@
+//! Proper `#![no_std]` HeliOS MCU runtime (`helios-mcu`).
+//!
+//! Unifies the bare-metal MCU counterparts of `orion-node`, `lemnosd`, `helios-engine`,
+//! `helios-api`, and the static HeliOS Svelte 5 UI bundle into one zero-allocation crate
+//! that runs directly on ESP32-P4 and other embedded targets without Linux, `std`, or `tokio`.
+
+#![no_std]
+
+#[cfg(any(test, feature = "std"))]
+extern crate std;
+
+pub mod api;
+pub mod engine;
+pub mod json;
+pub mod node;
+pub mod ui;
+pub mod ws;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use api::{RouteOutcome, handle_request, parse_http_request, write_live_ws_tick_json, write_static_asset_headers};
+    use engine::{CameraControlPatch, McuEngine, PipelineLatency, TagObservation};
+    use node::{McuNode, McuPeripheral, NodeIdentity, PeripheralKind, SystemMetrics};
+    use ui::{ContentEncoding, StaticUiBundle, UiAsset};
+
+    fn sample_stack() -> (McuNode, McuEngine) {
+        let mut node = McuNode::new(NodeIdentity::new("mcu-node-01", "helios-mcu-01", "vision-mcu", "5CF7193675", "riscv32imafc"));
+        node.metrics = SystemMetrics {
+            at_ms: 1_795_794_500_000,
+            uptime_s: 3600,
+            core_permille: [620, 380],
+            core_count: 2,
+            sram_total_bytes: 512 * 1024,
+            sram_used_bytes: 265 * 1024,
+            psram_total_bytes: 32 * 1024 * 1024,
+            psram_used_bytes: 8 * 1024 * 1024,
+            temp_c_x10: Some(645),
+            orion_peers_ready: 4,
+            orion_revision: 12,
+        };
+        node.register_peripheral(McuPeripheral::new("imu0", "6-Axis IMU", "qmi8658", PeripheralKind::Imu, true));
+        node.register_peripheral(McuPeripheral::new("touch0", "Touchscreen", "gt911", PeripheralKind::Touch, true));
+        node.push_log(1_795_794_500_000, "info", "helios-mcu", "CSI 720p online");
+
+        let mut engine = McuEngine::new("capture_device_mcu_csi0", "CSI Camera 0", 1280, 720, "mcu-apriltag-16h5", "AprilTag 16h5 (MCU)", "apriltag_16h5");
+        engine.publish_tick(
+            1_795_794_500_123_456_789,
+            PipelineLatency {
+                fps_x10: 515,
+                det_avg_us: 1450,
+                det_p50_us: 1380,
+                det_p90_us: 1720,
+                det_p99_us: 2100,
+                det_max_us: 2400,
+                loop_avg_us: 19_400,
+                isp_us: 6800,
+                ticks_processed: 42_000,
+                ticks_failed: 0,
+            },
+            &[TagObservation {
+                id: 3,
+                hamming: 0,
+                rotation: 0,
+                corners_x10: [(370, 180), (570, 150), (590, 350), (390, 390)],
+                translation_mm: Some((-125, 42, 1340)),
+                quat_x1000: Some((1000, 0, 0, 0)),
+            }],
+        );
+        (node, engine)
+    }
+
+    #[test]
+    fn websocket_accept_matches_rfc6455_vector() {
+        // RFC 6455 Section 1.3 canonical test vector
+        let accept = ws::compute_accept_key("dGhlIHNhbXBsZSBub25jZQ==");
+        assert_eq!(&accept, b"s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    }
+
+    #[test]
+    fn rest_endpoints_and_patch_controls_work_without_alloc() {
+        let (node, mut engine) = sample_stack();
+        let mut out = [0u8; 8192];
+
+        // GET /v1/health
+        let req = parse_http_request(b"GET /v1/health HTTP/1.1\r\nHost: mcu\r\n\r\n").expect("req");
+        let RouteOutcome::Response(n) = handle_request(&req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("expected response");
+        };
+        let resp = core::str::from_utf8(&out[..n]).expect("utf8");
+        assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(resp.contains("\"service\":\"helios-api\""));
+        assert!(resp.contains("\"runtime\":\"no_std\""));
+
+        // GET /v1/metrics — strictly AVG/P50/P90/P99/MAX, no `min`!
+        let req = parse_http_request(b"GET /v1/metrics HTTP/1.1\r\nHost: mcu\r\n\r\n").expect("req");
+        let RouteOutcome::Response(n) = handle_request(&req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("expected response");
+        };
+        let resp = core::str::from_utf8(&out[..n]).expect("utf8");
+        assert!(resp.contains("\"det_avg_us\":1450"));
+        assert!(resp.contains("\"det_p99_us\":2100"));
+        assert!(resp.contains("\"det_max_us\":2400"));
+        assert!(!resp.contains("det_min_us"));
+        assert!(resp.contains("\"at_ms\":1795794500000"));
+
+        // PATCH /v1/cameras/.../settings
+        let patch_req =
+            parse_http_request(b"PATCH /v1/cameras/capture_device_mcu_csi0/settings HTTP/1.1\r\nContent-Type: application/json\r\n\r\n{\"ae_enable\":false,\"exposure_time_us\":8000,\"gain\":6.5}")
+                .expect("patch");
+        let RouteOutcome::Response(n) = handle_request(&patch_req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("expected response");
+        };
+        let resp = core::str::from_utf8(&out[..n]).expect("utf8");
+        assert!(resp.contains("\"exposure_us\":8000"));
+        assert!(resp.contains("\"ae_state\":\"manual\""));
+        assert_eq!(engine.take_pending_control_patch(), Some(CameraControlPatch { ae_enable: Some(false), exposure_us: Some(8000), gain_q8: Some(1664), target_fps: None }));
+
+        // Live WebSocket upgrade + tick JSON
+        let ws_req = parse_http_request(b"GET /v1/live/ws HTTP/1.1\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n").expect("ws");
+        let RouteOutcome::WebSocketLive { upgrade_len } = handle_request(&ws_req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("expected ws upgrade");
+        };
+        let upg = core::str::from_utf8(&out[..upgrade_len]).expect("utf8");
+        assert!(upg.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="));
+
+        let tick_len = write_live_ws_tick_json(&engine, &mut out);
+        let tick = core::str::from_utf8(&out[..tick_len]).expect("utf8");
+        assert!(tick.contains("\"frame_ts_ns\":1795794500123456789"));
+        assert!(tick.contains("\"id\":3"));
+        assert!(tick.contains("\"x\":-0.125"));
+    }
+
+    #[test]
+    fn static_ui_bundle_serves_gzip_and_spa_fallback() {
+        const ASSETS: &[UiAsset<'static>] = &[
+            UiAsset { path: "/index.html", content_type: "text/html; charset=utf-8", encoding: ContentEncoding::Gzip, immutable: false, body: b"fake-gz-html" },
+            UiAsset { path: "/_app/immutable/app.js", content_type: "text/javascript; charset=utf-8", encoding: ContentEncoding::Gzip, immutable: true, body: b"fake-gz-js" },
+        ];
+        let ui = StaticUiBundle::new(ASSETS);
+        let (node, mut engine) = sample_stack();
+        let mut out = [0u8; 1024];
+
+        let req = parse_http_request(b"GET /pipelines/mcu-apriltag-16h5 HTTP/1.1\r\nAccept-Encoding: gzip, br\r\n\r\n").expect("req");
+        let RouteOutcome::StaticAsset { asset, head_only } = handle_request(&req, &node, &mut engine, ui, &mut out) else {
+            panic!("expected spa fallback");
+        };
+        assert!(!head_only);
+        assert_eq!(asset.path, "/index.html");
+        let n = write_static_asset_headers(asset, &mut out);
+        let hdrs = core::str::from_utf8(&out[..n]).expect("utf8");
+        assert!(hdrs.contains("Content-Encoding: gzip"));
+        assert!(hdrs.contains("Cache-Control: no-cache"));
+
+        // Traversal is rejected
+        assert!(ui.resolve("/../etc/passwd", "gzip").is_none());
+        assert!(ui.resolve("/v1/health", "gzip").is_none());
+    }
+}

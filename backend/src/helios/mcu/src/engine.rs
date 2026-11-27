@@ -1,0 +1,174 @@
+//! `#![no_std]` HeliOS MCU vision engine state: camera controls, pinhole calibration,
+//! active fiducial pipeline metrics (`AVG / P50 / P90 / P99 / MAX`, omitting `min`),
+//! and live AprilTag detections + optional 6-DOF pose observations.
+
+use crate::json::FixedStr;
+
+/// Maximum simultaneous tag detections published per frame in `/v1/outputs` & `/v1/live/ws`.
+pub const MAX_DETECTIONS: usize = 16;
+
+/// One decoded fiducial tag observation with subpixel corners (scaled by 10 -> tenths of px)
+/// and optional camera-frame 6-DOF pose (translation in mm, quaternion in 1/10000 units).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TagObservation {
+    pub id: u32,
+    pub hamming: u8,
+    pub rotation: u8,
+    /// Four corners `(x_x10, y_x10)` in tenths of a pixel (e.g. `1234` = `123.4 px`).
+    pub corners_x10: [(i32, i32); 4],
+    /// Optional 3D translation in millimeters `(tx_mm, ty_mm, tz_mm)` in camera frame.
+    pub translation_mm: Option<(i32, i32, i32)>,
+    /// Optional unit quaternion `(qw, qx, qy, qz)` scaled by 1000.
+    pub quat_x1000: Option<(i16, i16, i16, i16)>,
+}
+
+/// Pinhole camera calibration parameters (tenths of pixels to stay integer-only in `#![no_std]`).
+#[derive(Clone, Copy, Debug)]
+pub struct CameraCalibration {
+    pub width: u16,
+    pub height: u16,
+    pub fx_x10: u32,
+    pub fy_x10: u32,
+    pub cx_x10: u32,
+    pub cy_x10: u32,
+}
+
+impl Default for CameraCalibration {
+    fn default() -> Self {
+        Self { width: 1280, height: 720, fx_x10: 6150, fy_x10: 6150, cx_x10: 6400, cy_x10: 3600 }
+    }
+}
+
+/// Writable MCU camera controls exposed through `/v1/cameras/{id}/settings`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CameraControlsState {
+    pub ae_enable: bool,
+    pub exposure_us: u32,
+    pub exposure_min_us: u32,
+    pub exposure_max_us: u32,
+    /// Analogue gain in Q8 (`256 = 1.0x`, `8192 = 32.0x`).
+    pub gain_q8: u16,
+    pub gain_min_q8: u16,
+    pub gain_max_q8: u16,
+    pub target_fps: u16,
+}
+
+impl Default for CameraControlsState {
+    fn default() -> Self {
+        Self { ae_enable: true, exposure_us: 15_500, exposure_min_us: 100, exposure_max_us: 33_000, gain_q8: 1024, gain_min_q8: 256, gain_max_q8: 8192, target_fps: 60 }
+    }
+}
+
+/// Requested camera control patch parsed from `PATCH /v1/cameras/{id}/settings`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CameraControlPatch {
+    pub ae_enable: Option<bool>,
+    pub exposure_us: Option<u32>,
+    pub gain_q8: Option<u16>,
+    pub target_fps: Option<u16>,
+}
+
+/// Pipeline latency summary strictly reporting `AVG / P50 / P90 / P99 / MAX` (omitting `min`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PipelineLatency {
+    pub fps_x10: u32,
+    pub det_avg_us: u32,
+    pub det_p50_us: u32,
+    pub det_p90_us: u32,
+    pub det_p99_us: u32,
+    pub det_max_us: u32,
+    pub loop_avg_us: u32,
+    pub isp_us: u32,
+    pub ticks_processed: u32,
+    pub ticks_failed: u32,
+}
+
+/// Active MCU camera + vision pipeline state (`helios-engine` `#![no_std]` counterpart).
+pub struct McuEngine {
+    pub camera_id: FixedStr<48>,
+    pub camera_name: FixedStr<40>,
+    pub camera_backend: FixedStr<16>,
+    pub mode_label: FixedStr<24>,
+    pub width: u16,
+    pub height: u16,
+    pub controls: CameraControlsState,
+    pub calibration: CameraCalibration,
+    pub pipeline_id: FixedStr<40>,
+    pub pipeline_name: FixedStr<40>,
+    pub dictionary: FixedStr<24>,
+    pub tag_size_mm: u16,
+    pub pipeline_enabled: bool,
+    pub latency: PipelineLatency,
+    pub last_frame_ts_ns: u64,
+    pub frames_sent: u32,
+    pub frames_dropped: u32,
+    detections: [TagObservation; MAX_DETECTIONS],
+    detection_count: usize,
+    pending_patch: Option<CameraControlPatch>,
+}
+
+impl McuEngine {
+    pub fn new(camera_id: &str, camera_name: &str, width: u16, height: u16, pipeline_id: &str, pipeline_name: &str, dictionary: &str) -> Self {
+        Self {
+            camera_id: FixedStr::from_str_trunc(camera_id),
+            camera_name: FixedStr::from_str_trunc(camera_name),
+            camera_backend: FixedStr::from_str_trunc("mipi-csi"),
+            mode_label: FixedStr::from_str_trunc("BGGR8"),
+            width,
+            height,
+            controls: CameraControlsState::default(),
+            calibration: CameraCalibration { width, height, fx_x10: u32::from(width) * 10, fy_x10: u32::from(width) * 10, cx_x10: u32::from(width) * 5, cy_x10: u32::from(height) * 5 },
+            pipeline_id: FixedStr::from_str_trunc(pipeline_id),
+            pipeline_name: FixedStr::from_str_trunc(pipeline_name),
+            dictionary: FixedStr::from_str_trunc(dictionary),
+            tag_size_mm: 100,
+            pipeline_enabled: true,
+            latency: PipelineLatency::default(),
+            last_frame_ts_ns: 0,
+            frames_sent: 0,
+            frames_dropped: 0,
+            detections: [TagObservation::default(); MAX_DETECTIONS],
+            detection_count: 0,
+            pending_patch: None,
+        }
+    }
+
+    /// Publishes a freshly completed vision tick from the MCU camera loop.
+    pub fn publish_tick(&mut self, frame_ts_ns: u64, latency: PipelineLatency, dets: &[TagObservation]) {
+        self.last_frame_ts_ns = frame_ts_ns;
+        self.latency = latency;
+        self.frames_sent = self.frames_sent.wrapping_add(1);
+        let n = dets.len().min(MAX_DETECTIONS);
+        self.detections[..n].copy_from_slice(&dets[..n]);
+        self.detection_count = n;
+    }
+
+    #[inline]
+    pub fn detections(&self) -> &[TagObservation] {
+        &self.detections[..self.detection_count]
+    }
+
+    /// Applies a control patch from `PATCH /v1/cameras/{id}/settings`, clamping to legal hardware
+    /// bounds and queuing the change so the firmware camera loop applies it on the next frame.
+    pub fn apply_control_patch(&mut self, patch: CameraControlPatch) {
+        if let Some(ae) = patch.ae_enable {
+            self.controls.ae_enable = ae;
+        }
+        if let Some(exp) = patch.exposure_us {
+            self.controls.exposure_us = exp.clamp(self.controls.exposure_min_us, self.controls.exposure_max_us);
+        }
+        if let Some(gain) = patch.gain_q8 {
+            self.controls.gain_q8 = gain.clamp(self.controls.gain_min_q8, self.controls.gain_max_q8);
+        }
+        if let Some(fps) = patch.target_fps {
+            self.controls.target_fps = fps.clamp(1, 240);
+        }
+        self.pending_patch = Some(patch);
+    }
+
+    /// Consumes the pending camera control patch inside the firmware capture loop.
+    #[inline]
+    pub fn take_pending_control_patch(&mut self) -> Option<CameraControlPatch> {
+        self.pending_patch.take()
+    }
+}

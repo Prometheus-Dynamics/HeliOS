@@ -1,0 +1,17 @@
+[package]
+name = "helios-mcu"
+version.workspace = true
+edition.workspace = true
+publish = false
+description = "Zero-alloc #![no_std] HeliOS MCU runtime (node, vision engine, /v1 API, WebSocket, and static Svelte UI server)."
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+
+[features]
+default = []
+std = []
+
+[lints]
+workspace = true

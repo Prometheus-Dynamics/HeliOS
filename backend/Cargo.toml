@@ -10,6 +10,7 @@ members = [
     "src/helios/calibration-wire",
     "src/helios/layout",
     "src/helios/maps",
+    "src/helios/mcu",
     "src/helios/engine",
     "src/helios/recorder",
     "src/helios/shutdown",

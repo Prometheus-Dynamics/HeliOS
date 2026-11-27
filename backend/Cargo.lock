@@ -1701,6 +1701,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "helios-mcu"
+version = "1.0.1-dev"
+
+[[package]]
 name = "helios-recorder"
 version = "1.0.1-dev"
 dependencies = [
