@@ -38,6 +38,9 @@ pub enum RouteOutcome<'a> {
     /// Client requested `GET /v1/live/ws` WebSocket upgrade: HTTP 101 response written into
     /// `out[..upgrade_len]`, then caller streams `ws::write_server_frame(0x1, ...)` ticks!
     WebSocketLive { upgrade_len: usize },
+    /// Client requested `GET /v1/cameras/{id}/preview/ws` WebSocket upgrade: HTTP 101 response
+    /// written into `out[..upgrade_len]`, then caller streams SPV1 binary JPEG frames (`0x2`).
+    WebSocketPreview { upgrade_len: usize },
 }
 
 /// Standard HTTP response headers for `GET /v1/cameras/{id}/preview` MJPEG streams.
@@ -128,8 +131,15 @@ pub fn handle_request<'a>(req: &HttpRequest<'_>, node: &McuNode, engine: &mut Mc
         }
         return RouteOutcome::Response(write_json_error(400, "missing Sec-WebSocket-Key", out));
     }
-    if is_get && path == "/v1/events" {
+    if is_get && (path == "/v1/events" || path == "/v1/logs/stream") {
         return RouteOutcome::SseEvents;
+    }
+    if is_get && path.starts_with("/v1/cameras/") && path.ends_with("/preview/ws") {
+        if let Some(key) = req.ws_key {
+            let n = ws::write_upgrade_response(key, out);
+            return RouteOutcome::WebSocketPreview { upgrade_len: n };
+        }
+        return RouteOutcome::Response(write_json_error(400, "missing Sec-WebSocket-Key", out));
     }
     if is_get && path.starts_with("/v1/cameras/") && path.ends_with("/preview") {
         return RouteOutcome::MjpegStream;
@@ -151,6 +161,19 @@ pub fn handle_request<'a>(req: &HttpRequest<'_>, node: &McuNode, engine: &mut Mc
         }
         if is_get && path == "/v1/device" {
             return RouteOutcome::Response(write_json_ok(out, |w| write_device_json(node, w)));
+        }
+        if is_get && path == "/v1/device/setup" {
+            return RouteOutcome::Response(write_json_ok(out, |w| w.push_str("{\"onboarded\":true}")));
+        }
+        if is_get && path == "/v1/device/identities" {
+            return RouteOutcome::Response(write_json_ok(out, |w| w.push_str("{}")));
+        }
+        if is_get && path == "/v1/device/nt4" {
+            return RouteOutcome::Response(write_json_ok(out, |w| {
+                w.push_str("{\"settings\":{\"enabled\":false,\"team\":null,\"server\":null,\"port\":5810,\"prefix\":\"/helios\",\"board\":\"\"},\"topics\":\"/helios/");
+                w.push_str(node.identity.hostname.as_str());
+                w.push_str("\",\"effective\":{\"team\":{\"value\":null,\"source\":\"none\"},\"nt4_server\":{\"value\":null,\"source\":\"none\"}},\"controller\":null,\"server\":null,\"connected\":false,\"engine_reporting\":false}");
+            }));
         }
         if is_get && path == "/v1/identity" {
             return RouteOutcome::Response(write_json_ok(out, |w| write_identity_json(node, w)));
@@ -174,15 +197,25 @@ pub fn handle_request<'a>(req: &HttpRequest<'_>, node: &McuNode, engine: &mut Mc
                 w.push_str("{\"engine_running\":true,\"plugins\":[\"helios.mcu\",\"eidos.nostd\",\"styx.simd\"]}");
             }));
         }
-        if is_get && path == "/v1/resources" {
+        if is_get && (path == "/v1/resources" || path == "/v1/peripherals") {
             return RouteOutcome::Response(write_json_ok(out, |w| write_resources_json(node, engine, w)));
+        }
+        if is_get && path == "/v1/recordings" {
+            return RouteOutcome::Response(write_json_ok(out, |w| {
+                w.push_str("{\"active\":null,\"stored\":[],\"storage\":null,\"storage_error\":null,\"rings\":[]}");
+            }));
         }
         if is_get && path == "/v1/logs" {
             return RouteOutcome::Response(write_json_ok(out, |w| write_logs_json(node, w)));
         }
         if is_get && path == "/v1/field-layouts" {
             return RouteOutcome::Response(write_json_ok(out, |w| {
-                w.push_str("{\"layouts\":[],\"selected\":null}");
+                w.push_str("{\"layouts\":[{\"builtin\":true,\"format\":\"fmap\",\"id\":\"mcu-bench\",\"length_m\":4.0,\"name\":\"MCU Bench\",\"saved_at_ms\":0,\"selected\":true,\"tag_ids\":[3,5,6,7,8],\"tags\":5,\"width_m\":4.0}],\"selected\":\"mcu-bench\"}");
+            }));
+        }
+        if is_get && path.starts_with("/v1/field-layouts/") {
+            return RouteOutcome::Response(write_json_ok(out, |w| {
+                w.push_str("{\"builtin\":true,\"format\":\"fmap\",\"id\":\"mcu-bench\",\"name\":\"MCU Bench\",\"length_m\":4.0,\"width_m\":4.0,\"known_tags\":[]}");
             }));
         }
         if is_get && path == "/v1/update/status" {
@@ -378,7 +411,9 @@ fn write_device_json(node: &McuNode, w: &mut BufWriter<'_>) {
     w.push_u32(u32::from(node.metrics.orion_peers_ready));
     w.push_str(",\"peers_configured\":");
     w.push_u32(u32::from(node.metrics.orion_peers_ready));
-    w.push_str(",\"message\":null},\"clock\":{\"offset_us\":0.0,\"source\":\"mcu-timer\",\"stratum\":null,\"synchronized\":true,\"timebase\":\"monotonic\"}}");
+    w.push_str(",\"message\":null},\"clock\":{\"offset_us\":0.0,\"source\":\"mcu-timer\",\"stratum\":null,\"synchronized\":true,\"timebase\":\"monotonic\"},\"profile\":\"owner\",\"host\":{\"kind\":\"mcu\",\"name\":\"HeliOS MCU\",\"release\":");
+    w.push_json_str(node.identity.firmware_version.as_str());
+    w.push_str("},\"features\":{\"console\":false,\"fan\":false,\"imu\":true,\"leds\":false,\"power\":false,\"reboot\":true,\"recovery_ladder\":false,\"safe_mode\":false,\"security\":false,\"slots\":true,\"updates\":false,\"usb_power\":false},\"reasons\":{}}");
 }
 
 fn write_identity_json(node: &McuNode, w: &mut BufWriter<'_>) {
@@ -642,9 +677,36 @@ fn write_pipeline_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>
     w.push_bool(engine.pipeline_enabled);
     w.push_str(",\"state\":");
     w.push_json_str(state);
+    w.push_str(",\"graph\":{\"format\":\"daedalus.graph\",\"schema_version\":1,\"requires\":[{\"id\":\"eidos\"}],\"metadata\":{\"title\":");
+    w.push_json_str(engine.pipeline_name.as_str());
+    w.push_str("},\"graph\":{\"nodes\":[{\"id\":\"io.host_bridge\",\"bundle\":null,\"label\":\"host\",\"inputs\":[\"detections\",\"poses\"],\"outputs\":[\"frame\"],\"compute\":\"CpuOnly\",\"const_inputs\":[],\"metadata\":{}},{\"id\":\"eidos:detectors.apriltag_tracked\",\"bundle\":null,\"label\":\"apriltag\",\"inputs\":[\"frame\"],\"outputs\":[\"detections\"],\"compute\":\"CpuOnly\",\"const_inputs\":[[\"dictionary\",{\"type\":\"Enum\",\"value\":{\"name\":");
+    w.push_json_str(engine.dictionary.as_str());
+    w.push_str(",\"value\":null}}]],\"metadata\":{}}],\"edges\":[{\"from\":{\"node\":0,\"port\":\"frame\"},\"to\":{\"node\":1,\"port\":\"frame\"}},{\"from\":{\"node\":1,\"port\":\"detections\"},\"to\":{\"node\":0,\"port\":\"detections\"}}]}}");
     w.push_str(",\"bindings\":{\"frame\":{\"resource_id\":");
     w.push_json_str(engine.camera_id.as_str());
-    w.push_str(",\"pyramid\":1}},\"session\":{\"status\":");
+    w.push_str(",\"pyramid\":1}},\"plugins\":[\"eidos\"],\"graph_error\":null,\"managed\":true,\"search_mode\":\"tracked\",\"dictionary\":");
+    w.push_json_str(engine.dictionary.as_str());
+    w.push_str(",\"outputs\":[],\"telemetry\":{\"fps\":");
+    w.push_u32_tenths(engine.latency.fps_x10);
+    w.push_str(",\"last_tick_ms\":");
+    w.push_u32_hundredths((engine.latency.det_avg_us + 5) / 10);
+    w.push_str(",\"frame_driven\":true,\"frames_received\":");
+    w.push_u32(engine.frames_sent);
+    w.push_str(",\"frames_skipped\":");
+    w.push_u32(engine.frames_dropped);
+    w.push_str(",\"ticks_processed\":");
+    w.push_u32(engine.latency.ticks_processed);
+    w.push_str(",\"ticks_failed\":");
+    w.push_u32(engine.latency.ticks_failed);
+    w.push_str(",\"last_frame_width\":");
+    w.push_u32(u32::from(engine.width));
+    w.push_str(",\"last_frame_height\":");
+    w.push_u32(u32::from(engine.height));
+    w.push_str(",\"last_frame_timestamp\":");
+    w.push_u64(engine.last_frame_ts_ns);
+    w.push_str(",\"source_connected\":true,\"source_reconnects\":0,\"node_failures\":[],\"pipeline_inputs\":[],\"sources\":[{\"input\":\"frame\",\"resource_id\":");
+    w.push_json_str(engine.camera_id.as_str());
+    w.push_str(",\"socket\":\"mcu://mipi-csi0\"}]},\"session\":{\"status\":");
     w.push_json_str(state);
     w.push_str(",\"fps\":");
     w.push_u32_tenths(engine.latency.fps_x10);

@@ -75,6 +75,18 @@ mod tests {
         // RFC 6455 Section 1.3 canonical test vector
         let accept = ws::compute_accept_key("dGhlIHNhbXBsZSBub25jZQ==");
         assert_eq!(&accept, b"s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+
+        let mut frame = [0u8; 64];
+        let n = ws::write_spv1_preview_frame(7, 123_456_789, 1280, 720, b"\xFF\xD8\xFF\xD9", &mut frame).expect("spv1");
+        assert_eq!(n, 2 + 32 + 4);
+        assert_eq!(frame[0], 0x82);
+        assert_eq!(frame[1], 36);
+        assert_eq!(&frame[2..6], b"SPV1");
+        assert_eq!(u16::from_le_bytes([frame[6], frame[7]]), 32);
+        assert_eq!(u64::from_le_bytes(frame[10..18].try_into().unwrap()), 7);
+        assert_eq!(u16::from_le_bytes([frame[26], frame[27]]), 1280);
+        assert_eq!(u16::from_le_bytes([frame[28], frame[29]]), 720);
+        assert_eq!(u32::from_le_bytes(frame[30..34].try_into().unwrap()), 4);
     }
 
     #[test]

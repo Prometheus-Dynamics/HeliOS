@@ -59,6 +59,47 @@ pub fn write_server_frame(opcode: u8, payload: &[u8], out: &mut [u8]) -> Option<
     Some(hdr_len + len)
 }
 
+/// Writes an unmasked server->client RFC 6455 binary WebSocket frame carrying a Styx `SPV1`
+/// 32-byte little-endian preview header followed immediately by `jpeg` bytes (matching
+/// `styx::preview::ws_message` and HeliOS UI `preview-socket.ts`).
+pub fn write_spv1_preview_frame(sequence: u64, timestamp_ns: u64, width: u16, height: u16, jpeg: &[u8], out: &mut [u8]) -> Option<usize> {
+    let payload_len = 32usize.checked_add(jpeg.len())?;
+    let ws_hdr_len = if payload_len <= 125 {
+        2
+    } else if payload_len <= 65_535 {
+        4
+    } else {
+        10
+    };
+    if out.len() < ws_hdr_len + payload_len {
+        return None;
+    }
+    out[0] = 0x82; // FIN + binary frame
+    if payload_len <= 125 {
+        out[1] = payload_len as u8;
+    } else if payload_len <= 65_535 {
+        out[1] = 126;
+        let be = (payload_len as u16).to_be_bytes();
+        out[2] = be[0];
+        out[3] = be[1];
+    } else {
+        out[1] = 127;
+        let be = (payload_len as u64).to_be_bytes();
+        out[2..10].copy_from_slice(&be);
+    }
+    let p = &mut out[ws_hdr_len..ws_hdr_len + payload_len];
+    p[0..4].copy_from_slice(b"SPV1");
+    p[4..6].copy_from_slice(&32u16.to_le_bytes());
+    p[6..8].copy_from_slice(&0u16.to_le_bytes());
+    p[8..16].copy_from_slice(&sequence.to_le_bytes());
+    p[16..24].copy_from_slice(&timestamp_ns.to_le_bytes());
+    p[24..26].copy_from_slice(&width.to_le_bytes());
+    p[26..28].copy_from_slice(&height.to_le_bytes());
+    p[28..32].copy_from_slice(&(jpeg.len() as u32).to_le_bytes());
+    p[32..].copy_from_slice(jpeg);
+    Some(ws_hdr_len + payload_len)
+}
+
 /// Minimal pure-integer SHA-1 (FIPS 180-4) strictly for RFC 6455 WebSocket handshakes.
 struct Sha1 {
     h: [u32; 5],

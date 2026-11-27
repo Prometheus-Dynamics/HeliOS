@@ -146,6 +146,17 @@ fn main() -> std::io::Result<()> {
                     std::thread::sleep(Duration::from_secs(1));
                 }
             }
+            RouteOutcome::WebSocketPreview { upgrade_len } => {
+                let _ = stream.write_all(&out[..upgrade_len]);
+                loop {
+                    std::thread::sleep(Duration::from_secs(1));
+                    if let Some(flen) = ws::write_server_frame(0xA, &[], &mut out)
+                        && stream.write_all(&out[..flen]).is_err()
+                    {
+                        break;
+                    }
+                }
+            }
             RouteOutcome::WebSocketLive { upgrade_len } => {
                 if stream.write_all(&out[..upgrade_len]).is_err() {
                     return;
