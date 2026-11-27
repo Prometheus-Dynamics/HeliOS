@@ -58,20 +58,28 @@ if [[ "$SIM_PROFILE" == dev ]]; then PROFILE_DIR=debug; else PROFILE_DIR="$SIM_P
 # Cargo's target directory: CARGO_TARGET_DIR when set (keep builds off slow disks), else backend/target.
 TARGET_ROOT="${CARGO_TARGET_DIR:-$BACKEND/target}"
 SIM_BIN_DIR="${SIM_BIN_DIR:-$TARGET_ROOT/$PROFILE_DIR}"
+SIM_NETCAM="${SIM_NETCAM:-0}"
+ENGINE_FEATURES="helios-engine/sim"
+if [[ "$SIM_NETCAM" != 0 || -n "${HELIOS_CAMERA_NETCAMS:-}" ]]; then
+  ENGINE_FEATURES="$ENGINE_FEATURES,helios-engine/netcam"
+fi
 if [[ -z "${SIM_SKIP_BUILD:-}" ]]; then
   command -v cargo >/dev/null || die "cargo not found"
-  log "building HeliOS services ($SIM_PROFILE profile, Styx sim feature)"
+  log "building HeliOS services ($SIM_PROFILE profile, features: $ENGINE_FEATURES)"
   # Board builds never set `sim`: only this script's build enables helios-engine/sim.
   nice -n 10 cargo build --manifest-path "$BACKEND/Cargo.toml" -j "$SIM_JOBS" --profile "$SIM_PROFILE" \
     -p helios-engine -p helios-api -p helios-eidos-plugin -p helios-sim-scene \
-    --features helios-engine/sim
+    --features "$ENGINE_FEATURES"
 fi
 
 # orion-node for x86: the appliance feature set of Gaia's packaging/gaia/orion-node.toml, built
-# from the Orion commit backend/Cargo.toml pins (the same control protocol as the HeliOS services).
+# from the Orion commit backend/Cargo.toml (or Cargo.lock) pins (the same control protocol as the HeliOS services).
 if [[ -z "${ORION_NODE_BIN:-}" ]]; then
   ORION_REV="$(sed -n 's/^orion = .*rev = "\([0-9a-f]*\)".*/\1/p' "$BACKEND/Cargo.toml" | head -n1)"
-  [[ -n "$ORION_REV" ]] || die "no orion rev in backend/Cargo.toml"
+  if [[ -z "$ORION_REV" ]]; then
+    ORION_REV="$(grep -A2 '^name = "orion"$' "$BACKEND/Cargo.lock" | sed -n 's/.*#\([0-9a-f]*\)"$/\1/p' | head -n1)"
+  fi
+  [[ -n "$ORION_REV" ]] || die "no orion rev in backend/Cargo.toml or Cargo.lock"
   ORION_NODE_BIN="$TARGET_ROOT/sim/orion/bin/orion-node"
   if [[ -z "${SIM_SKIP_BUILD:-}" ]]; then
     command -v cargo >/dev/null || die "cargo not found"
@@ -107,7 +115,11 @@ fi
 SIM_LEMNOS_BOARD="${SIM_LEMNOS_BOARD:-$ROOT/tools/sim/raze-board.toml}"
 SIM_LEMNOS_SCRIPT="${SIM_LEMNOS_SCRIPT:-$ROOT/tools/sim/lemnos-sim.toml}"
 
-for bin in helios-engine helios-api helios-sim-scene libhelios_eidos_plugin.so; do
+REQUIRED_BINS=(helios-engine helios-api libhelios_eidos_plugin.so)
+if [[ "${SIM_NO_SIM_CAMERA:-0}" == 0 ]]; then
+  REQUIRED_BINS+=(helios-sim-scene)
+fi
+for bin in "${REQUIRED_BINS[@]}"; do
   [[ -e "$SIM_BIN_DIR/$bin" ]] || die "missing $SIM_BIN_DIR/$bin (build without SIM_SKIP_BUILD, or set SIM_BIN_DIR)"
 done
 
@@ -135,7 +147,7 @@ ln -sf "$SIM_BIN_DIR/libhelios_eidos_plugin.so" "$RUN/plugins/libhelios_eidos_pl
 # The default camera: a glTF scene of AprilTags (helios-sim-scene) through a real Raze OV9782 lens.
 # Each frame's true camera pose and truth points go to truth.jsonl, which the smoke test scores
 # detections against. Styx's spec keys for the lens come from helios-sim-scene's stdout.
-if [[ -z "$STYX_SIM_CAMERAS" ]]; then
+if [[ -z "$STYX_SIM_CAMERAS" && "${SIM_NO_SIM_CAMERA:-0}" == 0 ]]; then
   SIM_SCENE_LAYOUT="${SIM_SCENE_LAYOUT:-$ROOT/tools/sim/scenarios/default/layout.json}"
   SIM_SCENE_CAMERA="${SIM_SCENE_CAMERA:-$ROOT/tools/sim/scenarios/default/camera.json}"
   SIM_SCENE_CALIBRATION="${SIM_SCENE_CALIBRATION:-$ROOT/tools/sim/ov9782-calibration.json}"
@@ -236,6 +248,7 @@ fi
 start helios-engine \
   HELIOS_NODE_ID="$NODE_ID" \
   HELIOS_CAMERA_STREAM_DIR="$RUN/ipc/streams" \
+  HELIOS_CAMERA_NETCAMS="${HELIOS_CAMERA_NETCAMS:-}" \
   STYX_SIM_CAMERAS="$STYX_SIM_CAMERAS" \
   ENGINE_JOURNAL_PATH="$RUN/logs/engine.journal.log" \
   HELIOS_ENGINE_LIVE_SOCKET="$ENGINE_LIVE_SOCKET" \

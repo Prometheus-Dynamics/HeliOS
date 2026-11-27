@@ -36,6 +36,20 @@ pub struct CameraHostConfig {
     /// Styx's capture knobs (queue depth, buffers, accelerators). Each unset value keeps Styx's
     /// default.
     pub tuning: CameraTuning,
+    /// Configured MJPEG network cameras (`HELIOS_CAMERA_NETCAMS`), served alongside attached
+    /// cameras when built with feature `netcam`.
+    pub netcams: Vec<NetcamSpec>,
+}
+
+/// One network MJPEG camera entry parsed from `HELIOS_CAMERA_NETCAMS`
+/// (`<name>|<url>|<width>x<height>@<fps>`, semicolon-separated).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetcamSpec {
+    pub name: String,
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
 }
 
 /// HeliOS's clients beyond the pipeline that starts a camera: the preview, and a restarted
@@ -106,6 +120,7 @@ impl CameraHostConfig {
             spare_clients: DEFAULT_SPARE_CLIENTS,
             cpus: CameraCpus::default(),
             tuning: CameraTuning::default(),
+            netcams: Vec::new(),
         }
     }
 
@@ -133,6 +148,9 @@ impl CameraHostConfig {
             config.cpus = parse_cpus(value)?;
         }
         config.tuning = tuning_from_env(env)?;
+        if let Some(value) = env.get("HELIOS_CAMERA_NETCAMS") {
+            config.netcams = parse_netcams(value)?;
+        }
         Ok(config)
     }
 
@@ -254,6 +272,45 @@ fn tuning_from_env(env: &BTreeMap<String, String>) -> Result<CameraTuning> {
     })
 }
 
+/// Parses `HELIOS_CAMERA_NETCAMS`: semicolon-separated `<name>|<url>|<width>x<height>@<fps>`
+/// entries (fps defaults to 30 when `@<fps>` is omitted).
+fn parse_netcams(value: &str) -> Result<Vec<NetcamSpec>> {
+    let mut out = Vec::new();
+    for raw in value.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+        let mut parts = raw.split('|');
+        let Some(name) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            bail!("HELIOS_CAMERA_NETCAMS entry {raw:?} missing camera name");
+        };
+        let Some(url) = parts.next().map(str::trim).filter(|s| s.starts_with("http://") || s.starts_with("https://")) else {
+            bail!("HELIOS_CAMERA_NETCAMS entry {raw:?} must specify an http(s):// URL");
+        };
+        let Some(mode) = parts.next().map(str::trim).filter(|s| !s.is_empty()) else {
+            bail!("HELIOS_CAMERA_NETCAMS entry {raw:?} missing <width>x<height>[@<fps>]");
+        };
+        if parts.next().is_some() {
+            bail!("HELIOS_CAMERA_NETCAMS entry {raw:?} has extra '|' fields");
+        }
+        let (size, fps_str) = match mode.split_once('@') {
+            Some((s, f)) => (s.trim(), Some(f.trim())),
+            None => (mode, None),
+        };
+        let Some((w_str, h_str)) = size.split_once(['x', 'X']) else {
+            bail!("HELIOS_CAMERA_NETCAMS entry {raw:?} mode {mode:?} must be <width>x<height>[@<fps>]");
+        };
+        let width: u32 = w_str.trim().parse().map_err(|e| anyhow!("HELIOS_CAMERA_NETCAMS width {w_str:?}: {e}"))?;
+        let height: u32 = h_str.trim().parse().map_err(|e| anyhow!("HELIOS_CAMERA_NETCAMS height {h_str:?}: {e}"))?;
+        let fps: u32 = match fps_str {
+            Some(f) => f.parse().map_err(|e| anyhow!("HELIOS_CAMERA_NETCAMS fps {f:?}: {e}"))?,
+            None => 30,
+        };
+        if width == 0 || height == 0 || fps == 0 {
+            bail!("HELIOS_CAMERA_NETCAMS entry {raw:?} width, height and fps must be non-zero");
+        }
+        out.push(NetcamSpec { name: name.into(), url: url.into(), width, height, fps });
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,5 +400,19 @@ mod tests {
         assert!(parse(&[("HELIOS_CAMERA_RAW_BUFFERS", "1")]).is_err());
         assert!(parse(&[("HELIOS_CAMERA_OUTPUT_BUFFERS", "one")]).is_err());
         assert!(parse(&[("HELIOS_CAMERA_ACCEL_ISP", "sometimes")]).is_err());
+    }
+
+    #[test]
+    fn netcams_parse_and_validate() {
+        let cfg = parse(&[("HELIOS_CAMERA_NETCAMS", "Remote Cam|http://127.0.0.1:17401/mjpeg|320x240@30; Aux|http://127.0.0.1:17402/mjpeg|640x480")]).expect("netcams");
+        assert_eq!(
+            cfg.netcams,
+            vec![
+                NetcamSpec { name: "Remote Cam".into(), url: "http://127.0.0.1:17401/mjpeg".into(), width: 320, height: 240, fps: 30 },
+                NetcamSpec { name: "Aux".into(), url: "http://127.0.0.1:17402/mjpeg".into(), width: 640, height: 480, fps: 30 },
+            ]
+        );
+        assert!(parse(&[("HELIOS_CAMERA_NETCAMS", "Bad|ftp://x|320x240@30")]).is_err());
+        assert!(parse(&[("HELIOS_CAMERA_NETCAMS", "Bad|http://x|0x240@30")]).is_err());
     }
 }

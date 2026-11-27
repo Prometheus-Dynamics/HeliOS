@@ -28,7 +28,7 @@ use styx_camerad::{Daemon, endpoints::Nowhere};
 use tokio::sync::watch;
 use tracing::{info, warn};
 
-pub use config::{AcceleratorMode, AcceleratorModes, CameraCpus, CameraHostConfig, CameraTuning};
+pub use config::{AcceleratorMode, AcceleratorModes, CameraCpus, CameraHostConfig, CameraTuning, NetcamSpec};
 pub use records::{CAMERA_RESOURCE_TYPE, STYX_FRAMES_ENDPOINT_SCHEME, camera_records, provider_id_for};
 
 /// How often the camera list is checked: with kernel device events this only bounds how long a
@@ -59,10 +59,11 @@ impl CameraHost {
         let allowed = crate::execution::affinity::allowed_cpus().unwrap_or_default().into_iter().map(|cpu| cpu as usize).collect::<Vec<_>>();
         let online = online_cpus();
         let daemon_config = config.daemon_config(&allowed, &online);
-        info!(socket_dir = %daemon_config.socket_dir.display(), cpus = ?daemon_config.cpus, "serving cameras");
+        let netcams = build_netcam_devices(&config.netcams);
+        info!(socket_dir = %daemon_config.socket_dir.display(), cpus = ?daemon_config.cpus, netcams = netcams.len(), "serving cameras");
         let thread_stop = stop.clone();
         let thread_node = node_id.clone();
-        let thread = std::thread::Builder::new().name("helios-cameras".into()).spawn(move || serve(daemon_config, &thread_node, &thread_stop, &records_tx))?;
+        let thread = std::thread::Builder::new().name("helios-cameras".into()).spawn(move || serve(daemon_config, netcams, &thread_node, &thread_stop, &records_tx))?;
         let publisher = tokio::spawn(publish(node_id, node_runtime, records_rx));
         Ok(Self { stop, thread: Some(thread), publisher: Some(publisher) })
     }
@@ -90,9 +91,22 @@ impl Drop for CameraHost {
     }
 }
 
-/// The camera thread: serve exactly the attached cameras until `stop`, publishing their records
-/// whenever they change.
-fn serve(config: styx_camerad::Config, node_id: &str, stop: &AtomicBool, records: &watch::Sender<Vec<ResourceRecord>>) {
+#[cfg(feature = "netcam")]
+fn build_netcam_devices(specs: &[NetcamSpec]) -> Vec<styx::ProbedDevice> {
+    specs.iter().map(|spec| styx::capture_api::make_netcam_device(&spec.name, &spec.url, spec.width, spec.height, spec.fps)).collect()
+}
+
+#[cfg(not(feature = "netcam"))]
+fn build_netcam_devices(specs: &[NetcamSpec]) -> Vec<styx::ProbedDevice> {
+    if !specs.is_empty() {
+        warn!(count = specs.len(), "HELIOS_CAMERA_NETCAMS is set, but helios-engine was built without the `netcam` feature");
+    }
+    Vec::new()
+}
+
+/// The camera thread: serve exactly the attached cameras (plus any configured network cameras)
+/// until `stop`, publishing their records whenever they change.
+fn serve(config: styx_camerad::Config, netcams: Vec<styx::ProbedDevice>, node_id: &str, stop: &AtomicBool, records: &watch::Sender<Vec<ResourceRecord>>) {
     let mut daemon = Daemon::new(config, Nowhere);
     // No one reads the inventory's event history: keep only a few.
     let mut runtime = WatchRuntime::with_config(WatchRuntimeConfig { max_retained_events: 4, max_retained_event_bytes: Some(16 * 1024), ..WatchRuntimeConfig::default() });
@@ -104,7 +118,7 @@ fn serve(config: styx_camerad::Config, node_id: &str, stop: &AtomicBool, records
             None
         }
     };
-    let mut retry_at = sync(&mut daemon, &runtime, node_id, records);
+    let mut retry_at = sync(&mut daemon, &runtime, &netcams, node_id, records);
     let mut last_rescan = Instant::now();
     while !stop.load(Ordering::Acquire) {
         std::thread::sleep(WATCH_TICK);
@@ -124,21 +138,22 @@ fn serve(config: styx_camerad::Config, node_id: &str, stop: &AtomicBool, records
             None => false,
         };
         if changed || retry_at.is_some_and(|at| Instant::now() >= at) {
-            retry_at = sync(&mut daemon, &runtime, node_id, records);
+            retry_at = sync(&mut daemon, &runtime, &netcams, node_id, records);
         }
     }
     daemon.stop_all();
     records.send_replace(Vec::new());
 }
 
-/// Serve the cameras `runtime` lists and publish their records; when one failed to start, when
-/// to try again.
-fn sync(daemon: &mut Daemon<Nowhere>, runtime: &WatchRuntime, node_id: &str, records: &watch::Sender<Vec<ResourceRecord>>) -> Option<Instant> {
-    let errors = daemon.sync(runtime.devices());
+/// Serve the cameras `runtime` lists (plus any configured `netcams`) and publish their records;
+/// when one failed to start, when to try again.
+fn sync(daemon: &mut Daemon<Nowhere>, runtime: &WatchRuntime, netcams: &[styx::ProbedDevice], node_id: &str, records: &watch::Sender<Vec<ResourceRecord>>) -> Option<Instant> {
+    let devices: Vec<styx::ProbedDevice> = runtime.devices().iter().chain(netcams.iter()).cloned().collect();
+    let errors = daemon.sync(&devices);
     for error in &errors {
         warn!(camera = %error.camera, error = %error.error, "camera service did not start; retrying");
     }
-    let next = camera_records(node_id, runtime.devices(), &daemon.endpoints(), &errors);
+    let next = camera_records(node_id, &devices, &daemon.endpoints(), &errors);
     records.send_if_modified(|current| {
         if *current == next {
             return false;
