@@ -17,6 +17,7 @@ pub mod bundled_ui {
 pub mod engine;
 pub mod json;
 pub mod node;
+pub mod tcp;
 pub mod tunnel;
 pub mod ui;
 pub mod ws;
@@ -388,5 +389,42 @@ mod tests {
         }
         let sep = resp.windows(4).position(|w| w == b"\r\n\r\n").expect("headers");
         assert_eq!(&resp[sep + 4..], index.body);
+    }
+
+    #[test]
+    fn tcp_http_conn_serves_fragmented_http_static_and_websockets() {
+        use std::vec::Vec;
+        use tcp::{TcpConnMode, TcpHttpConn};
+
+        static ASSETS: &[UiAsset<'static>] = &[UiAsset { path: "/index.html", content_type: "text/html; charset=utf-8", encoding: ContentEncoding::Gzip, immutable: false, body: b"\x1f\x8bBODY" }];
+        let ui = StaticUiBundle::new(ASSETS);
+        let (node, mut engine) = sample_stack();
+        let mut conn: TcpHttpConn<1024> = TcpHttpConn::new();
+        let mut scratch = [0u8; 8192];
+        let mut out = Vec::new();
+
+        // Split HTTP GET across two TCP segments
+        assert_eq!(conn.feed_rx(b"GET / HTTP/1.1\r\n", &node, &mut engine, ui, &mut scratch, &mut |b| out.extend_from_slice(b)), TcpConnMode::HttpRx);
+        assert!(out.is_empty());
+        assert_eq!(conn.feed_rx(b"Accept-Encoding: gzip\r\n\r\n", &node, &mut engine, ui, &mut scratch, &mut |b| out.extend_from_slice(b)), TcpConnMode::Closed);
+        let sep = out.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        assert_eq!(&out[sep + 4..], b"\x1f\x8bBODY");
+
+        // Reuse connection slot for /v1/live/ws
+        conn.reset();
+        out.clear();
+        let ws_req = b"GET /v1/live/ws HTTP/1.1\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        assert_eq!(conn.feed_rx(ws_req, &node, &mut engine, ui, &mut scratch, &mut |b| out.extend_from_slice(b)), TcpConnMode::WsLive);
+        assert!(out.windows(32).any(|w| w == b"HTTP/1.1 101 Switching Protocols"));
+        assert!(out.windows(16).any(|w| w == b"\"detections\":[{\""));
+
+        // Reuse for /v1/cameras/.../preview/ws and push SPV1 JPEG frame
+        conn.reset();
+        out.clear();
+        let prev_req = b"GET /v1/cameras/capture_device_mcu_csi0/preview/ws HTTP/1.1\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        assert_eq!(conn.feed_rx(prev_req, &node, &mut engine, ui, &mut scratch, &mut |b| out.extend_from_slice(b)), TcpConnMode::WsPreview);
+        out.clear();
+        conn.push_preview_jpeg(9, 123_456, 320, 240, b"\xFF\xD8\xFF\xD9", &mut scratch, &mut |b| out.extend_from_slice(b));
+        assert!(out.windows(4).any(|w| w == b"SPV1"));
     }
 }
