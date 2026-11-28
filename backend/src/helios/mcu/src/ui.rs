@@ -59,6 +59,21 @@ impl<'a> StaticUiBundle<'a> {
         self.assets.is_empty()
     }
 
+    #[inline]
+    pub const fn assets(&self) -> &'a [UiAsset<'a>] {
+        self.assets
+    }
+
+    /// Returns the index of `asset` inside this bundle, if present.
+    pub fn index_of(&self, asset: &UiAsset<'a>) -> Option<usize> {
+        for (i, candidate) in self.assets.iter().enumerate() {
+            if candidate.path == asset.path && candidate.encoding == asset.encoding && candidate.body.len() == asset.body.len() {
+                return Some(i);
+            }
+        }
+        None
+    }
+
     /// Resolves a URL path to a UI asset, matching `helios-api::ui::resolve`:
     /// - Rejects `/v1`, `/v1/*`, `..`, backslashes, and NUL bytes.
     /// - Maps `/` to `/index.html`.

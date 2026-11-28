@@ -491,4 +491,57 @@ mod tests {
         assert!(health_ok.contains("\"status\":\"ok\""));
         assert!(!health_ok.contains("\"fault\""));
     }
+
+    #[test]
+    fn hmcu_tunnel_paces_large_static_assets_within_per_tick_budget() {
+        use std::vec::Vec;
+        use tunnel::{FrameDecoder, KIND_CLOSE, KIND_DATA, KIND_OPEN, TunnelServer, encode_frame};
+
+        static LARGE_JS: [u8; 10_000] = [b'X'; 10_000];
+        static ASSETS: &[UiAsset<'static>] =
+            &[UiAsset { path: "/_app/immutable/bundle.js", content_type: "text/javascript; charset=utf-8", encoding: ContentEncoding::Gzip, immutable: true, body: &LARGE_JS }];
+        let ui = StaticUiBundle::new(ASSETS);
+        let (node, mut engine) = sample_stack();
+        let mut srv: TunnelServer<4, 1024> = TunnelServer::new();
+        srv.set_static_tx_budget(2048);
+        let mut scratch = [0u8; 4096];
+
+        let mut rx = Vec::new();
+        let mut f = [0u8; 256];
+        let n = encode_frame(KIND_OPEN, 0, 11, &[], &mut f).unwrap();
+        rx.extend_from_slice(&f[..n]);
+        let req = b"GET /_app/immutable/bundle.js HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n";
+        let n = encode_frame(KIND_DATA, 0, 11, req, &mut f).unwrap();
+        rx.extend_from_slice(&f[..n]);
+
+        let mut wire = Vec::new();
+        srv.feed_bytes(&rx, &node, &mut engine, ui, &mut scratch, &mut |b| wire.extend_from_slice(b));
+        assert!(srv.has_pending_static_tx());
+
+        let mut ticks = 0usize;
+        while srv.has_pending_static_tx() {
+            let sent = srv.pump_static_assets(ui, &mut |b| wire.extend_from_slice(b));
+            assert!(sent > 0 && sent <= 2048);
+            ticks += 1;
+            assert!(ticks <= 8);
+        }
+        assert_eq!(ticks, 4);
+
+        let mut dec = FrameDecoder::new();
+        let mut resp = Vec::new();
+        let mut closed = false;
+        for &b in &wire {
+            if let Some(fv) = dec.push_byte(b) {
+                assert_eq!(fv.stream_id, 11);
+                if fv.kind == KIND_DATA {
+                    resp.extend_from_slice(fv.payload);
+                } else if fv.kind == KIND_CLOSE {
+                    closed = true;
+                }
+            }
+        }
+        assert!(closed);
+        let split = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        assert_eq!(&resp[split + 4..], &LARGE_JS[..]);
+    }
 }

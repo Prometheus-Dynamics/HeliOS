@@ -260,6 +260,7 @@ impl Default for FrameDecoder {
 enum StreamMode {
     Closed,
     HttpRx,
+    StaticTx,
     WsLive,
     WsPreview,
     Sse,
@@ -271,18 +272,22 @@ struct StreamSlot<const RX_BUF: usize> {
     mode: StreamMode,
     rx_buf: [u8; RX_BUF],
     rx_len: usize,
+    asset_index: usize,
+    asset_offset: usize,
     age: u32,
 }
 
 impl<const RX_BUF: usize> StreamSlot<RX_BUF> {
     const fn new() -> Self {
-        Self { stream_id: 0, mode: StreamMode::Closed, rx_buf: [0u8; RX_BUF], rx_len: 0, age: 0 }
+        Self { stream_id: 0, mode: StreamMode::Closed, rx_buf: [0u8; RX_BUF], rx_len: 0, asset_index: 0, asset_offset: 0, age: 0 }
     }
 
     fn reset(&mut self) {
         self.stream_id = 0;
         self.mode = StreamMode::Closed;
         self.rx_len = 0;
+        self.asset_index = 0;
+        self.asset_offset = 0;
     }
 }
 
@@ -294,13 +299,71 @@ pub struct TunnelServer<const MAX_STREAMS: usize, const RX_BUF: usize> {
     decoder: FrameDecoder,
     slots: [StreamSlot<RX_BUF>; MAX_STREAMS],
     tick_seq: u32,
+    static_tx_budget: usize,
     pub requests_served: u32,
     pub pings_replied: u32,
 }
 
 impl<const MAX_STREAMS: usize, const RX_BUF: usize> TunnelServer<MAX_STREAMS, RX_BUF> {
     pub const fn new() -> Self {
-        Self { decoder: FrameDecoder::new(), slots: [const { StreamSlot::new() }; MAX_STREAMS], tick_seq: 0, requests_served: 0, pings_replied: 0 }
+        Self { decoder: FrameDecoder::new(), slots: [const { StreamSlot::new() }; MAX_STREAMS], tick_seq: 0, static_tx_budget: usize::MAX, requests_served: 0, pings_replied: 0 }
+    }
+
+    /// Bounds how many raw static-asset payload bytes are framed per `feed_bytes` / `pump_static_assets`
+    /// call. Pass `usize::MAX` (default) for synchronous single-call delivery, or e.g. `16_384` on
+    /// real-time MCU vision loops so cold-loading a 500 KiB UI bundle never stalls a frame deadline.
+    #[inline]
+    pub fn set_static_tx_budget(&mut self, max_bytes_per_tick: usize) {
+        self.static_tx_budget = max_bytes_per_tick.max(MAX_FRAME_PAYLOAD);
+    }
+
+    /// Returns `true` if any open stream still has pending paced static-asset bytes to emit.
+    pub fn has_pending_static_tx(&self) -> bool {
+        for s in &self.slots {
+            if s.mode == StreamMode::StaticTx {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Emits up to `static_tx_budget` total payload bytes across active paced static-asset streams,
+    /// closing each stream cleanly with `FLAG_FIN` + `KIND_CLOSE` upon completion.
+    ///
+    /// Returns the total raw asset payload bytes emitted during this tick.
+    pub fn pump_static_assets<'a, F: FnMut(&[u8])>(&mut self, ui: StaticUiBundle<'a>, emit: &mut F) -> usize {
+        let mut remaining_budget = self.static_tx_budget;
+        let mut emitted = 0usize;
+        let assets = ui.assets();
+        for s in &mut self.slots {
+            if s.mode != StreamMode::StaticTx {
+                continue;
+            }
+            if remaining_budget == 0 {
+                break;
+            }
+            let Some(asset) = assets.get(s.asset_index) else {
+                emit_data_chunks(s.stream_id, &[], true, emit);
+                s.reset();
+                continue;
+            };
+            if s.asset_offset >= asset.body.len() {
+                emit_data_chunks(s.stream_id, &[], true, emit);
+                s.reset();
+                continue;
+            }
+            let left = asset.body.len() - s.asset_offset;
+            let take = left.min(remaining_budget);
+            let done = s.asset_offset + take >= asset.body.len();
+            emit_data_chunks(s.stream_id, &asset.body[s.asset_offset..s.asset_offset + take], done, emit);
+            s.asset_offset += take;
+            emitted += take;
+            remaining_budget -= take;
+            if done {
+                s.reset();
+            }
+        }
+        emitted
     }
 
     #[inline]
@@ -481,7 +544,7 @@ impl<const MAX_STREAMS: usize, const RX_BUF: usize> TunnelServer<MAX_STREAMS, RX
                             }
                         }
                     }
-                    StreamMode::Sse | StreamMode::Mjpeg | StreamMode::Closed => {}
+                    StreamMode::StaticTx | StreamMode::Sse | StreamMode::Mjpeg | StreamMode::Closed => {}
                 }
             }
             _ => {}
@@ -516,11 +579,24 @@ impl<const MAX_STREAMS: usize, const RX_BUF: usize> TunnelServer<MAX_STREAMS, RX
                 let hdr_len = write_static_asset_headers(asset, tx_scratch);
                 if head_only || asset.body.is_empty() {
                     emit_data_chunks(stream_id, &tx_scratch[..hdr_len], true, emit);
+                    self.slots[slot_idx].reset();
+                } else if self.static_tx_budget == usize::MAX || asset.body.len() <= self.static_tx_budget {
+                    emit_data_chunks(stream_id, &tx_scratch[..hdr_len], false, emit);
+                    emit_data_chunks(stream_id, asset.body, true, emit);
+                    self.slots[slot_idx].reset();
+                } else if let Some(asset_idx) = ui.index_of(asset) {
+                    emit_data_chunks(stream_id, &tx_scratch[..hdr_len], false, emit);
+                    let first = asset.body.len().min(self.static_tx_budget);
+                    emit_data_chunks(stream_id, &asset.body[..first], false, emit);
+                    self.slots[slot_idx].mode = StreamMode::StaticTx;
+                    self.slots[slot_idx].rx_len = 0;
+                    self.slots[slot_idx].asset_index = asset_idx;
+                    self.slots[slot_idx].asset_offset = first;
                 } else {
                     emit_data_chunks(stream_id, &tx_scratch[..hdr_len], false, emit);
                     emit_data_chunks(stream_id, asset.body, true, emit);
+                    self.slots[slot_idx].reset();
                 }
-                self.slots[slot_idx].reset();
             }
             RouteOutcome::WebSocketLive { upgrade_len } => {
                 emit_data_chunks(stream_id, &tx_scratch[..upgrade_len], false, emit);
