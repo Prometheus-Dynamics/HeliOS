@@ -13,6 +13,7 @@ pub mod api;
 pub mod engine;
 pub mod json;
 pub mod node;
+pub mod tunnel;
 pub mod ui;
 pub mod ws;
 
@@ -167,5 +168,144 @@ mod tests {
         // Traversal is rejected
         assert!(ui.resolve("/../etc/passwd", "gzip").is_none());
         assert!(ui.resolve("/v1/health", "gzip").is_none());
+    }
+
+    #[test]
+    fn hmcu_tunnel_handles_http_chunked_assets_websockets_and_noisy_uart() {
+        use std::vec::Vec;
+        use tunnel::{FRAME_HEADER_LEN, FRAME_TRAILER_LEN, FrameDecoder, KIND_CLOSE, KIND_DATA, KIND_OPEN, KIND_PING, KIND_PONG, MAX_FRAME_PAYLOAD, TunnelServer, crc16_ccitt, encode_frame};
+
+        // Canonical CRC-16/CCITT-FALSE check vector ("123456789" -> 0x29B1)
+        assert_eq!(crc16_ccitt(b"123456789"), 0x29B1);
+
+        // Golden wire vector for PING(stream=0, payload=b"hi"):
+        let mut wire = [0u8; 64];
+        let n = encode_frame(KIND_PING, 0, 0, b"hi", &mut wire).expect("ping");
+        assert_eq!(n, FRAME_HEADER_LEN + 2 + FRAME_TRAILER_LEN);
+        assert_eq!(&wire[0..4], b"HMCU");
+        assert_eq!(wire[4], KIND_PING);
+        assert_eq!(wire[5], 0);
+        assert_eq!(u16::from_le_bytes([wire[6], wire[7]]), 0);
+        assert_eq!(u16::from_le_bytes([wire[8], wire[9]]), 2);
+        assert_eq!(&wire[10..12], b"hi");
+
+        // Large static UI asset (> 2 chunks) to verify zero-copy Flash chunking
+        static BIG_JS: [u8; 2500] = [b'J'; 2500];
+        static ASSETS: &[UiAsset<'static>] =
+            &[UiAsset { path: "/_app/immutable/app.js", content_type: "text/javascript; charset=utf-8", encoding: ContentEncoding::Gzip, immutable: true, body: &BIG_JS }];
+        let ui = StaticUiBundle::new(ASSETS);
+        let (node, mut engine) = sample_stack();
+        let mut srv: TunnelServer<4, 1024> = TunnelServer::new();
+        let mut scratch = [0u8; 16_384];
+
+        // Interleave ASCII log noise + fake BTC4 bytes + bad-CRC HMCU frame before a valid PING + HTTP GET
+        let mut rx = Vec::new();
+        rx.extend_from_slice(b"[P4] fps=36.0 det=6.2ms\r\n\xB7\xC4\x00\x01garbage");
+        let mut bad = [0u8; 32];
+        let bn = encode_frame(KIND_PING, 0, 0, b"bad", &mut bad).unwrap();
+        bad[bn - 1] ^= 0xFF; // corrupt CRC
+        rx.extend_from_slice(&bad[..bn]);
+        rx.extend_from_slice(&wire[..n]);
+
+        let mut f = [0u8; 256];
+        let open_n = encode_frame(KIND_OPEN, 0, 7, &[], &mut f).unwrap();
+        rx.extend_from_slice(&f[..open_n]);
+        let req_bytes = b"GET /_app/immutable/app.js HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n";
+        let data_n = encode_frame(KIND_DATA, 0, 7, req_bytes, &mut f).unwrap();
+        rx.extend_from_slice(&f[..data_n]);
+
+        let mut tx = Vec::new();
+        srv.feed_bytes(&rx, &node, &mut engine, ui, &mut scratch, &mut |chunk| tx.extend_from_slice(chunk));
+
+        assert_eq!(srv.crc_errors(), 1);
+        assert_eq!(srv.pings_replied, 1);
+        assert_eq!(srv.requests_served, 1);
+
+        // Decode MCU TX wire bytes back into logical streams
+        let mut dec = FrameDecoder::new();
+        let mut got_pong = false;
+        let mut stream7 = Vec::new();
+        let mut stream7_closed = false;
+        let mut data_frames = 0usize;
+        for &b in &tx {
+            if let Some(fv) = dec.push_byte(b) {
+                match fv.kind {
+                    KIND_PONG => {
+                        assert_eq!(fv.payload, b"hi");
+                        got_pong = true;
+                    }
+                    KIND_DATA if fv.stream_id == 7 => {
+                        assert!(fv.payload.len() <= MAX_FRAME_PAYLOAD);
+                        data_frames += 1;
+                        stream7.extend_from_slice(fv.payload);
+                    }
+                    KIND_CLOSE if fv.stream_id == 7 => {
+                        stream7_closed = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(got_pong);
+        assert!(stream7_closed);
+        assert!(data_frames >= 4); // headers + 3 body chunks (1024 + 1024 + 452)
+        let sep = stream7.windows(4).position(|w| w == b"\r\n\r\n").expect("http headers");
+        let hdr = core::str::from_utf8(&stream7[..sep]).unwrap();
+        assert!(hdr.contains("Content-Length: 2500"));
+        assert!(hdr.contains("Content-Encoding: gzip"));
+        assert_eq!(&stream7[sep + 4..], &BIG_JS);
+
+        // Open /v1/live/ws on stream 9 and /v1/cameras/.../preview/ws on stream 10
+        let mut ws_rx = Vec::new();
+        let ws_live = b"GET /v1/live/ws HTTP/1.1\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        let n1 = encode_frame(KIND_DATA, 0, 9, ws_live, &mut f).unwrap();
+        ws_rx.extend_from_slice(&f[..n1]);
+        let ws_prev = b"GET /v1/cameras/capture_device_mcu_csi0/preview/ws HTTP/1.1\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+        let n2 = encode_frame(KIND_DATA, 0, 10, ws_prev, &mut f).unwrap();
+        ws_rx.extend_from_slice(&f[..n2]);
+
+        let mut ws_tx = Vec::new();
+        srv.feed_bytes(&ws_rx, &node, &mut engine, ui, &mut scratch, &mut |c| ws_tx.extend_from_slice(c));
+        assert_eq!(srv.active_streaming_clients(), 2);
+
+        // Push a live tick & a preview JPEG frame
+        srv.push_live_tick(&engine, &mut scratch, &mut |c| ws_tx.extend_from_slice(c));
+        srv.push_preview_jpeg(42, 999_000, 256, 192, b"\xFF\xD8\xFF\xD9", &mut scratch, &mut |c| ws_tx.extend_from_slice(c));
+
+        let mut s9 = Vec::new();
+        let mut s10 = Vec::new();
+        for &b in &ws_tx {
+            if let Some(fv) = dec.push_byte(b) {
+                if fv.kind == KIND_DATA && fv.stream_id == 9 {
+                    s9.extend_from_slice(fv.payload);
+                } else if fv.kind == KIND_DATA && fv.stream_id == 10 {
+                    s10.extend_from_slice(fv.payload);
+                }
+            }
+        }
+        assert!(s9.windows(32).any(|w| w == b"HTTP/1.1 101 Switching Protocols"));
+        assert!(s9.windows(16).any(|w| w == b"\"detections\":[{\""));
+        assert!(s10.windows(32).any(|w| w == b"HTTP/1.1 101 Switching Protocols"));
+        assert!(s10.windows(4).any(|w| w == b"SPV1"));
+    }
+
+    #[test]
+    fn dense_64_tags_fit_in_mcu_engine_without_truncation() {
+        let (node, mut engine) = sample_stack();
+        let mut dets = [TagObservation::default(); 64];
+        for (i, d) in dets.iter_mut().enumerate() {
+            d.id = i as u32;
+            d.corners_x10 = [(100 + i as i32 * 10, 100), (200 + i as i32 * 10, 100), (200 + i as i32 * 10, 200), (100 + i as i32 * 10, 200)];
+        }
+        engine.publish_tick(1_795_794_500_999_000_000, engine.latency, &dets);
+        assert_eq!(engine.detections().len(), 64);
+
+        let mut out = [0u8; 16_384];
+        let req = parse_http_request(b"GET /v1/outputs HTTP/1.1\r\nHost: mcu\r\n\r\n").unwrap();
+        let RouteOutcome::Response(n) = handle_request(&req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("expected outputs response");
+        };
+        let resp = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(resp.contains("\"id\":63"));
     }
 }

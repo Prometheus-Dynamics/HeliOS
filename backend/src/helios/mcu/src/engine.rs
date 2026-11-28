@@ -5,7 +5,7 @@
 use crate::json::FixedStr;
 
 /// Maximum simultaneous tag detections published per frame in `/v1/outputs` & `/v1/live/ws`.
-pub const MAX_DETECTIONS: usize = 16;
+pub const MAX_DETECTIONS: usize = 64;
 
 /// One decoded fiducial tag observation with subpixel corners (scaled by 10 -> tenths of px)
 /// and optional camera-frame 6-DOF pose (translation in mm, quaternion in 1/10000 units).
