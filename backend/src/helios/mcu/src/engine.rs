@@ -68,6 +68,14 @@ pub struct CameraControlPatch {
     pub target_fps: Option<u16>,
 }
 
+/// Requested pipeline reconfiguration parsed from `PATCH`/`PUT /v1/pipelines/{id}`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PipelineConfigPatch {
+    pub enabled: Option<bool>,
+    pub tag_size_mm: Option<u16>,
+    pub dictionary: Option<FixedStr<24>>,
+}
+
 /// Pipeline latency summary strictly reporting `AVG / P50 / P90 / P99 / MAX` (omitting `min`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PipelineLatency {
@@ -105,6 +113,8 @@ pub struct McuEngine {
     detections: [TagObservation; MAX_DETECTIONS],
     detection_count: usize,
     pending_patch: Option<CameraControlPatch>,
+    pending_pipeline_patch: Option<PipelineConfigPatch>,
+    calibration_dirty: bool,
 }
 
 impl McuEngine {
@@ -130,6 +140,8 @@ impl McuEngine {
             detections: [TagObservation::default(); MAX_DETECTIONS],
             detection_count: 0,
             pending_patch: None,
+            pending_pipeline_patch: None,
+            calibration_dirty: false,
         }
     }
 
@@ -170,5 +182,43 @@ impl McuEngine {
     #[inline]
     pub fn take_pending_control_patch(&mut self) -> Option<CameraControlPatch> {
         self.pending_patch.take()
+    }
+
+    /// Updates pinhole calibration from `PUT /v1/cameras/{id}/calibration` and flags the capture
+    /// loop so on-chip pose estimation reloads intrinsics on the next frame.
+    pub fn apply_calibration(&mut self, cal: CameraCalibration) {
+        if cal.width >= 16 && cal.height >= 16 && cal.fx_x10 > 0 && cal.fy_x10 > 0 {
+            self.calibration = cal;
+            self.calibration_dirty = true;
+        }
+    }
+
+    /// Returns true once after a calibration update so firmware reloads `CameraIntrinsicsF32`.
+    #[inline]
+    pub fn take_calibration_dirty(&mut self) -> bool {
+        let dirty = self.calibration_dirty;
+        self.calibration_dirty = false;
+        dirty
+    }
+
+    /// Applies a pipeline configuration update (`enabled`, `tag_size_mm`, `dictionary`) and queues
+    /// it for the firmware vision loop.
+    pub fn apply_pipeline_patch(&mut self, patch: PipelineConfigPatch) {
+        if let Some(en) = patch.enabled {
+            self.pipeline_enabled = en;
+        }
+        if let Some(mm) = patch.tag_size_mm {
+            self.tag_size_mm = mm.clamp(10, 5000);
+        }
+        if let Some(dict) = patch.dictionary {
+            self.dictionary = dict;
+        }
+        self.pending_pipeline_patch = Some(patch);
+    }
+
+    /// Consumes the pending pipeline configuration patch inside the firmware vision loop.
+    #[inline]
+    pub fn take_pending_pipeline_patch(&mut self) -> Option<PipelineConfigPatch> {
+        self.pending_pipeline_patch.take()
     }
 }

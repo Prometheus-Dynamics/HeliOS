@@ -313,6 +313,42 @@ mod tests {
         assert!(resp.contains("\"id\":63"));
     }
 
+    #[test]
+    fn writable_calibration_and_pipeline_reconfig_queue_on_chip_updates() {
+        let (node, mut engine) = sample_stack();
+        let mut out = [0u8; 8192];
+
+        // PUT /v1/cameras/{id}/calibration
+        let cal_req = parse_http_request(
+            b"PUT /v1/cameras/capture_device_mcu_csi0/calibration HTTP/1.1\r\nContent-Type: application/json\r\n\r\n{\"width\":1280,\"height\":960,\"fx\":1230.5,\"fy\":1231.0,\"cx\":640.0,\"cy\":480.0}",
+        )
+        .unwrap();
+        let RouteOutcome::Response(n) = handle_request(&cal_req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("expected calibration response");
+        };
+        let resp = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(resp.contains("\"fx\":1230.5"));
+        assert!(engine.take_calibration_dirty());
+        assert!(!engine.take_calibration_dirty());
+        assert_eq!(engine.calibration.width, 1280);
+        assert_eq!(engine.calibration.height, 960);
+
+        // PATCH /v1/pipelines/{id}
+        let pipe_req =
+            parse_http_request(b"PATCH /v1/pipelines/mcu-apriltag-16h5 HTTP/1.1\r\nContent-Type: application/json\r\n\r\n{\"dictionary\":\"apriltag_36h11\",\"tag_size_m\":0.165,\"enabled\":true}")
+                .unwrap();
+        let RouteOutcome::Response(n) = handle_request(&pipe_req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("expected pipeline response");
+        };
+        let resp = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(resp.contains("\"dictionary\":\"apriltag_36h11\""));
+        assert!(resp.contains("\"status\":\"calibrated\""));
+        assert!(resp.contains("\"outputs\":[\"detections\",\"poses\"]"));
+        let patch = engine.take_pending_pipeline_patch().expect("pipeline patch");
+        assert_eq!(patch.tag_size_mm, Some(165));
+        assert_eq!(patch.dictionary.unwrap().as_str(), "apriltag_36h11");
+    }
+
     #[cfg(any(feature = "bundled-ui-core", feature = "bundled-ui-full"))]
     #[test]
     fn bundled_real_svelte_ui_serves_over_hmcu_tunnel() {

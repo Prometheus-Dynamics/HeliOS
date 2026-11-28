@@ -5,8 +5,8 @@
 //! Linux dependencies (`std`, `tokio`, `axum`, Unix sockets, or heap allocation).
 
 use crate::{
-    engine::{CameraControlPatch, McuEngine},
-    json::BufWriter,
+    engine::{CameraCalibration, CameraControlPatch, McuEngine, PipelineConfigPatch},
+    json::{BufWriter, FixedStr},
     node::McuNode,
     ui::{StaticUiBundle, UiAsset},
     ws,
@@ -249,6 +249,11 @@ pub fn handle_request<'a>(req: &HttpRequest<'_>, node: &McuNode, engine: &mut Mc
             if is_get && path.ends_with("/calibration") {
                 return RouteOutcome::Response(write_json_ok(out, |w| write_calibration_json(engine, w)));
             }
+            if req.method == "PUT" && path.ends_with("/calibration") {
+                let cal = parse_calibration_update(req.body, engine.calibration);
+                engine.apply_calibration(cal);
+                return RouteOutcome::Response(write_json_ok(out, |w| write_calibration_json(engine, w)));
+            }
             if is_get && path.ends_with("/status") {
                 return RouteOutcome::Response(write_json_ok(out, |w| write_camera_status_json(engine, w)));
             }
@@ -273,6 +278,11 @@ pub fn handle_request<'a>(req: &HttpRequest<'_>, node: &McuNode, engine: &mut Mc
             }
             if req.method == "POST" && path.ends_with("/stop") {
                 engine.pipeline_enabled = false;
+                return RouteOutcome::Response(write_json_ok(out, |w| write_pipeline_json(node, engine, w)));
+            }
+            if req.method == "PATCH" || req.method == "PUT" {
+                let patch = parse_pipeline_patch(req.body);
+                engine.apply_pipeline_patch(patch);
                 return RouteOutcome::Response(write_json_ok(out, |w| write_pipeline_json(node, engine, w)));
             }
             if is_get {
@@ -686,7 +696,9 @@ fn write_pipeline_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>
     w.push_json_str(engine.camera_id.as_str());
     w.push_str(",\"pyramid\":1}},\"plugins\":[\"eidos\"],\"graph_error\":null,\"managed\":true,\"search_mode\":\"tracked\",\"dictionary\":");
     w.push_json_str(engine.dictionary.as_str());
-    w.push_str(",\"outputs\":[],\"telemetry\":{\"fps\":");
+    w.push_str(",\"outputs\":[\"detections\",\"poses\"],\"pose\":");
+    write_pipeline_pose_summary_json(node, engine, w);
+    w.push_str(",\"telemetry\":{\"fps\":");
     w.push_u32_tenths(engine.latency.fps_x10);
     w.push_str(",\"last_tick_ms\":");
     w.push_u32_hundredths((engine.latency.det_avg_us + 5) / 10);
@@ -807,6 +819,77 @@ fn write_poses_value_json(engine: &McuEngine, w: &mut BufWriter<'_>) {
     w.push_str("]}");
 }
 
+fn write_pipeline_pose_summary_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>) {
+    w.push_str("{\"status\":\"calibrated\",\"observed_at_ms\":");
+    w.push_u64(node.metrics.at_ms);
+    w.push_str(",\"tags\":[");
+    let mut first = true;
+    for d in engine.detections() {
+        let Some((tx, ty, tz)) = d.translation_mm else { continue };
+        if !first {
+            w.push_byte(b',');
+        }
+        first = false;
+        w.push_str("{\"id\":");
+        w.push_u32(d.id);
+        w.push_str(",\"translation\":{\"x\":");
+        w.push_i32_millis(tx);
+        w.push_str(",\"y\":");
+        w.push_i32_millis(ty);
+        w.push_str(",\"z\":");
+        w.push_i32_millis(tz);
+        w.push_byte(b'}');
+        if let Some((qw, qx, qy, qz)) = d.quat_x1000 {
+            w.push_str(",\"rotation\":{\"w\":");
+            w.push_i32_millis(i32::from(qw));
+            w.push_str(",\"x\":");
+            w.push_i32_millis(i32::from(qx));
+            w.push_str(",\"y\":");
+            w.push_i32_millis(i32::from(qy));
+            w.push_str(",\"z\":");
+            w.push_i32_millis(i32::from(qz));
+            w.push_byte(b'}');
+        }
+        w.push_byte(b'}');
+    }
+    w.push_str("]}");
+}
+
+/// Zero-alloc `#![no_std]` JSON parser for `PUT /v1/cameras/{id}/calibration`.
+pub fn parse_calibration_update(body: &[u8], fallback: CameraCalibration) -> CameraCalibration {
+    let Ok(text) = core::str::from_utf8(body) else {
+        return fallback;
+    };
+    CameraCalibration {
+        width: find_json_u32(text, "width").map(|v| v.min(u32::from(u16::MAX)) as u16).unwrap_or(fallback.width),
+        height: find_json_u32(text, "height").map(|v| v.min(u32::from(u16::MAX)) as u16).unwrap_or(fallback.height),
+        fx_x10: find_json_tenths(text, "fx").unwrap_or(fallback.fx_x10),
+        fy_x10: find_json_tenths(text, "fy").unwrap_or(fallback.fy_x10),
+        cx_x10: find_json_tenths(text, "cx").unwrap_or(fallback.cx_x10),
+        cy_x10: find_json_tenths(text, "cy").unwrap_or(fallback.cy_x10),
+    }
+}
+
+/// Zero-alloc `#![no_std]` JSON parser for `PATCH`/`PUT /v1/pipelines/{id}`.
+pub fn parse_pipeline_patch(body: &[u8]) -> PipelineConfigPatch {
+    let Ok(text) = core::str::from_utf8(body) else {
+        return PipelineConfigPatch::default();
+    };
+    let mut patch = PipelineConfigPatch::default();
+    if let Some(en) = find_json_bool(text, "enabled") {
+        patch.enabled = Some(en);
+    }
+    if let Some(mm) = find_json_u32(text, "tag_size_mm") {
+        patch.tag_size_mm = Some(mm.min(u32::from(u16::MAX)) as u16);
+    } else if let Some(m_x1000) = find_json_millis(text, "tag_size_m") {
+        patch.tag_size_mm = Some(m_x1000.min(u32::from(u16::MAX)) as u16);
+    }
+    if let Some(dict) = find_json_str(text, "dictionary") {
+        patch.dictionary = Some(FixedStr::from_str_trunc(dict));
+    }
+    patch
+}
+
 /// Zero-alloc `#![no_std]` JSON field parser for `PATCH /v1/cameras/{id}/settings`.
 pub fn parse_control_patch(body: &[u8]) -> CameraControlPatch {
     let Ok(text) = core::str::from_utf8(body) else {
@@ -903,6 +986,43 @@ fn find_json_tenths(text: &str, key: &str) -> Option<u32> {
         }
     }
     any.then_some(whole.saturating_mul(10).saturating_add(frac))
+}
+
+fn find_json_millis(text: &str, key: &str) -> Option<u32> {
+    let rest = find_json_value_start(text, key)?;
+    let mut whole = 0u32;
+    let mut frac = 0u32;
+    let mut frac_digits = 0u32;
+    let mut any = false;
+    let mut in_frac = false;
+    for b in rest.bytes() {
+        if b.is_ascii_digit() {
+            any = true;
+            let d = u32::from(b - b'0');
+            if !in_frac {
+                whole = whole.saturating_mul(10).saturating_add(d);
+            } else if frac_digits < 3 {
+                frac = frac * 10 + d;
+                frac_digits += 1;
+            }
+        } else if b == b'.' && !in_frac {
+            in_frac = true;
+        } else {
+            break;
+        }
+    }
+    while frac_digits < 3 {
+        frac *= 10;
+        frac_digits += 1;
+    }
+    any.then_some(whole.saturating_mul(1000).saturating_add(frac))
+}
+
+fn find_json_str<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let rest = find_json_value_start(text, key)?;
+    let inner = rest.strip_prefix('"')?;
+    let end = inner.find('"')?;
+    Some(&inner[..end])
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
