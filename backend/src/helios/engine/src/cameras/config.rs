@@ -203,6 +203,15 @@ impl CameraHostConfig {
         if let Some(buffers) = tuning.output_buffers {
             styx = styx.native_output_buffers(buffers);
         }
+        if !self.netcams.is_empty() {
+            // `styx` netcam passes `read_timeout_ms` into reqwest's total-request timeout, which
+            // otherwise tears down long-lived MJPEG streams every 2 s (causing a 2 s play / 1 s
+            // freeze cycle). Keep a long stream lifetime and fast reconnect backoff.
+            styx.backends.netcam.request_timeout_secs = 86_400;
+            styx.backends.netcam.read_timeout_ms = 86_400_000;
+            styx.backends.netcam.backoff_start_ms = 100;
+            styx.backends.netcam.backoff_max_ms = 1_000;
+        }
         styx
     }
 }
