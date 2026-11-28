@@ -91,6 +91,18 @@ pub struct PipelineLatency {
     pub ticks_failed: u32,
 }
 
+/// Full frame-loop period latency summary (`AVG / P50 / P90 / P99 / MAX`, omitting `min`)
+/// published alongside detector-only latency so `/v1/metrics` and `/v1/pipelines/{id}` never
+/// obscure full-loop spikes (CSI wait, PPA, overlay, JPEG, network, or display VSYNC).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoopLatency {
+    pub avg_us: u32,
+    pub p50_us: u32,
+    pub p90_us: u32,
+    pub p99_us: u32,
+    pub max_us: u32,
+}
+
 /// On-chip camera/ISP capture health reported in `/v1/health`, `/v1/cameras`, and `/v1/live/ws`.
 ///
 /// Prevents silent capture stalls (e.g. CSI frame timeout, ISP FIFO overflow, or blank/constant
@@ -153,6 +165,7 @@ pub struct McuEngine {
     pub tag_size_mm: u16,
     pub pipeline_enabled: bool,
     pub latency: PipelineLatency,
+    pub loop_latency: LoopLatency,
     pub last_frame_ts_ns: u64,
     pub frames_sent: u32,
     pub frames_dropped: u32,
@@ -183,6 +196,7 @@ impl McuEngine {
             tag_size_mm: 100,
             pipeline_enabled: true,
             latency: PipelineLatency::default(),
+            loop_latency: LoopLatency::default(),
             last_frame_ts_ns: 0,
             frames_sent: 0,
             frames_dropped: 0,
@@ -208,6 +222,13 @@ impl McuEngine {
         let n = dets.len().min(MAX_DETECTIONS);
         self.detections[..n].copy_from_slice(&dets[..n]);
         self.detection_count = n;
+    }
+
+    /// Updates full frame-loop period latency (`AVG / P50 / P90 / P99 / MAX`, omitting `min`)
+    /// surfaced in `/v1/metrics` and `/v1/pipelines/{id}` alongside detector-only latency.
+    #[inline]
+    pub fn set_loop_latency(&mut self, loop_latency: LoopLatency) {
+        self.loop_latency = loop_latency;
     }
 
     /// Reports a live capture/ISP hardware fault (e.g. CSI timeout, ISP overflow, blank frame)

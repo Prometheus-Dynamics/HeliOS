@@ -508,6 +508,19 @@ fn write_metrics_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>)
     w.push_u32(engine.latency.det_p99_us);
     w.push_str(",\"det_max_us\":");
     w.push_u32(engine.latency.det_max_us);
+    let loop_avg = if engine.loop_latency.avg_us > 0 { engine.loop_latency.avg_us } else { engine.latency.loop_avg_us };
+    w.push_str(",\"loop_avg_us\":");
+    w.push_u32(loop_avg);
+    if engine.loop_latency.max_us > 0 {
+        w.push_str(",\"loop_p50_us\":");
+        w.push_u32(engine.loop_latency.p50_us);
+        w.push_str(",\"loop_p90_us\":");
+        w.push_u32(engine.loop_latency.p90_us);
+        w.push_str(",\"loop_p99_us\":");
+        w.push_u32(engine.loop_latency.p99_us);
+        w.push_str(",\"loop_max_us\":");
+        w.push_u32(engine.loop_latency.max_us);
+    }
     w.push_str(",\"isp_us\":");
     w.push_u32(engine.latency.isp_us);
     w.push_str("},\"metrics\":[{\"id\":\"cpu\",\"label\":\"CPU\",\"value\":");
@@ -848,6 +861,19 @@ fn write_pipeline_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>
     w.push_u32(engine.latency.det_p99_us);
     w.push_str(",\"det_max_us\":");
     w.push_u32(engine.latency.det_max_us);
+    let loop_avg = if engine.loop_latency.avg_us > 0 { engine.loop_latency.avg_us } else { engine.latency.loop_avg_us };
+    w.push_str(",\"loop_avg_us\":");
+    w.push_u32(loop_avg);
+    if engine.loop_latency.max_us > 0 {
+        w.push_str(",\"loop_p50_us\":");
+        w.push_u32(engine.loop_latency.p50_us);
+        w.push_str(",\"loop_p90_us\":");
+        w.push_u32(engine.loop_latency.p90_us);
+        w.push_str(",\"loop_p99_us\":");
+        w.push_u32(engine.loop_latency.p99_us);
+        w.push_str(",\"loop_max_us\":");
+        w.push_u32(engine.loop_latency.max_us);
+    }
     w.push_str(",\"ticks_processed\":");
     w.push_u32(engine.latency.ticks_processed);
     w.push_str(",\"ticks_failed\":");

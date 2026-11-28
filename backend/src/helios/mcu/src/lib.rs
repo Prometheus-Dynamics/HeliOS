@@ -26,7 +26,7 @@ pub mod ws;
 mod tests {
     use super::*;
     use api::{RouteOutcome, handle_request, parse_http_request, write_live_ws_tick_json, write_static_asset_headers};
-    use engine::{CameraControlPatch, McuEngine, PipelineLatency, TagObservation};
+    use engine::{CameraControlPatch, LoopLatency, McuEngine, PipelineLatency, TagObservation};
     use node::{McuNode, McuPeripheral, NodeIdentity, PeripheralKind, SystemMetrics};
     use ui::{ContentEncoding, StaticUiBundle, UiAsset};
 
@@ -73,6 +73,7 @@ mod tests {
                 quat_x1000: Some((1000, 0, 0, 0)),
             }],
         );
+        engine.set_loop_latency(LoopLatency { avg_us: 19_400, p50_us: 18_900, p90_us: 22_100, p99_us: 25_800, max_us: 28_500 });
         (node, engine)
     }
 
@@ -119,7 +120,13 @@ mod tests {
         assert!(resp.contains("\"det_avg_us\":1450"));
         assert!(resp.contains("\"det_p99_us\":2100"));
         assert!(resp.contains("\"det_max_us\":2400"));
+        assert!(resp.contains("\"loop_avg_us\":19400"));
+        assert!(resp.contains("\"loop_p50_us\":18900"));
+        assert!(resp.contains("\"loop_p90_us\":22100"));
+        assert!(resp.contains("\"loop_p99_us\":25800"));
+        assert!(resp.contains("\"loop_max_us\":28500"));
         assert!(!resp.contains("det_min_us"));
+        assert!(!resp.contains("loop_min_us"));
         assert!(resp.contains("\"at_ms\":1795794500000"));
 
         // PATCH /v1/cameras/.../settings
