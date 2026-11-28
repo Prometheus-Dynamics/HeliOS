@@ -572,10 +572,12 @@ fn write_camera_status_json(engine: &McuEngine, w: &mut BufWriter<'_>) {
     w.push_json_str(pipe_state);
     w.push_str(",\"reason\":\"Active on MCU\",\"hint\":null,\"progress\":null},{\"stage\":\"detections\",\"label\":\"Tags\",\"state\":");
     w.push_json_str(det_state);
-    w.push_str(",\"reason\":\"Eidos no_std\",\"hint\":null,\"progress\":null}],\"blocking\":null,\"summary\":\"Running on MCU\"}");
+    w.push_str(",\"reason\":\"Eidos no_std\",\"hint\":null,\"progress\":null},{\"stage\":\"calibration\",\"label\":\"Calibration\",\"state\":\"ok\",\"reason\":\"On-chip intrinsics\",\"hint\":null,\"progress\":null}],\"blocking\":null,\"summary\":\"Running on MCU\"}");
 }
 
 fn write_camera_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>) {
+    let gain_x10 = (u32::from(engine.controls.gain_q8) * 10 + 128) >> 8;
+    let ae_state = if engine.controls.ae_enable { "auto" } else { "manual" };
     w.push_str("{\"id\":");
     w.push_json_str(engine.camera_id.as_str());
     w.push_str(",\"name\":");
@@ -598,7 +600,35 @@ fn write_camera_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>) 
     w.push_u32(engine.frames_sent);
     w.push_str(",\"frames_skipped\":");
     w.push_u32(engine.frames_dropped);
-    w.push_str(",\"restarts\":0,\"last_error\":null,\"captures\":[]},\"live_error\":null,\"service_online\":true,\"settings_writable\":true,\"preview_available\":true,\"preview\":null,\"status\":");
+    w.push_str(",\"restarts\":0,\"last_error\":null,\"captures\":[{\"name\":");
+    w.push_json_str(engine.camera_name.as_str());
+    w.push_str(",\"backend\":");
+    w.push_json_str(engine.camera_backend.as_str());
+    w.push_str(",\"mode\":\"");
+    w.push_str(engine.mode_label.as_str());
+    w.push_byte(b' ');
+    w.push_u32(u32::from(engine.width));
+    w.push_byte(b'x');
+    w.push_u32(u32::from(engine.height));
+    w.push_str("\",\"fps_configured\":");
+    w.push_u32(u32::from(engine.controls.target_fps));
+    w.push_str(".0,\"fps_measured\":");
+    w.push_u32_tenths(engine.latency.fps_x10);
+    w.push_str(",\"frames_delivered\":");
+    w.push_u32(engine.frames_sent);
+    w.push_str(",\"drops\":");
+    w.push_u32(engine.frames_dropped);
+    w.push_str(",\"latency_p50_ms\":");
+    w.push_u32_hundredths((engine.latency.det_p50_us + 5) / 10);
+    w.push_str(",\"latency_p95_ms\":");
+    w.push_u32_hundredths((engine.latency.det_p99_us + 5) / 10);
+    w.push_str(",\"exposure_us\":");
+    w.push_u32(engine.controls.exposure_us);
+    w.push_str(",\"analogue_gain\":");
+    w.push_u32_tenths(gain_x10);
+    w.push_str(",\"ae_state\":");
+    w.push_json_str(ae_state);
+    w.push_str(",\"last_error\":null}]},\"live_error\":null,\"service_online\":true,\"settings_writable\":true,\"preview_available\":true,\"preview\":null,\"status\":");
     write_camera_status_json(engine, w);
     w.push_byte(b'}');
 }

@@ -9,6 +9,11 @@ description = "Zero-alloc #![no_std] HeliOS MCU runtime (node, vision engine, /v
 path = "src/lib.rs"
 doctest = false
 
+[[example]]
+name = "hmcu_unix_sim"
+path = "examples/hmcu_unix_sim.rs"
+required-features = ["std", "bundled-ui-full"]
+
 [features]
 default = []
 std = []
