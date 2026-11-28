@@ -149,9 +149,21 @@ pub fn handle_request<'a>(req: &HttpRequest<'_>, node: &McuNode, engine: &mut Mc
     if path == "/v1" || path.starts_with("/v1/") {
         if is_get && path == "/v1/health" {
             return RouteOutcome::Response(write_json_ok(out, |w| {
-                w.push_str("{\"service\":\"helios-api\",\"status\":\"ok\",\"api_version\":\"v1\",\"version\":");
+                let status = if engine.fault.is_fault() { "degraded" } else { "ok" };
+                w.push_str("{\"service\":\"helios-api\",\"status\":");
+                w.push_json_str(status);
+                w.push_str(",\"api_version\":\"v1\",\"version\":");
                 w.push_json_str(node.identity.firmware_version.as_str());
-                w.push_str(",\"runtime\":\"no_std\"}");
+                w.push_str(",\"runtime\":\"no_std\"");
+                if let Some(code) = engine.fault.code() {
+                    w.push_str(",\"fault\":");
+                    w.push_json_str(code);
+                    if let Some(msg) = engine.active_fault_message() {
+                        w.push_str(",\"fault_detail\":");
+                        w.push_json_str(msg);
+                    }
+                }
+                w.push_byte(b'}');
             }));
         }
         if is_get && path == "/v1/auth/status" {
@@ -316,6 +328,14 @@ pub fn write_live_ws_tick_json(engine: &McuEngine, out: &mut [u8]) -> usize {
     w.push_json_str(engine.pipeline_id.as_str());
     w.push_str(",\"frame_ts_ns\":");
     w.push_u64(engine.last_frame_ts_ns);
+    if let Some(code) = engine.fault.code() {
+        w.push_str(",\"fault\":");
+        w.push_json_str(code);
+        if let Some(msg) = engine.active_fault_message() {
+            w.push_str(",\"fault_detail\":");
+            w.push_json_str(msg);
+        }
+    }
     w.push_str(",\"outputs\":{\"detections\":");
     write_detections_value_json(engine, &mut w);
     w.push_str(",\"poses\":");
@@ -566,18 +586,47 @@ fn write_logs_json(node: &McuNode, w: &mut BufWriter<'_>) {
 }
 
 fn write_camera_status_json(engine: &McuEngine, w: &mut BufWriter<'_>) {
-    let pipe_state = if engine.pipeline_enabled { "ok" } else { "off" };
-    let det_state = if engine.detections().is_empty() { "waiting" } else { "ok" };
-    w.push_str("{\"stages\":[{\"stage\":\"camera\",\"label\":\"Camera\",\"state\":\"ok\",\"reason\":\"Connected\",\"hint\":null,\"progress\":null},{\"stage\":\"service\",\"label\":\"Camera service\",\"state\":\"ok\",\"reason\":\"On-chip MIPI-CSI\",\"hint\":null,\"progress\":null},{\"stage\":\"frames\",\"label\":\"Frames\",\"state\":\"ok\",\"reason\":\"Streaming\",\"hint\":null,\"progress\":null},{\"stage\":\"pipeline\",\"label\":\"Pipeline\",\"state\":");
+    let fault_msg = engine.active_fault_message();
+    let frames_state = if fault_msg.is_some() { "error" } else { "ok" };
+    let frames_reason = fault_msg.unwrap_or("Streaming");
+    let pipe_state = if !engine.pipeline_enabled {
+        "off"
+    } else if fault_msg.is_some() {
+        "error"
+    } else {
+        "ok"
+    };
+    let det_state = if fault_msg.is_some() {
+        "error"
+    } else if engine.detections().is_empty() {
+        "waiting"
+    } else {
+        "ok"
+    };
+    w.push_str("{\"stages\":[{\"stage\":\"camera\",\"label\":\"Camera\",\"state\":\"ok\",\"reason\":\"Connected\",\"hint\":null,\"progress\":null},{\"stage\":\"service\",\"label\":\"Camera service\",\"state\":\"ok\",\"reason\":\"On-chip MIPI-CSI\",\"hint\":null,\"progress\":null},{\"stage\":\"frames\",\"label\":\"Frames\",\"state\":");
+    w.push_json_str(frames_state);
+    w.push_str(",\"reason\":");
+    w.push_json_str(frames_reason);
+    w.push_str(",\"hint\":null,\"progress\":null},{\"stage\":\"pipeline\",\"label\":\"Pipeline\",\"state\":");
     w.push_json_str(pipe_state);
     w.push_str(",\"reason\":\"Active on MCU\",\"hint\":null,\"progress\":null},{\"stage\":\"detections\",\"label\":\"Tags\",\"state\":");
     w.push_json_str(det_state);
-    w.push_str(",\"reason\":\"Eidos no_std\",\"hint\":null,\"progress\":null},{\"stage\":\"calibration\",\"label\":\"Calibration\",\"state\":\"ok\",\"reason\":\"On-chip intrinsics\",\"hint\":null,\"progress\":null}],\"blocking\":null,\"summary\":\"Running on MCU\"}");
+    w.push_str(",\"reason\":\"Eidos no_std\",\"hint\":null,\"progress\":null},{\"stage\":\"calibration\",\"label\":\"Calibration\",\"state\":\"ok\",\"reason\":\"On-chip intrinsics\",\"hint\":null,\"progress\":null}],\"blocking\":");
+    if fault_msg.is_some() {
+        w.push_str("\"frames\",\"summary\":");
+        w.push_json_str(frames_reason);
+    } else {
+        w.push_str("null,\"summary\":\"Running on MCU\"");
+    }
+    w.push_byte(b'}');
 }
 
 fn write_camera_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>) {
     let gain_x10 = (u32::from(engine.controls.gain_q8) * 10 + 128) >> 8;
     let ae_state = if engine.controls.ae_enable { "auto" } else { "manual" };
+    let fault_msg = engine.active_fault_message();
+    let health = if fault_msg.is_some() { "error" } else { "healthy" };
+    let frame_flow = if fault_msg.is_some() { "stalled" } else { "flowing" };
     w.push_str("{\"id\":");
     w.push_json_str(engine.camera_id.as_str());
     w.push_str(",\"name\":");
@@ -586,7 +635,11 @@ fn write_camera_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>) 
     w.push_json_str(node.identity.node_id.as_str());
     w.push_str(",\"provider\":\"provider.cameras.");
     w.push_str(node.identity.node_id.as_str());
-    w.push_str("\",\"health\":\"healthy\",\"frame_flow\":\"flowing\",\"availability\":\"available\",\"backend\":");
+    w.push_str("\",\"health\":");
+    w.push_json_str(health);
+    w.push_str(",\"frame_flow\":");
+    w.push_json_str(frame_flow);
+    w.push_str(",\"availability\":\"available\",\"backend\":");
     w.push_json_str(engine.camera_backend.as_str());
     w.push_str(",\"labels\":{\"capture_role\":\"camera_stream\",\"styx.backend\":");
     w.push_json_str(engine.camera_backend.as_str());
@@ -600,7 +653,13 @@ fn write_camera_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>) 
     w.push_u32(engine.frames_sent);
     w.push_str(",\"frames_skipped\":");
     w.push_u32(engine.frames_dropped);
-    w.push_str(",\"restarts\":0,\"last_error\":null,\"captures\":[{\"name\":");
+    w.push_str(",\"restarts\":0,\"last_error\":");
+    if let Some(msg) = fault_msg {
+        w.push_json_str(msg);
+    } else {
+        w.push_str("null");
+    }
+    w.push_str(",\"captures\":[{\"name\":");
     w.push_json_str(engine.camera_name.as_str());
     w.push_str(",\"backend\":");
     w.push_json_str(engine.camera_backend.as_str());
@@ -628,7 +687,19 @@ fn write_camera_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>) 
     w.push_u32_tenths(gain_x10);
     w.push_str(",\"ae_state\":");
     w.push_json_str(ae_state);
-    w.push_str(",\"last_error\":null}]},\"live_error\":null,\"service_online\":true,\"settings_writable\":true,\"preview_available\":true,\"preview\":null,\"status\":");
+    w.push_str(",\"last_error\":");
+    if let Some(msg) = fault_msg {
+        w.push_json_str(msg);
+    } else {
+        w.push_str("null");
+    }
+    w.push_str("}]},\"live_error\":");
+    if let Some(msg) = fault_msg {
+        w.push_json_str(msg);
+    } else {
+        w.push_str("null");
+    }
+    w.push_str(",\"service_online\":true,\"settings_writable\":true,\"preview_available\":true,\"preview\":null,\"status\":");
     write_camera_status_json(engine, w);
     w.push_byte(b'}');
 }
@@ -704,7 +775,14 @@ fn write_calibration_json(engine: &McuEngine, w: &mut BufWriter<'_>) {
 }
 
 fn write_pipeline_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>) {
-    let state = if engine.pipeline_enabled { "running" } else { "stopped" };
+    let fault_msg = engine.active_fault_message();
+    let state = if !engine.pipeline_enabled {
+        "stopped"
+    } else if fault_msg.is_some() {
+        "degraded"
+    } else {
+        "running"
+    };
     w.push_str("{\"id\":");
     w.push_json_str(engine.pipeline_id.as_str());
     w.push_str(",\"workload_id\":\"pipeline.");
@@ -746,7 +824,15 @@ fn write_pipeline_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>
     w.push_u32(u32::from(engine.height));
     w.push_str(",\"last_frame_timestamp\":");
     w.push_u64(engine.last_frame_ts_ns);
-    w.push_str(",\"source_connected\":true,\"source_reconnects\":0,\"node_failures\":[],\"pipeline_inputs\":[],\"sources\":[{\"input\":\"frame\",\"resource_id\":");
+    w.push_str(",\"source_connected\":");
+    w.push_bool(fault_msg.is_none());
+    w.push_str(",\"last_error\":");
+    if let Some(msg) = fault_msg {
+        w.push_json_str(msg);
+    } else {
+        w.push_str("null");
+    }
+    w.push_str(",\"source_reconnects\":0,\"node_failures\":[],\"pipeline_inputs\":[],\"sources\":[{\"input\":\"frame\",\"resource_id\":");
     w.push_json_str(engine.camera_id.as_str());
     w.push_str(",\"socket\":\"mcu://mipi-csi0\"}]},\"session\":{\"status\":");
     w.push_json_str(state);

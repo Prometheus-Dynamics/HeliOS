@@ -91,6 +91,52 @@ pub struct PipelineLatency {
     pub ticks_failed: u32,
 }
 
+/// On-chip camera/ISP capture health reported in `/v1/health`, `/v1/cameras`, and `/v1/live/ws`.
+///
+/// Prevents silent capture stalls (e.g. CSI frame timeout, ISP FIFO overflow, or blank/constant
+/// DMA buffers) from ever appearing `"healthy"` to the Web UI or Atlas.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CameraFault {
+    #[default]
+    None,
+    CsiTimeout,
+    IspError,
+    BlankFrame,
+    DmaUnderrun,
+    SensorError,
+}
+
+impl CameraFault {
+    #[inline]
+    pub const fn is_fault(self) -> bool {
+        !matches!(self, Self::None)
+    }
+
+    #[inline]
+    pub const fn code(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::CsiTimeout => Some("csi_timeout"),
+            Self::IspError => Some("isp_error"),
+            Self::BlankFrame => Some("blank_frame"),
+            Self::DmaUnderrun => Some("dma_underrun"),
+            Self::SensorError => Some("sensor_error"),
+        }
+    }
+
+    #[inline]
+    pub const fn default_reason(self) -> &'static str {
+        match self {
+            Self::None => "Streaming",
+            Self::CsiTimeout => "CSI capture timed out (no frame from sensor/ISP)",
+            Self::IspError => "Hardware ISP error / FIFO overflow",
+            Self::BlankFrame => "Blank or constant-color capture buffer",
+            Self::DmaUnderrun => "Camera/display DMA underrun",
+            Self::SensorError => "Camera sensor I2C / link error",
+        }
+    }
+}
+
 /// Active MCU camera + vision pipeline state (`helios-engine` `#![no_std]` counterpart).
 pub struct McuEngine {
     pub camera_id: FixedStr<48>,
@@ -110,6 +156,9 @@ pub struct McuEngine {
     pub last_frame_ts_ns: u64,
     pub frames_sent: u32,
     pub frames_dropped: u32,
+    pub fault: CameraFault,
+    pub fault_detail: FixedStr<96>,
+    pub fault_count: u32,
     detections: [TagObservation; MAX_DETECTIONS],
     detection_count: usize,
     pending_patch: Option<CameraControlPatch>,
@@ -137,6 +186,9 @@ impl McuEngine {
             last_frame_ts_ns: 0,
             frames_sent: 0,
             frames_dropped: 0,
+            fault: CameraFault::None,
+            fault_detail: FixedStr::new(),
+            fault_count: 0,
             detections: [TagObservation::default(); MAX_DETECTIONS],
             detection_count: 0,
             pending_patch: None,
@@ -145,14 +197,42 @@ impl McuEngine {
         }
     }
 
-    /// Publishes a freshly completed vision tick from the MCU camera loop.
+    /// Publishes a freshly completed vision tick from the MCU camera loop and clears any active
+    /// transient capture fault.
     pub fn publish_tick(&mut self, frame_ts_ns: u64, latency: PipelineLatency, dets: &[TagObservation]) {
         self.last_frame_ts_ns = frame_ts_ns;
         self.latency = latency;
         self.frames_sent = self.frames_sent.wrapping_add(1);
+        self.fault = CameraFault::None;
+        self.fault_detail = FixedStr::new();
         let n = dets.len().min(MAX_DETECTIONS);
         self.detections[..n].copy_from_slice(&dets[..n]);
         self.detection_count = n;
+    }
+
+    /// Reports a live capture/ISP hardware fault (e.g. CSI timeout, ISP overflow, blank frame)
+    /// so `/v1/health`, `/v1/cameras`, `/v1/pipelines`, and `/v1/live/ws` fail loud immediately.
+    pub fn report_fault(&mut self, fault: CameraFault, detail: &str) {
+        self.fault = fault;
+        if fault.is_fault() {
+            self.frames_dropped = self.frames_dropped.wrapping_add(1);
+            self.fault_count = self.fault_count.wrapping_add(1);
+            self.latency.ticks_failed = self.latency.ticks_failed.wrapping_add(1);
+            self.detection_count = 0;
+            self.fault_detail = FixedStr::from_str_trunc(if detail.is_empty() { fault.default_reason() } else { detail });
+        } else {
+            self.fault_detail = FixedStr::new();
+        }
+    }
+
+    /// Returns the human-readable active fault detail, if any.
+    #[inline]
+    pub fn active_fault_message(&self) -> Option<&str> {
+        if !self.fault.is_fault() {
+            return None;
+        }
+        let s = self.fault_detail.as_str();
+        if s.is_empty() { Some(self.fault.default_reason()) } else { Some(s) }
     }
 
     #[inline]

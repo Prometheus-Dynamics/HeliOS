@@ -427,4 +427,45 @@ mod tests {
         conn.push_preview_jpeg(9, 123_456, 320, 240, b"\xFF\xD8\xFF\xD9", &mut scratch, &mut |b| out.extend_from_slice(b));
         assert!(out.windows(4).any(|w| w == b"SPV1"));
     }
+
+    #[test]
+    fn camera_fault_fails_loud_across_health_cameras_pipelines_and_ws() {
+        use engine::CameraFault;
+        let (node, mut engine) = sample_stack();
+        let mut out = [0u8; 8192];
+
+        engine.report_fault(CameraFault::CsiTimeout, "csi=250ms isp_int=0x10000006");
+
+        let health_req = parse_http_request(b"GET /v1/health HTTP/1.1\r\nHost: mcu\r\n\r\n").unwrap();
+        let RouteOutcome::Response(n) = handle_request(&health_req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("health");
+        };
+        let health = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(health.contains("\"status\":\"degraded\""));
+        assert!(health.contains("\"fault\":\"csi_timeout\""));
+        assert!(health.contains("isp_int=0x10000006"));
+
+        let cam_req = parse_http_request(b"GET /v1/cameras HTTP/1.1\r\nHost: mcu\r\n\r\n").unwrap();
+        let RouteOutcome::Response(n) = handle_request(&cam_req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("cameras");
+        };
+        let cams = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(cams.contains("\"health\":\"error\""));
+        assert!(cams.contains("\"frame_flow\":\"stalled\""));
+        assert!(cams.contains("\"blocking\":\"frames\""));
+        assert!(cams.contains("\"last_error\":\"csi=250ms isp_int=0x10000006\""));
+
+        let ws_len = write_live_ws_tick_json(&engine, &mut out);
+        let ws_txt = core::str::from_utf8(&out[..ws_len]).unwrap();
+        assert!(ws_txt.contains("\"fault\":\"csi_timeout\""));
+
+        // Next healthy frame clears the fault automatically
+        engine.publish_tick(1_795_794_501_000_000_000, engine.latency, &[]);
+        let RouteOutcome::Response(n) = handle_request(&health_req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("health");
+        };
+        let health_ok = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(health_ok.contains("\"status\":\"ok\""));
+        assert!(!health_ok.contains("\"fault\""));
+    }
 }
