@@ -187,8 +187,24 @@ mod tests {
         use std::vec::Vec;
         use tunnel::{FRAME_HEADER_LEN, FRAME_TRAILER_LEN, FrameDecoder, KIND_CLOSE, KIND_DATA, KIND_OPEN, KIND_PING, KIND_PONG, MAX_FRAME_PAYLOAD, TunnelServer, crc16_ccitt, encode_frame};
 
-        // Canonical CRC-16/CCITT-FALSE check vector ("123456789" -> 0x29B1)
+        // Canonical CRC-16/CCITT-FALSE check vector ("123456789" -> 0x29B1) + bitwise oracle parity
+        assert_eq!(crc16_ccitt(b""), 0xFFFF);
         assert_eq!(crc16_ccitt(b"123456789"), 0x29B1);
+        let bitwise_crc16 = |data: &[u8]| -> u16 {
+            let mut crc: u16 = 0xFFFF;
+            for &b in data {
+                crc ^= u16::from(b) << 8;
+                for _ in 0..8 {
+                    crc = if (crc & 0x8000) != 0 { (crc << 1) ^ 0x1021 } else { crc << 1 };
+                }
+            }
+            crc
+        };
+        for b in 0u8..=255 {
+            assert_eq!(crc16_ccitt(&[b]), bitwise_crc16(&[b]));
+        }
+        let pattern: Vec<u8> = (0..4096usize).map(|i| ((i.wrapping_mul(73) ^ (i >> 3)) & 0xFF) as u8).collect();
+        assert_eq!(crc16_ccitt(&pattern), bitwise_crc16(&pattern));
 
         // Golden wire vector for PING(stream=0, payload=b"hi"):
         let mut wire = [0u8; 64];

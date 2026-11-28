@@ -50,20 +50,36 @@ pub const KIND_PONG: u8 = 5;
 /// Optional frame flag indicating final data chunk before stream close.
 pub const FLAG_FIN: u8 = 0x01;
 
-/// Computes CRC-16/CCITT-FALSE (poly `0x1021`, init `0xFFFF`, no reflection, xorout `0x0000`).
-pub fn crc16_ccitt(bytes: &[u8]) -> u16 {
-    let mut crc: u16 = 0xFFFF;
-    for &b in bytes {
-        crc ^= u16::from(b) << 8;
-        let mut i = 0;
-        while i < 8 {
+/// Compile-time 256-entry CRC-16/CCITT-FALSE lookup table (`512 B` `.rodata`, poly `0x1021`).
+const CRC16_CCITT_TABLE: [u16; 256] = {
+    let mut table = [0u16; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut crc = (i as u16) << 8;
+        let mut bit = 0;
+        while bit < 8 {
             if (crc & 0x8000) != 0 {
                 crc = (crc << 1) ^ 0x1021;
             } else {
                 crc <<= 1;
             }
-            i += 1;
+            bit += 1;
         }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+};
+
+/// Computes CRC-16/CCITT-FALSE (poly `0x1021`, init `0xFFFF`, no reflection, xorout `0x0000`).
+///
+/// Uses a compile-time 256-entry lookup table (`512 B` `.rodata`) to avoid bit-by-bit loops
+/// during large static UI asset and MJPEG chunk framing on MCUs.
+pub fn crc16_ccitt(bytes: &[u8]) -> u16 {
+    let mut crc: u16 = 0xFFFF;
+    for &b in bytes {
+        let idx = ((crc >> 8) as u8 ^ b) as usize;
+        crc = (crc << 8) ^ CRC16_CCITT_TABLE[idx];
     }
     crc
 }
