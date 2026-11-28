@@ -10,6 +10,10 @@
 extern crate std;
 
 pub mod api;
+#[cfg(any(feature = "bundled-ui-core", feature = "bundled-ui-full"))]
+pub mod bundled_ui {
+    include!(concat!(env!("OUT_DIR"), "/bundled_ui.rs"));
+}
 pub mod engine;
 pub mod json;
 pub mod node;
@@ -307,5 +311,46 @@ mod tests {
         };
         let resp = core::str::from_utf8(&out[..n]).unwrap();
         assert!(resp.contains("\"id\":63"));
+    }
+
+    #[cfg(any(feature = "bundled-ui-core", feature = "bundled-ui-full"))]
+    #[test]
+    fn bundled_real_svelte_ui_serves_over_hmcu_tunnel() {
+        use std::vec::Vec;
+        use tunnel::{FrameDecoder, KIND_DATA, KIND_OPEN, TunnelServer, encode_frame};
+
+        assert!(!bundled_ui::BUNDLED_UI.is_empty());
+        const { assert!(bundled_ui::BUNDLED_UI_BYTES > 100_000) };
+        let index = bundled_ui::BUNDLED_UI.resolve("/", "gzip").expect("real /index.html");
+        assert_eq!(index.path, "/index.html");
+        assert_eq!(index.encoding, ContentEncoding::Gzip);
+        // RFC 1952 gzip magic
+        assert_eq!(&index.body[..2], &[0x1f, 0x8b]);
+
+        let (node, mut engine) = sample_stack();
+        let mut srv: TunnelServer<4, 1024> = TunnelServer::new();
+        let mut scratch = [0u8; 8192];
+        let mut wire = [0u8; 256];
+        let mut rx = Vec::new();
+        let n0 = encode_frame(KIND_OPEN, 0, 1, &[], &mut wire).unwrap();
+        rx.extend_from_slice(&wire[..n0]);
+        let req = b"GET / HTTP/1.1\r\nAccept-Encoding: gzip\r\n\r\n";
+        let n1 = encode_frame(KIND_DATA, 0, 1, req, &mut wire).unwrap();
+        rx.extend_from_slice(&wire[..n1]);
+
+        let mut tx = Vec::new();
+        srv.feed_bytes(&rx, &node, &mut engine, bundled_ui::BUNDLED_UI, &mut scratch, &mut |c| tx.extend_from_slice(c));
+        let mut dec = FrameDecoder::new();
+        let mut resp = Vec::new();
+        for &b in &tx {
+            if let Some(fv) = dec.push_byte(b)
+                && fv.kind == KIND_DATA
+                && fv.stream_id == 1
+            {
+                resp.extend_from_slice(fv.payload);
+            }
+        }
+        let sep = resp.windows(4).position(|w| w == b"\r\n\r\n").expect("headers");
+        assert_eq!(&resp[sep + 4..], index.body);
     }
 }

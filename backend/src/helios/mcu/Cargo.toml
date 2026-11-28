@@ -12,6 +12,11 @@ doctest = false
 [features]
 default = []
 std = []
+# Embed the pre-built real HeliOS Svelte 5 UI (`ui/build`) directly in MCU Flash `.rodata` (gzipped).
+# `bundled-ui-core` omits fonts & 3D `.glb` models (~564 KiB, fits 4 MB Flash ESP32-C3/C5).
+# `bundled-ui-full` includes the complete route tree incl. fonts & models (~1.39 MiB, fits P4/S3).
+bundled-ui-core = []
+bundled-ui-full = []
 
 [lints]
 workspace = true
