@@ -1,24 +1,46 @@
 # Agent Notes (Daedalus Graphs, Frames, Types)
 
-HeliOS runs Daedalus 2.x graphs, and dynamically loaded plugins, in
+HeliOS runs Daedalus graphs, and dynamically loaded plugins, in
 performance-critical frame paths. Most past regressions came from wrong
 assumptions about types, transport, and CPU/GPU transfers.
 
+These notes target Daedalus `next` (Prometheus-Dynamics/Daedalus, branch
+`next`). `next` was built from nothing against its `docs/design.md`; it keeps
+no `dev` API. The backend still pins Daedalus `dev` (`backend/Cargo.toml`);
+new work follows `next`, and code still on `dev` names is moving off them.
+
 Daedalus documents its own mechanics. Read these instead of guessing, and don't
-restate them here:
+restate them here (`docs/README.md` maps the rest):
 
-- Daedalus `docs/node-authoring.md`: `TypeExpr` vs the runtime `Payload`
-  (`TypeKey`, `Residency`), handler parameter forms, `#[adapt]` adapters,
-  `#[device]` CPU/GPU pairs, cached residents, host bridge, `GraphDocument`, and
-  "Integrating An External Frame Source".
-- Daedalus `docs/dynamic-plugins.md`: `dylib-plugins`, `export_plugin!`, and
-  the ABI/feature fingerprint rules plugins must match.
-- Daedalus `docs/development.md` and `docs/runtime-diagnostics.md`: runtime
-  defaults, telemetry, and plan/host-bridge diagnostics.
+- `docs/design.md`: the source of truth. A value is a type key, a memory space
+  and an owner (`daedalus_value::Value`); "Moving data" covers memory spaces
+  and `#[transfer]`. Daedalus has no frame or image type.
+- `docs/node-authoring.md`: `#[node]`, parameter forms, `#[derive(Type)]` with
+  `#[type_key("...")]`, `#[node(conversion)]`, `memory(port = "space")`,
+  values that cross to another process (`WireForm`, layouts), and graph
+  documents with `requires`.
+- `docs/host.md`: plan, load, feed, step, take; queues and policies; failure
+  and what a host can see. `daedalus_planner::explain::explain_plan` replaces
+  `HostGraph::explain_plan`.
+- `docs/plugins.md`: dylib plugins (`daedalus_loader::export_plugin!`, or
+  `daedalus_cpu_plugin::export_nodes!` for a crate of `#[node]` functions),
+  the check at load, and what crosses a plugin's boundary.
+- `docs/foreign-values.md`: values Daedalus did not make (`ForeignHandle`,
+  `Value::foreign`), memory spaces, the `dmabuf` space and `DmaBufBacked`.
+- `docs/development.md` and `docs/testing.md`: building and testing Daedalus.
+- `docs/migration-from-dev.md`: where each `dev` crate and host call went.
+  Read it before porting code that uses `dev` names (`Payload`, `Residency`,
+  `TypeExpr` derives, `#[adapt]`, `#[device]`, `GraphDocument`, `Engine`,
+  `HostGraph`, `dylib-plugins`).
 
-Pre-2.0 names (`EdgePayload`, `ErasedPayload`, `GpuSendable`,
-`ConversionRegistry`, `NodeIo::get_payload`) no longer exist. See the migration
-table at the end of Daedalus `docs/node-authoring.md`.
+What `next` removed, so don't look for it or rebuild it in HeliOS: the
+Rust-ABI plugin path, plugin fingerprints, and every versioned plugin
+handshake (`fingerprint.rs` and the stable-ABI tables went in Daedalus PR G2).
+A plugin describes its `repr(C)` shapes and the host checks they fit, a shape
+at a time; the host's and plugin's rustc need not match. A plugin's node
+declares only its id, ports (name, type key, optional) and backend: no
+labels, defaults, config struct, fan-in, state, or metrics. Rust nodes that
+need those belong in a linked crate.
 
 The former `backend/src/libs/lib-cv` crate and the in-repo CV/AI/NT4 plugins
 have been removed. Apply these rules to their replacements.
@@ -27,47 +49,63 @@ have been removed. Apply these rules to their replacements.
 
 1. **Frames travel as Styx `FrameLease`.**
    - `FrameLease` is the only frame carrier between processes and between
-     graph nodes. Wrap it with `Payload::shared_with`, without copying, and map
-     its residency to `Residency` (dmabuf becomes `External`).
+     graph nodes. Inside one build it is held without copying (an
+     `Arc` owner); a dma-buf frame lives in the `dmabuf` memory space through
+     `DmaBufBacked`, and the planner moves it from there.
+   - Across a plugin boundary a frame is not a Rust type. Plugin-boundary
+     edges carry only crossing forms (plain data of 16 bytes or less in place,
+     bytes by handle, or a wire form) or foreign values. A frame crosses as a
+     Styx foreign-value handle (`ForeignHandle`, Styx item
+     FRAME-FOREIGN-VALUE, pending). Until that lands, don't wire a frame
+     across a plugin boundary, and never give it a wire form that copies
+     pixels.
    - Styx owns its Daedalus integration (`styx::core::daedalus`, feature
-     `daedalus`): the `styx:framelease` type key, zero-copy `frame_payload`, and
-     `StyxFramesPlugin`, which the engine installs once into every registry
-     (`backend/src/helios/engine/src/plugins/loader.rs`). Don't re-register the
-     frame type in HeliOS; `engine/src/stream_io.rs` only adapts it.
+     `daedalus`): the `styx:framelease` type key and the frame's
+     registration, which the engine installs once into every registry
+     (`backend/src/helios/engine/src/plugins/loader.rs`). Don't re-register
+     the frame type in HeliOS; `engine/src/stream_io.rs` only adapts it.
 2. **No decoded images at transport boundaries.** `DynamicImage` (or any other
    decoded image type) is never a runtime transport boundary, an Orion/IPC
-   payload, or a graph input/output that is meant to be wired between
-   processes. A node that needs pixels asks for a view type, and an adapter
-   produces it.
-3. **No conversion-only nodes.** Don't add `to_cpu_*`, `to_gray`,
-   `frame_to_image`, `mask_to_frame`, or similar nodes. Declare the conversion
-   once as a Daedalus adapter (`#[adapt]`, or `#[device]` for CPU/GPU) and let
-   the planner insert it. If a path is missing, add the adapter; don't mint a
-   node.
-4. **Avoid transfer round trips.** Group GPU stages together, and check the
-   plan explanation for unexpected `DeviceUpload`/`DeviceDownload` steps
-   (CPU -> GPU -> CPU).
+   payload, a plugin-boundary value, or a graph input/output that is meant to
+   be wired between processes. A node that needs pixels asks for a view type,
+   and a conversion produces it.
+3. **No hand-wired conversion nodes.** Don't add `to_cpu_*`, `to_gray`,
+   `frame_to_image`, `mask_to_frame`, or similar nodes for graphs to wire.
+   Declare a type change once as `#[node(conversion)]` (one in, one out) and
+   let the planner insert it; declare a memory move as a `#[transfer]` or the
+   backend's own move (`with_dmabuf::<T>()`). If a path is missing, add the
+   conversion or transfer; don't put a converter in a graph by hand.
+4. **Avoid transfer round trips.** Group GPU stages together, and check
+   `explain_plan` for unexpected transfers between memory spaces (CPU -> GPU
+   -> CPU), and for crossings and decodes at plugin or worker boundaries.
 5. **Node-groups over mega nodes.** Split a multi-stage node into a node-group
    whose stages are real nodes, so per-node profiling is actionable. The
    node-group takes the canonical node id. Don't create `*_grouped` aliases.
 6. **Stable types at graph boundaries.** Anything wired outside a local
-   subgraph, edited in the UI, or stored in a graph uses a structured
-   `TypeExpr` (`#[derive(DaedalusTypeExpr, ToValue)]`) with a pinned
-   `TypeKey`. Use `TypeExpr::opaque(..)` only for truly non-portable data, and
-   then also provide an inspection path (a value serializer or an adapter to
-   an inspectable descriptor type).
-7. **Graphs are versioned `GraphDocument`s** (`format: "daedalus.graph"`,
-   `schema_version`, `requires`, `metadata`, `graph`). Fill `requires` from the
-   plugin registry, and don't store or accept bare, unversioned graph JSON.
+   subgraph, edited in the UI, stored in a graph, or crossing a plugin or
+   process boundary uses a structured type (`#[derive(Type)]` with a pinned
+   `#[type_key("...")]`, plus `#[derive(WireForm)]` when it crosses). Use
+   `TypeExpr::Opaque` only for truly non-portable data, and then also provide
+   an inspection path (an inspect hook, or a conversion to an inspectable
+   descriptor type).
+7. **Graphs are versioned graph documents** (`GraphDoc`: `format:
+   "daedalus.graph"`, `schema_version`, `requires`, `metadata`, `graph`).
+   Fill `requires` from `registry.requirements(&graph)`, check a loaded
+   document with `registry.check_requires(&doc)`, and don't store or accept
+   bare, unversioned graph JSON.
 
 ## Quick Checklist
 
-- Does any new transport path, IPC message, or graph boundary carry a decoded
-  image instead of a `FrameLease`?
-- Did you add a node whose only job is converting types or residency? Make it
-  an adapter instead.
-- Does `explain_plan()` show an avoidable upload/download round trip?
+- Does any new transport path, IPC message, plugin boundary, or graph
+  boundary carry a decoded image instead of a `FrameLease` (or, across a
+  plugin, its foreign-value handle)?
+- Did you add a node whose only job is converting types or memory, wired by
+  hand? Make it a `#[node(conversion)]` or a `#[transfer]` instead.
+- Does `explain_plan` show an avoidable transfer round trip, or a decode at a
+  boundary?
 - Is a multi-stage algorithm hidden inside one node?
-- Is a boundary type `opaque` when it should be a structured, keyed
-  `TypeExpr`? If it is truly opaque, can it still be inspected?
-- Is the graph saved as a `GraphDocument` with correct `requires`?
+- Is a boundary type opaque when it should be a structured, keyed type? If it
+  is truly opaque, can it still be inspected?
+- Does anything rely on plugin fingerprints, ABI versions, or a matching
+  rustc? `next` has none of those.
+- Is the graph saved as a graph document with correct `requires`?
