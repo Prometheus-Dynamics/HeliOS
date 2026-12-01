@@ -195,13 +195,9 @@ impl<const N: usize> CompactStr<N> {
 
     pub fn from_str_trunc(s: &str) -> Self {
         let mut out = Self::new();
-        let bytes = s.as_bytes();
-        let max_n = if N < 255 { N } else { 255 };
-        let mut n = if bytes.len() < max_n { bytes.len() } else { max_n };
-        while n > 0 && !s.is_char_boundary(n) {
-            n -= 1;
-        }
-        out.buf[..n].copy_from_slice(&bytes[..n]);
+        let max_n = N.min(u8::MAX as usize);
+        let n = s.floor_char_boundary(max_n);
+        out.buf[..n].copy_from_slice(&s.as_bytes()[..n]);
         out.len = n as u8;
         out
     }
@@ -719,8 +715,8 @@ impl McuPipelineStore {
     pub fn set_active(&mut self, idx: usize) {
         if idx < MAX_PIPELINES && self.slots[idx].is_some() {
             self.active_idx = idx as u8;
-            for i in 0..MAX_PIPELINES {
-                if let Some(p) = self.slots[i].as_mut() {
+            for (i, slot) in self.slots.iter_mut().enumerate() {
+                if let Some(p) = slot.as_mut() {
                     p.enabled = i == idx;
                 }
             }

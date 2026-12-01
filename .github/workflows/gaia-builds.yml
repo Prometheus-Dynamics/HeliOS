@@ -107,7 +107,7 @@ jobs:
 
       - name: Rust toolchain and the SystemCore cross target
         run: |
-          rustup toolchain install          # rust-toolchain.toml: 1.99.0
+          rustup toolchain install          # rust-toolchain.toml: 1.100.1
           rustup target add aarch64-unknown-linux-gnu
 
       # Gaia builds the UI (artifact helios-ui) with bun.

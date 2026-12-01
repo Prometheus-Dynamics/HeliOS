@@ -30,16 +30,11 @@ edition = "2024"
 [workspace.dependencies]
 # Core
 anyhow = "1.0.104"
-async-trait = "0.1.92"
 chrono = { version = "0.4.45", default-features = false, features = ["now", "serde"] }
 clap = { version = "4.6.7", default-features = false, features = ["std", "help", "usage", "error-context", "derive", "env"] }
-derive_more = { version = "2.1.1", features = ["from", "display", "error"] }
 futures = "0.3.34"
 futures-util = "0.3.34"
-once_cell = "1.21.4"
-rkyv = { version = "0.8.18", features = ["uuid-1", "little_endian", "pointer_width_64"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_bytes = "0.11.19"
 serde_ignored = "0.1.14"
 serde_json = "1.0.151"
 thiserror = "2.0.21"
@@ -50,73 +45,32 @@ hyper-util = { version = "0.1.21", features = ["tokio"] }
 tokio-stream = "0.1.19"
 tokio-util = { version = "0.7.19", features = ["codec"] }
 tracing = "0.1.44"
-tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["json", "fmt", "registry"] }
-url = { version = "2.5.8", features = ["serde"] }
-uuid = { version = "1.27.0", features = ["v4", "v5", "serde"] }
 
 # Data and formats
 base64 = "0.23.1"
-bytes = "1.12.1"
 glob = "0.3.4"
 hex = "0.4.3"
-rmpv = "1.3.1"
 toml = "1.1.6"
 
 # Networking and system
-default-net = "0.22.0"
-ed25519-dalek = { version = "3.0.0", default-features = false, features = ["alloc"] }
-get_if_addrs = "0.5.3"
-hostname = { version = "0.4.2", features = ["set"] }
 libc = "0.2.190"
-mdns-sd = "0.21.5"
-netlink-packet-route = "0.33.0"
 nix = { version = "0.31.3", default-features = false, features = ["signal", "process"] }
 notify = "8.2.0"
-nt_client = { version = "0.5.1", features = ["publish_bypass"] }
 # Plain HTTP/1 only: the api's peers are boards on the robot's own links (no TLS, no proxy, no
 # HTTP/2), so no rustls/aws-lc, platform verifier or h2 in the binary.
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "stream"] }
-rtnetlink = "0.23.0"
 sha2 = "0.11.0"
 # Device security in helios-api: argon2id password hashes, OS randomness, constant-time compares.
 argon2 = { version = "0.5.3", default-features = false, features = ["alloc", "password-hash"] }
 getrandom = "0.4.3"
 subtle = "2.6.1"
-webpki-root-certs = "1.0.9"
-
-# Math and geometry
-bytemuck = "1.25.2"
-fast_image_resize = { version = "6.1.0", features = ["image", "rayon"] }
-geo = { version = "0.33.1", default-features = false }
-libblur = { version = "0.24.0", features = ["image"] }
-nalgebra = "0.35.0"
-num = "0.4.3"
-rand = "0.10.3"
-rayon = "1.12.0"
-wide = "1.7.1"
-
-# Media and CV
-ab_glyph = "0.2.32"
-ffmpeg = { version = "9.0.0", package = "ffmpeg-next" }
-image = { version = "0.25.10", features = ["serde"] }
-imageproc = { version = "0.27.0", features = ["rayon"] }
-memchr = "2.8.3"
-memmap2 = "0.9.11"
-smallvec = "1.16.2"
 
 # Web and API
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio", "matched-path"] }
-utoipa = { version = "6.0.0", features = ["actix_extras", "macros", "uuid", "chrono"] }
-
-# Build and dynamic libraries
-libloading = "0.9.0"
 
 # Testing and archives
-criterion = { version = "0.8.2", features = ["html_reports"] }
 flate2 = "1.1.10"
-quickcheck = "1.1.0"
-quickcheck_macros = "1.2.0"
 tar = "0.4.46"
 tempfile = "3.27.0"
 
@@ -150,7 +104,6 @@ tempfile = "3.27.0"
 # it takes no worker pool; each crate names the features it uses.
 daedalus = { package = "daedalus-rs", git = "https://github.com/Prometheus-Dynamics/Daedalus.git", branch = "dev", default-features = false }
 daedalus-data = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", branch = "dev" }
-daedalus-macros = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", branch = "dev" }
 daedalus-planner = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", branch = "dev", default-features = false }
 # lemnosd's client (devices, controls, LED intents, raw GPIO/PWM/I2C/SPI) for helios-api's raw access;
 # it re-exports the compact-model and raw-access types it carries. HeliOS runs no in-process

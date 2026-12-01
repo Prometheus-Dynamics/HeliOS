@@ -42,6 +42,7 @@ impl<'a> BufWriter<'a> {
             self.buf[self.pos] = b;
             self.pos += 1;
         } else {
+            core::hint::cold_path();
             self.overflowed = true;
         }
     }
@@ -53,6 +54,7 @@ impl<'a> BufWriter<'a> {
         self.buf[self.pos..self.pos + take].copy_from_slice(&bytes[..take]);
         self.pos += take;
         if take < bytes.len() {
+            core::hint::cold_path();
             self.overflowed = true;
         }
     }
@@ -84,25 +86,12 @@ impl<'a> BufWriter<'a> {
         self.push_byte(b'"');
     }
 
-    /// Writes an unsigned 32-bit decimal integer without `core::fmt`.
-    pub fn push_u32(&mut self, mut n: u32) {
-        if n == 0 {
-            self.push_byte(b'0');
-            return;
-        }
-        let mut tmp = [0u8; 10];
-        let mut i = 0usize;
-        while n > 0 {
-            let q = n / 10;
-            let r = (n - q * 10) as u8;
-            tmp[i] = b'0' + r;
-            i += 1;
-            n = q;
-        }
-        while i > 0 {
-            i -= 1;
-            self.push_byte(tmp[i]);
-        }
+    /// Writes an unsigned 32-bit decimal integer via `core::fmt::NumBuffer` (zero heap,
+    /// zero `core::fmt::Formatter` machinery).
+    #[inline]
+    pub fn push_u32(&mut self, n: u32) {
+        let mut buf = core::fmt::NumBuffer::new();
+        self.push_str(n.format_into(&mut buf));
     }
 
     /// Writes a signed 32-bit decimal integer without `core::fmt`.
@@ -239,12 +228,8 @@ impl<const N: usize> FixedStr<N> {
     }
 
     pub fn set(&mut self, s: &str) {
-        let src = s.as_bytes();
-        let mut take = src.len().min(N);
-        while take > 0 && !s.is_char_boundary(take) {
-            take -= 1;
-        }
-        self.bytes[..take].copy_from_slice(&src[..take]);
+        let take = s.floor_char_boundary(N);
+        self.bytes[..take].copy_from_slice(&s.as_bytes()[..take]);
         self.len = take;
     }
 
