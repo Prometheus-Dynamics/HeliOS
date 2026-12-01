@@ -740,7 +740,7 @@ impl McuPipelineStore {
         if usize::from(self.active_idx) == idx {
             for i in 0..MAX_PIPELINES {
                 if self.slots[i].is_some() {
-                    self.active_idx = i as u8;
+                    self.set_active(i);
                     break;
                 }
             }

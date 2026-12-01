@@ -678,5 +678,7 @@ mod tests {
         let resp = core::str::from_utf8(&out[..n]).unwrap();
         assert!(resp.starts_with("HTTP/1.1 204 No Content\r\n"));
         assert_eq!(engine.pipelines.active().id.as_str(), "mcu-apriltag-16h5");
+        assert!(engine.pipeline_enabled, "fallback pipeline must be re-enabled after deleting active pipeline");
+        assert!(engine.active_graph_plan().enabled, "fallback ActiveGraphPlan must stay running");
     }
 }
