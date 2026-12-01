@@ -47,23 +47,25 @@ have been removed. Apply these rules to their replacements.
 
 ## HeliOS Rules
 
-1. **Frames travel as Styx `FrameLease`.**
-   - `FrameLease` is the only frame carrier between processes and between
-     graph nodes. Inside one build it is held without copying (an
-     `Arc` owner); a dma-buf frame lives in the `dmabuf` memory space through
-     `DmaBufBacked`, and the planner moves it from there.
-   - Across a plugin boundary a frame is not a Rust type. Plugin-boundary
-     edges carry only crossing forms (plain data of 16 bytes or less in place,
-     bytes by handle, or a wire form) or foreign values. A frame crosses as a
-     Styx foreign-value handle (`ForeignHandle`, Styx item
-     FRAME-FOREIGN-VALUE, pending). Until that lands, don't wire a frame
-     across a plugin boundary, and never give it a wire form that copies
-     pixels.
-   - Styx owns its Daedalus integration (`styx::core::daedalus`, feature
-     `daedalus`): the `styx:framelease` type key and the frame's
-     registration, which the engine installs once into every registry
-     (`backend/src/helios/engine/src/plugins/loader.rs`). Don't re-register
-     the frame type in HeliOS; `engine/src/stream_io.rs` only adapts it.
+1. **Frames travel as Styx frames (`StyxFrame` over a `FrameLease`).**
+   - A Styx frame is the only frame carrier between processes and between
+     graph nodes. In a graph it is `StyxFrame` (crate `styx-daedalus`,
+     `crates/out/daedalus` in Styx), a Daedalus foreign value
+     (`Owner::Foreign`) with interface `styx:frame` v2. Its handle also
+     answers `daedalus:dmabuf` and `daedalus:bytes`. It owns the frame's
+     `ErasedLease`, never copies pixels, and does not use `DmaBufBacked`.
+   - Hosts feed it with `feed_foreign(port, frame.into_handle())`; plans
+     take `dmabuf_memory()`, `with_frames(gpu)` and, for a loaded plugin's
+     backend, `with_plugin_frames(backend)`.
+   - Across a plugin boundary a frame is not a Rust type. A plugin reads the
+     host's frame in place through its `styx:frame` handle and hands back the
+     same frame (Styx's `crates/out/daedalus-fixture` is that plugin). Other
+     plugin-boundary edges carry only crossing forms (plain data of 16 bytes
+     or less in place, bytes by handle, or a wire form) or foreign values.
+     Never give a frame a wire form that copies pixels.
+   - Styx owns its Daedalus integration (the `styx:frame` interface and its
+     version). Don't define a frame type or key in HeliOS; HeliOS only adapts
+     Styx's. Styx's own `AGENTS.md` is the reference for the details.
 2. **No decoded images at transport boundaries.** `DynamicImage` (or any other
    decoded image type) is never a runtime transport boundary, an Orion/IPC
    payload, a plugin-boundary value, or a graph input/output that is meant to
@@ -97,8 +99,8 @@ have been removed. Apply these rules to their replacements.
 ## Quick Checklist
 
 - Does any new transport path, IPC message, plugin boundary, or graph
-  boundary carry a decoded image instead of a `FrameLease` (or, across a
-  plugin, its foreign-value handle)?
+  boundary carry a decoded image instead of a Styx frame (`StyxFrame`, its
+  `styx:frame` handle across a plugin)?
 - Did you add a node whose only job is converting types or memory, wired by
   hand? Make it a `#[node(conversion)]` or a `#[transfer]` instead.
 - Does `explain_plan` show an avoidable transfer round trip, or a decode at a
