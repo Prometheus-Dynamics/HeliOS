@@ -15,6 +15,7 @@ pub mod bundled_ui {
     include!(concat!(env!("OUT_DIR"), "/bundled_ui.rs"));
 }
 pub mod engine;
+pub mod graph;
 pub mod json;
 pub mod node;
 pub mod tcp;
@@ -543,5 +544,139 @@ mod tests {
         assert!(closed);
         let split = resp.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
         assert_eq!(&resp[split + 4..], &LARGE_JS[..]);
+    }
+
+    #[test]
+    fn dynamic_graph_catalog_templates_crud_plan_rollback_and_hot_swap() {
+        use graph::{SearchMode, VisionWorkload};
+
+        let (node, mut engine) = sample_stack();
+        let mut out = [0u8; 8192];
+
+        // 1. GET /v1/catalog fits cleanly under 8 KiB and exposes real MCU nodes
+        let req = parse_http_request(b"GET /v1/catalog HTTP/1.1\r\nHost: mcu\r\n\r\n").unwrap();
+        let RouteOutcome::Response(n) = handle_request(&req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("catalog");
+        };
+        assert!(n < 8192, "catalog must fit in 8 KiB MCU buffer (got {n})");
+        let cat = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(cat.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(cat.contains("\"format\":\"helios.node-catalog\""));
+        assert!(cat.contains("\"eidos:detectors.apriltag_tracked\""));
+        assert!(cat.contains("\"styx:color.mask_blobs\""));
+        assert!(cat.contains("\"styx:overlay.ar_cube_3d\""));
+
+        // 2. GET /v1/pipelines/templates fits cleanly under 8 KiB
+        let req = parse_http_request(b"GET /v1/pipelines/templates HTTP/1.1\r\nHost: mcu\r\n\r\n").unwrap();
+        let RouteOutcome::Response(n) = handle_request(&req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("templates");
+        };
+        assert!(n < 8192, "templates must fit in 8 KiB MCU buffer (got {n})");
+        let tpl = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(tpl.contains("\"mcu-apriltag-ar-3d\""));
+        assert!(tpl.contains("\"mcu-color-blobs\""));
+        assert!(tpl.contains("\"format\":\"daedalus.graph\""));
+
+        // 3. POST /v1/pipelines with a custom Daedalus DAG (Color Blobs + HUD) hot-swaps ActiveGraphPlan!
+        let create_body = concat!(
+            "{\"id\":\"custom-blobs\",\"name\":\"Live Orange Blobs\",\"enabled\":true,\"search_mode\":\"full\",",
+            "\"graph\":{\"format\":\"daedalus.graph\",\"schema_version\":1,\"requires\":[],\"graph\":{",
+            "\"nodes\":[",
+            "{\"id\":\"io.host_bridge\",\"label\":\"cam\",\"inputs\":[\"detections\"],\"outputs\":[\"frame\"],\"const_inputs\":[]},",
+            "{\"id\":\"styx:color.mask_blobs\",\"label\":\"orange\",\"inputs\":[\"frame\"],\"outputs\":[\"detections\"],\"const_inputs\":[[\"hue_min\",{\"type\":\"Int\",\"value\":5}],[\"hue_max\",{\"type\":\"Int\",\"value\":28}],[\"sat_min\",{\"type\":\"Int\",\"value\":120}]]},",
+            "{\"id\":\"styx:overlay.tag_hud\",\"label\":\"hud\",\"inputs\":[\"frame\",\"detections\"],\"outputs\":[\"frame\"],\"const_inputs\":[[\"enabled\",{\"type\":\"Bool\",\"value\":true}]]}",
+            "],",
+            "\"edges\":[",
+            "{\"from\":{\"node\":0,\"port\":\"frame\"},\"to\":{\"node\":1,\"port\":\"frame\"}},",
+            "{\"from\":{\"node\":1,\"port\":\"detections\"},\"to\":{\"node\":0,\"port\":\"detections\"}},",
+            "{\"from\":{\"node\":0,\"port\":\"frame\"},\"to\":{\"node\":2,\"port\":\"frame\"}},",
+            "{\"from\":{\"node\":1,\"port\":\"detections\"},\"to\":{\"node\":2,\"port\":\"detections\"}}",
+            "]}}}"
+        );
+        let mut raw_req = std::vec::Vec::new();
+        raw_req.extend_from_slice(b"POST /v1/pipelines HTTP/1.1\r\nHost: mcu\r\nContent-Length: ");
+        raw_req.extend_from_slice(std::format!("{}\r\n\r\n", create_body.len()).as_bytes());
+        raw_req.extend_from_slice(create_body.as_bytes());
+        let req = parse_http_request(&raw_req).unwrap();
+        let RouteOutcome::Response(n) = handle_request(&req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("create");
+        };
+        let resp = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 200 OK\r\n"), "resp={resp}");
+        assert!(resp.contains("\"id\":\"custom-blobs\""));
+        assert!(engine.take_graph_dirty());
+        let plan = engine.active_graph_plan();
+        assert_eq!(plan.workload, VisionWorkload::ColorBlobs);
+        assert_eq!(plan.search_mode, SearchMode::Full);
+        assert_eq!(plan.hue_min, 5);
+        assert_eq!(plan.hue_max, 28);
+        assert_eq!(plan.sat_min, 120);
+        assert!(plan.overlay_hud);
+        assert!(!plan.overlay_ar_cube);
+        assert_eq!(plan.topo_len, 3);
+
+        // 4. GET /v1/pipelines/custom-blobs/plan returns valid helios.engine.plan.v1
+        let req = parse_http_request(b"GET /v1/pipelines/custom-blobs/plan HTTP/1.1\r\nHost: mcu\r\n\r\n").unwrap();
+        let RouteOutcome::Response(n) = handle_request(&req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("plan");
+        };
+        let plan_json = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(plan_json.contains("\"format\":\"helios.engine.plan.v1\""));
+        assert!(plan_json.contains("\"transport\":\"zero_copy_sram\""));
+
+        // 5. PUT /v1/pipelines/custom-blobs switches it to ArUco 4x4 template -> rev 2, then rollback -> rev 1!
+        let put_body = b"{\"template_id\":\"mcu-aruco-4x4\",\"tag_size_mm\":165}";
+        let mut raw_req = std::vec::Vec::new();
+        raw_req.extend_from_slice(b"PUT /v1/pipelines/custom-blobs HTTP/1.1\r\nHost: mcu\r\nContent-Length: ");
+        raw_req.extend_from_slice(std::format!("{}\r\n\r\n", put_body.len()).as_bytes());
+        raw_req.extend_from_slice(put_body);
+        let req = parse_http_request(&raw_req).unwrap();
+        let RouteOutcome::Response(n) = handle_request(&req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("put");
+        };
+        let resp = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(resp.contains("\"revision\":2"), "resp={resp}");
+        assert!(engine.take_graph_dirty());
+        assert_eq!(engine.active_graph_plan().workload, VisionWorkload::Aruco);
+        assert_eq!(engine.active_graph_plan().tag_size_mm, 165);
+        assert!(engine.active_graph_plan().solve_pose);
+        assert!(engine.active_graph_plan().overlay_ar_cube);
+
+        // Rollback to rev 1 (ColorBlobs)
+        let req = parse_http_request(b"POST /v1/pipelines/custom-blobs/rollback HTTP/1.1\r\nHost: mcu\r\n\r\n").unwrap();
+        let RouteOutcome::Response(n) = handle_request(&req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("rollback");
+        };
+        let resp = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(resp.contains("\"revision\":1"), "resp={resp}");
+        assert_eq!(engine.active_graph_plan().workload, VisionWorkload::ColorBlobs);
+
+        // 6. Reject cyclic DAG fail-closed with 400 Bad Request
+        let bad_cycle = concat!(
+            "{\"id\":\"bad\",\"graph\":{\"graph\":{\"nodes\":[",
+            "{\"id\":\"styx:filter.sobel_edges\"},{\"id\":\"styx:overlay.tag_hud\"}],",
+            "\"edges\":[{\"from\":{\"node\":0,\"port\":\"frame\"},\"to\":{\"node\":1,\"port\":\"frame\"}},",
+            "{\"from\":{\"node\":1,\"port\":\"frame\"},\"to\":{\"node\":0,\"port\":\"frame\"}}]}}}"
+        );
+        let mut raw_req = std::vec::Vec::new();
+        raw_req.extend_from_slice(b"POST /v1/pipelines HTTP/1.1\r\nHost: mcu\r\nContent-Length: ");
+        raw_req.extend_from_slice(std::format!("{}\r\n\r\n", bad_cycle.len()).as_bytes());
+        raw_req.extend_from_slice(bad_cycle.as_bytes());
+        let req = parse_http_request(&raw_req).unwrap();
+        let RouteOutcome::Response(n) = handle_request(&req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("cycle");
+        };
+        let resp = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 400 Bad Request\r\n"), "resp={resp}");
+        assert!(resp.contains("cycle"));
+
+        // 7. DELETE /v1/pipelines/custom-blobs returns 204 No Content and falls back cleanly
+        let req = parse_http_request(b"DELETE /v1/pipelines/custom-blobs HTTP/1.1\r\nHost: mcu\r\n\r\n").unwrap();
+        let RouteOutcome::Response(n) = handle_request(&req, &node, &mut engine, StaticUiBundle::empty(), &mut out) else {
+            panic!("delete");
+        };
+        let resp = core::str::from_utf8(&out[..n]).unwrap();
+        assert!(resp.starts_with("HTTP/1.1 204 No Content\r\n"));
+        assert_eq!(engine.pipelines.active().id.as_str(), "mcu-apriltag-16h5");
     }
 }

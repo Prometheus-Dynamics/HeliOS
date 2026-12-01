@@ -6,6 +6,7 @@
 
 use crate::{
     engine::{CameraCalibration, CameraControlPatch, McuEngine, PipelineConfigPatch},
+    graph::{StoredPipeline, parse_binding_resource_id, parse_pipeline_spec, write_catalog_json, write_daedalus_graph_json, write_pipeline_plan_json, write_revisions_json, write_templates_json},
     json::{BufWriter, FixedStr},
     node::McuNode,
     ui::{StaticUiBundle, UiAsset},
@@ -238,9 +239,7 @@ pub fn handle_request<'a>(req: &HttpRequest<'_>, node: &McuNode, engine: &mut Mc
             }));
         }
         if is_get && path == "/v1/catalog" {
-            return RouteOutcome::Response(write_json_ok(out, |w| {
-                w.push_str("{\"nodes\":[]}");
-            }));
+            return RouteOutcome::Response(write_json_ok(out, write_catalog_json));
         }
         if is_get && path == "/v1/cameras" {
             return RouteOutcome::Response(write_json_ok(out, |w| {
@@ -274,31 +273,95 @@ pub fn handle_request<'a>(req: &HttpRequest<'_>, node: &McuNode, engine: &mut Mc
             }
         }
         if is_get && path == "/v1/pipelines/templates" {
-            return RouteOutcome::Response(write_json_ok(out, |w| w.push_str("[]")));
+            return RouteOutcome::Response(write_json_ok(out, write_templates_json));
         }
         if is_get && path == "/v1/pipelines" {
             return RouteOutcome::Response(write_json_ok(out, |w| {
                 w.push_byte(b'[');
-                write_pipeline_json(node, engine, w);
+                for (i, p) in engine.pipelines.iter().enumerate() {
+                    if i > 0 {
+                        w.push_byte(b',');
+                    }
+                    write_stored_pipeline_json(node, engine, p, w);
+                }
                 w.push_byte(b']');
             }));
         }
-        if path.starts_with("/v1/pipelines/") {
-            if req.method == "POST" && path.ends_with("/start") {
-                engine.pipeline_enabled = true;
-                return RouteOutcome::Response(write_json_ok(out, |w| write_pipeline_json(node, engine, w)));
+        if req.method == "POST" && path == "/v1/pipelines" {
+            let spec = parse_pipeline_spec(req.body);
+            return match engine.create_pipeline(spec) {
+                Ok(created) => RouteOutcome::Response(write_json_ok(out, |w| write_stored_pipeline_json(node, engine, &created, w))),
+                Err(msg) => RouteOutcome::Response(write_json_error(400, msg, out)),
+            };
+        }
+        if let Some(rest) = path.strip_prefix("/v1/pipelines/") {
+            let (pid, tail) = match rest.find('/') {
+                Some(i) => (&rest[..i], &rest[i..]),
+                None => (rest, ""),
+            };
+            if is_get && tail == "/plan" {
+                return match engine.pipelines.get(pid) {
+                    Some(p) => RouteOutcome::Response(write_json_ok(out, |w| write_pipeline_plan_json(p, w))),
+                    None => RouteOutcome::Response(write_json_error(404, "pipeline not found", out)),
+                };
             }
-            if req.method == "POST" && path.ends_with("/stop") {
-                engine.pipeline_enabled = false;
-                return RouteOutcome::Response(write_json_ok(out, |w| write_pipeline_json(node, engine, w)));
+            if is_get && tail == "/revisions" {
+                return match engine.pipelines.get(pid) {
+                    Some(p) => RouteOutcome::Response(write_json_ok(out, |w| write_revisions_json(p, w))),
+                    None => RouteOutcome::Response(write_json_error(404, "pipeline not found", out)),
+                };
             }
-            if req.method == "PATCH" || req.method == "PUT" {
-                let patch = parse_pipeline_patch(req.body);
-                engine.apply_pipeline_patch(patch);
-                return RouteOutcome::Response(write_json_ok(out, |w| write_pipeline_json(node, engine, w)));
+            if req.method == "POST" && (tail == "/start" || tail == "/restart") {
+                return match engine.set_pipeline_running(pid, true) {
+                    Ok(p) => RouteOutcome::Response(write_json_ok(out, |w| write_stored_pipeline_json(node, engine, &p, w))),
+                    Err(msg) => RouteOutcome::Response(write_json_error(404, msg, out)),
+                };
             }
-            if is_get {
-                return RouteOutcome::Response(write_json_ok(out, |w| write_pipeline_json(node, engine, w)));
+            if req.method == "POST" && tail == "/stop" {
+                return match engine.set_pipeline_running(pid, false) {
+                    Ok(p) => RouteOutcome::Response(write_json_ok(out, |w| write_stored_pipeline_json(node, engine, &p, w))),
+                    Err(msg) => RouteOutcome::Response(write_json_error(404, msg, out)),
+                };
+            }
+            if req.method == "POST" && tail == "/rollback" {
+                return match engine.rollback_pipeline(pid) {
+                    Ok(p) => RouteOutcome::Response(write_json_ok(out, |w| write_stored_pipeline_json(node, engine, &p, w))),
+                    Err(msg) => RouteOutcome::Response(write_json_error(400, msg, out)),
+                };
+            }
+            if req.method == "PUT" && tail.starts_with("/bindings/") {
+                let Some(res_id) = parse_binding_resource_id(req.body) else {
+                    return RouteOutcome::Response(write_json_error(400, "missing resource_id in binding", out));
+                };
+                return match engine.bind_pipeline_camera(pid, res_id) {
+                    Ok(p) => RouteOutcome::Response(write_json_ok(out, |w| write_stored_pipeline_json(node, engine, &p, w))),
+                    Err(msg) => RouteOutcome::Response(write_json_error(404, msg, out)),
+                };
+            }
+            if tail.is_empty() && (req.method == "PATCH" || req.method == "PUT") {
+                let spec = parse_pipeline_spec(req.body);
+                return match engine.update_pipeline(pid, spec) {
+                    Ok(p) => RouteOutcome::Response(write_json_ok(out, |w| write_stored_pipeline_json(node, engine, &p, w))),
+                    Err(msg) => {
+                        let code = if msg == "pipeline not found" { 404 } else { 400 };
+                        RouteOutcome::Response(write_json_error(code, msg, out))
+                    }
+                };
+            }
+            if tail.is_empty() && req.method == "DELETE" {
+                return match engine.delete_pipeline(pid) {
+                    Ok(()) => RouteOutcome::Response(write_no_content(out)),
+                    Err(msg) => {
+                        let code = if msg == "pipeline not found" { 404 } else { 400 };
+                        RouteOutcome::Response(write_json_error(code, msg, out))
+                    }
+                };
+            }
+            if tail.is_empty() && is_get {
+                return match engine.pipelines.get(pid) {
+                    Some(p) => RouteOutcome::Response(write_json_ok(out, |w| write_stored_pipeline_json(node, engine, p, w))),
+                    None => RouteOutcome::Response(write_json_error(404, "pipeline not found", out)),
+                };
             }
         }
         if is_get && path == "/v1/outputs" {
@@ -414,6 +477,12 @@ fn write_json_error(status: u16, msg: &str, out: &mut [u8]) -> usize {
     out[..hdr_len].copy_from_slice(&hdr_buf[..hdr_len]);
     out.copy_within(HDR_RESERVE..HDR_RESERVE + body_len, hdr_len);
     hdr_len + body_len
+}
+
+fn write_no_content(out: &mut [u8]) -> usize {
+    let mut w = BufWriter::new(out);
+    w.push_bytes(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    w.len()
 }
 
 fn write_device_json(node: &McuNode, w: &mut BufWriter<'_>) {
@@ -787,36 +856,49 @@ fn write_calibration_json(engine: &McuEngine, w: &mut BufWriter<'_>) {
     w.push_str("}]}");
 }
 
-fn write_pipeline_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>) {
+fn write_stored_pipeline_json(node: &McuNode, engine: &McuEngine, p: &StoredPipeline, w: &mut BufWriter<'_>) {
     let fault_msg = engine.active_fault_message();
-    let state = if !engine.pipeline_enabled {
+    let state = if !p.enabled {
         "stopped"
     } else if fault_msg.is_some() {
         "degraded"
     } else {
         "running"
     };
+    let compiled = p.graph.compile(p.revision, p.enabled).ok();
+    let dict = compiled.as_ref().map(|c| c.dictionary.as_str()).unwrap_or(engine.dictionary.as_str());
     w.push_str("{\"id\":");
-    w.push_json_str(engine.pipeline_id.as_str());
+    w.push_json_str(p.id.as_str());
     w.push_str(",\"workload_id\":\"pipeline.");
-    w.push_str(engine.pipeline_id.as_str());
+    w.push_str(p.id.as_str());
     w.push_str("\",\"name\":");
-    w.push_json_str(engine.pipeline_name.as_str());
+    w.push_json_str(p.name.as_str());
     w.push_str(",\"node_id\":");
     w.push_json_str(node.identity.node_id.as_str());
-    w.push_str(",\"revision\":1,\"enabled\":");
-    w.push_bool(engine.pipeline_enabled);
+    w.push_str(",\"revision\":");
+    w.push_u32(p.revision);
+    w.push_str(",\"enabled\":");
+    w.push_bool(p.enabled);
     w.push_str(",\"state\":");
     w.push_json_str(state);
-    w.push_str(",\"graph\":{\"format\":\"daedalus.graph\",\"schema_version\":1,\"requires\":[{\"id\":\"eidos\"}],\"metadata\":{\"title\":");
-    w.push_json_str(engine.pipeline_name.as_str());
-    w.push_str("},\"graph\":{\"nodes\":[{\"id\":\"io.host_bridge\",\"bundle\":null,\"label\":\"host\",\"inputs\":[\"detections\",\"poses\"],\"outputs\":[\"frame\"],\"compute\":\"CpuOnly\",\"const_inputs\":[],\"metadata\":{}},{\"id\":\"eidos:detectors.apriltag_tracked\",\"bundle\":null,\"label\":\"apriltag\",\"inputs\":[\"frame\"],\"outputs\":[\"detections\"],\"compute\":\"CpuOnly\",\"const_inputs\":[[\"dictionary\",{\"type\":\"Enum\",\"value\":{\"name\":");
-    w.push_json_str(engine.dictionary.as_str());
-    w.push_str(",\"value\":null}}]],\"metadata\":{}}],\"edges\":[{\"from\":{\"node\":0,\"port\":\"frame\"},\"to\":{\"node\":1,\"port\":\"frame\"}},{\"from\":{\"node\":1,\"port\":\"detections\"},\"to\":{\"node\":0,\"port\":\"detections\"}}]}}");
+    w.push_str(",\"graph\":");
+    write_daedalus_graph_json(p.name.as_str(), &p.graph, w);
     w.push_str(",\"bindings\":{\"frame\":{\"resource_id\":");
-    w.push_json_str(engine.camera_id.as_str());
-    w.push_str(",\"pyramid\":1}},\"plugins\":[\"eidos\"],\"graph_error\":null,\"managed\":true,\"search_mode\":\"tracked\",\"dictionary\":");
-    w.push_json_str(engine.dictionary.as_str());
+    w.push_json_str(p.camera_resource_id.as_str());
+    w.push_str(",\"pyramid\":");
+    w.push_u32(u32::from(p.graph.pyramid));
+    w.push_str("}},\"plugins\":[\"eidos\",\"styx\"],\"graph_error\":");
+    if let Some(err) = p.graph_error {
+        w.push_json_str(err.as_str());
+    } else {
+        w.push_str("null");
+    }
+    w.push_str(",\"managed\":true,\"search_mode\":");
+    w.push_json_str(p.graph.search_mode.as_str());
+    w.push_str(",\"full_search_every\":");
+    w.push_u32(u32::from(p.graph.full_search_every));
+    w.push_str(",\"dictionary\":");
+    w.push_json_str(dict);
     w.push_str(",\"outputs\":[\"detections\",\"poses\"],\"pose\":");
     write_pipeline_pose_summary_json(node, engine, w);
     w.push_str(",\"telemetry\":{\"fps\":");
@@ -846,7 +928,7 @@ fn write_pipeline_json(node: &McuNode, engine: &McuEngine, w: &mut BufWriter<'_>
         w.push_str("null");
     }
     w.push_str(",\"source_reconnects\":0,\"node_failures\":[],\"pipeline_inputs\":[],\"sources\":[{\"input\":\"frame\",\"resource_id\":");
-    w.push_json_str(engine.camera_id.as_str());
+    w.push_json_str(p.camera_resource_id.as_str());
     w.push_str(",\"socket\":\"mcu://mipi-csi0\"}]},\"session\":{\"status\":");
     w.push_json_str(state);
     w.push_str(",\"fps\":");

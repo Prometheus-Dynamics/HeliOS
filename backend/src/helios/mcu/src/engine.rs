@@ -2,6 +2,7 @@
 //! active fiducial pipeline metrics (`AVG / P50 / P90 / P99 / MAX`, omitting `min`),
 //! and live AprilTag detections + optional 6-DOF pose observations.
 
+use crate::graph::{ActiveGraphPlan, McuGraph, McuPipelineStore, ParsedPipelineSpec, StoredPipeline};
 use crate::json::FixedStr;
 
 /// Maximum simultaneous tag detections published per frame in `/v1/outputs` & `/v1/live/ws`.
@@ -177,10 +178,15 @@ pub struct McuEngine {
     pending_patch: Option<CameraControlPatch>,
     pending_pipeline_patch: Option<PipelineConfigPatch>,
     calibration_dirty: bool,
+    pub pipelines: McuPipelineStore,
+    active_plan: ActiveGraphPlan,
+    graph_dirty: bool,
 }
 
 impl McuEngine {
     pub fn new(camera_id: &str, camera_name: &str, width: u16, height: u16, pipeline_id: &str, pipeline_name: &str, dictionary: &str) -> Self {
+        let pipelines = McuPipelineStore::new_default(pipeline_id, pipeline_name, camera_id, dictionary, 100, true);
+        let active_plan = pipelines.active().graph.compile(1, true).unwrap_or_default();
         Self {
             camera_id: FixedStr::from_str_trunc(camera_id),
             camera_name: FixedStr::from_str_trunc(camera_name),
@@ -208,6 +214,9 @@ impl McuEngine {
             pending_patch: None,
             pending_pipeline_patch: None,
             calibration_dirty: false,
+            pipelines,
+            active_plan,
+            graph_dirty: false,
         }
     }
 
@@ -307,13 +316,18 @@ impl McuEngine {
     pub fn apply_pipeline_patch(&mut self, patch: PipelineConfigPatch) {
         if let Some(en) = patch.enabled {
             self.pipeline_enabled = en;
+            self.pipelines.active_mut().enabled = en;
         }
         if let Some(mm) = patch.tag_size_mm {
-            self.tag_size_mm = mm.clamp(10, 5000);
+            let clamped = mm.clamp(10, 5000);
+            self.tag_size_mm = clamped;
+            self.pipelines.active_mut().graph.set_tag_size_mm(clamped);
         }
         if let Some(dict) = patch.dictionary {
             self.dictionary = dict;
+            self.pipelines.active_mut().graph.set_dictionary(dict);
         }
+        self.sync_active_plan_from_store();
         self.pending_pipeline_patch = Some(patch);
     }
 
@@ -321,5 +335,147 @@ impl McuEngine {
     #[inline]
     pub fn take_pending_pipeline_patch(&mut self) -> Option<PipelineConfigPatch> {
         self.pending_pipeline_patch.take()
+    }
+
+    /// Returns the currently compiled zero-alloc execution plan for the bare-metal vision loop.
+    #[inline]
+    pub fn active_graph_plan(&self) -> ActiveGraphPlan {
+        self.active_plan
+    }
+
+    /// Returns `true` once after any graph create/edit/switch/rollback/start/stop so firmware
+    /// hot-swaps its detector/pose/overlay stages on the very next frame without rebooting.
+    #[inline]
+    pub fn take_graph_dirty(&mut self) -> bool {
+        let dirty = self.graph_dirty;
+        self.graph_dirty = false;
+        dirty
+    }
+
+    fn sync_active_plan_from_store(&mut self) {
+        let active = *self.pipelines.active();
+        self.pipeline_id = active.id;
+        self.pipeline_name = active.name;
+        self.pipeline_enabled = active.enabled;
+        if let Ok(plan) = active.graph.compile(active.revision, active.enabled) {
+            self.active_plan = plan;
+            self.dictionary = plan.dictionary;
+            self.tag_size_mm = plan.tag_size_mm;
+            self.graph_dirty = true;
+        }
+    }
+
+    /// Creates a new dynamic pipeline from `POST /v1/pipelines` and hot-swaps it if enabled.
+    pub fn create_pipeline(&mut self, spec: ParsedPipelineSpec) -> Result<StoredPipeline, &'static str> {
+        if let Some(err) = spec.graph_parse_error {
+            return Err(err.as_str());
+        }
+        let id = spec.id.unwrap_or_else(|| FixedStr::from_str_trunc("mcu-custom"));
+        let name = spec.name.unwrap_or(id);
+        let enabled = spec.enabled.unwrap_or(true);
+        let mut graph = spec.graph.unwrap_or_else(|| McuGraph::template_apriltag_ar_3d(self.dictionary.as_str(), self.tag_size_mm));
+        if let Some(sm) = spec.search_mode {
+            graph.search_mode = sm;
+        }
+        if let Some(fse) = spec.full_search_every {
+            graph.full_search_every = fse;
+        }
+        if let Some(d) = spec.dictionary {
+            graph.set_dictionary(d);
+        }
+        if let Some(mm) = spec.tag_size_mm {
+            graph.set_tag_size_mm(mm);
+        }
+        let cam = self.camera_id;
+        let idx = self.pipelines.create(id.as_str(), name.as_str(), cam.as_str(), graph, enabled)?;
+        if enabled {
+            self.pipelines.set_active(idx);
+        }
+        self.sync_active_plan_from_store();
+        Ok(*self.pipelines.get(id.as_str()).expect("just created"))
+    }
+
+    /// Updates an existing pipeline from `PUT`/`PATCH /v1/pipelines/{id}` (full DAG or partial patch).
+    pub fn update_pipeline(&mut self, id: &str, spec: ParsedPipelineSpec) -> Result<StoredPipeline, &'static str> {
+        if let Some(err) = spec.graph_parse_error {
+            return Err(err.as_str());
+        }
+        let Some(idx) = self.pipelines.find_index(id) else {
+            return Err("pipeline not found");
+        };
+        let p = self.pipelines.get_mut(id).expect("indexed");
+        if let Some(name) = spec.name {
+            p.name = name;
+        }
+        if let Some(en) = spec.enabled {
+            p.enabled = en;
+        }
+        let mut next_graph = spec.graph.unwrap_or(p.graph);
+        if let Some(sm) = spec.search_mode {
+            next_graph.search_mode = sm;
+        }
+        if let Some(fse) = spec.full_search_every {
+            next_graph.full_search_every = fse;
+        }
+        if let Some(d) = spec.dictionary {
+            next_graph.set_dictionary(d);
+        }
+        if let Some(mm) = spec.tag_size_mm {
+            next_graph.set_tag_size_mm(mm);
+        }
+        if let Err(e) = p.update_graph(next_graph) {
+            return Err(e.as_str());
+        }
+        if spec.enabled == Some(true) {
+            self.pipelines.set_active(idx);
+        }
+        self.sync_active_plan_from_store();
+        if spec.enabled.is_some() || spec.tag_size_mm.is_some() || spec.dictionary.is_some() {
+            self.pending_pipeline_patch = Some(PipelineConfigPatch { enabled: spec.enabled, tag_size_mm: spec.tag_size_mm, dictionary: spec.dictionary });
+        }
+        Ok(*self.pipelines.get(id).expect("updated"))
+    }
+
+    /// Starts, stops, or restarts a pipeline by ID.
+    pub fn set_pipeline_running(&mut self, id: &str, running: bool) -> Result<StoredPipeline, &'static str> {
+        let Some(idx) = self.pipelines.find_index(id) else {
+            return Err("pipeline not found");
+        };
+        if running {
+            self.pipelines.set_active(idx);
+        } else if let Some(p) = self.pipelines.get_mut(id) {
+            p.enabled = false;
+        }
+        self.sync_active_plan_from_store();
+        Ok(*self.pipelines.get(id).expect("updated"))
+    }
+
+    /// Rolls back a pipeline to its previous revision.
+    pub fn rollback_pipeline(&mut self, id: &str) -> Result<StoredPipeline, &'static str> {
+        let Some(p) = self.pipelines.get_mut(id) else {
+            return Err("pipeline not found");
+        };
+        if p.rollback().is_none() {
+            return Err("no previous revision to roll back to");
+        }
+        self.sync_active_plan_from_store();
+        Ok(*self.pipelines.get(id).expect("rolled back"))
+    }
+
+    /// Updates a pipeline's camera binding resource ID.
+    pub fn bind_pipeline_camera(&mut self, id: &str, resource_id: FixedStr<48>) -> Result<StoredPipeline, &'static str> {
+        let Some(p) = self.pipelines.get_mut(id) else {
+            return Err("pipeline not found");
+        };
+        p.camera_resource_id = resource_id;
+        self.sync_active_plan_from_store();
+        Ok(*self.pipelines.get(id).expect("bound"))
+    }
+
+    /// Deletes a pipeline by ID.
+    pub fn delete_pipeline(&mut self, id: &str) -> Result<(), &'static str> {
+        self.pipelines.delete(id)?;
+        self.sync_active_plan_from_store();
+        Ok(())
     }
 }
