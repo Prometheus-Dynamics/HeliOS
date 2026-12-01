@@ -2,7 +2,7 @@
 //! active fiducial pipeline metrics (`AVG / P50 / P90 / P99 / MAX`, omitting `min`),
 //! and live AprilTag detections + optional 6-DOF pose observations.
 
-use crate::graph::{ActiveGraphPlan, McuGraph, McuPipelineStore, ParsedPipelineSpec, StoredPipeline};
+use crate::graph::{ActiveGraphPlan, CompactStr, McuGraph, McuPipelineStore, ParsedPipelineSpec, StoredPipeline};
 use crate::json::FixedStr;
 
 /// Maximum simultaneous tag detections published per frame in `/v1/outputs` & `/v1/live/ws`.
@@ -183,7 +183,11 @@ pub struct McuEngine {
     graph_dirty: bool,
 }
 
+// Guard against accidental stack/SRAM bloat on bare-metal MCUs (ESP32-C3/C5/S3/P4).
+const _: () = assert!(core::mem::size_of::<McuEngine>() <= 8192);
+
 impl McuEngine {
+    #[inline(never)]
     pub fn new(camera_id: &str, camera_name: &str, width: u16, height: u16, pipeline_id: &str, pipeline_name: &str, dictionary: &str) -> Self {
         let pipelines = McuPipelineStore::new_default(pipeline_id, pipeline_name, camera_id, dictionary, 100, true);
         let active_plan = pipelines.active().graph.compile(1, true).unwrap_or_default();
@@ -354,8 +358,8 @@ impl McuEngine {
 
     fn sync_active_plan_from_store(&mut self) {
         let active = *self.pipelines.active();
-        self.pipeline_id = active.id;
-        self.pipeline_name = active.name;
+        self.pipeline_id = FixedStr::from_str_trunc(active.id.as_str());
+        self.pipeline_name = FixedStr::from_str_trunc(active.name.as_str());
         self.pipeline_enabled = active.enabled;
         if let Ok(plan) = active.graph.compile(active.revision, active.enabled) {
             self.active_plan = plan;
@@ -405,7 +409,7 @@ impl McuEngine {
         };
         let p = self.pipelines.get_mut(id).expect("indexed");
         if let Some(name) = spec.name {
-            p.name = name;
+            p.name = CompactStr::from_str_trunc(name.as_str());
         }
         if let Some(en) = spec.enabled {
             p.enabled = en;
@@ -463,11 +467,11 @@ impl McuEngine {
     }
 
     /// Updates a pipeline's camera binding resource ID.
-    pub fn bind_pipeline_camera(&mut self, id: &str, resource_id: FixedStr<48>) -> Result<StoredPipeline, &'static str> {
+    pub fn bind_pipeline_camera(&mut self, id: &str, resource_id: FixedStr<32>) -> Result<StoredPipeline, &'static str> {
         let Some(p) = self.pipelines.get_mut(id) else {
             return Err("pipeline not found");
         };
-        p.camera_resource_id = resource_id;
+        p.camera_resource_id = CompactStr::from_str_trunc(resource_id.as_str());
         self.sync_active_plan_from_store();
         Ok(*self.pipelines.get(id).expect("bound"))
     }

@@ -1,21 +1,20 @@
 //! Zero-allocation `#![no_std]` dynamic vision graph store, catalog, templates,
 //! DAG validator/topological planner, and runtime `ActiveGraphPlan` compiler for `helios-mcu`.
 //!
-//! Speaks the exact `helios.node-catalog` (`GET /v1/catalog`), `daedalus.graph`
-//! (`GET/POST/PUT/PATCH/DELETE /v1/pipelines`), and `helios.engine.plan.v1`
-//! (`GET /v1/pipelines/{id}/plan`) JSON wire schemas expected by the HeliOS Svelte 5 UI,
-//! with zero heap allocation, zero `core::fmt`, and zero floating-point codegen.
+//! Compact layout (`sizeof(McuPipelineStore) <= 2 KiB`) so it fits comfortably inside
+//! zero-PSRAM MCUs (ESP32-C3 / ESP32-C5) and small bare-metal stacks without heap allocation,
+//! `core::fmt`, or floating-point codegen.
 
 use crate::json::{BufWriter, FixedStr};
 
 /// Maximum nodes in one bare-metal MCU pipeline graph.
-pub const MAX_GRAPH_NODES: usize = 8;
+pub const MAX_GRAPH_NODES: usize = 6;
 /// Maximum directed edges in one bare-metal MCU pipeline graph.
-pub const MAX_GRAPH_EDGES: usize = 12;
+pub const MAX_GRAPH_EDGES: usize = 10;
 /// Maximum stored pipelines per MCU node.
-pub const MAX_PIPELINES: usize = 4;
-/// Maximum revision history entries kept per pipeline for `POST /rollback`.
-pub const MAX_REVISIONS: usize = 4;
+pub const MAX_PIPELINES: usize = 3;
+/// Maximum revision history entries exposed per pipeline (current + 1 previous for rollback).
+pub const MAX_REVISIONS: usize = 2;
 
 /// Search mode exposed on `PipelineSpec.search_mode` (`"tracked"` | `"full"`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -59,18 +58,48 @@ impl VisionWorkload {
     }
 }
 
+/// Compact 1-byte port identifier for MCU graph edges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PortId {
+    #[default]
+    Frame = 0,
+    Detections = 1,
+    Poses = 2,
+}
+
+impl PortId {
+    pub fn from_name(s: &str) -> Self {
+        match s {
+            "detections" | "blobs" | "tags" => Self::Detections,
+            "poses" | "pose" => Self::Poses,
+            _ => Self::Frame,
+        }
+    }
+
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Frame => "frame",
+            Self::Detections => "detections",
+            Self::Poses => "poses",
+        }
+    }
+}
+
 /// Built-in node kinds executable by bare-metal MCU firmware.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
 pub enum McuNodeKind {
     #[default]
-    HostBridge,
-    AprilTagTracked,
-    ArucoTracked,
-    PoseSolveTag,
-    ColorMaskBlobs,
-    SobelEdges,
-    OverlayArCube3d,
-    OverlayTagHud,
+    HostBridge = 0,
+    AprilTagTracked = 1,
+    ArucoTracked = 2,
+    PoseSolveTag = 3,
+    ColorMaskBlobs = 4,
+    SobelEdges = 5,
+    OverlayArCube3d = 6,
+    OverlayTagHud = 7,
 }
 
 impl McuNodeKind {
@@ -145,12 +174,49 @@ impl McuNodeKind {
     }
 }
 
-/// One node instance inside a `#![no_std]` `McuGraph`.
+/// Compact `u8`-length inline string (`N + 1` bytes, 1-byte alignment) for MCU graph metadata.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CompactStr<const N: usize> {
+    buf: [u8; N],
+    len: u8,
+}
+
+impl<const N: usize> Default for CompactStr<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> CompactStr<N> {
+    #[inline]
+    pub const fn new() -> Self {
+        Self { buf: [0u8; N], len: 0 }
+    }
+
+    pub fn from_str_trunc(s: &str) -> Self {
+        let mut out = Self::new();
+        let bytes = s.as_bytes();
+        let max_n = if N < 255 { N } else { 255 };
+        let mut n = if bytes.len() < max_n { bytes.len() } else { max_n };
+        while n > 0 && !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        out.buf[..n].copy_from_slice(&bytes[..n]);
+        out.len = n as u8;
+        out
+    }
+
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.buf[..usize::from(self.len)]).unwrap_or("")
+    }
+}
+
+/// Compact 22-byte node instance inside a `#![no_std]` `McuGraph`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct McuGraphNode {
     pub kind: McuNodeKind,
-    pub label: FixedStr<24>,
-    pub dictionary: FixedStr<24>,
+    pub label: CompactStr<12>,
     pub tag_size_mm: u16,
     pub full_search_every: u16,
     pub edge_thresh: u8,
@@ -168,37 +234,22 @@ impl Default for McuGraphNode {
 
 impl McuGraphNode {
     pub fn new(kind: McuNodeKind) -> Self {
-        let dict = match kind {
-            McuNodeKind::ArucoTracked => FixedStr::from_str_trunc("aruco_4x4_50"),
-            _ => FixedStr::from_str_trunc("apriltag_16h5"),
-        };
-        Self {
-            kind,
-            label: FixedStr::from_str_trunc(kind.default_label()),
-            dictionary: dict,
-            tag_size_mm: 100,
-            full_search_every: 8,
-            edge_thresh: 32,
-            hue_min: 10,
-            hue_max: 45,
-            sat_min: 80,
-            overlay_enabled: true,
-        }
+        Self { kind, label: CompactStr::from_str_trunc(kind.default_label()), tag_size_mm: 100, full_search_every: 8, edge_thresh: 32, hue_min: 10, hue_max: 45, sat_min: 80, overlay_enabled: true }
     }
 }
 
-/// One directed edge connecting `(from_node, from_port)` -> `(to_node, to_port)`.
+/// Compact 4-byte directed edge connecting `(from_node, from_port)` -> `(to_node, to_port)`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct McuGraphEdge {
     pub from_node: u8,
-    pub from_port: FixedStr<16>,
+    pub from_port: PortId,
     pub to_node: u8,
-    pub to_port: FixedStr<16>,
+    pub to_port: PortId,
 }
 
 impl McuGraphEdge {
     pub fn new(from_node: u8, from_port: &str, to_node: u8, to_port: &str) -> Self {
-        Self { from_node, from_port: FixedStr::from_str_trunc(from_port), to_node, to_port: FixedStr::from_str_trunc(to_port) }
+        Self { from_node, from_port: PortId::from_name(from_port), to_node, to_port: PortId::from_name(to_port) }
     }
 }
 
@@ -223,15 +274,16 @@ impl GraphValidationError {
     }
 }
 
-/// Fixed-capacity `#![no_std]` directed acyclic graph for a bare-metal MCU pipeline.
+/// Compact (`~200 B`) fixed-capacity `#![no_std]` DAG for a bare-metal MCU pipeline.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct McuGraph {
     pub nodes: [McuGraphNode; MAX_GRAPH_NODES],
-    pub node_count: u8,
     pub edges: [McuGraphEdge; MAX_GRAPH_EDGES],
+    pub dictionary: CompactStr<20>,
+    pub full_search_every: u16,
+    pub node_count: u8,
     pub edge_count: u8,
     pub search_mode: SearchMode,
-    pub full_search_every: u16,
     pub pyramid: u8,
 }
 
@@ -267,11 +319,12 @@ impl McuGraph {
     pub fn empty() -> Self {
         Self {
             nodes: [McuGraphNode::default(); MAX_GRAPH_NODES],
-            node_count: 0,
             edges: [McuGraphEdge::default(); MAX_GRAPH_EDGES],
+            dictionary: CompactStr::from_str_trunc("apriltag_16h5"),
+            full_search_every: 8,
+            node_count: 0,
             edge_count: 0,
             search_mode: SearchMode::Tracked,
-            full_search_every: 8,
             pyramid: 1,
         }
     }
@@ -309,10 +362,9 @@ impl McuGraph {
     /// Template 1: AprilTag + 6-DOF IPPE Pose + 3D AR Wireframe Cubes.
     pub fn template_apriltag_ar_3d(dictionary: &str, tag_size_mm: u16) -> Self {
         let mut g = Self::empty();
+        g.dictionary = CompactStr::from_str_trunc(dictionary);
         g.push_node(McuGraphNode::new(McuNodeKind::HostBridge));
-        let mut det = McuGraphNode::new(McuNodeKind::AprilTagTracked);
-        det.dictionary = FixedStr::from_str_trunc(dictionary);
-        g.push_node(det);
+        g.push_node(McuGraphNode::new(McuNodeKind::AprilTagTracked));
         let mut pose = McuGraphNode::new(McuNodeKind::PoseSolveTag);
         pose.tag_size_mm = tag_size_mm.clamp(10, 5000);
         g.push_node(pose);
@@ -329,10 +381,9 @@ impl McuGraph {
     /// Template 2: High-Speed AprilTag Tracked + 2D HUD (no 3D pose overhead).
     pub fn template_apriltag_fast(dictionary: &str) -> Self {
         let mut g = Self::empty();
+        g.dictionary = CompactStr::from_str_trunc(dictionary);
         g.push_node(McuGraphNode::new(McuNodeKind::HostBridge));
-        let mut det = McuGraphNode::new(McuNodeKind::AprilTagTracked);
-        det.dictionary = FixedStr::from_str_trunc(dictionary);
-        g.push_node(det);
+        g.push_node(McuGraphNode::new(McuNodeKind::AprilTagTracked));
         g.push_node(McuGraphNode::new(McuNodeKind::OverlayTagHud));
         g.push_edge(McuGraphEdge::new(0, "frame", 1, "frame"));
         g.push_edge(McuGraphEdge::new(1, "detections", 0, "detections"));
@@ -344,10 +395,9 @@ impl McuGraph {
     /// Template 3: ArUco 4x4 + 6-DOF IPPE Pose + 3D AR Cubes.
     pub fn template_aruco_4x4(tag_size_mm: u16) -> Self {
         let mut g = Self::empty();
+        g.dictionary = CompactStr::from_str_trunc("aruco_4x4_50");
         g.push_node(McuGraphNode::new(McuNodeKind::HostBridge));
-        let mut det = McuGraphNode::new(McuNodeKind::ArucoTracked);
-        det.dictionary = FixedStr::from_str_trunc("aruco_4x4_50");
-        g.push_node(det);
+        g.push_node(McuGraphNode::new(McuNodeKind::ArucoTracked));
         let mut pose = McuGraphNode::new(McuNodeKind::PoseSolveTag);
         pose.tag_size_mm = tag_size_mm.clamp(10, 5000);
         g.push_node(pose);
@@ -412,7 +462,6 @@ impl McuGraph {
             if u >= n || v >= n {
                 return Err(GraphValidationError::InvalidEdgeEndpoint);
             }
-            // Edges returning results into `io.host_bridge` are terminal sink writes, not cycles.
             if self.nodes[v].kind == McuNodeKind::HostBridge {
                 continue;
             }
@@ -422,7 +471,6 @@ impl McuGraph {
             indegree[v] = indegree[v].saturating_add(1);
         }
 
-        // Kahn topological sort using fixed stack array (zero allocation).
         let mut topo = [0u8; MAX_GRAPH_NODES];
         let mut topo_len = 0usize;
         let mut visited = [false; MAX_GRAPH_NODES];
@@ -469,7 +517,7 @@ impl McuGraph {
             hue_min: 10,
             hue_max: 45,
             sat_min: 80,
-            dictionary: FixedStr::from_str_trunc("apriltag_16h5"),
+            dictionary: FixedStr::from_str_trunc(self.dictionary.as_str()),
             topo_order: topo,
             topo_len: topo_len as u8,
         };
@@ -480,18 +528,12 @@ impl McuGraph {
                 McuNodeKind::HostBridge => {}
                 McuNodeKind::AprilTagTracked => {
                     plan.workload = VisionWorkload::AprilTag;
-                    if !node.dictionary.is_empty() {
-                        plan.dictionary = node.dictionary;
-                    }
                     if node.full_search_every > 0 {
                         plan.full_search_every = node.full_search_every.clamp(1, 240);
                     }
                 }
                 McuNodeKind::ArucoTracked => {
                     plan.workload = VisionWorkload::Aruco;
-                    if !node.dictionary.is_empty() {
-                        plan.dictionary = node.dictionary;
-                    }
                     if node.full_search_every > 0 {
                         plan.full_search_every = node.full_search_every.clamp(1, 240);
                     }
@@ -524,13 +566,9 @@ impl McuGraph {
         Ok(plan)
     }
 
-    /// Updates the dictionary on the primary tag-detector node (if any).
+    /// Updates the graph's primary tag dictionary.
     pub fn set_dictionary(&mut self, dict: FixedStr<24>) {
-        for i in 0..usize::from(self.node_count) {
-            if matches!(self.nodes[i].kind, McuNodeKind::AprilTagTracked | McuNodeKind::ArucoTracked) {
-                self.nodes[i].dictionary = dict;
-            }
-        }
+        self.dictionary = CompactStr::from_str_trunc(dict.as_str());
     }
 
     /// Updates `tag_size_mm` on any pose-solver node.
@@ -544,77 +582,54 @@ impl McuGraph {
     }
 }
 
-/// One stored revision entry for `GET /v1/pipelines/{id}/revisions` & `POST /rollback`.
+/// One stored previous revision for `POST /v1/pipelines/{id}/rollback`.
 #[derive(Clone, Copy, Debug)]
 pub struct PipelineRevision {
     pub revision: u32,
     pub graph: McuGraph,
 }
 
-/// One stored bare-metal MCU pipeline record inside `McuPipelineStore`.
+/// Compact (`~520 B`) stored bare-metal MCU pipeline record inside `McuPipelineStore`.
 #[derive(Clone, Copy, Debug)]
 pub struct StoredPipeline {
-    pub id: FixedStr<40>,
-    pub name: FixedStr<40>,
-    pub enabled: bool,
+    pub id: CompactStr<32>,
+    pub name: CompactStr<32>,
+    pub camera_resource_id: CompactStr<32>,
     pub revision: u32,
-    pub camera_resource_id: FixedStr<48>,
     pub graph: McuGraph,
+    prev_revision: Option<PipelineRevision>,
     pub graph_error: Option<GraphValidationError>,
-    history: [Option<PipelineRevision>; MAX_REVISIONS],
-    history_len: u8,
+    pub enabled: bool,
 }
 
 impl StoredPipeline {
     pub fn new(id: &str, name: &str, camera_resource_id: &str, graph: McuGraph, enabled: bool) -> Self {
-        let mut p = Self {
-            id: FixedStr::from_str_trunc(id),
-            name: FixedStr::from_str_trunc(name),
-            enabled,
+        Self {
+            id: CompactStr::from_str_trunc(id),
+            name: CompactStr::from_str_trunc(name),
+            camera_resource_id: CompactStr::from_str_trunc(camera_resource_id),
             revision: 1,
-            camera_resource_id: FixedStr::from_str_trunc(camera_resource_id),
             graph,
+            prev_revision: None,
             graph_error: graph.compile(1, enabled).err(),
-            history: [None; MAX_REVISIONS],
-            history_len: 0,
-        };
-        p.push_revision(1, graph);
-        p
-    }
-
-    fn push_revision(&mut self, rev: u32, graph: McuGraph) {
-        let len = usize::from(self.history_len);
-        if len < MAX_REVISIONS {
-            self.history[len] = Some(PipelineRevision { revision: rev, graph });
-            self.history_len += 1;
-        } else {
-            for i in 1..MAX_REVISIONS {
-                self.history[i - 1] = self.history[i];
-            }
-            self.history[MAX_REVISIONS - 1] = Some(PipelineRevision { revision: rev, graph });
+            enabled,
         }
     }
 
-    /// Commits a new validated graph, incrementing `revision` and pushing rollback history.
+    /// Commits a new validated graph, incrementing `revision` and saving the previous graph for rollback.
     pub fn update_graph(&mut self, graph: McuGraph) -> Result<ActiveGraphPlan, GraphValidationError> {
         let next_rev = self.revision.saturating_add(1);
         let plan = graph.compile(next_rev, self.enabled)?;
+        self.prev_revision = Some(PipelineRevision { revision: self.revision, graph: self.graph });
         self.revision = next_rev;
         self.graph = graph;
         self.graph_error = None;
-        self.push_revision(next_rev, graph);
         Ok(plan)
     }
 
-    /// Rolls back to the previous revision in history, if one exists.
+    /// Rolls back to the previous revision, if one exists.
     pub fn rollback(&mut self) -> Option<ActiveGraphPlan> {
-        let len = usize::from(self.history_len);
-        if len < 2 {
-            return None;
-        }
-        let prev = self.history[len - 2]?;
-        self.history[len - 1] = None;
-        self.history_len -= 1;
+        let prev = self.prev_revision.take()?;
         self.revision = prev.revision;
         self.graph = prev.graph;
         self.graph_error = None;
@@ -622,34 +637,36 @@ impl StoredPipeline {
     }
 
     #[inline]
-    pub fn revisions(&self) -> &[Option<PipelineRevision>] {
-        &self.history[..usize::from(self.history_len)]
+    pub fn previous_revision(&self) -> Option<&PipelineRevision> {
+        self.prev_revision.as_ref()
     }
 }
 
-/// Fixed-capacity multi-pipeline registry held inside `McuEngine`.
+/// Compact (`<= 2 KiB`) fixed-capacity multi-pipeline registry held inside `McuEngine`.
 #[derive(Clone, Copy, Debug)]
 pub struct McuPipelineStore {
     slots: [Option<StoredPipeline>; MAX_PIPELINES],
-    active_idx: usize,
+    active_idx: u8,
 }
 
+// Guard against accidental stack/SRAM bloat on bare-metal MCUs (ESP32-C3/C5/S3/P4).
+const _: () = assert!(core::mem::size_of::<McuPipelineStore>() <= 2048);
+
 impl McuPipelineStore {
+    #[inline(never)]
     pub fn new_default(id: &str, name: &str, camera_id: &str, dictionary: &str, tag_size_mm: u16, enabled: bool) -> Self {
-        let mut slots = [None; MAX_PIPELINES];
         let graph = McuGraph::template_apriltag_ar_3d(dictionary, tag_size_mm);
-        slots[0] = Some(StoredPipeline::new(id, name, camera_id, graph, enabled));
-        Self { slots, active_idx: 0 }
+        Self { slots: [Some(StoredPipeline::new(id, name, camera_id, graph, enabled)), None, None], active_idx: 0 }
     }
 
     #[inline]
     pub fn active(&self) -> &StoredPipeline {
-        self.slots[self.active_idx].as_ref().expect("active pipeline slot must exist")
+        self.slots[usize::from(self.active_idx)].as_ref().expect("active pipeline slot must exist")
     }
 
     #[inline]
     pub fn active_mut(&mut self) -> &mut StoredPipeline {
-        self.slots[self.active_idx].as_mut().expect("active pipeline slot must exist")
+        self.slots[usize::from(self.active_idx)].as_mut().expect("active pipeline slot must exist")
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &StoredPipeline> {
@@ -696,12 +713,12 @@ impl McuPipelineStore {
                 return Ok(i);
             }
         }
-        Err("pipeline store full (max 4 pipelines on MCU)")
+        Err("pipeline store full (max 3 pipelines on MCU)")
     }
 
     pub fn set_active(&mut self, idx: usize) {
         if idx < MAX_PIPELINES && self.slots[idx].is_some() {
-            self.active_idx = idx;
+            self.active_idx = idx as u8;
             for i in 0..MAX_PIPELINES {
                 if let Some(p) = self.slots[i].as_mut() {
                     p.enabled = i == idx;
@@ -720,10 +737,10 @@ impl McuPipelineStore {
             return Err("pipeline not found");
         };
         self.slots[idx] = None;
-        if self.active_idx == idx {
+        if usize::from(self.active_idx) == idx {
             for i in 0..MAX_PIPELINES {
                 if self.slots[i].is_some() {
-                    self.active_idx = i;
+                    self.active_idx = i as u8;
                     break;
                 }
             }
@@ -797,7 +814,7 @@ pub fn write_daedalus_graph_json(title: &str, graph: &McuGraph, w: &mut BufWrite
         match node.kind {
             McuNodeKind::AprilTagTracked | McuNodeKind::ArucoTracked => {
                 w.push_str("[\"dictionary\",{\"type\":\"String\",\"value\":");
-                w.push_json_str(node.dictionary.as_str());
+                w.push_json_str(graph.dictionary.as_str());
                 w.push_str("}],[\"full_search_every\",{\"type\":\"Int\",\"value\":");
                 w.push_u32(u32::from(node.full_search_every));
                 w.push_str("}]");
@@ -976,36 +993,35 @@ pub fn write_pipeline_plan_json(p: &StoredPipeline, w: &mut BufWriter<'_>) {
 /// Serializes `GET /v1/pipelines/{id}/revisions`.
 pub fn write_revisions_json(p: &StoredPipeline, w: &mut BufWriter<'_>) {
     w.push_byte(b'[');
-    let mut first = true;
-    for rev in p.revisions().iter().flatten() {
-        if !first {
-            w.push_byte(b',');
-        }
-        first = false;
+    if let Some(prev) = p.previous_revision() {
         w.push_str("{\"revision\":");
-        w.push_u32(rev.revision);
-        w.push_str(",\"active\":");
-        w.push_bool(rev.revision == p.revision);
-        w.push_str(",\"nodes\":");
-        w.push_u32(u32::from(rev.graph.node_count));
+        w.push_u32(prev.revision);
+        w.push_str(",\"active\":false,\"nodes\":");
+        w.push_u32(u32::from(prev.graph.node_count));
         w.push_str(",\"edges\":");
-        w.push_u32(u32::from(rev.graph.edge_count));
-        w.push_byte(b'}');
+        w.push_u32(u32::from(prev.graph.edge_count));
+        w.push_str("},");
     }
-    w.push_byte(b']');
+    w.push_str("{\"revision\":");
+    w.push_u32(p.revision);
+    w.push_str(",\"active\":true,\"nodes\":");
+    w.push_u32(u32::from(p.graph.node_count));
+    w.push_str(",\"edges\":");
+    w.push_u32(u32::from(p.graph.edge_count));
+    w.push_str("}]");
 }
 
 /// Parsed payload from `POST /v1/pipelines` or `PUT /v1/pipelines/{id}` / `PATCH /v1/pipelines/{id}`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ParsedPipelineSpec {
-    pub id: Option<FixedStr<40>>,
-    pub name: Option<FixedStr<40>>,
+    pub id: Option<FixedStr<32>>,
+    pub name: Option<FixedStr<32>>,
     pub enabled: Option<bool>,
     pub dictionary: Option<FixedStr<24>>,
     pub tag_size_mm: Option<u16>,
     pub search_mode: Option<SearchMode>,
     pub full_search_every: Option<u16>,
-    pub template_id: Option<FixedStr<40>>,
+    pub template_id: Option<FixedStr<32>>,
     pub graph: Option<McuGraph>,
     pub graph_parse_error: Option<GraphValidationError>,
 }
@@ -1063,7 +1079,6 @@ pub fn parse_pipeline_spec(body: &[u8]) -> ParsedPipelineSpec {
         }
     }
 
-    // Parse full `DaedalusGraphDocument` (`"nodes":[...]` and `"edges":[...]`) when present.
     if let Some(nodes_slice) = find_array_after(s, "\"nodes\"") {
         let mut g = McuGraph::empty();
         if let Some(sm) = out.search_mode {
@@ -1085,10 +1100,10 @@ pub fn parse_pipeline_spec(body: &[u8]) -> ParsedPipelineSpec {
             };
             let mut node = McuGraphNode::new(kind);
             if let Some(lbl) = find_any_str(obj, "\"label\"") {
-                node.label = FixedStr::from_str_trunc(lbl);
+                node.label = CompactStr::from_str_trunc(lbl);
             }
             if let Some(d) = find_const_str(obj, "\"dictionary\"") {
-                node.dictionary = FixedStr::from_str_trunc(d);
+                g.dictionary = CompactStr::from_str_trunc(d);
             }
             if let Some(mm) = find_const_u32(obj, "\"tag_size_mm\"") {
                 node.tag_size_mm = mm.clamp(10, 5000) as u16;
@@ -1140,7 +1155,7 @@ pub fn parse_pipeline_spec(body: &[u8]) -> ParsedPipelineSpec {
 }
 
 /// Parses `resource_id` from `PUT /v1/pipelines/{id}/bindings/{input}`.
-pub fn parse_binding_resource_id(body: &[u8]) -> Option<FixedStr<48>> {
+pub fn parse_binding_resource_id(body: &[u8]) -> Option<FixedStr<32>> {
     let s = core::str::from_utf8(body).ok()?;
     find_any_str(s, "\"resource_id\"").map(FixedStr::from_str_trunc)
 }
@@ -1308,7 +1323,6 @@ fn find_const_str<'a>(node_obj: &'a str, param_name: &str) -> Option<&'a str> {
     if let Some(direct) = parse_quoted_str(val) {
         return Some(direct);
     }
-    // Support Enum form `{"type":"Enum","value":{"name":"apriltag_16h5","value":null}}`
     find_any_str(val, "\"name\"")
 }
 
