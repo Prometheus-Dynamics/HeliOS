@@ -681,4 +681,58 @@ mod tests {
         assert!(engine.pipeline_enabled, "fallback pipeline must be re-enabled after deleting active pipeline");
         assert!(engine.active_graph_plan().enabled, "fallback ActiveGraphPlan must stay running");
     }
+
+    #[test]
+    fn frame_splitter_handles_multiplexed_bytes_corrupt_headers_and_stale_timeout() {
+        let mut splitter = tunnel::FrameSplitter::<256>::new();
+        assert!(splitter.is_empty());
+
+        // Non-HMCU out-of-band bytes pass through as false.
+        let mut oob = std::vec::Vec::new();
+        for &b in b"QKF" {
+            if !splitter.push_byte(b, 100) {
+                oob.push(b);
+            }
+        }
+        assert_eq!(&oob, b"QKF");
+        assert!(!splitter.has_complete_frame());
+
+        // Encode two valid HMCU frames whose payloads contain OOB trigger bytes ('Q', 'K', 'F').
+        let mut f1 = [0u8; 64];
+        let n1 = tunnel::encode_frame(tunnel::KIND_PING, 0, 1, b"QKF-one", &mut f1).unwrap();
+        let mut f2 = [0u8; 64];
+        let n2 = tunnel::encode_frame(tunnel::KIND_PING, 0, 2, b"QKF-two", &mut f2).unwrap();
+
+        for &b in &f1[..n1] {
+            let consumed = splitter.push_byte(b, 200);
+            // First 3 magic bytes ('H','M','C') do not match yet, 4th ('U') and all payload/CRC bytes are consumed.
+            let _ = consumed;
+        }
+        assert!(splitter.has_complete_frame());
+
+        // Start a partial frame, then let it expire after 200 ms: first complete frame must remain intact.
+        for &b in &f2[..8] {
+            splitter.push_byte(b, 300);
+        }
+        splitter.expire_stale_partial(600_000, 200_000);
+        assert!(splitter.has_complete_frame());
+
+        // Push a corrupt header with oversized payload length (> MAX_FRAME_PAYLOAD): dropped immediately.
+        let corrupt = [b'H', b'M', b'C', b'U', 1, 0, 0, 0, 0xFF, 0xFF];
+        for &b in &corrupt {
+            splitter.push_byte(b, 600_100);
+        }
+        // Push second valid frame.
+        for &b in &f2[..n2] {
+            splitter.push_byte(b, 600_200);
+        }
+
+        let mut out = [0u8; 64];
+        assert_eq!(splitter.take_one_frame(&mut out), Some(n1));
+        assert_eq!(&out[..n1], &f1[..n1]);
+        assert_eq!(splitter.take_one_frame(&mut out), Some(n2));
+        assert_eq!(&out[..n2], &f2[..n2]);
+        assert_eq!(splitter.take_one_frame(&mut out), None);
+        assert!(splitter.is_empty());
+    }
 }

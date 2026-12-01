@@ -728,3 +728,233 @@ fn parse_ascii_usize(s: &str) -> Option<usize> {
     }
     Some(acc)
 }
+
+/// Zero-allocation `#![no_std]` `HMCU` v1 byte-stream frame splitter for multiplexed links.
+///
+/// Tracks `HMCU` v1 frame boundaries on a shared byte stream (e.g. UART / USB-Serial-JTAG shared
+/// with another binary or ASCII protocol) so payload bytes inside an `HMCU` frame never falsely
+/// trigger out-of-band commands, corrupt headers are discarded immediately, and stalled partial
+/// frames expire cleanly after a caller-chosen timeout.
+pub struct FrameSplitter<const BUF: usize = 4096> {
+    win: [u8; 4],
+    in_frame: bool,
+    hdr_pos: usize,
+    frame_start_len: usize,
+    last_rx_us: u64,
+    len_lo: u8,
+    rem_after_hdr: usize,
+    rx_buf: [u8; BUF],
+    rx_len: usize,
+}
+
+impl<const BUF: usize> Default for FrameSplitter<BUF> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const BUF: usize> FrameSplitter<BUF> {
+    /// Creates an empty splitter with no pending frame bytes.
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            win: [0; 4],
+            in_frame: false,
+            hdr_pos: 0,
+            frame_start_len: 0,
+            last_rx_us: 0,
+            len_lo: 0,
+            rem_after_hdr: 0,
+            rx_buf: [0; BUF],
+            rx_len: 0,
+        }
+    }
+
+    /// Number of buffered `HMCU` bytes awaiting extraction.
+    #[inline]
+    pub const fn len(&self) -> usize {
+        self.rx_len
+    }
+
+    /// Returns `true` when no `HMCU` bytes are buffered.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.rx_len == 0
+    }
+
+    /// Clears all buffered bytes and resets framing state.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.win = [0; 4];
+        self.in_frame = false;
+        self.hdr_pos = 0;
+        self.frame_start_len = 0;
+        self.len_lo = 0;
+        self.rem_after_hdr = 0;
+        self.rx_len = 0;
+    }
+
+    /// Aborts any stalled partial `HMCU` frame if no byte arrived for more than `timeout_us`,
+    /// truncating the partial tail back to the last complete frame boundary so a dropped byte
+    /// never wedges subsequent requests.
+    #[inline]
+    pub fn expire_stale_partial(&mut self, now_us: u64, timeout_us: u64) {
+        if self.in_frame && now_us.saturating_sub(self.last_rx_us) > timeout_us {
+            core::hint::cold_path();
+            self.rx_len = self.frame_start_len.min(self.rx_len);
+            self.in_frame = false;
+            self.hdr_pos = 0;
+            self.rem_after_hdr = 0;
+            self.win = [0; 4];
+        }
+    }
+
+    #[inline]
+    fn push_raw(&mut self, b: u8) -> bool {
+        if self.rx_len < BUF {
+            self.rx_buf[self.rx_len] = b;
+            self.rx_len += 1;
+            true
+        } else {
+            core::hint::cold_path();
+            false
+        }
+    }
+
+    /// Consumes one incoming stream byte. Returns `true` if the byte belongs to an `HMCU` v1
+    /// frame (so the caller should not feed it to another protocol on the same link).
+    #[inline]
+    pub fn push_byte(&mut self, b: u8, now_us: u64) -> bool {
+        if self.in_frame {
+            self.last_rx_us = now_us;
+            if !self.push_raw(b) {
+                // Buffer full mid-frame: drop the incomplete tail so prior complete frames stay intact.
+                self.rx_len = self.frame_start_len.min(self.rx_len);
+                self.in_frame = false;
+                self.hdr_pos = 0;
+                self.rem_after_hdr = 0;
+                return true;
+            }
+            if self.hdr_pos < FRAME_HEADER_LEN {
+                if self.hdr_pos == 8 {
+                    self.len_lo = b;
+                } else if self.hdr_pos == 9 {
+                    let plen = usize::from(u16::from_le_bytes([self.len_lo, b]));
+                    if plen > MAX_FRAME_PAYLOAD {
+                        core::hint::cold_path();
+                        self.rx_len = self.frame_start_len.min(self.rx_len);
+                        self.in_frame = false;
+                        self.hdr_pos = 0;
+                        self.rem_after_hdr = 0;
+                        return true;
+                    }
+                    self.rem_after_hdr = plen + FRAME_TRAILER_LEN;
+                }
+                self.hdr_pos += 1;
+            } else if self.rem_after_hdr > 0 {
+                self.rem_after_hdr -= 1;
+                if self.rem_after_hdr == 0 {
+                    self.in_frame = false;
+                    self.hdr_pos = 0;
+                }
+            } else {
+                self.in_frame = false;
+                self.hdr_pos = 0;
+            }
+            return true;
+        }
+
+        self.win[0] = self.win[1];
+        self.win[1] = self.win[2];
+        self.win[2] = self.win[3];
+        self.win[3] = b;
+        if self.win == FRAME_MAGIC {
+            self.frame_start_len = self.rx_len;
+            self.last_rx_us = now_us;
+            if self.rx_len + 4 <= BUF {
+                self.rx_buf[self.rx_len..self.rx_len + 4].copy_from_slice(&FRAME_MAGIC);
+                self.rx_len += 4;
+                self.in_frame = true;
+                self.hdr_pos = 4;
+                self.rem_after_hdr = 0;
+            }
+            self.win = [0; 4];
+            return true;
+        }
+        false
+    }
+
+    /// Returns `true` when at least one complete (or resync-pending) `HMCU` v1 frame is buffered.
+    #[inline]
+    pub fn has_complete_frame(&self) -> bool {
+        if self.rx_len < FRAME_HEADER_LEN {
+            return false;
+        }
+        if self.rx_buf[..4] != FRAME_MAGIC {
+            return true;
+        }
+        let plen = usize::from(u16::from_le_bytes([self.rx_buf[8], self.rx_buf[9]]));
+        if plen > MAX_FRAME_PAYLOAD {
+            return true;
+        }
+        let frame_len = FRAME_HEADER_LEN + plen + FRAME_TRAILER_LEN;
+        self.rx_len >= frame_len
+    }
+
+    /// Extracts at most one complete `HMCU` v1 frame into `dst`, returning its byte length.
+    ///
+    /// Extracting one frame per tick prevents bursty HTTP clients from stacking multiple large
+    /// responses inside a single real-time control or vision iteration.
+    pub fn take_one_frame(&mut self, dst: &mut [u8]) -> Option<usize> {
+        while self.rx_len >= FRAME_HEADER_LEN {
+            if self.rx_buf[..4] != FRAME_MAGIC {
+                if let Some(pos) = self.rx_buf[..self.rx_len]
+                    .windows(4)
+                    .position(|w| w == FRAME_MAGIC)
+                {
+                    let rem = self.rx_len - pos;
+                    self.rx_buf.copy_within(pos..self.rx_len, 0);
+                    self.rx_len = rem;
+                    self.frame_start_len = self.frame_start_len.saturating_sub(pos);
+                    continue;
+                }
+                self.rx_len = 0;
+                self.frame_start_len = 0;
+                return None;
+            }
+            let plen = usize::from(u16::from_le_bytes([self.rx_buf[8], self.rx_buf[9]]));
+            if plen > MAX_FRAME_PAYLOAD {
+                let rem = self.rx_len - 4;
+                self.rx_buf.copy_within(4..self.rx_len, 0);
+                self.rx_len = rem;
+                self.frame_start_len = self.frame_start_len.saturating_sub(4);
+                continue;
+            }
+            let frame_len = FRAME_HEADER_LEN + plen + FRAME_TRAILER_LEN;
+            if self.rx_len < frame_len {
+                return None;
+            }
+            if frame_len > dst.len() {
+                core::hint::cold_path();
+                // Drop oversized frame cleanly instead of wedging the queue.
+                let rem = self.rx_len - frame_len;
+                self.rx_buf.copy_within(frame_len..self.rx_len, 0);
+                self.rx_len = rem;
+                self.frame_start_len = self.frame_start_len.saturating_sub(frame_len);
+                continue;
+            }
+            dst[..frame_len].copy_from_slice(&self.rx_buf[..frame_len]);
+            let rem = self.rx_len - frame_len;
+            if rem == 0 {
+                self.rx_len = 0;
+                self.frame_start_len = 0;
+            } else {
+                self.rx_buf.copy_within(frame_len..self.rx_len, 0);
+                self.rx_len = rem;
+                self.frame_start_len = self.frame_start_len.saturating_sub(frame_len);
+            }
+            return Some(frame_len);
+        }
+        None
+    }
+}

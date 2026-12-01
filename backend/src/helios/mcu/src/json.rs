@@ -87,11 +87,34 @@ impl<'a> BufWriter<'a> {
     }
 
     /// Writes an unsigned 32-bit decimal integer via `core::fmt::NumBuffer` (zero heap,
-    /// zero `core::fmt::Formatter` machinery).
+    /// zero `core::fmt::Formatter` machinery; uses a compact loop on Xtensa `+esp` 1.97).
     #[inline]
     pub fn push_u32(&mut self, n: u32) {
-        let mut buf = core::fmt::NumBuffer::new();
-        self.push_str(n.format_into(&mut buf));
+        #[cfg(not(target_arch = "xtensa"))]
+        {
+            let mut buf = core::fmt::NumBuffer::new();
+            self.push_str(n.format_into(&mut buf));
+        }
+        #[cfg(target_arch = "xtensa")]
+        {
+            if n == 0 {
+                self.push_byte(b'0');
+                return;
+            }
+            let mut v = n;
+            let mut tmp = [0u8; 10];
+            let mut i = 0usize;
+            while v > 0 {
+                let q = v / 10;
+                tmp[i] = b'0' + (v - q * 10) as u8;
+                i += 1;
+                v = q;
+            }
+            while i > 0 {
+                i -= 1;
+                self.push_byte(tmp[i]);
+            }
+        }
     }
 
     /// Writes a signed 32-bit decimal integer without `core::fmt`.
