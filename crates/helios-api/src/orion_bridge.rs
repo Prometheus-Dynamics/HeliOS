@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orion::actions::{ActionCall, Outcome, Target};
 use orion::provider::ResourceState;
-use orion::topics::{FieldId, FieldType, Status, Subscriber, TopicsUnder, Under};
+use orion::topics::{Back, FieldId, FieldType, Status, Subscriber, TopicsUnder, Under};
 use orion::types::ResourceName;
 use orion::{Address, Options, Orion, Patience};
 use orion_msg_topics::Declare;
@@ -19,7 +19,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::describe::{
-    DeviceDesc, base64_encode, extract_image_payload, parse_describe, transform_slots_json,
+    DeviceDesc, base64_encode, extract_image_payload, parse_boots_text, parse_describe,
+    transform_slots_json,
 };
 
 const FEED_KEPT: usize = 512;
@@ -581,6 +582,7 @@ impl Bridge {
 
 struct SessionState {
     board_id: String,
+    is_local: bool,
     device_json: Value,
     topics: BTreeMap<String, Subscriber>,
     preview_watches: Vec<TopicsUnder>,
@@ -861,6 +863,7 @@ fn init_session(orion: &Orion, bridge: &Bridge, addr: &Address) -> Result<Sessio
 
     Ok(SessionState {
         board_id,
+        is_local: !addr.to_string().contains("tcp://"),
         device_json,
         topics: BTreeMap::new(),
         preview_watches,
@@ -913,10 +916,18 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         let mut device_health_reason: Option<String> = None;
 
         for tname in &res.topics {
-            if !state.topics.contains_key(tname)
-                && let Ok(sub) = orion.subscribe(tname)
-            {
-                state.topics.insert(tname.clone(), sub);
+            if !state.topics.contains_key(tname) {
+                let back = Back {
+                    within: Duration::ZERO,
+                    count: 1,
+                    after: None,
+                };
+                if let Ok(sub) = orion
+                    .subscribe_back(tname, &back)
+                    .or_else(|_| orion.subscribe(tname))
+                {
+                    state.topics.insert(tname.clone(), sub);
+                }
             }
             if let Some(sub) = state.topics.get_mut(tname) {
                 let (vals, bytes_fields) = read_topic_fields(sub);
@@ -1007,7 +1018,14 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
             }
         }
         for rname in all_names {
-            let (num, txt) = field_values.get(&rname).cloned().unwrap_or((None, None));
+            let (mut num, txt) = field_values.get(&rname).cloned().unwrap_or((None, None));
+            if num.is_none()
+                && state.is_local
+                && res.name == "lemnos.stats"
+                && rname == "mem_total_kib"
+            {
+                num = read_local_mem_total_kib();
+            }
             let item = desc.and_then(|d| d.items.get(&rname));
             let series: Vec<f64> = if let Some(v) = num {
                 let q = state
@@ -1224,9 +1242,12 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
                             "boots",
                             &[],
                             Duration::from_secs(3),
-                        ) && let Ok(boots_val) = serde_json::from_slice::<Value>(&boots_bytes)
-                        {
-                            slot_entry["boots"] = boots_val;
+                        ) {
+                            let boots_text = String::from_utf8_lossy(&boots_bytes);
+                            let boots = parse_boots_text(&boots_text);
+                            if !boots.is_empty() {
+                                slot_entry["boots"] = Value::Array(boots);
+                            }
                         }
                         state.slots_cache = slot_entry;
                     }
@@ -1931,6 +1952,17 @@ fn infer_level(line: &str) -> &'static str {
     } else {
         "INFO"
     }
+}
+
+fn read_local_mem_total_kib() -> Option<f64> {
+    let text = fs::read_to_string("/proc/meminfo").ok()?;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            let val = rest.split_whitespace().next()?.parse::<f64>().ok()?;
+            return Some(val);
+        }
+    }
+    None
 }
 
 pub fn now_ms() -> u64 {

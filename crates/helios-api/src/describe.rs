@@ -364,6 +364,33 @@ pub fn transform_slots_json(raw: &str) -> Option<Value> {
     }))
 }
 
+/// Parses Lemnos `system.slots/1:boots` lines (`n utc slot outcome reset requested ...`).
+pub fn parse_boots_text(raw: &str) -> Vec<Value> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(n), Some(utc), Some(slot), Some(outcome), Some(reset), Some(requested)) = (
+            parts.next().and_then(|s| s.parse::<u64>().ok()),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            continue;
+        };
+        out.push(json!({
+            "n": n,
+            "utc": utc,
+            "slot": slot,
+            "outcome": outcome,
+            "reset": reset,
+            "requested": requested,
+        }));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
