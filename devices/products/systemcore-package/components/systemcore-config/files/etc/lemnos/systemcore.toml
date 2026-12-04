@@ -14,7 +14,7 @@ name = "WPILib SystemCore"
 id = "identity"
 driver = "system-identity"
 owner = "host"
-config = { family = "systemcore", model = "WPILib SystemCore" }
+config = { serial = "device-tree", name = "WPILib SystemCore" }
 
 [[devices]]
 id = "stats"
@@ -25,7 +25,7 @@ owner = "host"
 id = "cpu-thermal"
 driver = "thermal-zone"
 owner = "host"
-config = { zone = 0, warn_above_c = 80.0, max_c = 95.0 }
+config = { path = "/sys/class/thermal/thermal_zone0", warn_above_c = 80, max_c = 95 }
 
 [[devices]]
 id = "throttled"
