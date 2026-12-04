@@ -1,0 +1,38 @@
+[Unit]
+Description=Lemnos pure-userspace hardware telemetry daemon (SystemCore)
+ConditionPathExists=/etc/lemnos/systemcore.toml
+After=systemd-sysusers.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/bin/lemnosd --board /etc/lemnos/systemcore.toml --user lemnos --group lemnos
+RuntimeDirectory=lemnos
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=restart
+TimeoutStopSec=5s
+Restart=always
+RestartSec=1s
+CapabilityBoundingSet=CAP_CHOWN CAP_SETGID CAP_SETUID CAP_SETPCAP
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectClock=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+SystemCallFilter=@system-service @setuid @chown prctl
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -19,6 +19,7 @@ description = "HeliOS Raze baseline OS: raze-base with Styx, Daedalus, Eidos plu
 
 [components]
 styx-service = "components/styx-service/component.toml"
+styx-orion-bridge = "components/styx-orion-bridge/component.toml"
 styx-record = "components/styx-record/component.toml"
 styx-source-plugin = "components/styx-source-plugin/component.toml"
 daedalusd = "components/daedalusd/component.toml"
@@ -30,6 +31,7 @@ helios-api = "components/helios-api/component.toml"
 name = "raze-base"
 components = [
   "styx-service",
+  "styx-orion-bridge",
   "styx-record",
   "styx-source-plugin",
   "daedalusd",

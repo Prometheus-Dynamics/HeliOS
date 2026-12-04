@@ -1,0 +1,35 @@
+# Lemnos hardware daemon (lemnosd) packaged as an aarch64 opkg .ipk for WPILib's SystemCore.
+# Runs pure-userspace (owner = "host", zero lemnos.ko) against SystemCore's vendor Linux kernel.
+version = 1
+name = "systemcore-lemnosd"
+description = "Lemnos pure-userspace hardware daemon (/usr/bin/lemnosd) for SystemCore."
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "lemnosd"
+profile = "service"
+
+[package]
+name = "systemcore-lemnosd"
+version = "0.1.0+b1b3f26e"
+architecture = "aarch64"
+maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
+description = """
+Lemnos pure-userspace hardware telemetry daemon for SystemCore
+Static aarch64 binary (/usr/bin/lemnosd) built at Lemnos b1b3f26e.
+"""

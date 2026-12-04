@@ -354,12 +354,14 @@ bus = "i2c-1"
 # health follows it with Lemnos INA-BUS-HEALTH. The board check holds the same floor idle and under load.
 config = { chip = "ina238", address = 0x40, shunt_ohms = 0.010, max_current_a = 2.0, bus_warn_below_v = 5.0 }
 
-# Orientation fused from the IMU and the magnetometer: mahony, kp 1.0, ki 0.05, 100 Hz (dev's fusion settings).
+# Orientation fused from the IMU: 6-axis Mahony with automatic stillness gyro-bias tracking
+# (Lemnos b1b3f26e). Avoids indoor +65 uT body-fixed BMM150 hard-iron distortion turning yaw in air
+# until per-board 3D magnetometer calibration is performed.
 [[devices]]
 id = "orientation"
 driver = "orientation"
-uses = { accel = "imu", gyro = "imu", mag = "magnetometer" }
-config = { sample_rate_hz = 100, algorithm = "mahony", kp = 1.0, ki = 0.05 }
+uses = { accel = "imu", gyro = "imu" }
+config = { sample_rate_hz = 100, algorithm = "mahony", mode = "6axis", auto_gyro_bias = true, kp = 1.0, ki = 0.05 }
 
 # The camera chain, the reference's shape: the sensor on the camera bus (i2c-10), linked to the receiver, linked
 # to the PiSP front end, linked to the back end. continuous_clock = true is dev's clock_continuous (dev's manifest

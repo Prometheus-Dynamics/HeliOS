@@ -1,0 +1,64 @@
+# Pure-userspace Lemnos board description for WPILib SystemCore (vendor Linux CM5).
+# Every device uses owner = "host" (read-only Linux sysfs/procfs; zero lemnos.ko required).
+version = 1
+
+[board]
+id = "systemcore"
+name = "WPILib SystemCore"
+soc = "bcm2712-rp1"
+
+[[devices]]
+id = "identity"
+driver = "system-identity"
+owner = "host"
+config = { family = "systemcore", model = "WPILib SystemCore" }
+
+[[devices]]
+id = "stats"
+driver = "system-stats"
+owner = "host"
+
+[[devices]]
+id = "cpu-thermal"
+driver = "thermal-zone"
+owner = "host"
+config = { zone = 0, warn_above_c = 80.0, max_c = 95.0 }
+
+[[devices]]
+id = "throttled"
+driver = "rpi-throttled"
+owner = "host"
+
+[[devices]]
+id = "storage-root"
+driver = "linux-storage"
+owner = "host"
+config = { path = "/", warn_used_permille = 850 }
+
+[[devices]]
+id = "net-eth0"
+driver = "linux-netdev"
+owner = "host"
+config = { interface = "eth0" }
+
+[[devices]]
+id = "net-usb0"
+driver = "linux-netdev"
+owner = "host"
+config = { interface = "usb0" }
+
+[[devices]]
+id = "can0"
+driver = "linux-netdev"
+owner = "host"
+config = { interface = "can0" }
+
+[[devices]]
+id = "usb"
+driver = "linux-usb"
+owner = "host"
+
+[[devices]]
+id = "files"
+driver = "named-files"
+owner = "host"

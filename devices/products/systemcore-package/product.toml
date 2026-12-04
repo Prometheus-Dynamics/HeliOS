@@ -10,6 +10,8 @@ description = "Opkg .ipk packages installing Orion, Lemnos, and Atlas gateway co
 [components]
 systemcore-orion = "components/systemcore-orion/component.toml"
 systemcore-lemnos = "components/systemcore-lemnos/component.toml"
+systemcore-lemnosd = "components/systemcore-lemnosd/component.toml"
+systemcore-lemnos-orion = "components/systemcore-lemnos-orion/component.toml"
 systemcore-config = "components/systemcore-config/component.toml"
 
 [[images]]
@@ -22,6 +24,18 @@ recipe = "ipk-bin"
 name = "systemcore-lemnos"
 board = "../../boards/systemcore/board.toml"
 components = ["systemcore-lemnos"]
+recipe = "ipk-bin"
+
+[[images]]
+name = "systemcore-lemnosd"
+board = "../../boards/systemcore/board.toml"
+components = ["systemcore-lemnosd"]
+recipe = "ipk-bin"
+
+[[images]]
+name = "systemcore-lemnos-orion"
+board = "../../boards/systemcore/board.toml"
+components = ["systemcore-lemnos-orion"]
 recipe = "ipk-bin"
 
 [[images]]

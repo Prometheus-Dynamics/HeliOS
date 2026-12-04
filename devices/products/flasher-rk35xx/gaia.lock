@@ -4,8 +4,8 @@ version = 1
 [source."flasher-lemnos-busybox.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "46143a551b48720bdcde229445119011f1ec52a7"
-commit = "46143a551b48720bdcde229445119011f1ec52a7"
+ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
+commit = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
 
 [source."flasher-lemnos-orion.root"]
 kind = "image"
@@ -15,8 +15,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."flasher-lemnos-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "46143a551b48720bdcde229445119011f1ec52a7"
-commit = "46143a551b48720bdcde229445119011f1ec52a7"
+ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
+commit = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
 
 [source."flasher-lemnos-orion.toolchain.cargo"]
 kind = "download"
@@ -46,8 +46,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."flasher-lemnos-restart.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "46143a551b48720bdcde229445119011f1ec52a7"
-commit = "46143a551b48720bdcde229445119011f1ec52a7"
+ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
+commit = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
 
 [source."flasher-lemnos-restart.toolchain.cargo"]
 kind = "download"
@@ -77,8 +77,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."flasher-lemnosd.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "46143a551b48720bdcde229445119011f1ec52a7"
-commit = "46143a551b48720bdcde229445119011f1ec52a7"
+ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
+commit = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
 
 [source."flasher-lemnosd.toolchain.cargo"]
 kind = "download"
@@ -213,8 +213,8 @@ commit = "5508406582f6f7120dce0c4b3059819a41788db2"
 [source."zero-3e-flasher-board.lemnos"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "46143a551b48720bdcde229445119011f1ec52a7"
-commit = "46143a551b48720bdcde229445119011f1ec52a7"
+ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
+commit = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
 
 [source."zero-3e-flasher-board.root"]
 kind = "image"

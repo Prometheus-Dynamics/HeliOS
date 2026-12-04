@@ -22,7 +22,7 @@ aaa = true
 tuning = "ov9782.toml"
 
 [camera."lemnos:cam0-sensor".preview]
-fps_milli = 5000
+fps_milli = 25000
 max_width = 640
 quality = 65
 output = 1

@@ -6,7 +6,7 @@ description = "Lemnos command-line client (/usr/bin/lemnos-ctl) for SystemCore."
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "46143a551b48720bdcde229445119011f1ec52a7"  # Lemnos 46143a55 (matches workspace Cargo.toml and devices/components/lemnos-ctl)
+ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"  # Lemnos 46143a55 (matches workspace Cargo.toml and devices/components/lemnos-ctl)
 
 [sources.toolchain]
 rust = "1.100.1"
@@ -26,7 +26,7 @@ profile = "service"
 
 [package]
 name = "systemcore-lemnos"
-version = "0.1.0+46143a55"
+version = "0.1.0+b1b3f26e"
 architecture = "aarch64"
 maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
 description = """

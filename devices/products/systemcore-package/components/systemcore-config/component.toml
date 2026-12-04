@@ -17,4 +17,4 @@ Orion and Atlas gateway configuration for SystemCore
 Installs /etc/orion/orion.conf, systemd units for orion-comm, orion-node,
 and atlas-gateway, sysusers for orion/orion-comm, and udev rules for USB boot devices.
 """
-depends = ["systemcore-orion", "systemcore-lemnos"]
+depends = ["systemcore-orion", "systemcore-lemnos", "systemcore-lemnosd", "systemcore-lemnos-orion"]
