@@ -1,25 +1,17 @@
 target/
 build/
 output/
-gaia/build/
-gaia/output/
-.gaia/
-.gaia-target/
-backend/.gaia/
-backend/third_party
-*/.codex-*/*
 .cache/
 .vscode/
 tmp/
 .tmp/
 __pycache__/
 *.pyc
-configs/sdk/offline
-
-# Local-only Cargo overrides for sibling checkouts (see backend/README.md)
-backend/.cargo/local-overrides.toml# Python virtualenvs
 .venv/
 venv/
-# Stray disk images outside gaia/output
 *.img
 *.img.xz
+
+# Live UI prototype workspace (kept separate from the Rust workspace)
+ui-next/node_modules/
+ui-next/dist/

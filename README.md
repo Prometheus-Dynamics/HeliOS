@@ -1,57 +1,44 @@
-# HeliOS OS Image Build Guide
+# HeliOS (`next`)
 
-This repository contains everything needed to produce a bootable HeliOS image for the Raze (Raspberry Pi CM5 with an OV9782 camera), the only device HeliOS supports. Image builds are orchestrated by the Gaia builder CLI (`gaia`) using the in-repo buildchain under `gaia/`; device support comes from the Raze device package in Atlas Hardware Manager (`devices/raze`).
+HeliOS `next` is a ground-up, slim FRC vision shell built on top of the Prometheus Dynamics stack rather than re-implementing it in a monolith.
 
-## Daedalus Type System Notes (Performance-Critical)
+## Stack
 
-HeliOS uses Daedalus to run graphs. The former in-repository `lib-cv` and its
-plugins have been removed; replacement graph nodes must follow `AGENTS.md`.
+HeliOS composes dedicated crates and daemons instead of bundling duplicate subsystems:
 
-Two key points:
+| Layer | Component | Role |
+|---|---|---|
+| Hardware & sensors | **Lemnos** | Board peripherals, IMU, sensor drivers |
+| Transport & robot link | **Orion** | IPC, telemetry, WebSocket stream, live NetworkTables 4 |
+| Camera & frame leases | **Styx** | Zero-copy `styx:frame` capture & DMA-BUF leases |
+| Graph runtime | **Daedalus** | Graph planning, execution (`daedalusd`), and dynamic plugin loading |
+| Computer vision ops | **Eidos** | Full CV op catalog loaded as a Daedalus `cdylib` plugin |
+| OS image assembly | **Gaia** | Reproducible Raze Linux image builder |
+| Device & fleet ops | **Atlas** | Raze board support, discovery, flashing, recovery |
+| FRC shell & UI | **HeliOS** | Lean control API (`helios-api`), web UI, and future `#![no_std]` MCU crate |
 
-1. `TypeExpr` is **graph/UI typing**, not the runtime carrier.
-   - It defines port schemas for the editor/JSON and should be stable at graph boundaries.
+## Workspace Layout
 
-2. GPU/CPU conversions only happen in specific runtime paths.
-   - A node input typed as `Payload<T>` can trigger upload/download (based on `ComputeAffinity` and GPU availability).
-   - A node input typed as plain `T` (e.g. `DynamicImage`) will still work with GPU-resident upstream values: Daedalus will download as needed and then apply registered CPU conversions.
-   - `ErasedPayload` memoization means GPU->CPU downloads are cached across fanout of the same payload; don’t add conversion-only nodes to “dedupe” downloads.
+- `crates/helios-api/` — Zero-dependency HTTP control API shell (default bind `0.0.0.0:5800`, override via `HELIOS_BIND`).
+  - `GET /` — Minimal HTML status page
+  - `GET /health` — Health probe JSON
+  - `GET /v1/info` — Product, version, architecture, and stack metadata JSON
+- `docs/architecture.md` — Layered architecture diagram and the five seam decisions.
+- `TODO.md` — Ground-up wave checklist starting from Wave 0.
+- `AGENTS.md` — Daedalus `next` / Styx frame boundary rules.
 
-For the concrete rules and code-level references, see `AGENTS.md`.
-
-## Requirements
-
-- Rust `1.99.0`, Cargo and `cross` installed.
-- Node `22.20.0`.
-- Bun `1.2.9`.
-- Standard native build packages: `pkg-config`, `turbojpeg-devel`, `nasm`, `cmake`. Cameras go through Styx alone, so neither libcamera nor FFmpeg is needed.
-- Docker or Podman for the `cross` container build stage.
-- Enough disk space for Gaia Buildroot caches (`gaia/build`) and final images (`gaia/output`).
-
-## Bootstrap
-
-Use the pinned local toolchains before running repo validation:
+## Building & Testing
 
 ```bash
-rustup toolchain install 1.99.0
-rustup default 1.99.0
-nvm install 22.20.0
-nvm use 22.20.0
-bun install --cwd ui
-bun install --cwd docs
-cargo run --manifest-path backend/Cargo.toml -p xtask -- validate all
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release --target aarch64-unknown-linux-musl -p helios-api
 ```
 
-## Build Instructions
+## Legacy Reference
 
-See [BUILD.md](BUILD.md) for Gaia install/build steps. In short:
-
-```bash
-./tools/build-os.sh raze            # image in gaia/output/helios-full-raze/images/
-# against a local Atlas checkout (until the pinned Atlas commit is pushed):
-./tools/build-os.sh raze full --set sources.atlas.path=$PWD/../Atlas-Hardware-Manager
-```
+The previous `dev`-era monolith is preserved intact on branch `archive/pre-groundup-next` for reference.
 
 ## License
 
-GPL-2.0-only. See `COPYING`.
+GPL-2.0-only. See `COPYING` and `LICENSE`.

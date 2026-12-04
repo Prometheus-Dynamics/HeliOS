@@ -1,8 +1,0 @@
-config = 3
-description = "Shared network runtime package layer: networkd for the product layers. The USB gadget network (and its dnsmasq) comes from the device package."
-
-[image]
-kind = "buildroot"
-config_overrides = [
-  ["BR2_PACKAGE_SYSTEMD_NETWORKD", "y"],
-]

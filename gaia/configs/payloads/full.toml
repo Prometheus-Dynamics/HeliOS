@@ -1,6 +1,0 @@
-config = 3
-description = "Aggregated full payload layer: the UI's static build."
-
-imports = [
-  "./ui.toml",
-]

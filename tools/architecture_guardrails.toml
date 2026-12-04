@@ -1,2 +1,0 @@
-# Line-limit and forbidden-path rules. The old frontend/ tree was removed;
-# add rules for ui/ here when a file needs a size or ownership guard.
