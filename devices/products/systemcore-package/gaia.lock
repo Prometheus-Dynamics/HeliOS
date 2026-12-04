@@ -4,7 +4,7 @@ version = 1
 [source."systemcore-config.files"]
 kind = "tree"
 path = "components/systemcore-config/files"
-digest = "sha256:01cb22ed2197e22ba9ead7c012df636a276e7eaaab1cb2f8f8bb7d05a0033530"
+digest = "sha256:2bc9d70f70a68bcd3e0d2a2a3100130a8bfcda57631000444027cb57eb70b2ad"
 
 [source."systemcore-lemnos-orion.root"]
 kind = "image"

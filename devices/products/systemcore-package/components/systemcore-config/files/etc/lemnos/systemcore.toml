@@ -1,11 +1,14 @@
 # Pure-userspace Lemnos board description for WPILib SystemCore (vendor Linux CM5).
 # Every device uses owner = "host" (read-only Linux sysfs/procfs; zero lemnos.ko required).
-version = 1
+format = "lemnos.board"
+schema_version = 1
 
 [board]
 id = "systemcore"
-name = "WPILib SystemCore"
 soc = "bcm2712-rp1"
+
+[meta]
+name = "WPILib SystemCore"
 
 [[devices]]
 id = "identity"
