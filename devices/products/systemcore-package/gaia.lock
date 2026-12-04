@@ -4,7 +4,7 @@ version = 1
 [source."systemcore-config.files"]
 kind = "tree"
 path = "components/systemcore-config/files"
-digest = "sha256:fd0f3ffdb8e115c0466115dc978b60a6913a922a63ad0054e5e90c8c6d133b83"
+digest = "sha256:620d6e0709f10d0f171740576c8a0d9a3481a6eb51012a2ea979ea442bafc1b5"
 
 [source."systemcore-helios-api.root"]
 kind = "image"
@@ -40,7 +40,7 @@ digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc
 [source."systemcore-helios-ui.files"]
 kind = "tree"
 path = "components/systemcore-helios-ui/files"
-digest = "sha256:01c84f84ae5f4c5fe239c08d33e1f3bddd5980388cc7b742a6e09afdabd2fa1f"
+digest = "sha256:5790bb8fe2234323363d2ba9a54db9f044605774e766dae744d5b32d7920d77e"
 
 [source."systemcore-lemnos-orion.root"]
 kind = "image"

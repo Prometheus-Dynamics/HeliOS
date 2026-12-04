@@ -1,4 +1,4 @@
-# On-board Atlas Web Mode UI (from Atlas next @ 895f6566) served by helios-api on :5800.
+# On-board Atlas Web Mode UI (from Atlas next @ 1b4fa721) served by helios-api on :5800.
 version = 1
 name = "helios-ui"
 description = "Atlas Web Mode SPA assets installed into /usr/share/helios-ui for helios-api :5800"
@@ -9,6 +9,26 @@ to = "/usr/share/helios-ui/assets/BufferGeometryUtils-DJd_zkhx.js"
 mode = "0644"
 
 [[install]]
+from = { file = "files/assets/GLTFLoader-F6FjP9oJ.js" }
+to = "/usr/share/helios-ui/assets/GLTFLoader-F6FjP9oJ.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/OrbitControls-DVf70a7w.js" }
+to = "/usr/share/helios-ui/assets/OrbitControls-DVf70a7w.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/RoomEnvironment-erpXQC6y.js" }
+to = "/usr/share/helios-ui/assets/RoomEnvironment-erpXQC6y.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/TransformControls-DZiqg4bM.js" }
+to = "/usr/share/helios-ui/assets/TransformControls-DZiqg4bM.js"
+mode = "0644"
+
+[[install]]
 from = { file = "files/assets/core-0_kFspMt.js" }
 to = "/usr/share/helios-ui/assets/core-0_kFspMt.js"
 mode = "0644"
@@ -16,11 +36,6 @@ mode = "0644"
 [[install]]
 from = { file = "files/assets/event-CfcUJN_e.js" }
 to = "/usr/share/helios-ui/assets/event-CfcUJN_e.js"
-mode = "0644"
-
-[[install]]
-from = { file = "files/assets/GLTFLoader-F6FjP9oJ.js" }
-to = "/usr/share/helios-ui/assets/GLTFLoader-F6FjP9oJ.js"
 mode = "0644"
 
 [[install]]
@@ -104,33 +119,18 @@ to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-ext-600-normal-DOrvGEcy.wo
 mode = "0644"
 
 [[install]]
-from = { file = "files/assets/index-DEMnFNaN.js" }
-to = "/usr/share/helios-ui/assets/index-DEMnFNaN.js"
+from = { file = "files/assets/index-BhPxrpsn.css" }
+to = "/usr/share/helios-ui/assets/index-BhPxrpsn.css"
 mode = "0644"
 
 [[install]]
-from = { file = "files/assets/index-DTGqjkQ_.css" }
-to = "/usr/share/helios-ui/assets/index-DTGqjkQ_.css"
-mode = "0644"
-
-[[install]]
-from = { file = "files/assets/OrbitControls-DVf70a7w.js" }
-to = "/usr/share/helios-ui/assets/OrbitControls-DVf70a7w.js"
-mode = "0644"
-
-[[install]]
-from = { file = "files/assets/RoomEnvironment-erpXQC6y.js" }
-to = "/usr/share/helios-ui/assets/RoomEnvironment-erpXQC6y.js"
+from = { file = "files/assets/index-CgEF2Sga.js" }
+to = "/usr/share/helios-ui/assets/index-CgEF2Sga.js"
 mode = "0644"
 
 [[install]]
 from = { file = "files/assets/three.module-CeVBJVoU.js" }
 to = "/usr/share/helios-ui/assets/three.module-CeVBJVoU.js"
-mode = "0644"
-
-[[install]]
-from = { file = "files/assets/TransformControls-DZiqg4bM.js" }
-to = "/usr/share/helios-ui/assets/TransformControls-DZiqg4bM.js"
 mode = "0644"
 
 [[install]]
@@ -142,4 +142,3 @@ mode = "0644"
 from = { file = "files/models/raze-case.glb" }
 to = "/usr/share/helios-ui/models/raze-case.glb"
 mode = "0644"
-
