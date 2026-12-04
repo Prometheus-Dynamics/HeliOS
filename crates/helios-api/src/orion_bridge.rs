@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -9,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orion::actions::{ActionCall, Outcome, Target};
+use orion::node::{HostNameNow, Nt4ConfigNow, Nt4ConfigUpdate};
 use orion::provider::ResourceState;
 use orion::topics::{Back, FieldId, FieldType, Status, Subscriber, TopicsUnder, Under};
 use orion::types::ResourceName;
@@ -27,11 +29,13 @@ const FEED_KEPT: usize = 512;
 const POLL_WAIT: Duration = Duration::from_secs(20);
 const FAST_TICK: Duration = Duration::from_millis(33);
 const FULL_TICK: Duration = Duration::from_secs(1);
+const PEER_SCAN_TICK: Duration = Duration::from_secs(5);
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_EDITOR_BYTES: usize = 256 * 1024;
 const HISTORY_LEN: usize = 60;
 const LOG_RING_MAX: usize = 240;
 const MAX_PIXELS_PER_CALL: usize = 14;
+const MAX_PEERS: usize = 8;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Update {
@@ -134,23 +138,56 @@ enum WorkerCmd {
         args: String,
         reply: mpsc::Sender<Result<String, String>>,
     },
+    Nt4Get {
+        reply: mpsc::Sender<Result<Value, String>>,
+    },
+    Nt4Set {
+        server: Option<String>,
+        name: Option<String>,
+        period_ms: Option<u32>,
+        max_payload: Option<u32>,
+        publish: Vec<String>,
+        accept: Vec<String>,
+        reply: mpsc::Sender<Result<Value, String>>,
+    },
+    Nt4Reset {
+        reply: mpsc::Sender<Result<Value, String>>,
+    },
+    HostnameGet {
+        reply: mpsc::Sender<Result<Value, String>>,
+    },
+    HostnameSet {
+        name: Option<String>,
+        reply: mpsc::Sender<Result<Value, String>>,
+    },
     RefreshNow,
+}
+
+#[derive(Default)]
+struct FleetRegistry {
+    local_id: Option<String>,
+    devices: BTreeMap<String, Value>,
+    senders: BTreeMap<String, mpsc::Sender<WorkerCmd>>,
+    peer_urls: BTreeSet<String>,
 }
 
 pub struct Bridge {
     version: String,
     feed: Arc<Feed>,
     topics: Arc<Mutex<BTreeMap<String, Value>>>,
+    fleet: Arc<Mutex<FleetRegistry>>,
     app_logs: Arc<Mutex<VecDeque<String>>>,
     orion_logs: Arc<Mutex<VecDeque<(u64, String)>>>,
     settings: Arc<Mutex<Value>>,
-    cmd_tx: mpsc::Sender<WorkerCmd>,
+    local_tx: mpsc::Sender<WorkerCmd>,
+    shutdown: Arc<AtomicBool>,
 }
 
 impl Bridge {
     pub fn start(version: &str, shutdown: Arc<AtomicBool>) -> Arc<Self> {
         let feed = Arc::new(Feed::default());
         let topics = Arc::new(Mutex::new(BTreeMap::new()));
+        let fleet = Arc::new(Mutex::new(FleetRegistry::default()));
         let app_logs = Arc::new(Mutex::new(VecDeque::new()));
         let orion_logs = Arc::new(Mutex::new(VecDeque::new()));
         let settings = Arc::new(Mutex::new(json!({
@@ -160,7 +197,6 @@ impl Bridge {
             "theme": "dark",
         })));
 
-        // Seed initial shell topics so the UI renders immediately even before Orion answers.
         {
             let mut map = topics.lock().unwrap_or_else(|e| e.into_inner());
             map.insert(
@@ -178,23 +214,158 @@ impl Bridge {
             );
         }
 
-        let (cmd_tx, cmd_rx) = mpsc::channel();
+        let (local_tx, local_rx) = mpsc::channel();
         let bridge = Arc::new(Self {
             version: version.to_owned(),
             feed: Arc::clone(&feed),
             topics: Arc::clone(&topics),
+            fleet: Arc::clone(&fleet),
             app_logs: Arc::clone(&app_logs),
             orion_logs: Arc::clone(&orion_logs),
             settings: Arc::clone(&settings),
-            cmd_tx,
+            local_tx: local_tx.clone(),
+            shutdown: Arc::clone(&shutdown),
         });
 
+        let primary_addr = match env::var("HELIOS_ORION_ADDR") {
+            Ok(raw) if !raw.trim().is_empty() => raw
+                .trim()
+                .parse::<Address>()
+                .unwrap_or_else(|_| Address::default()),
+            _ => Address::default(),
+        };
+
         let worker_bridge = Arc::clone(&bridge);
+        let worker_sd = Arc::clone(&shutdown);
         let _ = thread::Builder::new()
-            .name("helios-orion".into())
-            .spawn(move || run_orion_worker(worker_bridge, cmd_rx, shutdown));
+            .name("helios-orion-local".into())
+            .spawn(move || {
+                run_orion_worker(
+                    worker_bridge,
+                    primary_addr,
+                    true,
+                    local_tx,
+                    local_rx,
+                    worker_sd,
+                );
+            });
+
+        // Optional static peer URLs (comma-separated, e.g. `orion+tcp://172.31.209.217:9200`).
+        if let Ok(peers_env) = env::var("HELIOS_PEERS") {
+            for raw in peers_env.split(',') {
+                let u = raw.trim();
+                if !u.is_empty() {
+                    bridge.ensure_peer(u);
+                }
+            }
+        }
 
         bridge
+    }
+
+    fn ensure_peer(self: &Arc<Self>, url: &str) {
+        let Ok(addr) = url.parse::<Address>() else {
+            return;
+        };
+        {
+            let mut fleet = self.fleet.lock().unwrap_or_else(|e| e.into_inner());
+            if fleet.peer_urls.len() >= MAX_PEERS || !fleet.peer_urls.insert(url.to_owned()) {
+                return;
+            }
+        }
+        let (tx, rx) = mpsc::channel();
+        let b = Arc::clone(self);
+        let sd = Arc::clone(&self.shutdown);
+        let label = format!("helios-peer-{}", url.len());
+        let _ = thread::Builder::new().name(label).spawn(move || {
+            run_orion_worker(b, addr, false, tx, rx, sd);
+        });
+    }
+
+    fn register_device(
+        &self,
+        board_id: &str,
+        device_json: Value,
+        tx: mpsc::Sender<WorkerCmd>,
+        is_primary: bool,
+    ) {
+        let devices: Vec<Value> = {
+            let mut fleet = self.fleet.lock().unwrap_or_else(|e| e.into_inner());
+            if is_primary {
+                fleet.local_id = Some(board_id.to_owned());
+            }
+            fleet.devices.insert(board_id.to_owned(), device_json);
+            fleet.senders.insert(board_id.to_owned(), tx);
+            fleet.devices.values().cloned().collect()
+        };
+        self.publish(
+            "inventory",
+            json!({
+                "devices": devices,
+                "robots": [],
+                "activity": [],
+            }),
+        );
+    }
+
+    fn update_device(&self, board_id: &str, device_json: Value) {
+        let devices: Vec<Value> = {
+            let mut fleet = self.fleet.lock().unwrap_or_else(|e| e.into_inner());
+            fleet.devices.insert(board_id.to_owned(), device_json);
+            fleet.devices.values().cloned().collect()
+        };
+        self.publish(
+            "inventory",
+            json!({
+                "devices": devices,
+                "robots": [],
+                "activity": [],
+            }),
+        );
+    }
+
+    fn mark_peer_offline(&self, board_id: &str) {
+        let devices: Vec<Value> = {
+            let mut fleet = self.fleet.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(dev) = fleet.devices.get_mut(board_id)
+                && let Some(obj) = dev.as_object_mut()
+            {
+                obj.insert("presence".into(), json!("offline"));
+                obj.insert("health".into(), json!("away"));
+            }
+            fleet.devices.values().cloned().collect()
+        };
+        self.publish(
+            "inventory",
+            json!({
+                "devices": devices,
+                "robots": [],
+                "activity": [],
+            }),
+        );
+    }
+
+    fn sender_for(&self, id: Option<&str>) -> mpsc::Sender<WorkerCmd> {
+        let fleet = self.fleet.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(board_id) = id.filter(|s| !s.trim().is_empty())
+            && let Some(tx) = fleet.senders.get(board_id)
+        {
+            return tx.clone();
+        }
+        if let Some(local_id) = fleet.local_id.as_deref()
+            && let Some(tx) = fleet.senders.get(local_id)
+        {
+            return tx.clone();
+        }
+        self.local_tx.clone()
+    }
+
+    fn local_board_id(&self) -> Option<String> {
+        self.fleet
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .local_id
+            .clone()
     }
 
     pub fn log_line(&self, line: &str) {
@@ -235,6 +406,7 @@ impl Bridge {
     }
 
     fn dispatch_call(&self, name: &str, args: Value) -> Result<Value, String> {
+        let target_id = args.get("id").and_then(Value::as_str);
         match name {
             "snapshot" => {
                 let topics = self
@@ -249,13 +421,23 @@ impl Bridge {
                 }))
             }
             "scan.now" => {
-                let _ = self.cmd_tx.send(WorkerCmd::RefreshNow);
+                let senders: Vec<mpsc::Sender<WorkerCmd>> = self
+                    .fleet
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .senders
+                    .values()
+                    .cloned()
+                    .collect();
+                for tx in senders {
+                    let _ = tx.send(WorkerCmd::RefreshNow);
+                }
                 Ok(Value::Null)
             }
             "scan.pause" | "scan.resume" | "board.close" | "board.busy.stop"
             | "log.first_paint" => Ok(Value::Null),
             "board.open" => {
-                let _ = self.cmd_tx.send(WorkerCmd::RefreshNow);
+                let _ = self.sender_for(target_id).send(WorkerCmd::RefreshNow);
                 Ok(Value::Null)
             }
             "log.ui_error" => {
@@ -294,6 +476,95 @@ impl Bridge {
                 }
                 Ok(Value::Null)
             }
+            "board.nt4.get" => {
+                let (tx, rx) = mpsc::channel();
+                self.sender_for(target_id)
+                    .send(WorkerCmd::Nt4Get { reply: tx })
+                    .map_err(|_| "Orion bridge worker is not running".to_owned())?;
+                rx.recv_timeout(Duration::from_secs(5))
+                    .map_err(|_| "timed out reading NT4 configuration".to_owned())?
+            }
+            "board.nt4.set" => {
+                let mut server = args
+                    .get("server")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if server.is_none()
+                    && let Some(team) = args.get("team").and_then(Value::as_u64)
+                    && team > 0
+                    && team <= 99999
+                {
+                    let a = team / 100;
+                    let b = team % 100;
+                    server = Some(format!("10.{a}.{b}.2:5810"));
+                }
+                let name = args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let period_ms = args
+                    .get("period_ms")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok());
+                let max_payload = args
+                    .get("max_payload")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok());
+                let publish = json_str_list(args.get("publish"));
+                let accept = json_str_list(args.get("accept"));
+                let (tx, rx) = mpsc::channel();
+                self.sender_for(target_id)
+                    .send(WorkerCmd::Nt4Set {
+                        server,
+                        name,
+                        period_ms,
+                        max_payload,
+                        publish,
+                        accept,
+                        reply: tx,
+                    })
+                    .map_err(|_| "Orion bridge worker is not running".to_owned())?;
+                rx.recv_timeout(Duration::from_secs(6))
+                    .map_err(|_| "timed out updating NT4 configuration".to_owned())?
+            }
+            "board.nt4.reset" => {
+                let (tx, rx) = mpsc::channel();
+                self.sender_for(target_id)
+                    .send(WorkerCmd::Nt4Reset { reply: tx })
+                    .map_err(|_| "Orion bridge worker is not running".to_owned())?;
+                rx.recv_timeout(Duration::from_secs(6))
+                    .map_err(|_| "timed out resetting NT4 configuration".to_owned())?
+            }
+            "board.hostname.get" => {
+                let (tx, rx) = mpsc::channel();
+                self.sender_for(target_id)
+                    .send(WorkerCmd::HostnameGet { reply: tx })
+                    .map_err(|_| "Orion bridge worker is not running".to_owned())?;
+                rx.recv_timeout(Duration::from_secs(5))
+                    .map_err(|_| "timed out reading board hostname".to_owned())?
+            }
+            "board.hostname.set" => {
+                let hname = args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let (tx, rx) = mpsc::channel();
+                self.sender_for(target_id)
+                    .send(WorkerCmd::HostnameSet {
+                        name: hname,
+                        reply: tx,
+                    })
+                    .map_err(|_| "Orion bridge worker is not running".to_owned())?;
+                rx.recv_timeout(Duration::from_secs(6))
+                    .map_err(|_| "timed out updating board hostname".to_owned())?
+            }
+            "controller.status" => Ok(self.build_controller_status(target_id)),
             "board.camera.frame" => {
                 let topic = args
                     .get("topic")
@@ -306,7 +577,7 @@ impl Bridge {
                     .unwrap_or("")
                     .to_owned();
                 let (tx, rx) = mpsc::channel();
-                self.cmd_tx
+                self.sender_for(target_id)
                     .send(WorkerCmd::CameraFrame {
                         topic,
                         field,
@@ -324,7 +595,7 @@ impl Bridge {
                     .to_owned();
                 let raw_args = args.get("args").cloned();
                 let (tx, rx) = mpsc::channel();
-                self.cmd_tx
+                self.sender_for(target_id)
                     .send(WorkerCmd::Action {
                         action,
                         args: raw_args,
@@ -338,7 +609,7 @@ impl Bridge {
             }
             "board.locate" => {
                 let (tx, rx) = mpsc::channel();
-                self.cmd_tx
+                self.sender_for(target_id)
                     .send(WorkerCmd::Locate { reply: tx })
                     .map_err(|_| "Orion bridge worker is not running".to_owned())?;
                 let out = rx
@@ -376,7 +647,7 @@ impl Bridge {
                     .and_then(Value::as_str)
                     .map(str::to_owned);
                 let (tx, rx) = mpsc::channel();
-                self.cmd_tx
+                self.sender_for(target_id)
                     .send(WorkerCmd::RingSet {
                         pixels,
                         resource,
@@ -397,7 +668,7 @@ impl Bridge {
                     .and_then(Value::as_bool)
                     .ok_or_else(|| "board.power_switch.set requires `on`".to_owned())?;
                 let (tx, rx) = mpsc::channel();
-                self.cmd_tx
+                self.sender_for(target_id)
                     .send(WorkerCmd::PowerSwitchSet {
                         resource,
                         on,
@@ -457,7 +728,7 @@ impl Bridge {
                     _ => unreachable!(),
                 };
                 let (tx, rx) = mpsc::channel();
-                self.cmd_tx
+                self.sender_for(target_id)
                     .send(WorkerCmd::SlotCall {
                         method: method.to_owned(),
                         args: slot_args,
@@ -511,6 +782,75 @@ impl Bridge {
             }
             _ => Err(format!("`{name}` is not available in on-board web mode")),
         }
+    }
+
+    fn build_controller_status(&self, id: Option<&str>) -> Value {
+        let bid = id
+            .map(str::to_owned)
+            .or_else(|| self.local_board_id())
+            .unwrap_or_default();
+        let topics = self.topics.lock().unwrap_or_else(|e| e.into_inner());
+        let board = topics.get(&format!("board:{bid}")).cloned();
+        let hw_rows: Vec<Value> = board
+            .as_ref()
+            .and_then(|b| b.get("hardware"))
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .map(|d| {
+                        let readings: Vec<Value> = d
+                            .get("readings")
+                            .and_then(Value::as_array)
+                            .map(|rs| {
+                                rs.iter()
+                                    .filter(|r| {
+                                        r.get("number").is_some_and(|v| !v.is_null())
+                                            || r.get("text").is_some_and(|v| !v.is_null())
+                                    })
+                                    .map(|r| {
+                                        let val = if let Some(n) =
+                                            r.get("number").and_then(Value::as_f64)
+                                        {
+                                            if let Some(u) = r.get("unit").and_then(Value::as_str) {
+                                                format!("{n:.1} {u}")
+                                            } else {
+                                                format!("{n:.1}")
+                                            }
+                                        } else {
+                                            r.get("text")
+                                                .and_then(Value::as_str)
+                                                .unwrap_or("")
+                                                .to_owned()
+                                        };
+                                        json!({
+                                            "name": r.get("name").and_then(Value::as_str).unwrap_or(""),
+                                            "value": val,
+                                        })
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        json!({
+                            "name": d.get("name").and_then(Value::as_str).unwrap_or(""),
+                            "shown": d.get("shown").and_then(Value::as_str).unwrap_or(""),
+                            "kind": d.get("kind").cloned().unwrap_or(Value::Null),
+                            "health": d.get("health").cloned().unwrap_or(json!("ok")),
+                            "readings": readings,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        json!({
+            "orion_live": true,
+            "orion_version": self.version,
+            "node_name": bid,
+            "resources": [],
+            "boards_behind": [],
+            "hardware": hw_rows,
+            "packages": [],
+        })
     }
 
     fn fetch_local_logs(&self, limit: usize) -> Value {
@@ -580,8 +920,21 @@ impl Bridge {
     }
 }
 
+fn json_str_list(val: Option<&Value>) -> Vec<String> {
+    let Some(arr) = val.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 struct SessionState {
     board_id: String,
+    node_name: String,
     is_local: bool,
     device_json: Value,
     topics: BTreeMap<String, Subscriber>,
@@ -599,19 +952,13 @@ struct SessionState {
 
 fn run_orion_worker(
     bridge: Arc<Bridge>,
+    addr: Address,
+    is_primary: bool,
+    self_tx: mpsc::Sender<WorkerCmd>,
     cmd_rx: mpsc::Receiver<WorkerCmd>,
     shutdown: Arc<AtomicBool>,
 ) {
-    let addr = match env::var("HELIOS_ORION_ADDR") {
-        Ok(raw) if !raw.trim().is_empty() => match raw.trim().parse::<Address>() {
-            Ok(parsed) => parsed,
-            Err(err) => {
-                bridge.log_line(&format!("invalid HELIOS_ORION_ADDR {raw:?}: {err}"));
-                Address::default()
-            }
-        },
-        _ => Address::default(),
-    };
+    let mut last_board_id: Option<String> = None;
 
     while !shutdown.load(Ordering::Relaxed) {
         let opts = Options {
@@ -621,25 +968,31 @@ fn run_orion_worker(
         let orion = match Orion::connect_with(&addr, "helios-api", opts) {
             Ok(client) => client,
             Err(err) => {
-                bridge.log_line(&format!("orion connect retry ({addr}): {err}"));
+                if is_primary {
+                    bridge.log_line(&format!("orion connect retry ({addr}): {err}"));
+                } else if let Some(bid) = last_board_id.as_deref() {
+                    bridge.mark_peer_offline(bid);
+                }
                 drain_cmds_disconnected(&cmd_rx);
-                thread::sleep(Duration::from_secs(1));
+                thread::sleep(Duration::from_secs(if is_primary { 1 } else { 4 }));
                 continue;
             }
         };
 
         bridge.log_line(&format!("connected to Orion ({addr})"));
-        let mut state = match init_session(&orion, &bridge, &addr) {
+        let mut state = match init_session(&orion, &bridge, &addr, is_primary, self_tx.clone()) {
             Ok(s) => s,
             Err(err) => {
-                bridge.log_line(&format!("orion session init failed: {err}"));
-                thread::sleep(Duration::from_secs(1));
+                bridge.log_line(&format!("orion session init failed ({addr}): {err}"));
+                thread::sleep(Duration::from_secs(2));
                 continue;
             }
         };
+        last_board_id = Some(state.board_id.clone());
 
         let mut last_full = Instant::now() - FULL_TICK;
         let mut last_fast = Instant::now() - FAST_TICK;
+        let mut last_peer_scan = Instant::now() - PEER_SCAN_TICK;
 
         while !shutdown.load(Ordering::Relaxed) {
             let mut force_full = false;
@@ -720,17 +1073,76 @@ fn run_orion_worker(
                         let _ = reply.send(res);
                         force_full = true;
                     }
+                    WorkerCmd::Nt4Get { reply } => {
+                        let res = handle_nt4_get(&orion);
+                        let _ = reply.send(res);
+                    }
+                    WorkerCmd::Nt4Set {
+                        server,
+                        name,
+                        period_ms,
+                        max_payload,
+                        publish,
+                        accept,
+                        reply,
+                    } => {
+                        let res = handle_nt4_set(
+                            &orion,
+                            server.as_deref(),
+                            name.as_deref(),
+                            period_ms,
+                            max_payload,
+                            &publish,
+                            &accept,
+                        );
+                        let _ = reply.send(res);
+                    }
+                    WorkerCmd::Nt4Reset { reply } => {
+                        let res = handle_nt4_reset(&orion);
+                        let _ = reply.send(res);
+                    }
+                    WorkerCmd::HostnameGet { reply } => {
+                        let res = handle_hostname_get(&orion);
+                        let _ = reply.send(res);
+                    }
+                    WorkerCmd::HostnameSet { name, reply } => {
+                        let res = handle_hostname_set(&orion, name.as_deref());
+                        let _ = reply.send(res);
+                        force_full = true;
+                    }
                 }
             }
 
             if let Err(err) = orion.pump(Duration::ZERO) {
-                bridge.log_line(&format!("orion connection lost: {err}"));
+                bridge.log_line(&format!("orion connection lost ({addr}): {err}"));
+                if !is_primary {
+                    bridge.mark_peer_offline(&state.board_id);
+                }
                 break;
+            }
+
+            // Primary Orion session discovers other Orion boards heard on the robot network!
+            if is_primary && last_peer_scan.elapsed() >= PEER_SCAN_TICK {
+                last_peer_scan = Instant::now();
+                if let Ok(heard) = orion.boards() {
+                    for peer in heard.boards {
+                        if peer.name == state.node_name {
+                            continue;
+                        }
+                        if let Some(best) = pick_peer_addr(&peer.addresses) {
+                            let url = best.url(peer.port);
+                            bridge.ensure_peer(&url);
+                        }
+                    }
+                }
             }
 
             if force_full || last_full.elapsed() >= FULL_TICK {
                 if let Err(err) = publish_full(&orion, &bridge, &mut state) {
-                    bridge.log_line(&format!("orion read error: {err}"));
+                    bridge.log_line(&format!("orion read error ({addr}): {err}"));
+                    if !is_primary {
+                        bridge.mark_peer_offline(&state.board_id);
+                    }
                     break;
                 }
                 last_full = Instant::now();
@@ -740,16 +1152,29 @@ fn run_orion_worker(
                 last_fast = Instant::now();
             }
 
-            thread::sleep(Duration::from_millis(12));
+            thread::sleep(Duration::from_millis(if is_primary { 12 } else { 25 }));
         }
     }
 }
 
+fn pick_peer_addr(addrs: &[orion::heard::HeardAt]) -> Option<&orion::heard::HeardAt> {
+    addrs
+        .iter()
+        .find(|a| matches!(a.ip, IpAddr::V4(v4) if !v4.is_loopback()))
+        .or_else(|| addrs.first())
+}
+
 fn drain_cmds_disconnected(rx: &mpsc::Receiver<WorkerCmd>) {
     while let Ok(cmd) = rx.try_recv() {
-        let msg = "local Orion daemon is not answering yet".to_owned();
+        let msg = "Orion daemon is not answering yet".to_owned();
         match cmd {
-            WorkerCmd::CameraFrame { reply, .. } | WorkerCmd::RingSet { reply, .. } => {
+            WorkerCmd::CameraFrame { reply, .. }
+            | WorkerCmd::RingSet { reply, .. }
+            | WorkerCmd::Nt4Get { reply }
+            | WorkerCmd::Nt4Set { reply, .. }
+            | WorkerCmd::Nt4Reset { reply }
+            | WorkerCmd::HostnameGet { reply }
+            | WorkerCmd::HostnameSet { reply, .. } => {
                 let _ = reply.send(Err(msg));
             }
             WorkerCmd::Action { reply, .. }
@@ -763,7 +1188,13 @@ fn drain_cmds_disconnected(rx: &mpsc::Receiver<WorkerCmd>) {
     }
 }
 
-fn init_session(orion: &Orion, bridge: &Bridge, addr: &Address) -> Result<SessionState, String> {
+fn init_session(
+    orion: &Orion,
+    bridge: &Bridge,
+    addr: &Address,
+    is_primary: bool,
+    self_tx: mpsc::Sender<WorkerCmd>,
+) -> Result<SessionState, String> {
     let node = orion.node().map_err(|e| e.to_string())?;
     let fact = |k: &str| -> Option<String> {
         node.facts
@@ -774,9 +1205,19 @@ fn init_session(orion: &Orion, bridge: &Bridge, addr: &Address) -> Result<Sessio
             .filter(|s| !s.is_empty())
     };
 
-    let family = fact("family")
-        .or_else(|| fact("board"))
-        .unwrap_or_else(|| "raze".to_owned());
+    let addr_str = addr.to_string();
+    let is_local = !addr_str.contains("tcp://");
+    let is_systemcore = node.name.to_ascii_lowercase().contains("systemcore")
+        || fact("family").is_some_and(|f| f.eq_ignore_ascii_case("systemcore"))
+        || (is_local && Path::new("/etc/lemnos/systemcore.toml").is_file());
+
+    let family = fact("family").or_else(|| fact("board")).unwrap_or_else(|| {
+        if is_systemcore {
+            "systemcore".to_owned()
+        } else {
+            "raze".to_owned()
+        }
+    });
     let serial = fact("serial")
         .or_else(|| fact("hardware_serial"))
         .unwrap_or_else(|| node.name.clone());
@@ -784,11 +1225,34 @@ fn init_session(orion: &Orion, bridge: &Bridge, addr: &Address) -> Result<Sessio
     let display_name = fact("hostname")
         .or_else(|| fact("product"))
         .unwrap_or_else(|| node.name.clone());
-    let product = fact("product").unwrap_or_else(|| "helios-raze".to_owned());
-    let model = fact("model").unwrap_or_else(|| "HeliOS Raze".to_owned());
+    let product = fact("product").unwrap_or_else(|| {
+        if is_systemcore {
+            "systemcore".to_owned()
+        } else {
+            "helios-raze".to_owned()
+        }
+    });
+    let model = fact("model").unwrap_or_else(|| {
+        if is_systemcore {
+            "WPILib SystemCore".to_owned()
+        } else {
+            "HeliOS Raze".to_owned()
+        }
+    });
     let version = fact("version")
         .or_else(|| fact("slot"))
         .unwrap_or_else(|| bridge.version.clone());
+
+    let ip = fact("ip")
+        .or_else(|| extract_tcp_ip(&addr_str))
+        .or_else(|| if is_local { detect_local_ip() } else { None });
+    let link_label = if is_local {
+        ip.clone().unwrap_or_else(|| "local-board".to_owned())
+    } else {
+        ip.clone().unwrap_or_else(|| addr_str.clone())
+    };
+    let link_name = if is_local { "local" } else { "orion-net" };
+
     let mut versions = serde_json::Map::new();
     versions.insert("product".into(), json!(product));
     versions.insert("version".into(), json!(version));
@@ -804,6 +1268,13 @@ fn init_session(orion: &Orion, bridge: &Bridge, addr: &Address) -> Result<Sessio
     }
 
     let now = now_ms();
+    let app_url = if is_primary {
+        Value::Null
+    } else {
+        ip.as_ref()
+            .map(|host| json!(format!("http://{host}:5800")))
+            .unwrap_or(Value::Null)
+    };
     let device_json = json!({
         "id": board_id,
         "key": { "family": family, "serial": serial },
@@ -815,16 +1286,16 @@ fn init_session(orion: &Orion, bridge: &Bridge, addr: &Address) -> Result<Sessio
             "lemnos": { "state": "answering" },
             "versions": versions,
             "name": node.name,
-            "link": "local-orion",
-            "address": addr.to_string(),
+            "link": link_name,
+            "address": link_label,
             "attributes": attributes,
         },
         "presence": "online",
         "health": "ok",
         "links": [{
-            "link": "local-orion",
+            "link": link_name,
             "kind": { "kind": "ethernet" },
-            "address": addr.to_string(),
+            "address": link_label,
             "last_seen_ms": now,
         }],
         "first_seen_ms": now,
@@ -836,22 +1307,16 @@ fn init_session(orion: &Orion, bridge: &Bridge, addr: &Address) -> Result<Sessio
         ],
         "offers_reported": true,
         "model_name": model,
-        "role": Value::Null,
+        "role": if is_systemcore { json!("controller") } else { Value::Null },
+        "orion_ready": true,
         "default_version": version,
         "serial": serial,
-        "ip": fact("ip"),
+        "ip": ip,
         "mdns_host": fact("hostname").map(|h| format!("{h}.local")),
-        "app_url": Value::Null,
+        "app_url": app_url,
     });
 
-    bridge.publish(
-        "inventory",
-        json!({
-            "devices": [device_json.clone()],
-            "robots": [],
-            "activity": [],
-        }),
-    );
+    bridge.register_device(&board_id, device_json.clone(), self_tx, is_primary);
 
     let mut preview_watches = Vec::new();
     for prefix in ["styx.", "camera."] {
@@ -863,7 +1328,8 @@ fn init_session(orion: &Orion, bridge: &Bridge, addr: &Address) -> Result<Sessio
 
     Ok(SessionState {
         board_id,
-        is_local: !addr.to_string().contains("tcp://"),
+        node_name: node.name,
+        is_local,
         device_json,
         topics: BTreeMap::new(),
         preview_watches,
@@ -877,6 +1343,107 @@ fn init_session(orion: &Orion, bridge: &Bridge, addr: &Address) -> Result<Sessio
         last_slots_at: None,
         said: None,
     })
+}
+
+fn nt4_now_json(now: &Nt4ConfigNow) -> Value {
+    json!({
+        "supported": true,
+        "mode": now.mode,
+        "server": if now.server.is_empty() { Value::Null } else { json!(now.server) },
+        "name": now.name,
+        "period_ms": now.period_ms,
+        "max_payload": now.max_payload,
+        "connected": now.connected,
+        "overridden": now.overridden,
+        "publish": now.publish,
+        "accept": now.accept,
+        "sent": now.sent,
+        "taken": now.taken,
+        "expired": now.expired,
+        "refused": now.refused,
+        "status": if now.connected { "connected" } else if now.mode == "off" { "off" } else { "connecting" },
+    })
+}
+
+fn handle_nt4_get(orion: &Orion) -> Result<Value, String> {
+    match orion.nt4_config() {
+        Ok(now) => Ok(nt4_now_json(&now)),
+        Err(err) => {
+            let msg = err.to_string();
+            if msg.contains("level") || msg.contains("unsupported") {
+                Ok(json!({
+                    "supported": false,
+                    "mode": "off",
+                    "server": Value::Null,
+                    "name": "",
+                    "period_ms": 20,
+                    "max_payload": 1024,
+                    "connected": false,
+                    "overridden": false,
+                    "publish": [],
+                    "accept": [],
+                    "status": "unsupported",
+                    "reason": msg,
+                }))
+            } else {
+                Err(msg)
+            }
+        }
+    }
+}
+
+fn handle_nt4_set(
+    orion: &Orion,
+    server: Option<&str>,
+    name: Option<&str>,
+    period_ms: Option<u32>,
+    max_payload: Option<u32>,
+    publish: &[String],
+    accept: &[String],
+) -> Result<Value, String> {
+    let pub_refs: Vec<&str> = publish.iter().map(String::as_str).collect();
+    let acc_refs: Vec<&str> = accept.iter().map(String::as_str).collect();
+    let update = Nt4ConfigUpdate {
+        server,
+        name,
+        period_ms,
+        max_payload,
+        publish: &pub_refs,
+        accept: &acc_refs,
+    };
+    let now = orion.set_nt4_config(&update).map_err(|e| e.to_string())?;
+    Ok(nt4_now_json(&now))
+}
+
+fn handle_nt4_reset(orion: &Orion) -> Result<Value, String> {
+    let now = orion.reset_nt4_config().map_err(|e| e.to_string())?;
+    Ok(nt4_now_json(&now))
+}
+
+fn hostname_now_json(now: &HostNameNow) -> Value {
+    json!({
+        "supported": true,
+        "hostname": now.name,
+        "default_hostname": now.default,
+        "said": now.said,
+    })
+}
+
+fn handle_hostname_get(orion: &Orion) -> Result<Value, String> {
+    match orion.host_name() {
+        Ok(now) => Ok(hostname_now_json(&now)),
+        Err(err) => Ok(json!({
+            "supported": false,
+            "hostname": "",
+            "default_hostname": "",
+            "said": err.to_string(),
+        })),
+    }
+}
+
+fn handle_hostname_set(orion: &Orion, name: Option<&str>) -> Result<Value, String> {
+    let now = orion.set_host_name(name).map_err(|e| e.to_string())?;
+    Ok(hostname_now_json(&now))
 }
 
 fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Result<(), String> {
@@ -1097,7 +1664,6 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         }));
     }
 
-    // Discover Styx cameras & bridge actions
     state.styx_cameras.clear();
     let mut cam_candidates: BTreeSet<String> = BTreeSet::new();
     for res in &styx_resources {
@@ -1186,7 +1752,6 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         }
     }
 
-    // Drain Orion log lines
     if let Some(log_sub) = state.log_sub.as_mut() {
         let mut guard = bridge.orion_logs.lock().unwrap_or_else(|e| e.into_inner());
         while let orion::topics::Next::Sample(sample) = log_sub.next() {
@@ -1200,7 +1765,6 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         }
     }
 
-    // Refresh slots every 5 s (or on demand)
     if state.slots_resource.is_some()
         && state
             .last_slots_at
@@ -1304,18 +1868,19 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         }),
     );
 
-    // Keep inventory device fresh
     if let Some(obj) = state.device_json.as_object_mut() {
         obj.insert("last_seen_ms".into(), json!(now_ms()));
+        obj.insert("presence".into(), json!("online"));
+        obj.insert(
+            "health".into(),
+            json!(if health_issues.is_empty() {
+                "ok"
+            } else {
+                "fault"
+            }),
+        );
     }
-    bridge.publish(
-        "inventory",
-        json!({
-            "devices": [state.device_json.clone()],
-            "robots": [],
-            "activity": [],
-        }),
-    );
+    bridge.update_device(&state.board_id, state.device_json.clone());
 
     publish_fast(bridge, state);
     Ok(())
@@ -1549,7 +2114,6 @@ fn handle_action(
     action: &str,
     raw_args: Option<Value>,
 ) -> Result<String, String> {
-    // Route Styx actions (`styx.*`) directly to the Orion node action handler.
     if action.starts_with("styx.") {
         let payload = build_styx_payload(raw_args, &state.styx_cameras);
         let node = orion.welcomed().node;
@@ -1581,7 +2145,6 @@ fn handle_action(
         };
     }
 
-    // Route Lemnos `system.<contract>.<method>` actions.
     if let Some((prefix, method)) = action.rsplit_once('.') {
         let wanted_tag = format!("{prefix}/1");
         if let Some((res_name, _)) = state
@@ -1796,6 +2359,47 @@ fn record_said(state: &mut SessionState, what: &str, res: &Result<String, String
         "words": words,
         "at_ms": now_ms(),
     }));
+}
+
+fn extract_tcp_ip(addr: &str) -> Option<String> {
+    let rest = addr.strip_prefix("orion+tcp://")?;
+    let host = rest.split(':').next()?;
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_owned())
+    }
+}
+
+/// Reads non-loopback local IPv4 addresses directly from `/proc/net/fib_trie` (zero external deps).
+fn detect_local_ip() -> Option<String> {
+    let text = fs::read_to_string("/proc/net/fib_trie").ok()?;
+    let mut in_local = false;
+    let mut candidate: Option<Ipv4Addr> = None;
+    let mut prev_ip: Option<Ipv4Addr> = None;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Local:") {
+            in_local = true;
+            continue;
+        }
+        if !in_local {
+            continue;
+        }
+        if let Some(ip_str) = trimmed.strip_prefix("|-- ") {
+            prev_ip = ip_str.trim().parse::<Ipv4Addr>().ok();
+        } else if trimmed.contains("/32 host LOCAL")
+            && let Some(ip) = prev_ip
+            && !ip.is_loopback()
+            && !ip.is_link_local()
+        {
+            if ip.octets()[0] == 172 || ip.octets()[0] == 10 || ip.octets()[0] == 192 {
+                return Some(ip.to_string());
+            }
+            candidate = Some(ip);
+        }
+    }
+    candidate.map(|ip| ip.to_string())
 }
 
 fn file_root_dir(root: &str) -> Option<(PathBuf, bool)> {

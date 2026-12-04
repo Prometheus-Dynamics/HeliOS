@@ -510,6 +510,7 @@ fn mime_type_for(path: &Path) -> &'static str {
         "ico" => "image/x-icon",
         "wasm" => "application/wasm",
         "glb" => "model/gltf-binary",
+        "woff" => "font/woff",
         "woff2" => "font/woff2",
         "txt" => "text/plain; charset=utf-8",
         _ => "application/octet-stream",
