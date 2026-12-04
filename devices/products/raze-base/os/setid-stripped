@@ -1,0 +1,6 @@
+# raze-base: the setuid/setgid entries of Buildroot's root that Gaia clears (not in product.toml keep_setid), each with
+# its reason. scripts/check-slot-setid.sh holds the slot's EROFS to it; scripts/build-product.sh runs it after a build.
+# Approved by the coordinator 2026-11-19 (D1): both lines.
+bin/busybox  FEATURE_SUID is off, so a setuid busybox runs every applet as root; login runs from agetty as root; ping is root-only after the strip and nothing non-root runs it
+# usr/libexec/dbus-daemon-launch-helper is not listed: os/post-fakeroot.sh removes it with dbus (F3-4), so a helper that
+# reaches the slot is an undecided set-id entry and fails the build. That is the check that the trim reached the slot.

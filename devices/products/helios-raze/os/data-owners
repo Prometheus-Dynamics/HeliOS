@@ -1,0 +1,10 @@
+# helios-raze: raze-base's data-owning users and groups plus the HeliOS stack service accounts at fixed ids.
+#   USER UID GROUP GID  reason
+lemnos       900 lemnos       900  lemnosd drops to it (components/lemnos); 993's lemnos is 900:900
+orion        901 orion        901  orion-node runs as it and owns /data/orion/node (components/orion); 993's orion is 901:901
+orion-comm   902 orion-comm   902  the comm core runs as it and owns /data/orion (components/orion); Orion's sysusers fixes 902
+lemnos-orion 903 lemnos-orion 903  lemnos-orion's bridge (components/lemnos); Atlas's choice, 902 being Orion's orion-comm
+-              - appdata      904  the application's data, /data/app and /data/calibrations, root:appdata 2770 (components/raze-base-files)
+styx         905 styx         905  styx-service runs as it and serves /run/styx sockets (components/styx-service)
+daedalusd    906 daedalusd    906  daedalusd runs as it and serves /run/daedalusd sockets (components/daedalusd)
+helios       907 helios       907  helios-api runs as it and writes app state under /data/app (components/helios-api)

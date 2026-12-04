@@ -1,0 +1,14 @@
+# raze-app-example (raze-base's lines and the app's): the users and groups that can own files on /data, at fixed ids (coordinator's ruling 2026-11-20: any user
+# that can own files on /data has a fixed id, so an image update never orphans its files). One line each:
+#   USER UID GROUP GID  reason
+# A group that owns files on /data and is no user's own group has a line with `-` for its user and uid.
+# scripts/check-devices.sh holds the components' [[users]]/[[groups]] declarations to this table; scripts/check-slot-users.sh
+# holds the built root's /etc/passwd and /etc/group to it (scripts/build-product.sh runs it after a build).
+# Source of the ids: 993's root (Raze #2's running image, helios-2026.2.0-dev.993-styx-e1097ec7, its /etc/passwd and
+# /etc/group, read 2026-11-20): route A keeps 993's /data, so these must equal 993's.
+lemnos       900 lemnos       900  lemnosd drops to it (components/lemnos); 993's lemnos is 900:900
+orion        901 orion        901  orion-node runs as it and owns /data/orion/node (components/orion); 993's orion is 901:901
+orion-comm   902 orion-comm   902  the comm core runs as it and owns /data/orion (components/orion); Orion's sysusers fixes 902 (C52); not on 993
+lemnos-orion 903 lemnos-orion 903  lemnos-orion's bridge (components/lemnos); not on 993; Atlas's choice, 902 being Orion's orion-comm
+-              - appdata      904  the application's data, /data/app and /data/calibrations, root:appdata 2770 (components/raze-base-files); node logic writes there as a supplementary group; Atlas's choice, the next id after 903; no user or group has 904 in 993's root (its /etc/passwd and /etc/group, in the saved copy of 993's root) or in this image's own (the build at 3fa8a403), read 2026-11-23; this line reserves it
+example-app  905 example-app  905  the example app runs as it and writes /data/app (components/example-app, this product's); the next id after 904

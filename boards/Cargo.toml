@@ -1,0 +1,37 @@
+[workspace]
+resolver = "3"
+members = [
+    "demo-common",
+    "esp32-c3-lcd-1.47",
+    "esp32-c5-lcd-1.47",
+    "esp32-p4-cv-bench",
+    "esp32-p4-wifi6-poe-eth",
+    "esp32-s3-lcd-1.47b",
+    "esp32-s3-lcd-3.16",
+]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+rust-version = "1.95"
+
+[patch."https://github.com/Prometheus-Dynamics/Styx.git"]
+styx-format = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/format" }
+styx-frame = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/frame" }
+styx-math = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/math" }
+styx-simd = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/simd" }
+
+[profile.dev]
+# Rust debug builds on bare-metal MCUs can exceed flash/RAM or run too slowly;
+# esp-hal recommends optimizing for size even in dev profile.
+opt-level = "s"
+
+[profile.release]
+codegen-units = 1
+debug = 2
+debug-assertions = false
+incremental = false
+lto = "fat"
+opt-level = "s"
+overflow-checks = false

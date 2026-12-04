@@ -1,0 +1,34 @@
+# The bcm2712 flasher's lemnos-restart, in the same form as components/lemnosd, at the flasher's own Lemnos rev.
+# Its own component, not a shared one, because the flasher is pinned at Lemnos next da86d0b3 (FLASH-BCM2712, with
+# reboot_to from 4a65e473), confirmed by the coordinator for the D6 flasher only, while the Raze product and build10
+# stay on their own Lemnos (raze-base: 7b4fdb25). Gaia has no per-product source override, so the rev lives here.
+version = 1
+name = "flasher-lemnos-restart"
+description = "the bcm2712 flasher's lemnos-restart (Lemnos da86d0b3, service profile)"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"  # Lemnos 46143a55 (coordinator 2026-12-03, Layer 4 final convergence: SIM-MEMORY-ISP, LOG-LEVEL, SAMPLE-RETRY, HEALTH-UP, SYSTEM-STATS, NO-BLOCKING-CALLS); before: a3d2f579
+
+# The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
+# lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "lemnos-restart"
+profile = "service"
+
+[[install]]
+from = "bin/lemnos-restart"
+to = "/usr/bin/lemnos-restart"
+mode = "0755"

@@ -1,0 +1,44 @@
+[package]
+name = "esp32-p4-wifi6-poe-eth"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "esp32-p4-wifi6-poe-eth"
+path = "src/main.rs"
+test = false
+bench = false
+
+[features]
+default = []
+# Live OV5647 1296x972@30 and 1920x1080@30 CSI + Eidos wall-tag verification probe.
+hires-probe = []
+# Real OV5647 multi-frame wall-tag clip capture (BTC4 320x240 & 640x480 over UART0).
+clip-capture = []
+# Proof 2: Unthrottled replay of real captured OV5647 BTC4 wall-tag clips (zero synthetic pixels).
+clip-replay = []
+
+[dependencies]
+daedalus-cpu = { path = "/mnt/nvme-wd/agy/wt/daedalus/backends/cpu", default-features = false, features = ["chip"] }
+eidos-aruco = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/aruco", default-features = false }
+eidos-core = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/core", default-features = false }
+eidos-detectors = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/detectors", default-features = false }
+eidos-frame = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/frame", default-features = false }
+embedded-hal = "1.0.0"
+esp32p4 = "0.3.0"
+esp-alloc = { version = "0.11.0", features = ["esp32p4"] }
+esp-backtrace = { version = "0.20.0", features = ["esp32p4", "panic-handler", "println"] }
+esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32p4"] }
+esp-hal = { version = "1.2.3", features = ["esp32p4", "unstable"] }
+esp-println = { version = "0.18.0", default-features = false, features = ["esp32p4", "uart", "colors"] }
+helios-mcu = { path = "/mnt/nvme-wd/agy/wt/helios/backend/src/helios/mcu", default-features = false, features = ["bundled-ui-full"] }
+lab-demo-common = { path = "../demo-common", features = ["esp-clock"] }
+lemnos-contract-net-link = { path = "/mnt/nvme-wd/agy/wt/lemnos/contracts/net-link", default-features = false }
+lemnos-driver-gt911 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/gt911", default-features = false }
+lemnos-driver-ov5647 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/ov5647", default-features = false }
+smoltcp = { version = "0.13.1", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-tcp"] }
+styx-format = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/format", default-features = false }
+styx-simd = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/simd", default-features = false }

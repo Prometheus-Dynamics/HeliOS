@@ -1,0 +1,155 @@
+# Orion's board image: package orion-bin (binary orion), run as Orion's packaging runs it (C52, in the pin since
+# 19be7e04): orion comm as orion-comm (uid 902, group orion, CAP_SYS_TIME and CAP_NET_BIND_SERVICE only), orion node as
+# orion, and the login helper (orion-login.socket, root, socket-activated), the one process that becomes another user. Board-neutral. Built from Orion at
+# d409789edcb06b9c86aefb013ddec79c149b50a3 (Orion next: Windows/macOS portability, its shm crates at
+# Lemnos daa163ae; before: 8631067e). The
+# workspace pins the same Orion rev (Cargo.toml); Atlas pins Lemnos 46143a55 while Orion's shm crates pin
+# Lemnos daa163ae (verified zero diff under shm/ and engine/abi/ between daa163ae and 46143a55).
+# (Pin moves 2-9 had a shm exception; pin move 10 closed it; one rev through 07d6f06b, Atlas 4d14f24c.)
+#
+# Built by Gaia at its pin (3f6e561) for aarch64: bin/orion 5,072,904 bytes, static and stripped (Orion
+# 455a956e, profile service; the Orion's second build was byte-identical). Its cc and env need zig: the
+# [sources.tools] below is Gaia's pinned zig 0.15.2, which Gaia puts on PATH after the toolchain. x86_64
+# build hosts only (the zig download is x86_64). The Orion's size-gate wrappers (scripts/zigcc) are its own.
+#
+# The units and user are Orion's packaging/systemd files, installed at the paths its packaging README
+# gives, unrewritten; the settings are the board's own (files/orion.conf), and the drop-ins in files/ point
+# the state at /data. The user is made at build time too: the image's root is read-only.
+version = 1
+name = "orion"
+description = "Orion: the orion binary as the board's comm core and node logic (orion-bin), its two units, settings, and the orion user"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Orion.git"
+ref = "d409789edcb06b9c86aefb013ddec79c149b50a3"  # Orion d409789e (shm-* pins at Lemnos daa163ae; zero shm/ or engine/abi/ diff vs Lemnos 46143a55); before: 8631067e
+
+# The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
+# lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+# The zig 0.15.2 that cc (scripts/zigcc) runs: Gaia's build tools source, read-only at /tools on the build's PATH.
+[sources.tools]
+download = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "orion-bin"
+profile = "service"
+cc = "/src/scripts/zigcc"
+# ORION_REV: the source revision the binary says ("rev <sha>" in orion/version and --version; Orion I167), the
+# 40-hex [sources.src] ref above; check-devices refuses any other value, so a pin move cannot leave it behind.
+env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=d409789edcb06b9c86aefb013ddec79c149b50a3"
+
+[[install]]
+from = "bin/orion"
+to = "/usr/bin/orion"
+mode = "0755"
+
+[[install]]
+from = { source = "src", path = "packaging/systemd/orion-comm.service" }
+to = "/usr/lib/systemd/system/orion-comm.service"
+mode = "0644"
+
+# The login helper (Orion C52): its socket (orion-comm's alone, mode 0600) and the service it starts.
+[[install]]
+from = { source = "src", path = "packaging/systemd/orion-login.socket" }
+to = "/usr/lib/systemd/system/orion-login.socket"
+mode = "0644"
+
+[[install]]
+from = { source = "src", path = "packaging/systemd/orion-login.service" }
+to = "/usr/lib/systemd/system/orion-login.service"
+mode = "0644"
+
+[[install]]
+from = { source = "src", path = "packaging/systemd/orion-node.service" }
+to = "/usr/lib/systemd/system/orion-node.service"
+mode = "0644"
+
+# The settings: Orion's example with the board's state on /data (files/orion.conf; the reasons are in that file).
+# Replaces the example install, which keeps the state in /var/lib/orion.
+[[install]]
+from = { file = "files/orion.conf" }
+to = "/etc/orion/orion.conf"
+mode = "0644"
+
+# The two units, with drop-ins on Orion's own (Orion's packaging/README: change a unit with a drop-in).
+[[install]]
+from = { file = "files/orion-comm-state.conf" }
+to = "/etc/systemd/system/orion-comm.service.d/10-board-state.conf"
+mode = "0644"
+
+# The same two directories as tmpfiles lines (files/00-orion-state.conf says why).
+[[install]]
+from = { file = "files/00-orion-state.conf" }
+to = "/usr/lib/tmpfiles.d/00-orion-state.conf"
+mode = "0644"
+
+# The comm core's TCP way in on the board's USB address: the environment file the address program writes (ORION_PEER_LISTEN),
+# read with EnvironmentFile=- and ordered After=/Wants= lemnos0-address.service (not Requires: a failed address program must not stop the comm core).
+[[install]]
+from = { file = "files/orion-comm-peer.conf" }
+to = "/etc/systemd/system/orion-comm.service.d/20-raze-peer.conf"
+mode = "0644"
+
+[[install]]
+from = { file = "files/orion-node-state.conf" }
+to = "/etc/systemd/system/orion-node.service.d/10-board-state.conf"
+mode = "0644"
+
+[[install]]
+from = { source = "src", path = "packaging/systemd/orion.sysusers" }
+to = "/usr/lib/sysusers.d/orion.conf"
+mode = "0644"
+
+[[install]]
+from = { source = "src", path = "packaging/systemd/orion.preset" }
+to = "/usr/lib/systemd/system-preset/80-orion.preset"
+mode = "0644"
+
+# The orion user and group, uid and gid 901 (Orion's sysusers file; socket.node_uids = 901 in the
+# settings: keep the two the same). The user also in dialout, for serial links.
+[[groups]]
+name = "orion"
+gid = 901
+
+[[users]]
+name = "orion"
+uid = 901
+group = "orion"
+groups = ["dialout"]
+home = "/var/lib/orion"
+
+# The comm core's user, uid and gid 902 (Orion's sysusers file since C52: `u orion-comm 902`, `m orion-comm orion`,
+# `m orion-comm dialout`). 902 is login.comm_user's default, the one uid the login helper answers.
+[[groups]]
+name = "orion-comm"
+gid = 902
+
+[[users]]
+name = "orion-comm"
+uid = 902
+group = "orion-comm"
+groups = ["orion", "dialout"]
+home = "/var/lib/orion"
+
+[[services]]
+unit = "orion-comm.service"
+enable = true
+
+[[services]]
+unit = "orion-node.service"
+enable = true
+
+[[services]]
+unit = "orion-login.socket"
+enable = true

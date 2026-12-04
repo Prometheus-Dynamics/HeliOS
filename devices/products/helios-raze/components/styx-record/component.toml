@@ -1,0 +1,30 @@
+# Styx recording CLI (styx-record): static aarch64 musl binary for inspecting/importing/exporting
+# styxrec and MCAP recordings directly on the board.
+version = 1
+name = "styx-record"
+description = "Styx recording CLI (styx-record)"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Styx.git"
+ref = "e9139f318728a6d0e40b28319d8385a531c2e50c"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "styx-record"
+profile = "release"
+
+[[install]]
+from = "bin/styx-record"
+to = "/usr/bin/styx-record"
+mode = "0755"

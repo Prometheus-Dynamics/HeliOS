@@ -1,0 +1,19 @@
+# The example app (products/raze-app-example). /data/app is made by the comm core's start (raze-base-files'
+# 30-raze-ways-in.conf), so it starts after it. It never stops trying: Restart with a short wait and no start limit.
+[Unit]
+Description=Example app: a counter in /data/app
+Wants=orion-comm.service
+After=orion-comm.service
+
+[Service]
+User=example-app
+Group=example-app
+SupplementaryGroups=appdata
+UMask=0007
+ExecStart=/usr/libexec/example-app
+Restart=always
+RestartSec=5
+StartLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,138 @@
+# Raze: Raspberry Pi CM5 with an OV9782 global-shutter camera, a 16 GB eMMC (written over USB boot).
+# Board fact: keeps pstore: required. Early-boot and previous-boot kernel logs live in pstore (ramoops-pi5 overlay,
+# lemnos-board.toml [boot] config_lines; PSTORE, PSTORE_RAM, PSTORE_CONSOLE built in, raze.config). The wired
+# serial console (`console=serial0,115200`, no `tty1`; B13 ruling 2026-11-23) is gated by the security-switch
+# `serial-getty@.service.d/30-security-console.conf` drop-in (`scripts/check-console-gate.py`).
+# Extends the BCM2712 family and keeps what the Raze adds: its kernel fragments, the eMMC disk and
+# the USB-boot flasher, and the two firmware overlays its config.txt names ([kernel] overlays). Ported from
+# dev devices/raze/gaia. Untested on board.
+version = 1
+extends = "../../families/bcm2712/family.toml"
+name = "raze"
+description = "Raze (CM5 + OV9782): Raspberry Pi CM5 vision device"
+
+# raze.config: the Raze's kernel decisions, each with its reason in the file. raze-trim.config is
+# applied after it: the install-size trim.
+# No device-tree overlay of ours. The board's devices (I2C, fan PWM, CSI receiver, USB device
+# controller) come from ONE overlay Lemnos generates from the Lemnos board file: a placeholder until it
+# exists (boards/raze/overlay/README.txt). The board has no fan control, I2C, camera receiver or USB
+# gadget from the device tree until then. Provisional.
+[kernel]
+# The Raze's kernel is built with LLVM (Gaia's [kernel] toolchain, coordinator's ruling 2026-11-18: on this board, not the
+# bcm2712 family, until another board of the family needs it): lemnos.ko is Rust, and a Rust kernel is built with clang,
+# the pinned LLVM 23.1.5, rustc 1.99.0 + rust-src and bindgen 0.73.2 (Gaia's pins = scripts/kernel-llvm-tools.sh's).
+# scripts/check-kernel-fragments.sh resolves this board the same way.
+toolchain = "llvm"
+device_tree = "broadcom/bcm2712-rpi-cm5-cm5io"
+# The kernel form the payload's `kernel` role takes (L2d): gzip, as the Pi firmware boots it (the 993 slot's kernel8.img
+# is gzip and boots daily). The bay is sized for the stored file (lemnos-board.toml [boot] bay_kernel_bytes).
+image = "Image.gz"
+# The kernel command line's BASE words (L2d + B13 ruling 2026-11-23): `console=serial0,115200` (no `tty1`;
+# systemd's generated `serial-getty@` on the kernel console is covered by the security-switch drop-in
+# `serial-getty@.service.d/30-security-console.conf`, proven by `scripts/check-console-gate.py`) plus the
+# hash-table sizes dev measured on Raze #1 (docs/prs/B20.md, "Command line"). Gaia adds the generator's words,
+# the components', the recipe's and the per-slot os.slot / os.roothash / os.data and panic=5.
+cmdline = "console=serial0,115200 dhash_entries=16384 ihash_entries=8192 thash_entries=4096 uhash_entries=1024"
+# Lists replace the family's, so the family fragment is named here too (the flasher's built-in options).
+# The in-tree device tree this board boots (PR B16). The kernel build makes it, from the same tree as the
+# Image (raspberrypi/linux b005af66), built with symbols (-@), so the generated overlay applies to it. The
+# firmware package's dtbs (rpi-firmware) are NOT the ones booted: they come from another kernel build.
+# bcm2712-rpi-cm5-cm5io: the CM5 with eMMC (the Raze's 16 GB eMMC), not the CM5 Lite (cm5l: no eMMC). Its
+# sha256 is f773b476... on Raze #2, the bench dtb (checked: the dtb built from this tree matches it).
+fragments = ["../../families/bcm2712/assets/linux.fragment", "kernel/raze.config", "kernel/raze-trim.config"]
+# The firmware overlays the Raze's config.txt names (raze-device.txt today, lemnos-board.toml [boot] once Lemnos's key
+# lands with M36): ramoops-pi5 (pstore in RAM, the board's only early-boot log) and vc4-kms-v3d-pi5. Reason: the
+# kernel build made no .dtbo, so the boot partition had neither and the firmware dropped both lines (M2 link 1's
+# image gap). Built in-tree from the same tree as the dtb (Gaia emits BR2_LINUX_KERNEL_INTREE_DTSO_NAMES;
+# arch/arm64/boot/dts/overlays links to arm's at b005af66), installed into device-trees, fed to Lemnos's
+# boot-partition --firmware through Gaia's @firmware@.
+overlays = ["overlays/ramoops-pi5", "overlays/vc4-kms-v3d-pi5", "overlays/bcm2712d0"]
+# The firmware files each bay set carries (lemnos-board.toml [boot] firmware_files), built as device trees beside the
+# board's own (Gaia 073a2f6e: no extension; the main tree stays first, the one Buildroot boots) into @firmware@.
+extra_device_trees = ["overlays/overlay_map", "overlays/hat_map"]
+
+
+# The eMMC: 30,535,680 sectors (14,910 MiB), the "16 GB" module. MBR, as the slot disk is.
+[disk]
+scheme = "mbr"
+first = "1M"
+alignment = "1M"
+size = "14910M"
+
+# The partitions, in table order (L2-partition-requirements 8.4; Gaia's image_disk reads [disk] and these).
+# p1, the boot partition: FAT (MBR type 0x0c, FAT32 LBA, the type dev's slot disk used), which the boot ROM reads
+# config.txt, the pointers and the slot bays from. Exactly the slot-boot product's `boot_size` (82,837,504 =
+# 79 MiB, 8.4: three bay sets with a gzip kernel); check-devices requires the two to agree. Its content is
+# `lemnos-ctl boot-partition`'s image.
+# Not carried from dev: the MBR active flag (the Pi boot ROM finds the FAT partition without it, and Gaia's board
+# schema has no such field) and dev's disk signature 0x5056525a (nothing names a partition by PARTUUID: the slot
+# words name the eMMC by its device-tree path, os.src.rpi-boot-mode-1).
+[[partitions]]
+name = "boot"
+role = "boot"
+type = "0x0c"
+size = "82837504"
+
+# p2, the data partition: Linux (0x83), the slots and the slot state. The LAST partition. Its size is fitted to each
+# product's tree (Gaia 25545e8a DATA-FIT, Gaia docs/data-partition.md; coordinator ruling 2026-11-30): the smallest ext4,
+# in whole MiB, that holds the first slot and its records with the product's data shape (Lemnos's contract, -i 16384
+# -O meta_bg,^resize_inode -J size=4, full-group inode tables: products/raze-base/product.toml), plus `margin`. So each
+# product's image carries its own p2 and this board carries no product's number. Measured 2026-11-30 on raze-base, margin
+# included: 39 MiB, 8,192 inodes; grown to the eMMC's end (resize2fs on a copy), 950,272 inodes, one per 16 KiB.
+# There is NO room for a second slot here, on purpose: Lemnos grows p2 to the
+# disk's end at the first start, before any update can happen (Lemnos M36b), and the live-install reserve (reserve_mb,
+# lemnos-board.toml) is the rule for updates. If that grow fails, installs are refused with words.
+# margin = 8M: room for a few MB of slot growth between building a product and its next measured fit (the 8 MiB the
+# fixed PV size carried). Lemnos's offline writer checks only that the first slot fits (no reserve).
+# max = 12782M: raze-lemnos-board's data run names @data-size@, which is `max`, so Gaia requires it. It is the most a first
+# slot may fill and still leave reserve_mb after the first-start grow: the eMMC's 14,910 MiB ([disk] size), less the
+# 80 MiB before p2 (1 MiB `first` + p1's 79 MiB), less reserve_mb's 2,048 MiB = 12,782 MiB. A tree past it fails the
+# build with both numbers, instead of making an image whose first live install would be refused for room.
+# History: the hand-worked fixed sizes, 38 MiB for D1's slot and 169 MiB for the PV 2027 slot, are in
+# docs/prs/D1-slot-disk.md and in git history (8e935b4f).
+# The one place for these settings: Gaia takes the partition from here; product.toml has no data size, and check-devices has
+# no rule for it.
+[[partitions]]
+name = "data"
+role = "data"
+type = "0x83"
+size = "fit"
+margin = "8M"
+max = "12782M"
+
+# Written over USB boot: the boot ROM takes the family's bootfiles and Atlas's loader writes the eMMC.
+[flash]
+methods = ["usb-boot"]
+# What the image is written to: the CM5's eMMC (Gaia's @medium@; slot.json's medium rides in pin move 2).
+medium = "emmc"
+
+# The board's boot firmware: the Raspberry Pi boot ROM, which reads config.txt, default.txt and trial.txt from the
+# boot partition and restarts into a slot by tryboot. Gaia reads it for the kernel contract (the mailbox and firmware
+# drivers built in, families' kernel contract version 2) and the Lemnos board file's system-slots `record` must agree
+# (scripts/check-devices.sh, firmware_rule: rpi-tryboot is record "tryboot"). PR B32.
+[boot]
+firmware = "rpi-tryboot"
+
+# CM5 bootloader self-update EEPROM (rpi-eeprom 2025-12-08, VERSION:2226a853,
+# BUILD_TIMESTAMP=1765222194, BOOT_ORDER=0xf2461, POWER_OFF_ON_HALT=1).
+# Verified on hardware: brand-new CM5 3b10f9c1 (da0d98773b10f9c1, 2026-12-02)
+# self-updated from factory EEPROM to 2025-12-08 on first boot and booted cleanly.
+# Baked declaratively onto p1 by `lemnos-ctl boot-partition --extra-file` (Lemnos
+# fe9a6282, Gaia 05fb74e8); cleanly ignored by `flasher-bcm2712`'s ramdisk recipe.
+#   pieeprom.upd sha256: aef058c6c223ece5f567ac671ea253943da3227d28536b6b837967f8288beb66
+#   pieeprom.sig sha256: 66a716ef29777cf5ace2cb2fbab42bdb4c1416a0a4aef1ef50fcbe06cb62b0f3
+[[boot.extra_files]]
+from = { file = "../../families/bcm2712/eeprom/pieeprom-2025-12-08.upd" }
+to = "pieeprom.upd"
+
+[[boot.extra_files]]
+from = { file = "../../families/bcm2712/eeprom/pieeprom-2025-12-08.sig" }
+to = "pieeprom.sig"
+
+# The Lemnos board file: lemnosd's /etc/lemnos/board.toml, written to Lemnos Q2d (lemnos-board.toml beside this
+# file). raze-lemnos-board installs it by this name, and check-devices.sh requires it of every product that
+# carries lemnosd.
+[descriptions]
+lemnos = "lemnos-board.toml"
+# The flasher's board file (products/flasher-bcm2712, D6): Lemnos bcm2712-flasher.toml with the Raze's id.
+flasher-lemnos = "flasher-lemnos-board.toml"

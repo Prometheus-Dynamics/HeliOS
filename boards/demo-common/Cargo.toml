@@ -1,0 +1,47 @@
+[package]
+name = "lab-demo-common"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# Enable on no-CAS targets whose HAL supplies the portable-atomic backend
+# (e.g. ESP32-C3 via esp-hal's `unsafe-assume-single-core`).
+portable-atomic = [
+    "eidos-core/portable-atomic",
+    "dep:styx-frame",
+    "styx-frame/portable-atomic",
+]
+# Enable on no-CAS targets that use `critical-section` as the portable-atomic backend.
+critical-section = [
+    "portable-atomic",
+    "eidos-core/critical-section",
+    "styx-frame/critical-section",
+]
+# Optional ESP-HAL board adapters (disabled by default so host/x86_64 builds stay HAL-free).
+esp-clock = ["dep:esp-hal"]
+esp-spi-dma = ["dep:esp-hal"]
+# Enable on ESP chips whose `esp_hal::dma::Preparation` carries the `accesses_psram` field (e.g. C5/S3/P4).
+esp-spi-dma-psram = ["esp-spi-dma"]
+esp-ws2812 = ["dep:esp-hal", "dep:lemnos-driver-ws2812"]
+st7789-tuning = ["dep:lemnos-contract-display", "dep:lemnos-driver-st7789", "dep:lemnos-hal"]
+helios-obs = ["dep:helios-mcu"]
+
+[dependencies]
+daedalus-cpu = { path = "/mnt/nvme-wd/agy/wt/daedalus/backends/cpu", default-features = false, features = ["chip"] }
+eidos-aruco = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/aruco", default-features = false }
+eidos-core = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/core", default-features = false }
+eidos-detectors = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/detectors", default-features = false }
+eidos-frame = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/frame", default-features = false }
+esp-hal = { version = "1.2.3", optional = true }
+helios-mcu = { path = "/mnt/nvme-wd/agy/wt/helios/backend/src/helios/mcu", default-features = false, optional = true }
+lemnos-contract-display = { path = "/mnt/nvme-wd/agy/wt/lemnos/contracts/display", default-features = false, optional = true }
+lemnos-driver-st7789 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/st7789", default-features = false, optional = true }
+lemnos-driver-ws2812 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/ws2812", default-features = false, optional = true }
+lemnos-hal = { path = "/mnt/nvme-wd/agy/wt/lemnos/engine/hal", default-features = false, optional = true }
+styx-format = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/format", default-features = false }
+styx-frame = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/frame", default-features = false, optional = true }
+styx-simd = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/simd", default-features = false }

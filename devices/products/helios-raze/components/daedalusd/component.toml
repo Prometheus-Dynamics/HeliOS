@@ -1,0 +1,82 @@
+# Daedalus graph runtime daemon (daedalusd) for helios-raze.
+# Built against aarch64-unknown-linux-gnu (glibc 2.36 via zig 0.15.2) because daedalusd dynamically
+# loads native plugin shared libraries (/usr/lib/daedalusd/plugins/*.so) via dlopen(), which static
+# musl binaries cannot do.
+version = 1
+name = "daedalusd"
+description = "Daedalus graph runtime daemon (daedalusd, glibc dynamic for plugin dlopen), config, units, and user"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Daedalus.git"
+ref = "4d0ec4d54183499ee7b4af65f5e5bce20fa27f46"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-gnu"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[sources.tools]
+download = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "daedalusd"
+profile = "release"
+triple = "aarch64-unknown-linux-gnu"
+linker = "/src/scripts/board/zigcc.sh"
+env = "ZIG_TARGET=aarch64-linux-gnu.2.36\nZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache"
+
+[[install]]
+from = "bin/daedalusd"
+to = "/usr/bin/daedalusd"
+mode = "0755"
+
+[[install]]
+from = { source = "src", path = "service/daedalusd/packaging/daedalusd.toml" }
+to = "/etc/daedalusd/daedalusd.toml"
+mode = "0644"
+
+[[install]]
+from = { source = "src", path = "service/daedalusd/packaging/daedalusd.service" }
+to = "/usr/lib/systemd/system/daedalusd.service"
+mode = "0644"
+
+[[install]]
+from = { source = "src", path = "service/daedalusd/packaging/daedalusd.socket" }
+to = "/usr/lib/systemd/system/daedalusd.socket"
+mode = "0644"
+
+[[install]]
+from = { source = "src", path = "service/daedalusd/packaging/tmpfiles.conf" }
+to = "/usr/lib/tmpfiles.d/daedalusd.conf"
+mode = "0644"
+
+[[install]]
+from = { file = "files/daedalusd.sysusers" }
+to = "/usr/lib/sysusers.d/daedalusd.conf"
+mode = "0644"
+
+[[groups]]
+name = "daedalusd"
+gid = 906
+
+[[users]]
+name = "daedalusd"
+uid = 906
+group = "daedalusd"
+groups = ["styx", "orion"]
+home = "/"
+
+[[services]]
+unit = "daedalusd.socket"
+enable = true
+
+[[services]]
+unit = "daedalusd.service"
+enable = true

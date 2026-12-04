@@ -1,0 +1,49 @@
+# HeliOS next HTTP control API shell (helios-api), static aarch64 musl binary listening on :5800.
+version = 1
+name = "helios-api"
+description = "HeliOS next HTTP control API (helios-api) listening on :5800, its unit, and its user"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/HeliOS.git"
+ref = "10ed537e4602c4501f3414ff81b5a361a4705f11"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "helios-api"
+profile = "release"
+
+[[install]]
+from = "bin/helios-api"
+to = "/usr/bin/helios-api"
+mode = "0755"
+
+[[install]]
+from = { file = "files/helios-api.service" }
+to = "/usr/lib/systemd/system/helios-api.service"
+mode = "0644"
+
+[[groups]]
+name = "helios"
+gid = 907
+
+[[users]]
+name = "helios"
+uid = 907
+group = "helios"
+groups = ["appdata", "orion", "styx", "daedalusd"]
+home = "/data/app"
+
+[[services]]
+unit = "helios-api.service"
+enable = true

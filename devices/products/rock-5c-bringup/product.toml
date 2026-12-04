@@ -1,0 +1,44 @@
+# ROCK 5C bring-up: the base OS (folded here from rock-5c-base, deleted in Z2) plus the DEV-ONLY way in (the bench SSH public key). DEV ONLY: the one
+# place a dev-only unit is allowed; the base product stays clean. No Lemnos and no Orion: they are not on a
+# bring-up board.
+#
+# The ROCK 5C USB restriction (INPUTS.md: "do NOT build a ROCK 5C image for a person to plug in as a USB
+# device before Lemnos Q2g") does NOT apply to this product: it has no USB gadget, and the board's
+# device-mode port (usb_host0_xhci) is not enabled in this image. Its connectors are host-only in the
+# tree (lemnos-board.pending.toml's device entries are commented out, B15), so nothing here drives the
+# switched VBUS line (GPIO0 PD4) as a device port. The first proof is Ethernet, DHCP on eth0 through
+# systemd-networkd (from the base). The bench public key is the named input `bench-key`.
+# Untested on board: nothing here has booted; the user flashes the card.
+# DO NOT CONNECT ANY OF THIS BOARD'S USB PORTS TO A PC. This image enables no USB device port and has no
+# gadget, so every USB port on the board is a HOST port that supplies 5 V. Two supplies on one cable can
+# damage the PC's port or the board. Reach the board over Ethernet only. (Condition set by the
+# coordinator on 2026-11-13 for keeping this product out of pending/; README.md in this directory is
+# the list of what a person should see.)
+version = 1
+name = "rock-5c-bringup"
+description = "ROCK 5C bring-up: the base OS plus the dev-only SSH key (Ethernet first; no USB network on this board's tree). USB ports are host ports: never connect one to a PC."
+
+[sources.buildroot]
+git = "https://gitlab.com/buildroot.org/buildroot.git"
+ref = "2026.02.3"
+
+[components]
+bringup-network = "../../components/bringup-network/component.toml"
+bringup-alive = "../../components/bringup-alive/component.toml"
+bringup-alive-settings = "components/bringup-alive-settings/component.toml"
+radxa-rock-5c-extlinux = "../../components/radxa-rock-5c-extlinux/component.toml"
+dev-bench-ssh-key = "components/dev-bench-ssh-key/component.toml"
+dev-bringup-hostkey = "../../components/dev-bringup-hostkey/component.toml"
+
+[[images]]
+name = "rock-5c-bringup"
+board = "../../boards/radxa-rock-5c/board.toml"
+components = ["radxa-rock-5c-extlinux", "dev-bench-ssh-key", "dev-bringup-hostkey", "bringup-alive", "bringup-alive-settings", "bringup-network"]
+# The base OS fragment, then the bring-up's own (dropbear, the serial getty).
+os = { provider = "buildroot", source = "buildroot", fragments = ["os.fragment"] }
+recipe = "sd-image"
+budget = "1G"
+
+[images.settings]
+# Names the disk (required by sd-image; the base OS that used to be a separate product is folded into os.fragment).
+id = "rock-5c-bringup"

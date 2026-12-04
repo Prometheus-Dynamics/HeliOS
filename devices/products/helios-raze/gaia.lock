@@ -1,0 +1,576 @@
+# Written by `gaia lock`. Do not edit.
+version = 1
+
+[source."daedalus-ctl.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."daedalus-ctl.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Daedalus.git"
+ref = "4d0ec4d54183499ee7b4af65f5e5bce20fa27f46"
+commit = "4d0ec4d54183499ee7b4af65f5e5bce20fa27f46"
+
+[source."daedalus-ctl.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."daedalus-ctl.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."daedalus-ctl.toolchain.std.aarch64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz"
+digest = "sha256:0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26"
+
+[source."daedalus-ctl.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."daedalus-ctl.tools"]
+kind = "download"
+url = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239"
+
+[source."daedalusd.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."daedalusd.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Daedalus.git"
+ref = "4d0ec4d54183499ee7b4af65f5e5bce20fa27f46"
+commit = "4d0ec4d54183499ee7b4af65f5e5bce20fa27f46"
+
+[source."daedalusd.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."daedalusd.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."daedalusd.toolchain.std.aarch64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz"
+digest = "sha256:0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26"
+
+[source."daedalusd.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."daedalusd.tools"]
+kind = "download"
+url = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239"
+
+[source."eidos-plugin.root"]
+kind = "dockerfile"
+path = "components/eidos-plugin/docker/Dockerfile"
+digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd9"
+
+[source."eidos-plugin.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Eidos.git"
+ref = "b5b8e4abea3a0bcb9bfa245844a5a5199ab13942"
+commit = "b5b8e4abea3a0bcb9bfa245844a5a5199ab13942"
+
+[source."eidos-plugin.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."eidos-plugin.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."eidos-plugin.toolchain.std.aarch64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz"
+digest = "sha256:0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26"
+
+[source."eidos-plugin.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."eidos-plugin.tools"]
+kind = "download"
+url = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239"
+
+[source."extends.raze-base"]
+kind = "product"
+path = "../raze-base/product.toml"
+digest = "sha256:cc955e276e242bc9e9df7cbb18269368ea9198e68bd0d7d6c5131bb493a49e0c"
+
+[source."helios-api.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."helios-api.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/HeliOS.git"
+ref = "10ed537e4602c4501f3414ff81b5a361a4705f11"
+commit = "10ed537e4602c4501f3414ff81b5a361a4705f11"
+
+[source."helios-api.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."helios-api.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."helios-api.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."helios-api.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."helios-raze.buildroot"]
+kind = "git"
+url = "https://gitlab.com/buildroot.org/buildroot.git"
+ref = "2026.08"
+commit = "d5180309b1b66ef3b8eaccca70ad69be8e0729a1"
+
+[source."lemnos-ctl.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."lemnos-ctl.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"
+commit = "46143a551b48720bdcde229445119011f1ec52a7"
+
+[source."lemnos-ctl.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."lemnos-ctl.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."lemnos-ctl.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."lemnos-ctl.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."lemnos-module.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"
+commit = "46143a551b48720bdcde229445119011f1ec52a7"
+
+[source."lemnos-orion.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."lemnos-orion.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"
+commit = "46143a551b48720bdcde229445119011f1ec52a7"
+
+[source."lemnos-orion.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."lemnos-orion.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."lemnos-orion.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."lemnos-orion.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."lemnos-restart.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."lemnos-restart.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"
+commit = "46143a551b48720bdcde229445119011f1ec52a7"
+
+[source."lemnos-restart.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."lemnos-restart.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."lemnos-restart.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."lemnos-restart.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."lemnos-slot-init.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."lemnos-slot-init.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"
+commit = "46143a551b48720bdcde229445119011f1ec52a7"
+
+[source."lemnos-slot-init.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."lemnos-slot-init.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."lemnos-slot-init.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."lemnos-slot-init.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."lemnos.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"
+commit = "46143a551b48720bdcde229445119011f1ec52a7"
+
+[source."lemnosd.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."lemnosd.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"
+commit = "46143a551b48720bdcde229445119011f1ec52a7"
+
+[source."lemnosd.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."lemnosd.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."lemnosd.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."lemnosd.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."orion-recovery.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."orion-recovery.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Orion.git"
+ref = "d409789edcb06b9c86aefb013ddec79c149b50a3"
+commit = "d409789edcb06b9c86aefb013ddec79c149b50a3"
+
+[source."orion-recovery.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."orion-recovery.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."orion-recovery.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."orion-recovery.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."orion-recovery.tools"]
+kind = "download"
+url = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239"
+
+[source."orion.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."orion.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Orion.git"
+ref = "d409789edcb06b9c86aefb013ddec79c149b50a3"
+commit = "d409789edcb06b9c86aefb013ddec79c149b50a3"
+
+[source."orion.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."orion.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."orion.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."orion.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."orion.tools"]
+kind = "download"
+url = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239"
+
+[source."raze-base.os.downloads"]
+kind = "downloads"
+inputs = "sha256:34def598912799173ce53f367bb00dc3b36a337cedca5fd0ab3937ca1cb29065"
+files = [
+  { path = "acl/acl-2.4.0.tar.xz", digest = "sha256:e661131456d2708a01c614a0f400e11d7d1bfaeb6f3e74b75bb980b72f0161a3", hashed = "hash-file", urls = ["https://download.savannah.nongnu.org/releases/acl/acl-2.4.0.tar.xz", "https://sources.buildroot.net/acl/acl-2.4.0.tar.xz", "https://sources.buildroot.net/acl-2.4.0.tar.xz"] },
+  { path = "attr/attr-2.6.0.tar.xz", digest = "sha256:6c8a2148a7b85043b68492bce43316b0e2e214fc4e628c7ede078e76e216330b", hashed = "hash-file", urls = ["http://download.savannah.gnu.org/releases/attr/attr-2.6.0.tar.xz", "https://sources.buildroot.net/attr/attr-2.6.0.tar.xz", "https://sources.buildroot.net/attr-2.6.0.tar.xz"] },
+  { path = "autoconf-archive/autoconf-archive-2024.10.16.tar.xz", digest = "sha256:7bcd5d001916f3a50ed7436f4f700e3d2b1bade3ed803219c592d62502a57363", hashed = "hash-file", urls = ["https://ftpmirror.gnu.org/autoconf-archive/autoconf-archive-2024.10.16.tar.xz", "https://sources.buildroot.net/autoconf-archive/autoconf-archive-2024.10.16.tar.xz", "https://sources.buildroot.net/autoconf-archive-2024.10.16.tar.xz"] },
+  { path = "autoconf/autoconf-2.73.tar.xz", digest = "sha256:9fd672b1c8425fac2fa67fa0477b990987268b90ff36d5f016dae57be0d6b52e", hashed = "hash-file", urls = ["https://ftpmirror.gnu.org/autoconf/autoconf-2.73.tar.xz", "https://sources.buildroot.net/autoconf/autoconf-2.73.tar.xz", "https://sources.buildroot.net/autoconf-2.73.tar.xz"] },
+  { path = "automake/automake-1.16.5.tar.xz", digest = "sha256:f01d58cd6d9d77fbdca9eb4bbd5ead1988228fdb73d6f7a201f5f8d6b118b469", hashed = "hash-file", urls = ["https://ftpmirror.gnu.org/automake/automake-1.16.5.tar.xz", "https://sources.buildroot.net/automake/automake-1.16.5.tar.xz", "https://sources.buildroot.net/automake-1.16.5.tar.xz"] },
+  { path = "busybox/busybox-1.38.0.tar.bz2", digest = "sha256:34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2", hashed = "hash-file", urls = ["https://www.busybox.net/downloads/busybox-1.38.0.tar.bz2", "https://sources.buildroot.net/busybox/busybox-1.38.0.tar.bz2", "https://sources.buildroot.net/busybox-1.38.0.tar.bz2"] },
+  { path = "cryptsetup/cryptsetup-2.8.7.tar.xz", digest = "sha256:e776f0d381e86ca61042c457069491fe8e0ac286780c7c3b1e4f9921abc961da", hashed = "hash-file", urls = ["https://cdn.kernel.org/pub/linux/utils/cryptsetup/v2.8/cryptsetup-2.8.7.tar.xz", "https://sources.buildroot.net/cryptsetup/cryptsetup-2.8.7.tar.xz", "https://sources.buildroot.net/cryptsetup-2.8.7.tar.xz"] },
+  { path = "dbus/dbus-1.16.2.tar.xz", digest = "sha256:0ba2a1a4b16afe7bceb2c07e9ce99a8c2c3508e5dec290dbb643384bd6beb7e2", hashed = "hash-file", urls = ["https://dbus.freedesktop.org/releases/dbus/dbus-1.16.2.tar.xz", "https://sources.buildroot.net/dbus/dbus-1.16.2.tar.xz", "https://sources.buildroot.net/dbus-1.16.2.tar.xz"] },
+  { path = "dtc/dtc-1.7.2.tar.xz", digest = "sha256:92d8ca769805ae1f176204230438fe52808f4e1c7944053c9eec0e649b237539", hashed = "hash-file", urls = ["https://www.kernel.org/pub/software/utils/dtc/dtc-1.7.2.tar.xz", "https://sources.buildroot.net/dtc/dtc-1.7.2.tar.xz", "https://sources.buildroot.net/dtc-1.7.2.tar.xz"] },
+  { path = "erofs-utils/erofs-utils-1.8.10.tar.gz", digest = "sha256:05eb4edebe11decce6ecb34e98d2f80c8cd283c2f2967d8ba7efd58418570514", hashed = "hash-file", urls = ["https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/snapshot/erofs-utils-1.8.10.tar.gz", "https://sources.buildroot.net/erofs-utils/erofs-utils-1.8.10.tar.gz", "https://sources.buildroot.net/erofs-utils-1.8.10.tar.gz"] },
+  { path = "expat/expat-2.8.4.tar.xz", digest = "sha256:656ae1cc8da3b4ea513bb4e254f33e6243938084c0ec6239da873376b09985a7", hashed = "hash-file", urls = ["https://github.com/libexpat/libexpat/releases/download/R_2_8_4/expat-2.8.4.tar.xz", "https://sources.buildroot.net/expat/expat-2.8.4.tar.xz", "https://sources.buildroot.net/expat-2.8.4.tar.xz"] },
+  { path = "fakeroot/fakeroot_1.37.2.orig.tar.gz", digest = "sha256:0eea60fbe89771b88fcf415c8f2f0a6ccfe9edebbcf3ba5dc0212718d98884db", hashed = "hash-file", urls = ["https://snapshot.debian.org/archive/debian/20260401T000000Z/pool/main/f/fakeroot/fakeroot_1.37.2.orig.tar.gz", "https://sources.buildroot.net/fakeroot/fakeroot_1.37.2.orig.tar.gz", "https://sources.buildroot.net/fakeroot_1.37.2.orig.tar.gz"] },
+  { path = "gperf/gperf-3.3.tar.gz", digest = "sha256:fd87e0aba7e43ae054837afd6cd4db03a3f2693deb3619085e6ed9d8d9604ad8", hashed = "hash-file", urls = ["https://ftpmirror.gnu.org/gperf/gperf-3.3.tar.gz", "https://sources.buildroot.net/gperf/gperf-3.3.tar.gz", "https://sources.buildroot.net/gperf-3.3.tar.gz"] },
+  { path = "json-c/json-c-0.18.tar.gz", digest = "sha256:876ab046479166b869afc6896d288183bbc0e5843f141200c677b3e8dfb11724", hashed = "hash-file", urls = ["https://s3.amazonaws.com/json-c_releases/releases/json-c-0.18.tar.gz", "https://sources.buildroot.net/json-c/json-c-0.18.tar.gz", "https://sources.buildroot.net/json-c-0.18.tar.gz"] },
+  { path = "kbd/kbd-2.9.0.tar.xz", digest = "sha256:fb3197f17a99eb44d22a3a1a71f755f9622dd963e66acfdea1a45120951b02ed", hashed = "hash-file", urls = ["https://cdn.kernel.org/pub/linux/utils/kbd/kbd-2.9.0.tar.xz", "https://sources.buildroot.net/kbd/kbd-2.9.0.tar.xz", "https://sources.buildroot.net/kbd-2.9.0.tar.xz"] },
+  { path = "kmod/kmod-34.2.tar.xz", digest = "sha256:5a5d5073070cc7e0c7a7a3c6ec2a0e1780850c8b47b3e3892226b93ffcb9cb54", hashed = "hash-file", urls = ["https://cdn.kernel.org/pub/linux/utils/kernel/kmod/kmod-34.2.tar.xz", "https://sources.buildroot.net/kmod/kmod-34.2.tar.xz", "https://sources.buildroot.net/kmod-34.2.tar.xz"] },
+  { path = "libaio/libaio-0.3.113.tar.gz", digest = "sha256:2c44d1c5fd0d43752287c9ae1eb9c023f04ef848ea8d4aafa46e9aedb678200b", hashed = "first-fetch", urls = ["https://releases.pagure.org/libaio/libaio-0.3.113.tar.gz", "https://sources.buildroot.net/libaio/libaio-0.3.113.tar.gz", "https://sources.buildroot.net/libaio-0.3.113.tar.gz"] },
+  { path = "libcap/libcap-2.78.tar.xz", digest = "sha256:0d621e562fd932ccf67b9660fb018e468a683d7b827541df27813228c996bb11", hashed = "hash-file", urls = ["https://www.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-2.78.tar.xz", "https://sources.buildroot.net/libcap/libcap-2.78.tar.xz", "https://sources.buildroot.net/libcap-2.78.tar.xz"] },
+  { path = "libffi/libffi-3.8.0.tar.gz", digest = "sha256:7da3e2d9a171eb0a038f592ecad3ff2bb2550f3496d87b3b29ad0cf4430c0db4", hashed = "hash-file", urls = ["https://github.com/libffi/libffi/releases/download/v3.8.0/libffi-3.8.0.tar.gz", "https://sources.buildroot.net/libffi/libffi-3.8.0.tar.gz", "https://sources.buildroot.net/libffi-3.8.0.tar.gz"] },
+  { path = "libgpiod2/libgpiod-2.3.1.tar.xz", digest = "sha256:e3a358a90a9204ff16f92b6f4028ed91460b1926f10589eb54b3566484650a30", hashed = "hash-file", urls = ["https://www.kernel.org/pub/software/libs/libgpiod/libgpiod-2.3.1.tar.xz", "https://sources.buildroot.net/libgpiod2/libgpiod-2.3.1.tar.xz", "https://sources.buildroot.net/libgpiod-2.3.1.tar.xz"] },
+  { path = "libopenssl/openssl-3.6.4.tar.gz", digest = "sha256:9bffaa1ad1e07b354c21bd3324ec02fa15579f45a7d0494b3e74bc449b7333ef", hashed = "hash-file", urls = ["https://github.com/openssl/openssl/releases/download/openssl-3.6.4/openssl-3.6.4.tar.gz", "https://sources.buildroot.net/libopenssl/openssl-3.6.4.tar.gz", "https://sources.buildroot.net/openssl-3.6.4.tar.gz"] },
+  { path = "libseccomp/libseccomp-2.6.0.tar.gz", digest = "sha256:83b6085232d1588c379dc9b9cae47bb37407cf262e6e74993c61ba72d2a784dc", hashed = "hash-file", urls = ["https://github.com/seccomp/libseccomp/releases/download/v2.6.0/libseccomp-2.6.0.tar.gz", "https://sources.buildroot.net/libseccomp/libseccomp-2.6.0.tar.gz", "https://sources.buildroot.net/libseccomp-2.6.0.tar.gz"] },
+  { path = "libtool/libtool-2.5.4.tar.xz", digest = "sha256:f81f5860666b0bc7d84baddefa60d1cb9fa6fceb2398cc3baca6afaa60266675", hashed = "hash-file", urls = ["https://ftpmirror.gnu.org/libtool/libtool-2.5.4.tar.xz", "https://sources.buildroot.net/libtool/libtool-2.5.4.tar.xz", "https://sources.buildroot.net/libtool-2.5.4.tar.xz"] },
+  { path = "libxcrypt/libxcrypt-4.5.2.tar.xz", digest = "sha256:71513a31c01a428bccd5367a32fd95f115d6dac50fb5b60c779d5c7942aec071", hashed = "hash-file", urls = ["https://github.com/besser82/libxcrypt/releases/download/v4.5.2/libxcrypt-4.5.2.tar.xz", "https://sources.buildroot.net/libxcrypt/libxcrypt-4.5.2.tar.xz", "https://sources.buildroot.net/libxcrypt-4.5.2.tar.xz"] },
+  { path = "libzlib/zlib-1.3.2.tar.xz", digest = "sha256:d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3", hashed = "hash-file", urls = ["https://www.zlib.net/zlib-1.3.2.tar.xz", "https://sources.buildroot.net/libzlib/zlib-1.3.2.tar.xz", "https://sources.buildroot.net/zlib-1.3.2.tar.xz"] },
+  { path = "llvm-prebuilt/LLVM-23.1.5-Linux-X64.tar.xz", digest = "sha256:f72edb0b36580ece7f52e23858f00c18fad4e87395ea7ad05d7e55c39f8fc78a", hashed = "hash-file", urls = ["https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.5/LLVM-23.1.5-Linux-X64.tar.xz", "https://sources.buildroot.net/llvm-prebuilt/LLVM-23.1.5-Linux-X64.tar.xz", "https://sources.buildroot.net/LLVM-23.1.5-Linux-X64.tar.xz"] },
+  { path = "lvm2/LVM2.2.03.31.tgz", digest = "sha256:5db2956a00fbf87d92274cccc92436387ec0c3faadece7413ece1ba1c10c98ff", hashed = "first-fetch", urls = ["https://sourceware.org/ftp/lvm2/LVM2.2.03.31.tgz", "https://sources.buildroot.net/lvm2/LVM2.2.03.31.tgz", "https://sources.buildroot.net/LVM2.2.03.31.tgz"] },
+  { path = "lz4/lz4-1.10.0.tar.gz", digest = "sha256:537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b", hashed = "hash-file", urls = ["https://github.com/lz4/lz4/archive/v1.10.0/lz4-1.10.0.tar.gz", "https://sources.buildroot.net/lz4/lz4-1.10.0.tar.gz", "https://sources.buildroot.net/lz4-1.10.0.tar.gz"] },
+  { path = "meson/meson-1.11.1.tar.gz", digest = "sha256:6788ae299979643f8d841bcaf64352558436cae45a0355148a3aeeccf7913866", hashed = "hash-file", urls = ["https://github.com/mesonbuild/meson/releases/download/1.11.1/meson-1.11.1.tar.gz", "https://sources.buildroot.net/meson/meson-1.11.1.tar.gz", "https://sources.buildroot.net/meson-1.11.1.tar.gz"] },
+  { path = "ncurses/ncurses-6.6-20251231.tar.gz", digest = "sha256:9796dfb0e790bac2a994a86df83adddc1a96021cbc02c44c4f2ea886069bd91d", hashed = "hash-file", urls = ["https://github.com/ThomasDickey/ncurses-snapshots/archive/v6_6_20251231/ncurses-6.6-20251231.tar.gz", "https://sources.buildroot.net/ncurses/ncurses-6.6-20251231.tar.gz", "https://sources.buildroot.net/ncurses-6.6-20251231.tar.gz"] },
+  { path = "ninja/ninja-1.13.2.tar.gz", digest = "sha256:974d6b2f4eeefa25625d34da3cb36bdcebe7fbce40f4c16ac0835fd1c0cbae17", hashed = "hash-file", urls = ["https://github.com/ninja-build/ninja/archive/v1.13.2/ninja-1.13.2.tar.gz", "https://sources.buildroot.net/ninja/ninja-1.13.2.tar.gz", "https://sources.buildroot.net/ninja-1.13.2.tar.gz"] },
+  { path = "patchelf/patchelf-0.13.tar.bz2", digest = "sha256:4c7ed4bcfc1a114d6286e4a0d3c1a90db147a4c3adda1814ee0eee0f9ee917ed", hashed = "hash-file", urls = ["https://github.com/NixOS/patchelf/releases/download/0.13/patchelf-0.13.tar.bz2", "https://sources.buildroot.net/patchelf/patchelf-0.13.tar.bz2", "https://sources.buildroot.net/patchelf-0.13.tar.bz2"] },
+  { path = "pkgconf/pkgconf-2.3.0.tar.xz", digest = "sha256:3a9080ac51d03615e7c1910a0a2a8df08424892b5f13b0628a204d3fcce0ea8b", hashed = "hash-file", urls = ["https://distfiles.ariadne.space/pkgconf/pkgconf-2.3.0.tar.xz", "https://sources.buildroot.net/pkgconf/pkgconf-2.3.0.tar.xz", "https://sources.buildroot.net/pkgconf-2.3.0.tar.xz"] },
+  { path = "popt/popt-1.19.tar.gz", digest = "sha256:c25a4838fc8e4c1c8aacb8bd620edb3084a3d63bf8987fdad3ca2758c63240f9", hashed = "hash-file", urls = ["http://ftp.rpm.org/popt/releases/popt-1.x/popt-1.19.tar.gz", "https://sources.buildroot.net/popt/popt-1.19.tar.gz", "https://sources.buildroot.net/popt-1.19.tar.gz"] },
+  { path = "procps-ng/procps-ng-4.0.6.tar.xz", digest = "sha256:67bea6fbc3a42a535a0230c9e891e5ddfb4d9d39422d46565a2990d1ace15216", hashed = "hash-file", urls = ["https://downloads.sourceforge.net/project/procps-ng/Production/procps-ng-4.0.6.tar.xz", "https://sources.buildroot.net/procps-ng/procps-ng-4.0.6.tar.xz", "https://sources.buildroot.net/procps-ng-4.0.6.tar.xz"] },
+  { path = "python-flit-core/flit_core-3.12.0.tar.gz", digest = "sha256:18f63100d6f94385c6ed57a72073443e1a71a4acb4339491615d0f16d6ff01b2", hashed = "hash-file", urls = ["https://files.pythonhosted.org/packages/69/59/b6fc2188dfc7ea4f936cd12b49d707f66a1cb7a1d2c16172963534db741b/flit_core-3.12.0.tar.gz", "https://sources.buildroot.net/python-flit-core/flit_core-3.12.0.tar.gz", "https://sources.buildroot.net/flit_core-3.12.0.tar.gz"] },
+  { path = "python-installer/installer-1.0.0.tar.gz", digest = "sha256:c6d691331621cf3fec4822f5c6f83cab3705f79b316225dc454127411677c71f", hashed = "hash-file", urls = ["https://files.pythonhosted.org/packages/5f/ef/230b70e66db6ab01d5cbb93329688ed1f06b2b0618a74925e36384ff0fba/installer-1.0.0.tar.gz", "https://sources.buildroot.net/python-installer/installer-1.0.0.tar.gz", "https://sources.buildroot.net/installer-1.0.0.tar.gz"] },
+  { path = "python-jinja2/jinja2-3.1.6.tar.gz", digest = "sha256:0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d", hashed = "hash-file", urls = ["https://files.pythonhosted.org/packages/df/bf/f7da0350254c0ed7c72f3e33cef02e048281fec7ecec5f032d4aac52226b/jinja2-3.1.6.tar.gz", "https://sources.buildroot.net/python-jinja2/jinja2-3.1.6.tar.gz", "https://sources.buildroot.net/jinja2-3.1.6.tar.gz"] },
+  { path = "python-markupsafe/markupsafe-3.0.3.tar.gz", digest = "sha256:722695808f4b6457b320fdc131280796bdceb04ab50fe1795cd540799ebe1698", hashed = "hash-file", urls = ["https://files.pythonhosted.org/packages/7e/99/7690b6d4034fffd95959cbe0c02de8deb3098cc577c67bb6a24fe5d7caa7/markupsafe-3.0.3.tar.gz", "https://sources.buildroot.net/python-markupsafe/markupsafe-3.0.3.tar.gz", "https://sources.buildroot.net/markupsafe-3.0.3.tar.gz"] },
+  { path = "python-packaging/packaging-26.2.tar.gz", digest = "sha256:ff452ff5a3e828ce110190feff1178bb1f2ea2281fa2075aadb987c2fb221661", hashed = "hash-file", urls = ["https://files.pythonhosted.org/packages/d7/f1/e7a6dd94a8d4a5626c03e4e99c87f241ba9e350cd9e6d75123f992427270/packaging-26.2.tar.gz", "https://sources.buildroot.net/python-packaging/packaging-26.2.tar.gz", "https://sources.buildroot.net/packaging-26.2.tar.gz"] },
+  { path = "python-pefile/pefile-2024.8.26.tar.gz", digest = "sha256:3ff6c5d8b43e8c37bb6e6dd5085658d658a7a0bdcd20b6a07b1fcfc1c4e9d632", hashed = "hash-file", urls = ["https://files.pythonhosted.org/packages/03/4f/2750f7f6f025a1507cd3b7218691671eecfd0bbebebe8b39aa0fe1d360b8/pefile-2024.8.26.tar.gz", "https://sources.buildroot.net/python-pefile/pefile-2024.8.26.tar.gz", "https://sources.buildroot.net/pefile-2024.8.26.tar.gz"] },
+  { path = "python-pypa-build/build-1.3.0.tar.gz", digest = "sha256:698edd0ea270bde950f53aed21f3a0135672206f3911e0176261a31e0e07b397", hashed = "hash-file", urls = ["https://files.pythonhosted.org/packages/25/1c/23e33405a7c9eac261dff640926b8b5adaed6a6eb3e1767d441ed611d0c0/build-1.3.0.tar.gz", "https://sources.buildroot.net/python-pypa-build/build-1.3.0.tar.gz", "https://sources.buildroot.net/build-1.3.0.tar.gz"] },
+  { path = "python-pyproject-hooks/pyproject_hooks-1.2.0.tar.gz", digest = "sha256:1e859bd5c40fae9448642dd871adf459e5e2084186e8d2c2a79a824c970da1f8", hashed = "hash-file", urls = ["https://files.pythonhosted.org/packages/e7/82/28175b2414effca1cdac8dc99f76d660e7a4fb0ceefa4b4ab8f5f6742925/pyproject_hooks-1.2.0.tar.gz", "https://sources.buildroot.net/python-pyproject-hooks/pyproject_hooks-1.2.0.tar.gz", "https://sources.buildroot.net/pyproject_hooks-1.2.0.tar.gz"] },
+  { path = "python-setuptools/setuptools-80.9.0.tar.gz", digest = "sha256:f36b47402ecde768dbfafc46e8e4207b4360c654f1f3bb84475f0a28628fb19c", hashed = "hash-file", urls = ["https://files.pythonhosted.org/packages/18/5d/3bf57dcd21979b887f014ea83c24ae194cfcd12b9e0fda66b957c69d1fca/setuptools-80.9.0.tar.gz", "https://sources.buildroot.net/python-setuptools/setuptools-80.9.0.tar.gz", "https://sources.buildroot.net/setuptools-80.9.0.tar.gz"] },
+  { path = "python-wheel/wheel-0.47.0.tar.gz", digest = "sha256:cc72bd1009ba0cf63922e28f94d9d83b920aa2bb28f798a31d0691b02fa3c9b3", hashed = "hash-file", urls = ["https://files.pythonhosted.org/packages/39/62/75f18a0f03b4219c456652c7780e4d749b929eb605c098ce3a5b6b6bc081/wheel-0.47.0.tar.gz", "https://sources.buildroot.net/python-wheel/wheel-0.47.0.tar.gz", "https://sources.buildroot.net/wheel-0.47.0.tar.gz"] },
+  { path = "python3/Python-3.14.7.tar.xz", digest = "sha256:3b48dac8fb59f62eaa67ac83c1eb12bda1b7a08406dd286e252c11a66be27f81", hashed = "hash-file", urls = ["https://python.org/ftp/python/3.14.7/Python-3.14.7.tar.xz", "https://sources.buildroot.net/python3/Python-3.14.7.tar.xz", "https://sources.buildroot.net/Python-3.14.7.tar.xz"] },
+  { path = "rpi-firmware/rpi-firmware-063bcab6c8a90efb0d19f69d88cbbc7ec79cab68.tar.gz", digest = "sha256:812cb64617d6ffbc76f9b8dce8237b31159a1216b31845faec1bb75b6b6b291f", hashed = "hash-file", urls = ["https://github.com/raspberrypi/firmware/archive/063bcab6c8a90efb0d19f69d88cbbc7ec79cab68/rpi-firmware-063bcab6c8a90efb0d19f69d88cbbc7ec79cab68.tar.gz", "https://sources.buildroot.net/rpi-firmware/rpi-firmware-063bcab6c8a90efb0d19f69d88cbbc7ec79cab68.tar.gz", "https://sources.buildroot.net/rpi-firmware-063bcab6c8a90efb0d19f69d88cbbc7ec79cab68.tar.gz"] },
+  { path = "rust-bin/rust-1.99.0-x86_64-unknown-linux-gnu.tar.xz", digest = "sha256:891c6366d7100feda0bca4c03ce63f3c9ac827cbebbc283e7433061d42c6a376", hashed = "hash-file", urls = ["https://static.rust-lang.org/dist/rust-1.99.0-x86_64-unknown-linux-gnu.tar.xz", "https://sources.buildroot.net/rust-bin/rust-1.99.0-x86_64-unknown-linux-gnu.tar.xz", "https://sources.buildroot.net/rust-1.99.0-x86_64-unknown-linux-gnu.tar.xz"] },
+  { path = "rust-bin/rust-src-1.99.0.tar.xz", digest = "sha256:3f1f9b7ed48f4596fc87889b7b3c61747336a55c9c22db1ab0c697e0aadb77aa", hashed = "hash-file", urls = ["https://static.rust-lang.org/dist/rust-src-1.99.0.tar.xz", "https://sources.buildroot.net/rust-bin/rust-src-1.99.0.tar.xz", "https://sources.buildroot.net/rust-src-1.99.0.tar.xz"] },
+  { path = "rust-bin/rust-std-1.99.0-aarch64-unknown-linux-gnu.tar.xz", digest = "sha256:1cf7e2ef58ed1cfa6f1adea18e155cbf254c1951f39e5f5e3376879f55fd64a4", hashed = "hash-file", urls = ["https://static.rust-lang.org/dist/rust-std-1.99.0-aarch64-unknown-linux-gnu.tar.xz", "https://sources.buildroot.net/rust-bin/rust-std-1.99.0-aarch64-unknown-linux-gnu.tar.xz", "https://sources.buildroot.net/rust-std-1.99.0-aarch64-unknown-linux-gnu.tar.xz"] },
+  { path = "rust-bindgen/rust-bindgen-0.73.2-cargo6.tar.gz", digest = "sha256:7b9902040f3ecbe84d2acaca91f171ab34cc19b84cbd3c4cba89a637f714e6c7", hashed = "hash-file", urls = ["https://github.com/rust-lang/rust-bindgen/archive/refs/tags/v0.73.2/rust-bindgen-0.73.2-cargo6.tar.gz", "https://sources.buildroot.net/rust-bindgen/rust-bindgen-0.73.2-cargo6.tar.gz", "https://sources.buildroot.net/rust-bindgen-0.73.2-cargo6.tar.gz"] },
+  { path = "systemd/systemd-258.7.tar.gz", digest = "sha256:6bd311c25f00d634ae3b4544d582e27df0d4166e6ba3d403b18b3129d7f44cae", hashed = "hash-file", urls = ["https://github.com/systemd/systemd/archive/v258.7/systemd-258.7.tar.gz", "https://sources.buildroot.net/systemd/systemd-258.7.tar.gz", "https://sources.buildroot.net/systemd-258.7.tar.gz"] },
+  { path = "toolchain-external-bootlin/aarch64--glibc--bleeding-edge-2025.08-1.tar.xz", digest = "sha256:54875d12829a792b8d4d1c9fb1f736afc60f514b0d260616f188eafafaac7cb5", hashed = "hash-file", urls = ["https://toolchains.bootlin.com/downloads/releases/toolchains/aarch64/tarballs/aarch64--glibc--bleeding-edge-2025.08-1.tar.xz", "https://sources.buildroot.net/toolchain-external-bootlin/aarch64--glibc--bleeding-edge-2025.08-1.tar.xz", "https://sources.buildroot.net/aarch64--glibc--bleeding-edge-2025.08-1.tar.xz"] },
+  { path = "tzdata/tzdata2026b.tar.gz", digest = "sha256:114543d9f19a6bfeb5bca43686aea173d38755a3db1f2eec112647ae92c6f544", hashed = "first-fetch", urls = ["https://www.iana.org/time-zones/repository/releases/tzdata2026b.tar.gz", "https://sources.buildroot.net/tzdata/tzdata2026b.tar.gz", "https://sources.buildroot.net/tzdata2026b.tar.gz"] },
+  { path = "util-linux/util-linux-2.41.5.tar.xz", digest = "sha256:f586e35d320ff537aab3ffeca37e9ecd482ccbe013590db4429a414d8aa6a728", hashed = "hash-file", urls = ["https://cdn.kernel.org/pub/linux/utils/util-linux/v2.41/util-linux-2.41.5.tar.xz", "https://sources.buildroot.net/util-linux/util-linux-2.41.5.tar.xz", "https://sources.buildroot.net/util-linux-2.41.5.tar.xz"] },
+  { path = "xz/xz-5.8.3.tar.bz2", digest = "sha256:33bf69c0d6c698e83a68f77e6c1f465778e418ca0b3d59860d3ab446f4ac99a6", hashed = "hash-file", urls = ["https://github.com/tukaani-project/xz/releases/download/v5.8.3/xz-5.8.3.tar.bz2", "https://sources.buildroot.net/xz/xz-5.8.3.tar.bz2", "https://sources.buildroot.net/xz-5.8.3.tar.bz2"] },
+  { path = "zic/tzcode2026b.tar.gz", digest = "sha256:37e9ed8427f5d3521c22fc58e293cbfb043d70eedf1003870b33f363f61ca344", hashed = "first-fetch", urls = ["https://www.iana.org/time-zones/repository/releases/tzcode2026b.tar.gz", "https://sources.buildroot.net/zic/tzcode2026b.tar.gz", "https://sources.buildroot.net/tzcode2026b.tar.gz"] },
+]
+
+[source."raze-lemnos-board.lemnos"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"
+commit = "46143a551b48720bdcde229445119011f1ec52a7"
+
+[source."raze-lemnos-board.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."raze-lemnos-board.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."raze-lemnos-board.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."raze-lemnos-board.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."raze.linux"]
+kind = "git"
+url = "https://github.com/raspberrypi/linux.git"
+ref = "b005af6699cc67413be78028a201e87fe40dcb50"
+commit = "b005af6699cc67413be78028a201e87fe40dcb50"
+
+[source."raze.rpi-firmware"]
+kind = "git"
+url = "https://github.com/raspberrypi/firmware.git"
+ref = "6f0881cba8bea8ec24956a5718714730e9936ec5"
+commit = "6f0881cba8bea8ec24956a5718714730e9936ec5"
+
+[source."rpi-dtmerge.build"]
+kind = "tree"
+path = "../../components/rpi-dtmerge/make"
+digest = "sha256:d8ee3a03a7d7e09849f08062d083d4a3aed03a746123b978d2824e4d2af057b4"
+
+[source."rpi-dtmerge.dtc"]
+kind = "git"
+url = "https://github.com/dgibson/dtc.git"
+ref = "v1.7.2"
+commit = "2d10aa2afe35527728db30b35ec491ecb6959e5c"
+
+[source."rpi-dtmerge.root"]
+kind = "image"
+reference = "docker.io/library/gcc:14"
+digest = "sha256:6afe6f6b109bb84ff37dd4dc3ceee69cb617a2a99083cafff96d1efd62fb0b6d"
+
+[source."rpi-dtmerge.utils"]
+kind = "git"
+url = "https://github.com/raspberrypi/utils.git"
+ref = "eac8944a8f30a8365ea57e4d20d268baadd0eb67"
+commit = "eac8944a8f30a8365ea57e4d20d268baadd0eb67"
+
+[source."styx-record.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."styx-record.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Styx.git"
+ref = "e9139f318728a6d0e40b28319d8385a531c2e50c"
+commit = "e9139f318728a6d0e40b28319d8385a531c2e50c"
+
+[source."styx-record.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."styx-record.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."styx-record.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."styx-record.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."styx-service.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."styx-service.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Styx.git"
+ref = "e9139f318728a6d0e40b28319d8385a531c2e50c"
+commit = "e9139f318728a6d0e40b28319d8385a531c2e50c"
+
+[source."styx-service.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."styx-service.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."styx-service.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."styx-service.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"

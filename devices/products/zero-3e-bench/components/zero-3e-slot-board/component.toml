@@ -1,0 +1,152 @@
+# The ZERO 3E slot board's Lemnos generation and installs (Z2): the board file lemnos-ctl reads, its generated outputs, and
+# the slot bundle and boot partition. The Raze's raze-lemnos-board is the model (devices/components/raze-lemnos-board); the
+# differences are the U-Boot form (record = "uboot", boards/radxa-zero-3e/lemnos-board.toml [boot] bays) and the boot
+# partition's tool arguments, which are the same lines Gaia ran for the Raze.
+# The board file is the BOARD's (devices/boards/radxa-zero-3e/lemnos-board.toml, named by its [descriptions]): one copy.
+version = 1
+name = "zero-3e-slot-board"
+description = "ZERO 3E slot board: the Lemnos board file (U-Boot record), the generated overlay, cmdline and manifest, the slot bundle and the boot partition"
+
+[sources.lemnos]
+git = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"  # Lemnos 46143a55 (coordinator 2026-12-03, Layer 4 final convergence: SIM-MEMORY-ISP, LOG-LEVEL, SAMPLE-RETRY, HEALTH-UP, SYSTEM-STATS, NO-BLOCKING-CALLS); before: a3d2f579
+
+# The image lemnos-ctl is built in, and the generator runs in (the same as lemnos-ctl's own component).
+# The Rust release the generator tool is built with (Gaia 08e71181): rustc, cargo and std, pinned by the lock. The tool
+# runs on the build machine, and Gaia always gives a build the host's own std, so no further target is named
+# (`targets = []`, Gaia a0fd2cb1). The build machine's rustup is never read.
+[sources.toolchain]
+rust = "1.100.1"
+targets = []
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+# The files `lemnos-ctl tree` writes from the board file (Lemnos BB1b, service/ctl/src/lib.rs fn tree; flags as the
+# Raze's raze-lemnos-board, which Lemnos's L2d checked at f4a295c6). NO --boot-dir (I5i8: refused). --uboot-config is NOT
+# requested: its lines are written into the U-Boot fragment by hand (devices/families/rk35xx/assets/u-boot.fragment), and
+# the Lemnos generator omits CONFIG_ENV_MMC_USE_DT, which Atlas adds and the check refuses without (see docs/prs/Z2.md).
+[generate]
+description = "lemnos"
+tool = { source = "lemnos", package = "lemnos-ctl" }
+args = [
+  "tree", "--socs", "@source@/socs", "@description@",
+  "-o", "@out@/overlay.dts",
+  "--manifest-boot", "@out@/manifest-boot.json",
+  "--modprobe", "@out@/modprobe.conf",
+  "--cmdline", "@out@/cmdline.words",
+  "--cmdline-slot", "@out@/cmdline-slot.words", "--slot", "@slot@",
+  "--security-unit", "@out@/security.service",
+  "--bridge-env", "@out@/lemnos-orion.env",
+  "--bridge-dropin", "@out@/bridge-files.conf",
+]
+outputs = ["overlay.dts", "manifest-boot.json", "modprobe.conf", "cmdline.words", "cmdline-slot.words", "security.service", "lemnos-orion.env", "bridge-files.conf"]
+
+[generate.provides]
+board-overlay = "overlay.dts"
+manifest-boot = "manifest-boot.json"
+cmdline = "cmdline.words"
+cmdline-slot = "cmdline-slot.words"
+
+# The boot partition: one image, written from the payload (the bundle's boot files, as bundled), at the image's boot_size.
+[generate.image]
+fit = ["boot-partition", "--layout-of", "@description@", "--socs", "@source@/socs", "--min-size", "--payload", "@payload@"]
+args = ["boot-partition", "--layout-of", "@description@", "--socs", "@source@/socs", "--slot", "@slot@", "--payload", "@payload@", "--size", "@size@", "--out", "@out@"]
+verify = ["boot-partition", "--layout-of", "@description@", "--socs", "@source@/socs", "--verify", "@out@"]
+
+# The slot bundle, written unsigned and signed by Gaia on the host with the key the environment names (the BENCH key: a
+# test credential, milestone 2 only; Gaia 0c4b1e93, docs/signing.md).
+[generate.bundle]
+args = ["bundle", "--layout-of", "@description@", "--socs", "@source@/socs", "--slot", "@slot@", "--payload", "@payload@", "--rootfs", "@rootfs@", "--verity-table", "@verity-table@", "--product", "@product@", "--version", "@version@", "--payload-out", "@payload-out@", "--out", "@out@"]
+signature = "lemnos-slot-bundle"
+verify = ["bundle", "--layout-of", "@description@", "--socs", "@source@/socs", "--verify", "@out@"]
+verify_key_args = ["--pubkey", "@pubkey@"]
+
+# The data partition (slot-disk): the tool writes the installed slot into a data directory in its own layout, from the bundle,
+# with the boot partition image, the keys and the data partition's size (the board's; one number with the ext4 size).
+# The args and verify are D1's (devices/products/raze-base on pr/D1, components/raze-lemnos-board). NOT at Lemnos pr/BB1b
+# 31e0f736 (BB1b; pair with Orion 671d29d): `data-partition` is Lemnos M36 (not at the pin), so the first real build of this image will fail here until the
+# pin moves. Plan does not run it.
+[generate.data]
+args = ["data-partition", "--layout-of", "@description@", "--socs", "@source@/socs", "--install", "@bundle@", "--boot-image", "@boot-image@", "--keys", "@keys@", "--time", "@time@", "--data-size", "@data-size@", "--out", "@out@"]
+verify = ["data-partition", "--verify", "@out@", "--layout-of", "@description@", "--socs", "@source@/socs", "--boot-image", "@boot-image@", "--deep"]
+keys = "files/slot-keys"
+
+# The board file, as /etc/lemnos/board.toml (the board's own, named by its [descriptions]).
+[[install]]
+from = { description = "lemnos" }
+to = "/etc/lemnos/board.toml"
+mode = "0644"
+
+# The SoC description lemnosd checks the live tree against (/usr/share/lemnos/socs/<soc>.toml, the board file's soc),
+# as the Raze's (components/raze-lemnos-board): in the image contract since 2026-11-20; scripts/check-slot-mounts.sh
+# requires it for every board file in the root that names a soc.
+[[install]]
+from = { source = "lemnos", path = "socs/rk3566.toml" }
+to = "/usr/share/lemnos/socs/rk3566.toml"
+mode = "0644"
+
+# The gadget drop-in (Lemnos R1d): the FunctionFS mount needs CAP_SYS_ADMIN in the root phase (the same unit drop-in as the Raze).
+[[install]]
+from = { source = "lemnos", path = "packaging/systemd/lemnosd.service.d/gadget.conf" }
+to = "/etc/systemd/system/lemnosd.service.d/gadget.conf"
+mode = "0644"
+
+# The trust root: one line per key (Lemnos S2b). The bench key's PUBLIC line only: the same file the Raze carries.
+[[install]]
+from = { file = "files/slot-keys" }
+to = "/etc/lemnos/slot-keys"
+mode = "0644"
+
+# lemnos.ko's modprobe.d fragment, generated (the Raze's form; lemnos.ko is not built by this kernel).
+[[install]]
+from = { generated = "modprobe.conf" }
+to = "/etc/modprobe.d/lemnos.conf"
+mode = "0644"
+
+# F3-1 (Lemnos 7d91d645 OWNER-PROBE-ACCESS, coordinator 2026-11-21). The board file has a system-slots device and a
+# [security] table, so Lemnos's packaging contract (packaging/README.md, scripts/check-packaging-files.py) needs both
+# drop-ins below. slots.conf: ProtectSystem=strict leaves /data read-only to lemnosd, and the slot driver writes
+# /data/board/slots and /data/slots (data = /data in the board file, so the drop-in ships unchanged). Without it slot
+# management refuses every write (state-unwritable). security.conf: the switch's record dir and /run/board.
+[[install]]
+from = { source = "lemnos", path = "packaging/systemd/lemnosd.service.d/slots.conf" }
+to = "/etc/systemd/system/lemnosd.service.d/slots.conf"
+mode = "0644"
+
+[[install]]
+from = { source = "lemnos", path = "packaging/systemd/lemnosd.service.d/security.conf" }
+to = "/etc/systemd/system/lemnosd.service.d/security.conf"
+mode = "0644"
+
+# The security render unit (`lemnos-ctl tree --security-unit`, from the board file's [security] table). Reason: it
+# makes /run/board (RuntimeDirectory, the daemon's user) and /var/lib/lemnos (StateDirectory) before lemnosd starts.
+# security.conf names /run/board without a `-`, so lemnosd cannot start where nothing made it. It also renders the
+# view /run/board/security. NOT added: the /etc/board -> /run/board link (packaging/README.md). Reason: the console gate
+# (raze-base-files console-allowed) reads /etc/board/security and keeps reading an absent view (console open, as on D1)
+# until the switch is ruled on separately; Gaia has no link form at our pin either.
+[[install]]
+from = { generated = "security.service" }
+to = "/usr/lib/systemd/system/lemnos-board-security.service"
+mode = "0644"
+
+[[services]]
+unit = "lemnos-board-security.service"
+enable = true
+
+# The bridge's settings and its unit's grant, both written by the generator from the board file (Lemnos f84a02fc,
+# `lemnos-ctl tree --bridge-env` and `--bridge-dropin`): the USB link's line (LEMNOS_ORION_LINKS=<gadget>=<link>), each
+# file-taking device's directory (LEMNOS_ORION_FILES=slots=<data>/slots/.incoming) and ReadWritePaths=-<dir> for each.
+# The env lines are this component's part of /etc/lemnos/lemnos-orion.env (after Lemnos's own example: the product's
+# [[images.assembled]]); the drop-in is installed where Lemnos's packaging puts its own (packaging/files.txt). They
+# replace the two hand-written drop-ins (10-raze-links.conf, 20-slots-files.conf), so the image cannot name a device
+# or a link the board file does not have.
+[[fragments]]
+from = { generated = "lemnos-orion.env" }
+to = "/etc/lemnos/lemnos-orion.env"
+
+[[install]]
+from = { generated = "bridge-files.conf" }
+to = "/etc/systemd/system/lemnos-orion.service.d/files.conf"
+mode = "0644"

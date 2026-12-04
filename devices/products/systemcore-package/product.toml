@@ -1,0 +1,31 @@
+# SystemCore controller packages (opkg .ipk), built per program via Gaia's
+# gaia.package.ipk node:
+#   - systemcore-orion:  /usr/bin/orion (Orion comm core + node logic)
+#   - systemcore-lemnos: /usr/bin/lemnos-ctl (Lemnos CLI)
+#   - systemcore-config: /etc/orion/orion.conf, systemd units, sysusers, udev rules
+version = 1
+name = "systemcore-package"
+description = "Opkg .ipk packages installing Orion, Lemnos, and Atlas gateway config on a WPILib SystemCore."
+
+[components]
+systemcore-orion = "components/systemcore-orion/component.toml"
+systemcore-lemnos = "components/systemcore-lemnos/component.toml"
+systemcore-config = "components/systemcore-config/component.toml"
+
+[[images]]
+name = "systemcore-orion"
+board = "../../boards/systemcore/board.toml"
+components = ["systemcore-orion"]
+recipe = "ipk-bin"
+
+[[images]]
+name = "systemcore-lemnos"
+board = "../../boards/systemcore/board.toml"
+components = ["systemcore-lemnos"]
+recipe = "ipk-bin"
+
+[[images]]
+name = "systemcore-config"
+board = "../../boards/systemcore/board.toml"
+components = ["systemcore-config"]
+recipe = "ipk"

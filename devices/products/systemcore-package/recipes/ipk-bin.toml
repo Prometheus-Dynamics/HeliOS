@@ -1,0 +1,37 @@
+# An opkg .ipk archive from one built component (e.g., a Rust binary tree
+# containing bin/<exe>): wraps the built tree as an artifact, places it under
+# /usr, merges it into a Gaia tree with owned paths, and packs it as an opkg
+# .ipk using the component's [package] control metadata.
+version = 1
+name = "ipk-bin"
+description = "An opkg .ipk archive placing one built component's artifact under /usr."
+
+[stages]
+wrap = "gaia.tree.artifact"
+place = "gaia.tree.under"
+merge = "gaia.tree.merge"
+pkg = "gaia.package.ipk"
+
+[[connects]]
+from = "wrap.artifact"
+to = "place.from"
+
+[[connects]]
+from = "place.layer"
+to = "merge.layers0"
+
+[[connects]]
+from = "merge.tree"
+to = "pkg.tree"
+
+[consts]
+"wrap.kind" = "tree"
+"place.owner" = "package"
+"place.prefix" = "/usr"
+
+[inputs]
+build = ["wrap.tree"]
+control = ["pkg.control"]
+
+[outputs]
+ipk = "pkg.package"

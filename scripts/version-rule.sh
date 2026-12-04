@@ -1,0 +1,76 @@
+# The version and slot id of a slot-boot image: THE ONE RULE'S ONE PLACE. Sourced (not run) by
+# scripts/build-product.sh, scripts/check-devices.sh and scripts/check-config-only.sh.
+#
+#   version  the build's own: <release>-dev.<commit count>+<commit>, the Atlas dev scheme of dev's
+#            scripts/version.sh (and scripts/build-version.rs): count = `git rev-list --count HEAD`, commit =
+#            `git rev-parse --short=8 HEAD`, release = Cargo.toml's [workspace.metadata.atlas] release.
+#            A tree with tracked changes is refused, naming the changed paths: its commit would not be what the
+#            image holds (coordinator's ruling 2026-11-14: no `.dirty` mark, which would give two different images
+#            one name prefix and complicate the slot id rule; a WIP commit is the way).
+#   slot     <product>-<version>, every `+` read as `-`, lowercased (Lemnos: [a-z0-9._-], 1..64 bytes).
+#   CHECK_VERSION  the TEST value the checks plan with. It is not a release and names no commit.
+#
+# The product.toml [images.settings] does NOT set version or slot: Gaia takes them as `--setting`
+# (IMAGE.NAME=VALUE, for a parameter the product leaves unset), from slot_settings_args below.
+
+CHECK_VERSION="2026.1.0-dev.0+check"
+
+slot_id_for() {  # <product> <version> -> the slot id
+  local v=${2//+/-}
+  printf '%s-%s' "$1" "${v,,}"
+}
+
+atlas_version() {  # <repo dir> -> the Atlas dev version of its HEAD (prints it; non-zero with a reason on stderr)
+  local root=$1 release count commit
+  local changed
+  changed=$(git -C "$root" status --porcelain --untracked-files=no 2>/dev/null | cut -c4- | tr '\n' ' ')
+  if [[ -n $changed ]]; then
+    echo "version-rule: $root has uncommitted changes in: ${changed% }. The version names a commit, and these are not in it: commit first (a WIP commit is fine)" >&2
+    return 1
+  fi
+  release=$(sed -n '/^\[workspace.metadata.helios\]/,/^\[/s/^release *= *"\(.*\)"/\1/p' "$root/Cargo.toml")
+  if [[ -z $release ]]; then
+    release=$(sed -n '/^\[workspace.metadata.atlas\]/,/^\[/s/^release *= *"\(.*\)"/\1/p' "$root/Cargo.toml")
+  fi
+  if [[ -z $release ]]; then
+    echo "version-rule: $root/Cargo.toml has no [workspace.metadata.helios] or [workspace.metadata.atlas] release" >&2
+    return 1
+  fi
+  if ! count=$(git -C "$root" rev-list --count HEAD) || ! commit=$(git -C "$root" rev-parse --short=8 HEAD); then
+    echo "version-rule: $root is not a git checkout: no commit count or commit to version it with" >&2
+    return 1
+  fi
+  printf '%s-dev.%s+%s\n' "$release" "$count" "$commit"
+}
+
+# The product whole: a product that extends another (Gaia's `extends`, docs/extends.md) writes only what it adds, so its
+# recipe, image and settings are read from the merged product (scripts/product-view.py), as Gaia builds it.
+version_rule_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+product_whole() {  # <product.toml> -> the merged product's text
+  if grep -q '^extends = ' "$1"; then
+    python3 -I "$version_rule_dir/product-view.py" --merged "$1"
+  else
+    cat "$1"
+  fi
+}
+
+slot_product() {  # <product.toml> -> the product name its [images.settings] gives (the slot's product)
+  # awk reads to the end (no `exit`): an early exit closed the pipe while product_whole's cat still wrote (a pipe is cut
+  # to one page once a user holds many, so a 14 KB product takes several writes), cat died of SIGPIPE ("write error:
+  # Broken pipe"), and under pipefail the slot settings were lost (gate 3575377c, 2026-12-01, under load).
+  product_whole "$1" | awk '/^\[images\.settings\]/ { on = 1; next } /^\[/ { on = 0 } on && !found && /^product = "/ { split($0, a, "\""); found = a[2] } END { if (found != "") print found }'
+}
+
+# The --setting arguments a slot-boot product's image takes from the rule, one token per line (read with mapfile):
+# --setting IMAGE.version=VERSION, --setting IMAGE.slot=SLOT. A product with no slot-boot or slot-disk recipe (both
+# declare version and slot) gets none.
+slot_settings_args() {  # <product.toml> <version> -> one token per line
+  local product=$1 version=$2 image pname slot whole
+  whole=$(product_whole "$product") || { echo "version-rule: $product could not be read whole (above)" >&2; return 1; }
+  grep -qE '^recipe = "slot-(boot|disk)"' <<<"$whole" || return 0
+  image=$(awk '/^\[\[images\]\]/ { on = 1; next } /^\[/ { on = 0 } on && $1 == "name" { gsub(/"/, "", $3); print $3; exit }' <<<"$whole")
+  pname=$(slot_product "$product")
+  [[ -n $image && -n $pname ]] || { echo "version-rule: $product names no image or no settings product" >&2; return 1; }
+  slot=$(slot_id_for "$pname" "$version")
+  printf '%s\n' --setting "$image.version=$version" --setting "$image.slot=$slot"
+}

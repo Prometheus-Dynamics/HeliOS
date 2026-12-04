@@ -1,0 +1,129 @@
+# The Gaia `next` commit the descriptions in devices/ are checked with, read by
+# scripts/check-devices.sh. This is Atlas's pin, written by hand. It is not Gaia's
+# lock: each product's own gaia.lock is written by `gaia lock`.
+# Moved to 2c9ff1c8 (2026-12-03, coordinator Layer 4 final convergence): Gaia next pinned to Daedalus fda2541a
+# (Lemnos 8ddd1693) and zeroed tree mtimes in qemu-riscv64-virt.sh initramfs packing. Before: bd397226.
+# Moved to bd397226 (2026-12-03, coordinator Layer 4 pin sync): Gaia next with declarative extra boot files
+# (05fb74e8: [boot].extra_files / [[images.extra_boot_files]] + [generate.image] extra_file_args / @extra-file-args@
+# wired into slot-boot and slot-disk) and Daedalus 5693f67d pin (bd397226). Before: b45ead8d.
+# Moved to b45ead8d (2026-12-02, compact MBR disk images): Gaia next omitting trailing zero padding after the last
+# partition on MBR (`dos`) disks (~255 MiB instead of 14.56 GiB, while still enforcing medium fit) and signing the
+# compact `raw_size` automatically in `gaia.flash.image`. Before: c1b69f61.
+# Moved to c1b69f61 (2026-12-02, coordinator Layer 4 pin sync): Gaia next synced with Lemnos c2950b2a and Orion e31152f6. Before: a8e97748.
+# Moved to a8e97748 (2026-12-02, flasher-bcm2712 zstd initramfs): Gaia next with gaia.compress.zstd wired into
+# rpi-ramdisk-boot and rpi-ramdisk-boot-generated (initramfs_level = 19, deterministic initramfs_threads, initramfs_name
+# kept as initramfs.cpio so existing config.txt works unchanged; Linux auto-detects zstd magic), gaia sizes printing raw
+# and compressed zstd rows, per-partition/per-component image budgets (ebe2ab51), and extended base product provenance
+# (e394cf27). Before: 1295220c.
+# Moved to 1295220c (2026-12-01, Tier-1 Rust 1.100.1 unification on agy/waveshare): Gaia unified on Rust 1.100.1 alongside Lemnos d90089c7 and Orion b1f3f9e2. Before: 5d41fb03.
+# Moved to 5d41fb03 (2026-12-01, the coordinator's rev, CI green): Gaia next with each cross-file-system copy in the
+# download pool under its own temporary name (7ed897e4; the race that failed Atlas gate 58d2a4de) and a failing pass
+# naming the file (5d41fb03), the runtime-lib strip reading the natives inside jars (E16, 63e1696b), a run record
+# carrying its provenance (E17, 2beaf848), and Buildroot resuming a make on disk after a failed step (a36a56cc).
+# Before: faee5c67.
+# Moved to faee5c67 (GAIA-NEXT, 2026-11-30, the coordinator's rev, CI green): Gaia next with path sources digested by
+# the modes git keeps (5775bf37, TREE-DIGEST-MODES: directories 0755, files 0755 or 0644, so a checkout under umask 002
+# and 022 locks alike), `gaia lock --check` hashing each directory source (6875e1ad), plans held to an image budget and
+# refusing what components state and it would drop (74099e04, 817a7894), recipes validated as recipes (ec58d96a), and
+# Buildroot patches made for named versions with their off switch the host's, refused for a real Buildroot source
+# (71639394, cc616ce3, faee5c67). Before: bd3cdd7e.
+# Moved to bd3cdd7e (GROW-RATIO, 2026-11-30, the coordinator's rev): Gaia next with `data_inode_ratio_for = "full-group"`
+# (bd3cdd7e: each group a full group's inodes at the ratio, so a data filesystem grown on the device keeps one inode per
+# data_inode_ratio bytes), which raze-base now sets, and F9 (989600c1): every Buildroot download locked by digest with its
+# places, so each product with a Buildroot image carries `<image>.os.downloads` in its gaia.lock and its builds fetch
+# nothing unlocked. Before: 25545e8a.
+# Moved to 25545e8a (DATA-FIT, 2026-11-30, the coordinator's rev): Gaia next sizing a data partition from its contents
+# (`size = "fit"`, `margin`, `max`; docs/data-partition.md), which the Raze's p2 now uses, and one `gaia lock` at a time
+# with no build reading the lock meanwhile (b4985293). Before: efaf0f88.
+# Moved to efaf0f88 (the queue after PV, 2026-11-30, the coordinator's rev): Gaia next with the stock host's busybox
+# pinned (BusyBox 1.35.0 x86_64-linux-musl, by SHA-256) and checked for every applet its init runs, here and in
+# qemu-rpi-slots.sh --usb-host, before anything boots (efaf0f88): the "Attempted to kill init" of pin move 18 came from a
+# busybox without `ash`, which is now refused by name. Also builds seeing each git source's locked commit as
+# GAIA_SOURCE_REV_<NAME> (a64ee69b, docs/git-sources.md). Before: 0c4b1e93.
+# Moved to 0c4b1e93 (RAZE-BASE-SIGN-HOST, 2026-11-29, the coordinator's rev): Gaia next signing slot bundles on the host
+# (0c4b1e93, docs/signing.md): the tool writes the bundle unsigned, Gaia signs it with the key `sign_key_env` names and
+# checks it against `sign_key_id`, and refuses `key_args` and `@key@`, so no key enters a sandbox. raze-lemnos-board and
+# zero-3e-slot-board name `signature = "lemnos-slot-bundle"` in their place. Between the two pins also: git source
+# nodes without automatic maintenance (1e77a080), git sources mounting a commit's objects for a make build (64daaca8),
+# make builds from the root image's Env (92e4eaf3), a Dockerfile's relative context (331a60e9, dec37461), and a
+# fault note (8e54b2b9). Before: 0b482580.
+# Moved to 0b482580 (raze-app-example, 2026-11-29, the coordinator's rev): Gaia next with build roots from a Dockerfile
+# (f8eaae7c, docs/dockerfile-images.md), make builds with env, declared outputs and a locked-network prefetch (31268fa4,
+# a000b885, docs/make-builds.md) and git sources from a commit in a repository on this machine (0b482580,
+# docs/git-sources.md); the rest is its own CI and docs (5b1f0957, 56ef84fb, 0fcd4f85). Atlas uses none of them yet:
+# the move is for products/raze-app-example, checked on the rev the coordinator named. Before: 3eeea43c.
+# Moved to 3eeea43c (the raze-bench split, 2026-11-29, the coordinator's rev): Gaia next with product `extends`
+# (3eeea43c, Gaia docs/extends.md): a product names another and writes only what it adds, merged by Gaia and recorded in
+# its lock as `extends.<base>`. raze-base becomes the clean base an app extends, and products/raze-bench extends it with
+# the two bench components (nothing that extends a product can take a component out). Between the two pins Gaia also
+# keeps a Rust step's cargo target between dev builds and builds dev Rust without LTO (eb5c9bd2, e73f6591), takes an OS
+# step the store built clean (5c427338), and leaves the toolchain and cargo home paths out of shipped builds (55aa8b61,
+# 4589c62a); the rest is its own gate and CI. Before: 376a4b56.
+# Moved to 376a4b56 (pin move 15, 2026-11-23, the coordinator's change to the move): Gaia next, e0252eac and the EROFS
+# read-back taking lz4 and lz4hc with a cluster size as lz4 (it refused them, which every dev-to-bundle build hit). Its
+# cache key is unchanged, so nothing rebuilds. Before: e0252eac (never gated here; its words below stay as its record).
+# Moved to e0252eac (pin move 15, 2026-11-23, the coordinator's rev): Gaia next with the board profile's stock host
+# attaching again when a gadget goes twice (e0252eac), the gate's per-test bounds (03b3a805, af759c9f), the OS root
+# having the users its table declares and the links its presets call for (6f98adbc), the FunctionFS refusal run in the
+# board profile (5765773f), extended attributes kept or named (331a51d7), a target directory per worktree (e6fd4e69),
+# and the Luckfox Aura board examples (df716c26, 26125b21). Before: 7b9d6379.
+# Moved to 7b9d6379 (pin move 13, 2026-11-23, the coordinator's rev): Gaia next row 41 on row 42 (a0fd2cb1, below): the
+# toolchain's runtime libraries that nothing in the root links leave it, and a product names a library the OS builds
+# but nothing links with `[[images.prune_libs]]` (raze-base: libgpiodcxx, which was what kept libstdc++). The build
+# prints what it removed and why. Gaia measured this tree: the Raze slot erofs 18,436,096 -> 17,145,856 B, the flasher
+# initramfs 26,127,832 -> 21,647,112 B. Before: a0fd2cb1 (never gated here; its words stay as the record of row 42).
+# Moved to a0fd2cb1 (pin move 13, 2026-11-23, the coordinator's rev): Gaia next row 42 on rows 39-40: the OS root is
+# stripped by Gaia's own base config (a product opts out with `# BR2_STRIP_strip is not set`), so no product here states
+# BR2_STRIP_strip or BR2_BINFMT_ELF any more (Gaia measured the flasher's initramfs 29,047,440 -> 26,127,832 B); Gaia
+# gives the strip to the root's build only, never the kernel's, so modules ship as the kernel build makes them. A
+# generator tool that runs on the build host takes `targets = []`. Before: a42c7ae9.
+# Moved to a42c7ae9 (move 13, 2026-11-23, the coordinator's rev): Gaia next row 40 on row 39 (08e71181, the pinned
+# toolchain, unchanged): the board QEMU profile's USB relay and stock host re-attach after a gadget goes and comes back,
+# the relay log (boot-N.usb-relay.log) names why each pair ended, the runner cleans up its QEMUs on TERM, usbip-vudc
+# warns once per outage. Nothing in it changes a product build beyond row 39 (the coordinator's words); the Rust binary
+# hashes recorded at 08e71181 stand. Before: 08e71181.
+# Moved to 08e71181 (move 13, 2026-11-22, the coordinator's rev): Gaia next where a Rust build's toolchain is a pinned
+# source ([sources.toolchain] rust 1.99.0 + targets, rustc/cargo/std by digest from static.rust-lang.org laid out as
+# one sysroot in the store), never the host's rustup; a Rust build without one is refused. Every builder = "rust"
+# component gets the source in the same commit. Before: b5d7b99f.
+# Moved to b5d7b99f (pin move 11, 2026-11-22, the coordinator's rev): Gaia next with the board QEMU profile's firmware
+# mailbox stand-in (dfff04f0: /dev/vcio takes the RPIBOOT order 0x0003808b and the boot count set/get) and the ROCK 5C
+# example (b5d7b99f; no node raze-base uses changed). Before: 1ae21b98.
+# Moved to 1ae21b98 (pin move 11, 2026-11-22, the coordinator's rev): Gaia next with the board QEMU profile complete
+# (c23dd1dc: the RAM-boot mode, the stock host, the forward) and the guard that fails a build on any extended attribute
+# in the root (raze-base passed it, per the coordinator). Before: bb98a262.
+# Moved to bb98a262 (D6, 2026-11-22, the coordinator's rev): Gaia next with recipe rpi-ramdisk-boot (987984b3), assembled
+# files (7a5bbb16, F12: components' fragments of /etc/mdev.conf in the product's order) and rpi-ramdisk-boot-generated
+# (the generator's board overlay in boot.img), for the bcm2712 flasher. No existing node changed (new nodes
+# gaia.tree.select, gaia.tree.text, gaia.tree.assemble; slot-boot's recipe untouched), and raze-base's plan is the same
+# as under 15dcf093 (docs/prs/D6.md, "The Gaia pin at bb98a262"). Before: 15dcf093.
+# Moved to 15dcf093 (pin move 4, 2026-11-22, the coordinator's rev): Gaia next with the EROFS root directory made
+# root's, 0755 (15dcf09; the tar had no root entry, so / was the builder's 1000:1001 0777; gaia.fs.erofs key 6), plus two
+# K230-only commits (d122a58, 4ebf698). Before: 073a2f6e.
+# Moved to 073a2f6e (pin move 1, 2026-11-21, the coordinator's rev): Gaia next with the board key [kernel]
+# extra_device_trees (the Raze's overlay_map and hat_map into @firmware@); plans of boards without the key unchanged.
+# Moved to 129e07e7 (pin move 1, 2026-11-21, the coordinator's rev): Gaia next with the kernel-module key 4 -> 5 (cfe9dc22:
+# lemnos.ko built with no store path in it), and the arg tokens @build@ ("clean" or, under --dev-reuse, "dev-reuse") and
+# @medium@ (the board's [flash] medium), each keying a step only when an argument names it. Before: c7198359.
+# Moved to c7198359 (F3-3, 2026-11-21, the coordinator's rev): Gaia next with the Buildroot host seed made reproducible
+# (eef3b8de: the same key makes the same bytes in any store; 7d34b4bd: the host Python's packages compiled once,
+# hash-based pycs), the download pool shared across stores by sha256 (db9f61f1; f044cb45 names a link to nothing),
+# dev builds' EROFS in lz4hc kept on the bench (c7198359, its run record says build = "dev-reuse"), the QEMU runner's
+# seccomp line and the step timeline/slack work. Host seed key 6 and os-buildroot key 8: one full Buildroot rebuild. No
+# description format changes. Before: 6efa33ed.
+# Moved to 6efa33ed (D1, 2026-11-20): Gaia next with DO 32 COMPONENT-ACCOUNTS (gaia.tree.accounts and gaia.tree.services:
+# the components' [[users]], [[groups]] and [[services]] declarations make the root's accounts and enable links; a
+# fixed-id collision or a declared-enabled unit with no unit file or [Install] fails the build by name), the runner's
+# --no-watchdog (f4187cf9). No os-buildroot KEY_VERSION bump (still 7): the root merge, the EROFS and what follows them
+# rebuild, the Buildroot steps do not. Before: 171ca25f.
+# Moved to 171ca25f (D1, 2026-11-20): Gaia next with FAKEROOT-OUTPUT (os-buildroot KEY_VERSION 7: the root filesystem is
+# Buildroot's rootfs.tar from after its fakeroot stage, so mkusers, preset-all, the device tables and post-fakeroot
+# scripts reach the slot; crates/nodes/os-buildroot/src/lib.rs:903-913), the 64 MiB multi-block flash image
+# (94886210), step CPU and the pool summary. Before: 1c2b9dc9.
+# Moved to 1c2b9dc9 (D1, 2026-11-20): Gaia next with rustk (the kernel on LLVM with Rust, out-of-tree modules; proof1
+# on Atlas 34f531b9's devices/) and FILE-INPUT-MODE 08cbc080 (a named input file keeps its execute bit). Before: 9efa797.
+# Moved to a6299c62 (PINS, crash_log reader; c0d084f + one file): Gaia next. Before: c0d084f (PR G12): Gaia next with rk-env #150 (the rk35xx env index and redundant copies, checked against the
+# disk), config-dir #151, slot-disk-blobs #152 (the first flash carries the bootloader areas).
+version = 1
+url = "https://github.com/Prometheus-Dynamics/Gaia-Image-Builder.git"
+commit = "2c9ff1c89f2e78d8647332d9fd8370f807e58f19"

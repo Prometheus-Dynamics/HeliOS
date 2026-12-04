@@ -1,0 +1,52 @@
+# BCM2712 (Raspberry Pi 5 SoC, CM5 modules): the target and the kernel source
+# every BCM2712 board shares. A board file extends this and keeps only what
+# differs (the Raze: its fragments, device trees, disk and flash methods).
+# Pinned: raspberrypi/linux rpi-7.3.y at b005af66 (Linux 7.3.5, kernel release 7.3.5-v8, 4 KiB pages; the suffix was
+# "-v8-16k" from the defconfig until PR B25). Moved from rpi-7.2.y at 53679a5 (Linux 7.2.9) on 2026-11-18: rpi-7.2.y is
+# end-of-life (its head, 2026-11-06, says so) and Lemnos's Rust module is written against 7.3.5 (coordinator's ruling).
+# Untested on board.
+version = 1
+
+[target]
+arch = "aarch64"
+cpu = "cortex-a76"
+os = "linux"
+
+[sources.linux]
+git = "https://github.com/raspberrypi/linux.git"
+ref = "b005af6699cc67413be78028a201e87fe40dcb50"
+
+[kernel]
+source = "linux"
+# The BCM2712 defconfig, not the architecture default.
+defconfig = "bcm2712"
+# Built-in options the flasher needs (no modules in its image); each line says why (PR B14).
+fragments = ["assets/linux.fragment"]
+# The storage controller a slot boots from, built in (=y): the CM5 eMMC host (sdio1, brcm,bcm2712-sdhci).
+# assets/linux.fragment:65 sets CONFIG_MMC_SDHCI_BRCMSTB=y (the defconfig does too). Gaia reads this list only
+# under a kernel_contract, which B26 does not have yet: the list is exercised after the Lemnos move (PR B26).
+storage_drivers = ["CONFIG_MMC_SDHCI_BRCMSTB"]
+
+# The boot ROM's USB boot: the family's bootfiles (bootcode5.bin, bootmain and
+# the rest of the 2712 set) are what the loader serves. The EEPROM tool and
+# images are data for the bootloader update, kept beside this file.
+[flash]
+methods = ["usb-boot"]
+
+[flash.files]
+bootcode5 = { file = "flasher/bootcode5.bin" }
+bootmain = { file = "flasher/bootmain" }
+font = { file = "flasher/font.bin" }
+logo = { file = "flasher/logo.bin" }
+mcb = { file = "flasher/mcb.bin" }
+memsys00 = { file = "flasher/memsys00.bin" }
+memsys01 = { file = "flasher/memsys01.bin" }
+memsys02 = { file = "flasher/memsys02.bin" }
+memsys03 = { file = "flasher/memsys03.bin" }
+
+# The Raspberry Pi firmware release the boot partition's files come from (dev's
+# 1.20260915, the tagged release Buildroot's rpi-firmware package is overridden
+# to: tag 1.20260915, commit 6f0881c). The OS build installs them; this is the pin.
+[sources.rpi-firmware]
+git = "https://github.com/raspberrypi/firmware.git"
+ref = "6f0881cba8bea8ec24956a5718714730e9936ec5"

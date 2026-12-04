@@ -1,0 +1,17 @@
+# The commands this product's shipped shell scripts call (raze-base's; helios-raze adds only native Rust binaries and units).
+#   busybox   a BusyBox applet        ash   a builtin of BusyBox's shell        any other word: the package it is from
+[          ash
+echo       ash
+printf     ash
+cat        busybox
+cut        busybox
+id         busybox
+install    busybox
+mkdir      busybox
+mv         busybox
+rm         busybox
+sed        busybox
+sha256sum  busybox
+tr         busybox
+wc         busybox
+mount      util-linux

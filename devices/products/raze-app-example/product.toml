@@ -1,0 +1,26 @@
+# The checked example of an app image on raze-base (IMPORT.md): raze-base plus one app component. Gaia merges the two
+# (`extends`, Gaia docs/extends.md): the board, the OS, the recipe, the signing settings and every other line are
+# raze-base's; this file adds only the app. An app product in its own repository writes the same lines, with `extends`
+# naming raze-base through its pinned copy of Atlas (`atlas/devices/products/raze-base/product.toml`).
+#   example-app  a program that runs as its own user and writes /data/app/example-app.alive every 10 s (its component.toml).
+# The image keeps raze-base's name (an image entry with the base image's name adds to it), so its settings on the command
+# line are `--setting raze-base.<key>=`. Its `product` and `id` settings are its own, so its slot is told apart on the board.
+# merged-by-hand.toml beside this file is the same product written out whole; scripts/check-devices.sh plans both with
+# this gaia.lock and requires the two plans to be identical (the coordinator's ask: the plan matches the hand merge).
+# os/data-owners and script-commands are this product's own copies (raze-base's lines and the app's); the rest of os/
+# is raze-base's, found beside it.
+version = 1
+extends = "../raze-base/product.toml"
+name = "raze-app-example"
+description = "Raze example app OS: raze-base with one app that runs as its own user and writes to /data/app"
+
+[components]
+example-app = "components/example-app/component.toml"
+
+[[images]]
+name = "raze-base"
+components = ["example-app"]
+
+[images.settings]
+product = "raze-app-example"
+id = "raze-app-example"

@@ -1,0 +1,29 @@
+# lemnos.ko, Lemnos's kernel module, built out of tree against the image's own kernel build by Gaia's kernel-module
+# builder (Gaia item 6): built after the kernel step with the board's [kernel] toolchain (the Raze: llvm, Rust on),
+# placed under /lib/modules/<release>/updates/ with depmod run by the builder. Nothing else is set here: the builder
+# refuses any setting but `names`, and nothing is installed from the build by hand.
+#
+# Where the module is (Lemnos c215f575 docs/kernel-module.md "For an image builder"): the module's Makefile is in
+# kernel/ and wraps the kernel's module build (`make -C kernel KDIR=<built tree> ARCH=arm64 ...`); the output is
+# lemnos.ko. Its RP1 PIO part follows the kernel's own CONFIG_RP1_PIO (kernel/Kbuild reads it from the built tree's
+# config; the Raze's is y), so no setting is needed for it. Built with -Werror.
+#
+# Its own component, not part of components/lemnos (the packaging): a builder component holds a source and the build
+# only, and a product without a Rust kernel lists the packaging alone. Proven by Lemnos: lemnos.ko builds from
+# c215f575's module (unchanged since efcc2106) against rpi-7.3.y b005af66 with LLVM=1 and CONFIG_RUST=y, -Werror, no
+# warnings (notes/ARM64-BUILD.md). Not built by this repository's checks; not loaded on a board yet.
+version = 1
+name = "lemnos-module"
+description = "lemnos.ko, built against the image's kernel by Gaia's kernel-module builder"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"  # Lemnos 46143a55 (coordinator 2026-12-03, Layer 4 final convergence: SIM-MEMORY-ISP, LOG-LEVEL, SAMPLE-RETRY, HEALTH-UP, SYSTEM-STATS, NO-BLOCKING-CALLS); before: a3d2f579
+subdir = "kernel"
+
+[build]
+builder = "kernel-module"
+source = "src"
+
+[build.settings]
+names = ["lemnos"]

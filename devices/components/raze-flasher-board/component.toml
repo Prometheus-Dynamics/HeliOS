@@ -1,0 +1,59 @@
+# The Raze's board file for its bcm2712 flasher (the board's description flasher-lemnos, boards/raze/flasher-lemnos-board.toml),
+# and the key list the board file's [security] keys names. The
+# Raze's running board file (raze-lemnos-board) is not used: system-flash's write is refused unless the board
+# file sets allow_first_flash, which only a flasher's sets (Lemnos docs/slots.md, "First flash"). This supersedes
+# B9's reuse of raze-lemnos-board.
+#
+# The key list is the Raze image's (raze-lemnos-board/files/slot-keys, the bench key): a bench-signed image then
+# verifies (outcome 0), and an unsigned one is accepted as not checked (outcome 1) while the security switch is off.
+version = 1
+name = "raze-flasher-board"
+description = "the Raze's flasher board file (Lemnos bcm2712-flasher.toml with the Raze's id), its key list, and the board overlay and mdev rules lemnos-ctl generates from it"
+
+# lemnos-ctl, at the flasher's one Lemnos rev (the other flasher components' rev: flasher-lemnosd).
+[sources.lemnos]
+git = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"  # Lemnos 46143a55 (coordinator 2026-12-03, Layer 4 final convergence: SIM-MEMORY-ISP, LOG-LEVEL, SAMPLE-RETRY, HEALTH-UP, SYSTEM-STATS, NO-BLOCKING-CALLS); before: a3d2f579
+
+# The Rust release the generator tool is built with (Gaia 08e71181): rustc, cargo and std, pinned by the lock. The tool
+# runs on the build machine, and Gaia always gives a build the host's own std, so no further target is named
+# (`targets = []`, Gaia a0fd2cb1). The build machine's rustup is never read.
+[sources.toolchain]
+rust = "1.100.1"
+targets = []
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+# The board's own overlay and mdev rules, generated from the flasher board file by the tool that reads it, the way
+# raze-base gets its overlay (raze-lemnos-board): one `lemnos-ctl tree` run. No @slot@: the flasher makes no slot,
+# and Gaia's rpi-ramdisk-boot-generated has no slot setting.
+#   overlay.dts  the board overlay, the role board-overlay. Gaia compiles it (dtc -@, Lemnos's contracts/overlay-dtc.toml)
+#                and checks it with fdtoverlay on the board's device tree, as slot-boot does, then places it in boot.img
+#                as overlays/lemnos-board.dtbo; config.txt loads it (dtoverlay=lemnos-board). Its fragment@7 sets the
+#                CM5's USB controller to peripheral, which is what gives the flasher its gadget (udc 1000480000.usb).
+#   mdev.conf    the board's own device nodes (the ones its board file names) as mdev rules, the BusyBox counterpart of
+#                the udev rules: a fragment of /etc/mdev.conf, after Lemnos's packaged rules (the product's order).
+[generate]
+description = "flasher-lemnos"
+tool = { source = "lemnos", package = "lemnos-ctl" }
+args = ["tree", "--socs", "@source@/socs", "@description@", "-o", "@out@/overlay.dts", "--mdev", "@out@/mdev.conf"]
+outputs = ["overlay.dts", "mdev.conf"]
+
+[generate.provides]
+board-overlay = "overlay.dts"
+
+[[fragments]]
+from = { generated = "mdev.conf" }
+to = "/etc/mdev.conf"
+
+[[install]]
+from = { description = "flasher-lemnos" }
+to = "/etc/lemnos/board.toml"
+mode = "0644"
+
+[[install]]
+from = { file = "files/slot-keys" }
+to = "/etc/lemnos/slot-keys"
+mode = "0644"

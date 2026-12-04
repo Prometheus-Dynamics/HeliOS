@@ -1,0 +1,35 @@
+# HeliOS next HTTP control API unit on :5800.
+# No start limit: never gives up; depends loosely (Wants=) on core board services.
+[Unit]
+Description=HeliOS HTTP control API
+After=network.target lemnosd.service orion-comm.service styx-service.service daedalusd.socket
+Wants=lemnosd.service orion-comm.service styx-service.service daedalusd.socket
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=helios
+Group=helios
+SupplementaryGroups=appdata orion styx daedalusd
+Environment=HELIOS_BIND=0.0.0.0:5800
+ExecStart=/usr/bin/helios-api
+Restart=always
+RestartSec=1
+KillSignal=SIGTERM
+TimeoutStopSec=10
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,4 @@
+[flash]
+mode = "qio"
+size = "32MB"
+frequency = "80MHz"

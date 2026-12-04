@@ -1,0 +1,125 @@
+# Every Allwinner A733 (sun60i) board (Cubie A7A, A7S, A7Z): the kernel trim.
+# Applied after the arm64 defconfig, before linux.fragment and any board fragment, so the Image fits the
+# 33.5 MB slot boot bay (untrimmed arm64 defconfig is ~43.5 MB). Cloned from families/rk35xx/assets/trim.fragment
+# with ARCH_ROCKCHIP turned off and ARCH_SUNXI kept enabled. Every line is "not set" or DEBUG_INFO_NONE, and
+# each group says why it is here.
+
+# -- Other SoC vendors' platforms: their clocks, pinctrl, PHYs and drivers go with the platform. --
+# A platform symbol is off unless its own family is the board's. ARCH_SUNXI stays (the A733 boards).
+# CONFIG_ARCH_ACTIONS is not set
+# CONFIG_ARCH_AIROHA is not set
+# CONFIG_ARCH_ROCKCHIP is not set
+# CONFIG_ARCH_ALPINE is not set
+# CONFIG_ARCH_APPLE is not set
+# CONFIG_ARCH_ASPEED is not set
+# CONFIG_ARCH_AXIADO is not set
+# CONFIG_ARCH_BCM is not set
+# CONFIG_ARCH_BERLIN is not set
+# CONFIG_ARCH_BITMAIN is not set
+# CONFIG_ARCH_BLAIZE is not set
+# CONFIG_ARCH_BST is not set
+# CONFIG_ARCH_CIX is not set
+# CONFIG_ARCH_EXYNOS is not set
+# CONFIG_ARCH_K3 is not set
+# CONFIG_ARCH_LG1K is not set
+# CONFIG_ARCH_HISI is not set
+# CONFIG_ARCH_KEEMBAY is not set
+# CONFIG_ARCH_MEDIATEK is not set
+# CONFIG_ARCH_MESON is not set
+# CONFIG_ARCH_LAN969X is not set
+# CONFIG_ARCH_SPARX5 is not set
+# CONFIG_ARCH_MMP is not set
+# CONFIG_ARCH_MVEBU is not set
+# CONFIG_ARCH_LAYERSCAPE is not set
+# CONFIG_ARCH_MXC is not set
+# CONFIG_ARCH_S32 is not set
+# CONFIG_ARCH_MA35 is not set
+# CONFIG_ARCH_NPCM is not set
+# CONFIG_ARCH_PENSANDO is not set
+# CONFIG_ARCH_QCOM is not set
+# CONFIG_ARCH_REALTEK is not set
+# CONFIG_ARCH_RENESAS is not set
+# CONFIG_ARCH_SEATTLE is not set
+# CONFIG_ARCH_INTEL_SOCFPGA is not set
+# CONFIG_ARCH_SOPHGO is not set
+# CONFIG_ARCH_STM32 is not set
+# CONFIG_ARCH_SYNQUACER is not set
+# CONFIG_ARCH_TEGRA is not set
+# CONFIG_ARCH_SPRD is not set
+# CONFIG_ARCH_THUNDER is not set
+# CONFIG_ARCH_THUNDER2 is not set
+# CONFIG_ARCH_UNIPHIER is not set
+# CONFIG_ARCH_VEXPRESS is not set
+# CONFIG_ARCH_VISCONTI is not set
+# CONFIG_ARCH_XGENE is not set
+# CONFIG_ARCH_ZYNQMP is not set
+
+# -- Virtualization and server hardware: no guest and no server board runs this kernel. --
+# CONFIG_VIRTUALIZATION is not set
+# Server NICs: none is on any A733 board. The Gigabit GMAC (STMMAC / DWMAC_SUN55I) and PHYs stay.
+# CONFIG_NET_VENDOR_INTEL is not set
+# CONFIG_NET_VENDOR_MELLANOX is not set
+# CONFIG_NET_VENDOR_BROADCOM is not set
+# CONFIG_NET_VENDOR_CAVIUM is not set
+
+# -- Wireless and Bluetooth: not built into the base kernel trim. --
+# CONFIG_WLAN is not set
+# CONFIG_BT is not set
+
+# -- USB audio: no board has a USB sound device. --
+# CONFIG_SND_USB_AUDIO is not set
+
+# -- Filesystems no product mounts. ext4, vfat, EROFS, tmpfs, configfs and squashfs stay.
+#    OVERLAY_FS is off: Lemnos refuses layered manifests, so nothing mounts an overlay.
+# CONFIG_OVERLAY_FS is not set
+# CONFIG_BTRFS_FS is not set
+# CONFIG_FUSE_FS is not set
+# CONFIG_NFS_FS is not set
+# CONFIG_CIFS is not set
+
+# -- DRM bridges the A733 boards do not use: the NXP TDA998x HDMI bridge.
+# CONFIG_DRM_I2C_NXP_TDA998X is not set
+
+# -- Debug information and kallsyms: the image is the shipped kernel, and oopses still name functions
+#    (KALLSYMS stays). No DWARF or BTF is built into the Image or the modules.
+# The "Debug information" choice is None: DEBUG_INFO itself is derived from it (not settable).
+CONFIG_DEBUG_INFO_NONE=y
+# CONFIG_KALLSYMS_ALL is not set
+# CONFIG_KPROBES is not set
+# CONFIG_FTRACE is not set
+
+# -- USB gadget functions: kept are FunctionFS (Orion's link), NCM (the board's network function) and ACM
+#    (the serial console). Every other configfs function and legacy g_* gadget module is off so no legacy
+#    gadget binds the single OTG controller ahead of Lemnos.
+# CONFIG_USB_CONFIGFS_SERIAL is not set
+# CONFIG_USB_CONFIGFS_OBEX is not set
+# CONFIG_USB_CONFIGFS_ECM is not set
+# CONFIG_USB_CONFIGFS_ECM_SUBSET is not set
+# CONFIG_USB_CONFIGFS_RNDIS is not set
+# CONFIG_USB_CONFIGFS_EEM is not set
+# CONFIG_USB_CONFIGFS_MASS_STORAGE is not set
+# CONFIG_USB_CONFIGFS_F_LB_SS is not set
+# CONFIG_USB_CONFIGFS_F_UAC1 is not set
+# CONFIG_USB_CONFIGFS_F_UAC1_LEGACY is not set
+# CONFIG_USB_CONFIGFS_F_UAC2 is not set
+# CONFIG_USB_CONFIGFS_F_MIDI is not set
+# CONFIG_USB_CONFIGFS_F_MIDI2 is not set
+# CONFIG_USB_CONFIGFS_F_HID is not set
+# CONFIG_USB_CONFIGFS_F_UVC is not set
+# CONFIG_USB_CONFIGFS_F_PRINTER is not set
+# CONFIG_USB_G_SERIAL is not set
+# CONFIG_USB_G_NCM is not set
+# CONFIG_USB_G_MULTI is not set
+# CONFIG_USB_G_HID is not set
+# CONFIG_USB_G_PRINTER is not set
+# CONFIG_USB_ETH is not set
+# CONFIG_USB_MASS_STORAGE is not set
+# CONFIG_USB_ZERO is not set
+# CONFIG_USB_AUDIO is not set
+# CONFIG_USB_GADGETFS is not set
+# CONFIG_USB_FUNCTIONFS is not set
+# CONFIG_USB_RAW_GADGET is not set
+# CONFIG_USB_CDC_COMPOSITE is not set
+# CONFIG_USB_G_WEBCAM is not set
+# CONFIG_USB_MIDI_GADGET is not set
+# CONFIG_USB_G_ACM_MS is not set

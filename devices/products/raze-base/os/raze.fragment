@@ -1,0 +1,183 @@
+# The Raze base OS's Buildroot options: the `os` of raze-base. Gaia starts from Buildroot's allnoconfig, so
+# EVERYTHING here is on because a line says so. Each decision is written with its reason. Kernel decisions
+# are in boards/raze/kernel/; the firmware pin is in families/bcm2712/family.toml.
+# F8?: the Buildroot option names below are the ones the fragment form takes; Gaia's option check (the
+# coming "every requested line survives") is the test. Anything it drops is a real finding.
+
+# -- The toolchain ------------------------------------------------------------------------------------
+# Named here, never left to a default: libgpiod v2 (below) needs kernel headers 5.10 or newer
+# (BR2_TOOLCHAIN_HEADERS_AT_LEAST_5_10 in Buildroot 2026.08). Buildroot's own default is the internal toolchain
+# (headers 7.1, gcc built from source), and Bootlin's aarch64 glibc STABLE 2025.08-1 has 5.4 headers, under which
+# Buildroot drops LIBGPIOD2 and its tools. Bootlin's aarch64 glibc BLEEDING-EDGE has 5.15 headers and gcc 15. Its
+# version is Buildroot's pin, not ours and not a moving name: Buildroot 2026.08 (d5180309) fetches
+# aarch64--glibc--bleeding-edge-2025.08-1.tar.xz, sha256 54875d12829a792b8d4d1c9fb1f736afc60f514b0d260616f188eafafaac7cb5, from its
+# toolchain-external-bootlin.mk and .hash. A new Buildroot pin can move it; the config-only build is the check.
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN_AARCH64_GLIBC_BLEEDING_EDGE=y
+
+# -- Init and the platform ---------------------------------------------------------------------------
+# systemd 258.7 (Buildroot 2026.08's version, checked in its package/systemd/systemd.mk): lemnosd's unit
+# needs systemd 254+, and the Raze's units (lemnosd, lemnos-orion, Orion's comm and node) are systemd units.
+BR2_INIT_SYSTEMD=y
+BR2_PACKAGE_SYSTEMD=y
+# 4 KiB pages: the page size dev measured on a Raze (also in the kernel fragment).
+BR2_ARM64_PAGE_SIZE_4K=y
+# The Pi firmware (1.20260915, the family's pin): the boot ROM files, start4.elf and the rest, so the Pi boots.
+# The overlays the boot loads are the config.txt lines in boards/raze/boot/raze-device.txt (dtoverlay=vc4-kms-v3d-pi5
+# and dtoverlay=ramoops-pi5); the kernel's overlays are installed by INSTALL_DTB_OVERLAYS below. There is no Buildroot
+# option that names the overlay set: BR2_PACKAGE_RPI_FIRMWARE_DTB_OVERLAYS was refused at config-only by Gaia (PR B32:
+# "no such option, or its dependencies are not met" at Buildroot 2026.08), so it is not written.
+BR2_PACKAGE_RPI_FIRMWARE=y
+BR2_PACKAGE_RPI_FIRMWARE_INSTALL_DTB_OVERLAYS=y
+
+# -- The console and the way in -----------------------------------------------------------------------
+# BusyBox is the image's one set of applets. Its config is os/busybox.config, a file beside this fragment (`@here@`
+# is this directory; Gaia takes the file as an input tree and Buildroot reads it as BR2_PACKAGE_BUSYBOX_CONFIG).
+# The applets it enables are the table in docs/prs/B40.md (39), changed for the board checks below (+5, -4) and the
+# bench dead-man (+1: sleep, components/bench-trial-deadman; kept here because products/raze-bench, which extends
+# this product, adds the dead-man and cannot add an applet to this BusyBox config), each with
+# where the image calls it or why the
+# recovery console needs it. Not enabled: every network server (telnetd, httpd, tftpd, inetd, dnsd, ftpd, udhcpd,
+# ssl_server), the network clients but ip and ping (wget, tftp, nc, telnet, udhcpc), su, passwd, getty, vi, crond
+# and init. login IS enabled: systemd's serial-getty@ttyGS0 runs util-linux's agetty, which execs /bin/login, and
+# busybox login is the image's only one. It runs as root from agetty, so it needs no set-uid. No autologin.
+# Orion's logins run /bin/sh (its comm core's default shell), so sh is kept.
+# Set-uid: CONFIG_FEATURE_SUID is off. Buildroot 2026.08's busybox.mk nevertheless installs /bin/busybox mode 4755
+# from its BUSYBOX_PERMISSIONS table in the single-binary build, whatever the config says. Not changed here: Gaia
+# strips set-uid bits when it makes a slot root unless the product lists the file, and the next build's size report
+# states whether the bit survived (docs/prs/B40.md).
+BR2_PACKAGE_BUSYBOX=y
+BR2_PACKAGE_BUSYBOX_CONFIG="@here@/busybox.config"
+# /etc/profile without `export EDITOR=/bin/vi` (no editor on the board): the overlay directory's etc/profile is copied
+# over the skeleton's after the install (Buildroot's BR2_ROOTFS_OVERLAY). No Buildroot option names EDITOR.
+BR2_ROOTFS_OVERLAY="@here@/overlay"
+
+# -- What the board checks run (Lemnos IMG-REQ-raze 10 and 28) ------------------------------------------
+# Packages that replace or add to BusyBox applets are hidden in Buildroot unless this is set.
+BR2_PACKAGE_BUSYBOX_SHOW_OTHERS=y
+# kmod's tools: modprobe that honours modprobe.d's `blacklist` and `options` (lemnos.ko and the stock camera drivers
+# it blacklists, IMG-REQ-raze 10 and 11), with modinfo, lsmod, insmod and rmmod. systemd already takes libkmod;
+# the tools are kmod's one binary. BusyBox's insmod, lsmod, modprobe and rmmod are off in busybox.config so there is one of each.
+BR2_PACKAGE_KMOD=y
+BR2_PACKAGE_KMOD_TOOLS=y
+# ps with -o and -C (the V1g check). BusyBox's ps has neither.
+BR2_PACKAGE_PROCPS_NG=y
+# gpioset and gpioget (the B15 check holds a GPIO line): libgpiod's tools. No BusyBox applet does this.
+# libgpiod v2 needs headers 5.10+: the toolchain is named for it at the top of this file.
+BR2_PACKAGE_LIBGPIOD2=y
+BR2_PACKAGE_LIBGPIOD2_TOOLS=y
+# flock (failsafe locks) and i2cdump, i2cget, i2cset and i2cdetect (the A35 check) are BusyBox applets
+# (busybox.config), not util-linux's basic set (about 50 programs) or i2c-tools. No python3 and no compiler: with
+# gpioset on the image, the checks need neither (IMG-REQ-raze 28).
+# No sshd and no dropbear: Orion serves SSH itself (its comm core, ssh.listen), so a second server would be
+# a second way in with its own keys.
+# The console: a getty on the USB gadget's ACM port, ttyGS0, is systemd's serial-getty@ttyGS0.service. It is
+# enabled in components/raze-base-files (a systemd unit, not a Buildroot option), because Buildroot's getty
+# option is the sysvinit form. F8?: systemd's getty needs no Buildroot line.
+# Console login follows the board's security setting, the one switch.
+# Security OFF (the default for FRC): root logs in on the console with no
+# password. It is the person's last way in when the network or Orion can't be
+# reached, on a bench or a robot where physical access is already total.
+# Security ON: console login is refused by `components/raze-base-files`
+# (`30-security-console.conf` `ExecCondition=/usr/lib/board/console-allowed` on
+# `serial-getty@.service.d`, `getty@.service.d` and `autovt@.service.d`, checked
+# by `scripts/check-console-gate.py` in the gate; PR B44).
+BR2_TARGET_ENABLE_ROOT_LOGIN=y
+BR2_TARGET_GENERIC_ROOT_PASSWD=""
+# No static hostname: orion-node-name names the board at boot (<prefix>-<last 8 serial digits>) on a read-only root,
+# and the default "buildroot" left /etc/hostname and a "127.0.1.1 buildroot" line in /etc/hosts on every board
+# (Raze #1, pv1495). Empty: Buildroot writes neither, and nsswitch's myhostname answers for the runtime name.
+# scripts/check-runtime-hostname.py holds every image with orion-node-name to this.
+BR2_TARGET_GENERIC_HOSTNAME=""
+# Kernel console decision (B13, coordinator ruling 2026-11-23): `console=serial0,115200` (no `tty1`),
+# declared in `devices/boards/raze/board.toml` `[kernel] cmdline`. systemd's getty generator starts a
+# `serial-getty@` instance on the kernel serial console alongside `serial-getty@ttyGS0.service`; both are
+# gated by the switch-checked `serial-getty@.service.d/30-security-console.conf` template drop-in (no unit
+# mask needed), enforced by `scripts/check-console-gate.py` (`console=tty1` is refused).
+
+# -- Root filesystem ----------------------------------------------------------------------------------
+# Read-only root: the slot's root is EROFS with dm-verity, which cannot be written. The writable place is
+# the data partition (the slots and the state), not the root. So BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW stays OFF.
+
+# -- Network ----------------------------------------------------------------------------------------
+# systemd-networkd is the network manager (systemd's own; no ifupdown). It STAYS on: BR2_PACKAGE_SYSTEMD_NETWORKD=y.
+# Reasons: lemnos0-address (components/raze-base-files) writes /run/systemd/network/10-lemnos0.network for networkd;
+# that file's DHCPServer is the Raze's DHCP to the host (the ruling below); and Orion's peer listen address is the
+# board's address that file sets. Without networkd the board has no lemnos0 address and no DHCP server. networkd is
+# Type=notify-reload with a BusName= it advertises: it starts without the bus.
+# Buildroot defaults it to y; on Gaia's allnoconfig base it is off unless a fragment says so, hence this line.
+BR2_PACKAGE_SYSTEMD_NETWORKD=y
+
+# -- System call filters (F3-5) ------------------------------------------------------------------------
+# libseccomp in the root, so systemd is built with seccomp (Buildroot package/systemd/systemd.mk: -Dseccomp=enabled and
+# the libseccomp dependency when this is y) and the units' SystemCallFilter= is enforced. Without it systemd logs a line
+# and runs the unit unfiltered. The units that set filters: lemnosd and its gadget drop-in, lemnos-orion and
+# lemnos-board-security (Lemnos UNIT-SECCOMP), orion-node (Orion), and systemd's own journald, udevd and networkd.
+# The groups they name are the same in this image's systemd 258.7 as in the 259 Lemnos checked against (@system-service
+# 395 calls, @setuid 14, @chown 7, compared 2026-11-21). The kernel has CONFIG_SECCOMP and CONFIG_SECCOMP_FILTER
+# (the defconfig's). scripts/check-slot-seccomp.sh holds both after every build.
+BR2_PACKAGE_LIBSECCOMP=y
+
+# -- The bus daemons (PR B41) -------------------------------------------------------------------------
+# Off: systemd-resolved, systemd-timesyncd, systemd-hostnamed and systemd-timedated. Reasons:
+#   - nothing on the image uses the bus (the scan of the built root: libdbus-1 is linked only by dbus's own tools;
+#     no Lemnos or Orion binary uses the bus);
+#   - resolved: the image's name lookups are nsswitch's `resolve [!UNAVAIL=return] files myhostname dns`, which falls
+#     through when resolved is absent;
+#   - timesyncd: the clock comes from Orion's time sync (parked), not from timesyncd;
+#   - hostnamed and timedated: the hostname and the clock timezone are not set through the bus on this image.
+# Buildroot defaults each of the four to y; the fragment sets them off so the fragment states it. dbus itself cannot be
+# turned off by a line here: package/systemd/Config.in selects it (`select BR2_PACKAGE_DBUS if !BR2_PACKAGE_DBUS_BROKER`).
+# os/post-fakeroot.sh removes dbus from the root and fails the build if anything still needs it (F3-4, back from
+# save/D1-dbus-trim cbf1b1f4; D1 shipped dbus under ruling C, 2026-11-19, because a post-fakeroot change did not reach
+# the slot then; it does since Gaia 171ca25f).
+# BR2_PACKAGE_SYSTEMD_RESOLVED is not set
+# BR2_PACKAGE_SYSTEMD_TIMESYNCD is not set
+# BR2_PACKAGE_SYSTEMD_HOSTNAMED is not set
+# BR2_PACKAGE_SYSTEMD_TIMEDATED is not set
+
+# The post-build script: the wait-online mask (os/post-build.sh; B41 had the dbus removal here). Buildroot runs it as
+# `post-build.sh TARGET_DIR` after the install. It is in the directory beside this fragment (`@here@` is that directory).
+BR2_ROOTFS_POST_BUILD_SCRIPT="@here@/post-build.sh"
+# The dbus removal and its checks (os/post-fakeroot.sh): after makedevs and preset-all, inside the rootfs step's fakeroot
+# script, so no package's permissions table names a file already gone (the D1 build failed when the removal was a
+# post-build step: makedevs on dbus-daemon-launch-helper). post-build.sh removes nothing (check-devices holds it so).
+BR2_ROOTFS_POST_FAKEROOT_SCRIPT="@here@/post-fakeroot.sh"
+# Gaia ships what Buildroot's fakeroot stage made (FAKEROOT-OUTPUT, pinned since 171ca25f: the rootfs output is
+# rootfs.tar, crates/nodes/os-buildroot/src/lib.rs:903-913), so mkusers, preset-all, the device tables and a
+# post-fakeroot script all reach the slot. Atlas's components are merged into the root AFTER that stage
+# (gaia.tree.merge of the OS tree and each component's layer): their sysusers.d and preset files are not applied by it.
+# Their accounts and enable links come from their [[users]], [[groups]] and [[services]] declarations instead
+# (Gaia DO 32 COMPONENT-ACCOUNTS, pinned since 6efa33ed); scripts/check-slot-users.sh holds the built root to them.
+# DECIDED (coordinator's RULING, 2026-11-14, INPUTS "RULING (replaces ...)"): the Raze SERVES DHCP on lemnos0 from a
+# per-board /29 derived from the board serial (scheme serial-hash-v1). Components/raze-base-files carries the parts:
+#   files/lemnos0-address          the POSIX script that computes the board's address at boot, from /proc/device-tree/
+#                                  serial-number (sh, sha256sum, cut, tr and shell arithmetic only); it writes
+#                                  /run/systemd/network/10-lemnos0.network (Address=, DHCPServer=yes, DHCP=no,
+#                                  LinkLocalAddressing=ipv6, IPv6AcceptRA=no, RequiredForOnline=no) and exits.
+#   files/lemnos0-address.service  the oneshot that runs it, Before=systemd-networkd.service.
+#   files/lemnos0-addressing.conf  the scheme's parameters (base 172.31.0.0/16, prefix 29, exclude 172.31.250.0/24).
+# No fallback address: if the serial gives no subnet the script writes nothing, says why, and the unit fails.
+# The board is still reached by its console (ttyGS0) and by Orion's USB link. No IPv4LL, no bridge, no dnsmasq, no
+# sshd in raze-base. OPEN, not in this branch: Orion's TCP way in is to be bound to the board's IPv4 address, never a
+# wildcard (the ruling). Orion's config does not carry the per-board address yet (orion.conf ssh.listen is unset).
+# Dev's scheme differed on the bridge (usbbr0 over ecm+rndis) and the DHCP server (dnsmasq); see docs/prs/L2b.md.
+
+# ---- Stripping. Nothing here: Gaia's base config strips the OS root (Gaia a0fd2cb1, row 42; a product that wants
+# it unstripped says `# BR2_STRIP_strip is not set`). Gaia gives that setting to the root's build only, never the
+# kernel's: the kernel modules ship as the kernel build makes them, not stripped at install.
+
+# ---- Device tree overlay symbols (PR B16). The dtbs are built with symbols (dtc -@, Buildroot's DTC_FLAGS=-@),
+# so an overlay can name the board's nodes. Off in allnoconfig; set here. Measured on the ZERO 3E gadget dtb:
+# 55,678 -> 115,100 bytes with symbols (host dtc 1.8.1).
+BR2_LINUX_KERNEL_DTB_OVERLAY_SUPPORT=y
+
+# ---- Host tools the slot-boot image is made with (L2d). Gaia makes the slot's files with the BUILD's own tools, which
+# this image's Buildroot builds for the host: dtc and fdtoverlay (the overlay compile and its check, `gaia.devicetree.overlay`),
+# mkfs.erofs (the root, `gaia.fs.erofs`, 1.8.10 at this pin) and veritysetup (`gaia.verity`). Gaia refuses a slot image
+# without them, by name (crates/nodes/verity/src/lib.rs:82, crates/core/graph/src/wire.rs:998-999). Buildroot's host
+# mkfs.erofs writes no zstd: the image's compression is lzma (product settings), and the Raze kernel keeps the decompressor.
+BR2_PACKAGE_HOST_DTC=y
+BR2_PACKAGE_HOST_EROFS_UTILS=y
+BR2_PACKAGE_HOST_CRYPTSETUP=y

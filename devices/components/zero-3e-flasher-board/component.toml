@@ -1,0 +1,40 @@
+# The Radxa ZERO 3E's board file for the rk35xx flasher (the board's description flasher-lemnos,
+# boards/radxa-zero-3e/flasher-lemnos-board.toml), its key list, and the mdev rules lemnos-ctl generates from it.
+# Only a flasher board file sets allow_first_flash = true on system-flash (Lemnos docs/slots.md, "First flash").
+version = 1
+name = "zero-3e-flasher-board"
+description = "the RK35xx (Radxa ZERO 3E) flasher board file, its key list, and the mdev rules lemnos-ctl generates from it"
+
+[sources.lemnos]
+git = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"  # Lemnos 46143a55 (coordinator 2026-12-03, Layer 4 final convergence: SIM-MEMORY-ISP, LOG-LEVEL, SAMPLE-RETRY, HEALTH-UP, SYSTEM-STATS, NO-BLOCKING-CALLS)
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = []
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+# Generate the board's own device-node mdev rules from the flasher board file (after Lemnos's packaged mdev rules,
+# before Buildroot's catch-all). The ZERO 3E already boots its peripheral-mode device tree (rk3566-radxa-zero-3e-gadget).
+[generate]
+description = "flasher-lemnos"
+tool = { source = "lemnos", package = "lemnos-ctl" }
+args = ["tree", "--socs", "@source@/socs", "@description@", "--mdev", "@out@/mdev.conf"]
+outputs = ["mdev.conf"]
+
+[[fragments]]
+from = { generated = "mdev.conf" }
+to = "/etc/mdev.conf"
+
+[[install]]
+from = { description = "flasher-lemnos" }
+to = "/etc/lemnos/board.toml"
+mode = "0644"
+
+[[install]]
+from = { file = "files/slot-keys" }
+to = "/etc/lemnos/slot-keys"
+mode = "0644"

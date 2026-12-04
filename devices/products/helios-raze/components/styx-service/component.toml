@@ -1,0 +1,66 @@
+# Styx camera service for helios-raze: static aarch64 musl binary built with the `preview` feature,
+# OV9782 and generic tuning tables from Styx, default native-camera config, and hardened systemd unit.
+version = 1
+name = "styx-service"
+description = "Styx camera service (styx-service with preview feature), tuning tables, config, unit, and user"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Styx.git"
+ref = "e9139f318728a6d0e40b28319d8385a531c2e50c"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "styx-service"
+features = "preview"
+profile = "release"
+
+[[install]]
+from = "bin/styx-service"
+to = "/usr/bin/styx-service"
+mode = "0755"
+
+[[install]]
+from = { source = "src", path = "data/tuning/ov9782.toml" }
+to = "/etc/styx/tuning/ov9782.toml"
+mode = "0644"
+
+[[install]]
+from = { source = "src", path = "data/tuning/generic.toml" }
+to = "/etc/styx/tuning/generic.toml"
+mode = "0644"
+
+[[install]]
+from = { file = "files/service.toml" }
+to = "/etc/styx/service.toml"
+mode = "0644"
+
+[[install]]
+from = { file = "files/styx-service.service" }
+to = "/usr/lib/systemd/system/styx-service.service"
+mode = "0644"
+
+[[groups]]
+name = "styx"
+gid = 905
+
+[[users]]
+name = "styx"
+uid = 905
+group = "styx"
+groups = ["lemnos", "orion"]
+home = "/"
+
+[[services]]
+unit = "styx-service.service"
+enable = true

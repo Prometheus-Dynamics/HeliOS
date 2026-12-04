@@ -1,0 +1,16 @@
+# EXAMPLE in Gaia F8 form, as Gaia 10beed8 reads it (fixture). Not a device.
+version = 1
+name = "f8-product"
+
+# The OS source is the Buildroot raze-base uses (products/raze-base/product.toml [sources.buildroot]), so this fixture is
+# locked the way a product is (Gaia F9 records its Buildroot downloads from the real tree) and shares raze-base's store
+# (coordinator ruling 2026-11-30; the stub `sources/kernel` could not be locked).
+[sources.buildroot]
+git = "https://gitlab.com/buildroot.org/buildroot.git"
+ref = "2026.08"
+
+[[images]]
+name = "f8-product"
+board = "../../boards/example-board/board.toml"
+recipe = "firmware"
+os = { provider = "buildroot", source = "buildroot", fragments = ["fragments/os.fragment"] }

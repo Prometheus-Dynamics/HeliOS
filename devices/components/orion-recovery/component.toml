@@ -1,0 +1,43 @@
+# Orion's recovery package: orion-recovery-bin (binary orion-recovery): the comm core alone, as one static
+# file, for an initramfs or a flasher image. NOT in the base product: it is named here so the check reads it,
+# and the flasher product (B9) puts it in its image. Built by Gaia at its pin (3f6e561) for aarch64:
+# bin/orion-recovery 2,595,064 bytes (Orion 455a956e), with the same zig 0.15.2 tools source as orion-bin
+# below. x86_64 build hosts only.
+version = 1
+name = "orion-recovery"
+description = "Orion recovery: orion-recovery-bin (binary orion-recovery), the comm core alone, for an initramfs or flasher image"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Orion.git"
+ref = "d409789edcb06b9c86aefb013ddec79c149b50a3"  # Orion d409789e (coordinator 2026-12-03, Layer 4 final convergence: shm-* pins at Lemnos 46143a55); before: 197a2fc8
+
+# The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
+# lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+# The zig 0.15.2 that cc (scripts/zigcc) runs: the same source as orion-bin's.
+[sources.tools]
+download = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "orion-recovery-bin"
+profile = "service"
+cc = "/src/scripts/zigcc"
+# ORION_REV: the source revision the binary says ("rev <sha>" in orion/version and --version; Orion I167), the
+# 40-hex [sources.src] ref above; check-devices refuses any other value, so a pin move cannot leave it behind.
+env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=d409789edcb06b9c86aefb013ddec79c149b50a3"
+
+[[install]]
+from = "bin/orion-recovery"
+to = "/usr/bin/orion-recovery"
+mode = "0755"

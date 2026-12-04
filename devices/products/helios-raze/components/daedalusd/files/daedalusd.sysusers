@@ -1,0 +1,3 @@
+# Fixed-id sysusers entry for daedalusd matching helios-raze os/data-owners (uid/gid 906).
+g daedalusd 906
+u daedalusd 906 "Daedalus daemon" / /usr/sbin/nologin

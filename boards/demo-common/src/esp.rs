@@ -1,0 +1,388 @@
+//! Opt-in shared ESP-HAL / Waveshare board hardware adapters deduplicated across board crates.
+//!
+//! Every item is feature-gated so `lab-demo-common` stays zero-HAL by default (host-testable)
+//! and each board enables only the adapters its chip supports.
+
+#[cfg(feature = "esp-clock")]
+mod clock_impl {
+    use esp_hal::time::Instant;
+
+    use crate::Clock;
+
+    /// Zero-sized monotonic microsecond [`Clock`] backed by `esp_hal::time::Instant`.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct EspClock;
+
+    impl Clock for EspClock {
+        #[inline]
+        fn now_us(&self) -> u64 {
+            Instant::now().duration_since_epoch().as_micros()
+        }
+    }
+}
+
+#[cfg(feature = "esp-clock")]
+pub use clock_impl::EspClock;
+
+#[cfg(feature = "esp-spi-dma")]
+mod spi_dma_impl {
+    use esp_hal::{
+        Blocking,
+        dma::{BurstConfig, DmaDescriptor, DmaDescriptorFlags, DmaTxBuffer, Preparation},
+        gpio::Output,
+        spi::master::{SpiDma, SpiDmaTransfer},
+    };
+
+    /// 8-descriptor GDMA TX chain (`<= 32,736 B` in one Hardware SPI2 DMA transaction — covers
+    /// an entire `172x90` `30,960 B` viewport band without chunking or extra FB RAM).
+    pub const SPI_DMA_DESCS: usize = 8;
+    pub const SPI_DMA_MAX_BYTES: usize = SPI_DMA_DESCS * 4092;
+
+    /// Zero-copy DMA descriptor chain over a contiguous row band in a static framebuffer.
+    pub struct FbBandTxBuf {
+        descs: &'static mut [DmaDescriptor; SPI_DMA_DESCS],
+        ptr: *const u8,
+        len: usize,
+    }
+
+    // SAFETY: `descs` lives for `'static` in internal SRAM and `ptr..ptr+len` points into a
+    // `'static` framebuffer slice that is never mutated while an async transfer is in flight.
+    unsafe impl DmaTxBuffer for FbBandTxBuf {
+        type View = ();
+        type Final = ();
+
+        fn prepare(&mut self) -> Preparation {
+            let mut off = 0usize;
+            let mut i = 0usize;
+            while off < self.len && i < SPI_DMA_DESCS {
+                let chunk = (self.len - off).min(4092);
+                let is_last = off + chunk >= self.len;
+                let mut flags = DmaDescriptorFlags(0);
+                flags.set_size(chunk as u16);
+                flags.set_length(chunk as u16);
+                flags.set_suc_eof(is_last);
+                flags.set_owner(true);
+                self.descs[i] = DmaDescriptor {
+                    flags,
+                    // SAFETY: `off + chunk <= self.len` inside the caller's framebuffer.
+                    buffer: unsafe { self.ptr.add(off) as *mut u8 },
+                    next: if is_last {
+                        core::ptr::null_mut()
+                    } else {
+                        // SAFETY: `i + 1 < SPI_DMA_DESCS`.
+                        unsafe { self.descs.as_mut_ptr().add(i + 1) }
+                    },
+                };
+                off += chunk;
+                i += 1;
+            }
+            Preparation {
+                start: self.descs.as_mut_ptr(),
+                #[cfg(feature = "esp-spi-dma-psram")]
+                accesses_psram: false,
+                burst_transfer: BurstConfig::default(),
+                check_owner: Some(false),
+                auto_write_back: false,
+            }
+        }
+
+        fn into_view(self) -> Self::View {}
+        fn from_view(_view: Self::View) -> Self::Final {}
+    }
+
+    enum SpiState<'d> {
+        Idle(SpiDma<'d, Blocking>, &'static mut [DmaDescriptor; SPI_DMA_DESCS]),
+        Busy(SpiDmaTransfer<'d, Blocking, FbBandTxBuf>),
+        Taken,
+    }
+
+    /// Zero-copy non-blocking Hardware SPI GDMA row blitter for ST7789 panels (`0 B` extra FB RAM).
+    ///
+    /// Supports both direct GPIO `CS` (`cs: Some(...)`, e.g. ESP32-C5) and external/held-low `CS`
+    /// (`cs: None`, e.g. ESP32-C3 with CH32V003 EXIO0 holding `LCD_CS` LOW).
+    pub struct St7789DmaBlitter<'d> {
+        state: SpiState<'d>,
+        cs: Option<Output<'d>>,
+        dc: Output<'d>,
+        width: u16,
+        height: u16,
+        x_offset: u16,
+        y_offset: u16,
+    }
+
+    impl<'d> St7789DmaBlitter<'d> {
+        #[allow(clippy::too_many_arguments)]
+        pub fn new(
+            spi: SpiDma<'d, Blocking>,
+            cs: Option<Output<'d>>,
+            dc: Output<'d>,
+            descs: &'static mut [DmaDescriptor; SPI_DMA_DESCS],
+            width: u16,
+            height: u16,
+            x_offset: u16,
+            y_offset: u16,
+        ) -> Self {
+            Self {
+                state: SpiState::Idle(spi, descs),
+                cs,
+                dc,
+                width,
+                height,
+                x_offset,
+                y_offset,
+            }
+        }
+
+        /// Waits for any in-flight Hardware SPI GDMA viewport transfer and releases `CS` if present.
+        #[inline]
+        pub fn wait_pending(&mut self) {
+            if matches!(self.state, SpiState::Busy(_)) {
+                let state = core::mem::replace(&mut self.state, SpiState::Taken);
+                if let SpiState::Busy(tx) = state {
+                    let (spi, buf) = tx.wait();
+                    if let Some(cs) = self.cs.as_mut() {
+                        cs.set_high();
+                    }
+                    self.state = SpiState::Idle(spi, buf.descs);
+                }
+            }
+        }
+
+        #[inline]
+        fn send_cmd_and_params(
+            spi: &mut SpiDma<'d, Blocking>,
+            cs: &mut Option<Output<'d>>,
+            dc: &mut Output<'d>,
+            cmd: u8,
+            params: &[u8],
+        ) {
+            if let Some(cs_pin) = cs.as_mut() {
+                cs_pin.set_low();
+            }
+            dc.set_low();
+            let _ = spi.write(&[cmd]);
+            if !params.is_empty() {
+                dc.set_high();
+                let _ = spi.write(params);
+            }
+            if let Some(cs_pin) = cs.as_mut() {
+                cs_pin.set_high();
+            }
+        }
+
+        fn set_row_window(
+            spi: &mut SpiDma<'d, Blocking>,
+            cs: &mut Option<Output<'d>>,
+            dc: &mut Output<'d>,
+            x_offset: u16,
+            y_offset: u16,
+            width: u16,
+            y0: usize,
+            y1: usize,
+        ) {
+            let x0 = x_offset;
+            let x1 = x_offset + width - 1;
+            let yr0 = y_offset + y0 as u16;
+            let yr1 = y_offset + (y1 - 1) as u16;
+            Self::send_cmd_and_params(
+                spi,
+                cs,
+                dc,
+                0x2A,
+                &[(x0 >> 8) as u8, x0 as u8, (x1 >> 8) as u8, x1 as u8],
+            );
+            Self::send_cmd_and_params(
+                spi,
+                cs,
+                dc,
+                0x2B,
+                &[(yr0 >> 8) as u8, yr0 as u8, (yr1 >> 8) as u8, yr1 as u8],
+            );
+        }
+
+        /// Synchronously DMA-blits `fb[y0..y1]` (automatically chunking if `> 32,736 B`).
+        pub fn blit_rows_sync(&mut self, fb: &[u8], y0: usize, y1: usize) {
+            let y0 = y0.min(usize::from(self.height));
+            let y1 = y1.min(usize::from(self.height));
+            if y1 <= y0 {
+                return;
+            }
+            self.wait_pending();
+            let row_stride = usize::from(self.width) * 2;
+            let max_rows = SPI_DMA_MAX_BYTES / row_stride;
+            let mut cur = y0;
+            while cur < y1 {
+                let next = (cur + max_rows).min(y1);
+                self.start_rows_async(fb, cur, next);
+                self.wait_pending();
+                cur = next;
+            }
+        }
+
+        /// Kicks a non-blocking Hardware SPI GDMA transfer of the tail (`<= 32,736 B`) of `fb[y0..y1]`.
+        pub fn start_rows_async(&mut self, fb: &[u8], y0: usize, y1: usize) {
+            let y0 = y0.min(usize::from(self.height));
+            let y1 = y1.min(usize::from(self.height));
+            if y1 <= y0 {
+                return;
+            }
+            let row_stride = usize::from(self.width) * 2;
+            let max_rows = SPI_DMA_MAX_BYTES / row_stride;
+            let async_y0 = if y1 - y0 > max_rows {
+                let split = y1 - max_rows;
+                self.blit_rows_sync(fb, y0, split);
+                split
+            } else {
+                y0
+            };
+            let byte_start = async_y0 * row_stride;
+            let byte_len = (y1 - async_y0) * row_stride;
+            self.wait_pending();
+            let state = core::mem::replace(&mut self.state, SpiState::Taken);
+            let (mut spi, descs) = match state {
+                SpiState::Idle(spi, descs) => (spi, descs),
+                _ => unreachable!(),
+            };
+            Self::set_row_window(
+                &mut spi,
+                &mut self.cs,
+                &mut self.dc,
+                self.x_offset,
+                self.y_offset,
+                self.width,
+                async_y0,
+                y1,
+            );
+            if let Some(cs_pin) = self.cs.as_mut() {
+                cs_pin.set_low();
+            }
+            self.dc.set_low();
+            let _ = spi.write(&[0x2C]); // RAMWR
+            self.dc.set_high();
+            let tx_buf = FbBandTxBuf {
+                descs,
+                // SAFETY: `byte_start + byte_len <= fb.len()`.
+                ptr: unsafe { fb.as_ptr().add(byte_start) },
+                len: byte_len,
+            };
+            match spi.write_buffer(byte_len, tx_buf) {
+                Ok(transfer) => {
+                    self.state = SpiState::Busy(transfer);
+                }
+                Err((_, spi, buf)) => {
+                    if let Some(cs_pin) = self.cs.as_mut() {
+                        cs_pin.set_high();
+                    }
+                    self.state = SpiState::Idle(spi, buf.descs);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "esp-spi-dma")]
+pub use spi_dma_impl::{FbBandTxBuf, SPI_DMA_DESCS, SPI_DMA_MAX_BYTES, St7789DmaBlitter};
+
+#[cfg(feature = "esp-ws2812")]
+mod ws2812_impl {
+    use esp_hal::{
+        Blocking,
+        gpio::Level,
+        rmt::{Channel, PulseCode, Tx},
+    };
+    use lemnos_driver_ws2812::{Rgbw, StripConfig, Wire, encode_pulses};
+
+    /// Zero-alloc RMT WS2812B-0807 driver using `lemnos-driver-ws2812::encode_pulses` at 40 MHz
+    /// (`25 ns/tick`: T0 = 350/850 ns, T1 = 750/450 ns).
+    pub struct Ws2812Rmt<'d> {
+        tx: Option<Channel<'d, Blocking, Tx>>,
+        cfg: StripConfig,
+        last: Option<Rgbw>,
+    }
+
+    impl<'d> Ws2812Rmt<'d> {
+        pub fn new(tx: Channel<'d, Blocking, Tx>) -> Self {
+            Self::with_brightness(tx, 28)
+        }
+
+        pub fn with_brightness(tx: Channel<'d, Blocking, Tx>, brightness: u8) -> Self {
+            Self {
+                tx: Some(tx),
+                cfg: StripConfig::new(1, Wire::Rgb).with_brightness(brightness),
+                last: None,
+            }
+        }
+
+        pub fn set_color(&mut self, color: Rgbw) {
+            if self.last == Some(color) {
+                return;
+            }
+            let t0 = PulseCode::new(Level::High, 14, Level::Low, 34); // 350 ns H, 850 ns L
+            let t1 = PulseCode::new(Level::High, 30, Level::Low, 18); // 750 ns H, 450 ns L
+            let mut raw = [0u32; 25];
+            let _written = encode_pulses(&self.cfg, &[color], t0.0, t1.0, &mut raw[..24]);
+            debug_assert_eq!(_written, 24);
+            raw[24] = PulseCode::end_marker().0;
+            let codes = raw.map(PulseCode);
+
+            if let Some(ch) = self.tx.take() {
+                match ch.transmit(&codes) {
+                    Ok(xfer) => match xfer.wait() {
+                        Ok(ch_back) => {
+                            self.tx = Some(ch_back);
+                            self.last = Some(color);
+                        }
+                        Err((_, ch_back)) => self.tx = Some(ch_back),
+                    },
+                    Err((_, ch_back)) => self.tx = Some(ch_back),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "esp-ws2812")]
+pub use ws2812_impl::Ws2812Rmt;
+
+#[cfg(feature = "st7789-tuning")]
+mod st7789_tuning_impl {
+    use lemnos_contract_display::Result as LemnosResult;
+    use lemnos_driver_st7789::St7789;
+    use lemnos_hal::CommandBus;
+
+    /// Applies Waveshare's ST7789V3 1.47" glass-specific porch, VCOM, power, and gamma registers
+    /// on top of Lemnos's generic ST7789 init sequence.
+    ///
+    /// Source: `waveshareteam/esp32-c5-lcd-1.47` ->
+    /// `libraries/GFX_Library_for_Arduino/src/display/Arduino_ST7789.h`.
+    pub fn apply_waveshare_glass_tuning<B: CommandBus>(
+        display: &mut St7789<B>,
+    ) -> LemnosResult<()> {
+        display.write_command(0xB0, &[0x00, 0xF0])?; // RAMCTRL: MSB first
+        display.write_command(0xB2, &[0x0C, 0x0C, 0x00, 0x33, 0x33])?; // PORCTRL
+        display.write_command(0xB7, &[0x35])?; // GCTRL
+        display.write_command(0xBB, &[0x19])?; // VCOMS
+        display.write_command(0xC0, &[0x2C])?; // LCMCTRL
+        display.write_command(0xC2, &[0x01])?; // VDVVRHEN
+        display.write_command(0xC3, &[0x12])?; // VRHS
+        display.write_command(0xC4, &[0x20])?; // VDVS
+        display.write_command(0xC6, &[0x0F])?; // FRCTRL2
+        display.write_command(0xD0, &[0xA4, 0xA1])?; // PWCTRL1
+        display.write_command(
+            0xE0, // PVGAMCTRL
+            &[
+                0xF0, 0x09, 0x13, 0x12, 0x12, 0x2B, 0x3C, 0x44, 0x4B, 0x1B, 0x18, 0x17, 0x1D, 0x21,
+            ],
+        )?;
+        display.write_command(
+            0xE1, // NVGAMCTRL
+            &[
+                0xF0, 0x09, 0x13, 0x0C, 0x0D, 0x27, 0x3B, 0x44, 0x4D, 0x0B, 0x17, 0x17, 0x1D, 0x21,
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "st7789-tuning")]
+pub use st7789_tuning_impl::apply_waveshare_glass_tuning;

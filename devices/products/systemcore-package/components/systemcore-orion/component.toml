@@ -1,0 +1,41 @@
+# Orion (orion-bin) packaged as an aarch64 opkg .ipk for WPILib's SystemCore.
+# Built from the same pinned Orion commit and toolchain as devices/components/orion so the
+# build cache is shared and the controller runs the exact same Orion protocol rev as boards.
+version = 1
+name = "systemcore-orion"
+description = "Orion comm core and node logic binary (/usr/bin/orion) for SystemCore."
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Orion.git"
+ref = "d409789edcb06b9c86aefb013ddec79c149b50a3"  # Orion d409789e (matches workspace Cargo.toml and devices/components/orion)
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[sources.tools]
+download = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "orion-bin"
+profile = "service"
+cc = "/src/scripts/zigcc"
+env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=d409789edcb06b9c86aefb013ddec79c149b50a3"
+
+[package]
+name = "systemcore-orion"
+version = "0.1.0+d409789e"
+architecture = "aarch64"
+maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
+description = """
+Orion comm core and node logic for SystemCore
+Static aarch64 binary (/usr/bin/orion) built at Orion d409789e.
+"""

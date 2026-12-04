@@ -1,0 +1,25 @@
+# The Raze bench image: raze-base (the clean base an app extends) plus the two bench-only components. Gaia merges the two
+# (`extends`, Gaia docs/extends.md): the board, the OS, the recipe, the signing settings and every other line are
+# raze-base's; this file adds only what the bench needs, so the bench image cannot drift from the base.
+#   bench-comm-root      Orion's comm core as root without its unit's hardening, so an SSH login through Orion is root,
+#                        as every Lemnos board check needs (its component.toml).
+#   bench-trial-deadman  a new slot booted beside the running one with no login comes back to it (route A).
+# The image keeps raze-base's name, so its settings on the command line are still `--setting raze-base.<key>=` (the
+# image name, not the product's). Its `product` and `id` settings are raze-bench's own, so a bench slot and a clean
+# slot built from one commit are told apart on the board (the coordinator's naming ruling, 2026-11-29).
+version = 1
+extends = "../raze-base/product.toml"
+name = "raze-bench"
+description = "Raze bench OS: raze-base with Orion's comm core as root and the trial dead-man, for the bench only"
+
+[components]
+bench-comm-root = "../../components/bench-comm-root/component.toml"
+bench-trial-deadman = "../../components/bench-trial-deadman/component.toml"
+
+[[images]]
+name = "raze-base"
+components = ["bench-comm-root", "bench-trial-deadman"]
+
+[images.settings]
+product = "raze-bench"
+id = "raze-bench"

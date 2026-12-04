@@ -1,0 +1,40 @@
+# The rk35xx flasher's Buildroot options (B9): a RAM-only BusyBox initramfs beside the board's kernel and
+# fastboot-capable U-Boot (boards/radxa-zero-3e). Gaia starts from Buildroot's allnoconfig, so every option here
+# is enabled explicitly.
+
+# -- The toolchain ------------------------------------------------------------------------------------
+# Bootlin's aarch64 glibc STABLE, matching zero-3e-bench on Buildroot 2026.02.3 so both products share
+# the rk35xx host-tools, kernel and bootloader cache.
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN_AARCH64_GLIBC_STABLE=y
+
+# -- Init ----------------------------------------------------------------------------------------------
+# BusyBox init + default skeleton + dynamic mdev (with assembled /etc/mdev.conf and /etc/fstab).
+BR2_INIT_BUSYBOX=y
+BR2_ROOTFS_SKELETON_DEFAULT=y
+BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_MDEV=y
+BR2_PACKAGE_BUSYBOX=y
+BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="@here@/busybox.fragment"
+
+# -- Console -------------------------------------------------------------------------------------------
+# Getty on the USB gadget ACM port (ttyGS0), matching flasher-bcm2712; security off logs root in without a password.
+BR2_TARGET_GENERIC_GETTY=y
+BR2_TARGET_GENERIC_GETTY_PORT="ttyGS0"
+BR2_TARGET_ENABLE_ROOT_LOGIN=y
+BR2_TARGET_GENERIC_ROOT_PASSWD=""
+
+# -- Kernel & U-Boot host tools and TF-A BL31 ELF (matching zero-3e-bench/os.fragment) -----------------
+# Everything the flasher needs (USB configfs/FunctionFS/NCM/ACM, DW_MMC, watchdog) is built into the rk35xx kernel.
+# BR2_LINUX_KERNEL_INSTALL_TARGET is not set
+BR2_LINUX_KERNEL_NEEDS_HOST_PYTHON3=y
+BR2_TARGET_UBOOT_NEEDS_DTC=y
+BR2_TARGET_UBOOT_NEEDS_PYLIBFDT=y
+BR2_TARGET_UBOOT_NEEDS_PYELFTOOLS=y
+BR2_TARGET_UBOOT_NEEDS_OPENSSL=y
+BR2_TARGET_UBOOT_NEEDS_GNUTLS=y
+BR2_TARGET_UBOOT_NEEDS_UTIL_LINUX=y
+BR2_TARGET_ARM_TRUSTED_FIRMWARE_IMAGES="bl31/bl31.elf"
+BR2_TARGET_UBOOT_NEEDS_ATF_BL31_ELF=y
+BR2_TARGET_UBOOT_FORMAT_CUSTOM=y
+BR2_TARGET_UBOOT_FORMAT_CUSTOM_NAME="u-boot-rockchip.bin"

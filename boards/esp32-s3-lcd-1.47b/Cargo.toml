@@ -1,0 +1,45 @@
+[package]
+name = "esp32-s3-lcd-147b"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "esp32-s3-lcd-147b"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+critical-section = "1.2"
+daedalus-cpu = { path = "/mnt/nvme-wd/agy/wt/daedalus/backends/cpu", default-features = false, features = ["chip"] }
+eidos-aruco = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/aruco", default-features = false }
+eidos-core = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/core", default-features = false }
+eidos-detectors = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/detectors", default-features = false }
+embassy-executor = "0.10.0"
+embassy-futures = "0.1.2"
+embassy-net = { version = "0.9.1", default-features = false, features = ["proto-ipv4", "medium-ethernet", "tcp", "udp", "auto-icmp-echo-reply"] }
+embassy-time = "0.5.1"
+embassy-usb = { version = "0.6.0", default-features = false }
+embedded-hal = "1.0.0"
+embedded-hal-bus = "0.3.0"
+esp-alloc = { version = "0.11.0", features = ["esp32s3"] }
+esp-backtrace = { version = "0.20.0", features = ["esp32s3", "panic-handler", "println"] }
+esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3"] }
+esp-hal = { version = "1.2.3", features = ["esp32s3", "unstable"] }
+esp-println = { version = "0.18.0", default-features = false, features = ["esp32s3", "jtag-serial", "colors", "critical-section"] }
+esp-rtos = { version = "0.4.0", features = ["esp32s3", "embassy"] }
+helios-mcu = { path = "/mnt/nvme-wd/agy/wt/helios/backend/src/helios/mcu", default-features = false, features = ["bundled-ui-full"] }
+lab-demo-common = { path = "../demo-common" }
+lemnos-contract-display = { path = "/mnt/nvme-wd/agy/wt/lemnos/contracts/display", default-features = false }
+lemnos-contract-net-link = { path = "/mnt/nvme-wd/agy/wt/lemnos/contracts/net-link", default-features = false }
+lemnos-driver-indicator = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/indicator", default-features = false }
+lemnos-driver-orientation = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/orientation", default-features = false }
+lemnos-driver-qmi8658 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/qmi8658", default-features = false }
+lemnos-driver-st7789 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/st7789", default-features = false }
+lemnos-driver-ws2812 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/ws2812", default-features = false }
+lemnos-hal = { path = "/mnt/nvme-wd/agy/wt/lemnos/engine/hal", default-features = false }
+static_cell = "2.1.1"
+styx-simd = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/simd", default-features = false }

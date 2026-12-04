@@ -1,0 +1,45 @@
+# The RK35xx flasher (B9): a RAM-only initramfs with lemnosd, the Lemnos bridge and Orion in the flasher state,
+# loaded into RAM over fastboot by the board's fastboot-capable U-Boot (which rk35xx/assets/u-boot.fragment and
+# u-boot-rk3568.fragment build with CONFIG_USB_FUNCTION_FASTBOOT=y, CONFIG_CMD_FASTBOOT=y and CONFIG_FASTBOOT_BUF_ADDR).
+# Once it runs, the board is an Orion node in the flasher state on its USB link (lemnos0 at its serial-hash-v1 address),
+# and Atlas pushes the first-flash image to the Lemnos bridge's system-flash sink (atlas-first-flash). Untested on board.
+#
+# Built on the Radxa ZERO 3E (RK3566), the rk35xx board with a verified peripheral-mode USB OTG port and Lemnos board file.
+# Uses Gaia's initramfs-boot recipe (recipes/initramfs-boot.toml) so the product yields both the RAM-only initramfs archive
+# and the board's kernel + fastboot-capable U-Boot from Buildroot.
+version = 1
+name = "flasher-rk35xx"
+description = "rk35xx flasher: a RAM-only initramfs with lemnosd, the Lemnos bridge and Orion in the flasher state, paired with fastboot-capable U-Boot (BusyBox init)"
+
+[sources.buildroot]
+git = "https://gitlab.com/buildroot.org/buildroot.git"
+ref = "2026.02.3"
+
+[components]
+flasher-lemnosd = "../../components/flasher-lemnosd/component.toml"
+flasher-lemnos-orion = "../../components/flasher-lemnos-orion/component.toml"
+flasher-lemnos-restart = "../../components/flasher-lemnos-restart/component.toml"
+flasher-lemnos-busybox = "../../components/flasher-lemnos-busybox/component.toml"
+zero-3e-flasher-board = "../../components/zero-3e-flasher-board/component.toml"
+flasher-orion = "../../components/flasher-orion/component.toml"
+flasher-lemnos0 = "../../components/flasher-lemnos0/component.toml"
+flasher-init = "../../components/flasher-init/component.toml"
+lemnos0-addressing = "../../components/lemnos0-addressing/component.toml"
+
+[[images]]
+name = "flasher-rk35xx"
+board = "../../boards/radxa-zero-3e/board.toml"
+components = ["flasher-lemnosd", "flasher-lemnos-orion", "flasher-lemnos-restart", "flasher-lemnos-busybox", "zero-3e-flasher-board", "flasher-orion", "flasher-lemnos0", "lemnos0-addressing", "flasher-init"]
+os = { provider = "buildroot", source = "buildroot", fragments = ["os/flasher.fragment"] }
+recipe = "initramfs-boot"
+
+# /etc/mdev.conf from its three owners (Gaia F12): Lemnos's packaged rules, then the board's generated rules, then OS.
+[[images.assembled]]
+path = "/etc/mdev.conf"
+order = ["flasher-lemnos-busybox", "zero-3e-flasher-board", "os"]
+
+# /etc/fstab: Buildroot's skeleton (sysfs), then flasher-init's configfs mount (lemnosd needs configfs mounted).
+[[images.assembled]]
+path = "/etc/fstab"
+order = ["os", "flasher-init"]
+rule_key = 2

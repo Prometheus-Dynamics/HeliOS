@@ -1,0 +1,8 @@
+#!/bin/sh
+# The example app: every 10 s it writes how long it has run, in seconds, to /data/app/example-app.alive (a new file
+# moved over the old, so a reader never sees half of one). A write that fails says so and the loop goes on.
+n=0
+while sleep 10; do
+  n=$((n + 10))
+  printf '%s\n' "$n" >/data/app/example-app.alive.new && mv /data/app/example-app.alive.new /data/app/example-app.alive
+done

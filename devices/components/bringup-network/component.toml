@@ -1,0 +1,17 @@
+# The bring-up's Ethernet network, shared by every bring-up product (B31). Replaces Buildroot's name-based eth0.network,
+# which the products' os.fragment unset (BR2_SYSTEM_DHCP is not set; see each product). Matches the link by Type=ether
+# and excludes usb0 (the USB gadget's own interface, created by usb-gadget-network). The LED link setting `ether` in
+# bringup-alive-settings selects the same set (components/bringup-alive/files/board-alive-led).
+version = 1
+name = "bringup-network"
+description = "The bring-up's Ethernet by DHCP, matched by type (Type=ether, not the name eth0), leaving usb0 to the USB gadget."
+
+[[install]]
+from = { file = "files/10-bringup-ethernet.network" }
+to = "/etc/systemd/network/10-bringup-ethernet.network"
+mode = "0644"
+
+# networkd is NOT declared here (coordinator's ruling 2026-11-20): a component declares the units it ships. networkd
+# is the OS's (BR2_PACKAGE_SYSTEMD_NETWORKD=y): Buildroot's preset-all enables it (90-systemd.preset) inside the
+# fakeroot stage, and scripts/check-slot-users.sh holds the root to the presets. Declared, Gaia would follow its
+# Also=systemd-networkd-wait-online.service as `systemctl enable` does.

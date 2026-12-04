@@ -1,0 +1,88 @@
+# Rockchip RK35xx family: mainline Linux, U-Boot and TF-A, rkbin's DDR init
+# and maskrom loader. Boards extend this and keep only what differs: CPU,
+# device tree, U-Boot defconfig, TF-A platform, DDR blob and RKBOOT ini.
+# Pins are dev's (Linux 7.3.3, U-Boot v2026.10, TF-A v2.15.0). The family pins
+# no boot blobs: each board names the rkbin commit and the blob versions it is
+# known to boot with, and says whether that was verified on hardware.
+version = 1
+
+[target]
+arch = "aarch64"
+os = "linux"
+
+[sources.linux]
+git = "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git"
+ref = "v7.3.3"
+
+[sources.u-boot]
+git = "https://github.com/u-boot/u-boot.git"
+ref = "v2026.10"
+
+[sources.tf-a]
+git = "https://github.com/ARM-software/arm-trusted-firmware.git"
+ref = "v2.15.0"
+
+[kernel]
+source = "linux"
+# The starting configuration: arm64's own `defconfig` (mainline v7.3.3), which the fragments below then trim and
+# extend. Stated since PR B30: without it Buildroot stops with "No kernel defconfig name specified", and no product of
+# this family could build (Gaia found it building the bring-up products; our gate planned and never built).
+defconfig = "defconfig"
+# The trim (assets/trim.fragment, PR B16) first, then the family options (PR B14 and dts/dtb needs).
+fragments = ["assets/trim.fragment", "assets/linux.fragment"]
+# The storage controllers a slot boots from, built in (=y): the SD slot (DesignWare MMC) and the eMMC socket
+# (DWCMSHC, the rk3588 compatible). A board that enables only one of them may name its own list (not done in PR B26).
+storage_drivers = ["CONFIG_MMC_DW_ROCKCHIP", "CONFIG_MMC_SDHCI_OF_DWCMSHC"]
+
+[bootloader]
+source = "u-boot"
+fragments = ["assets/u-boot.fragment"]
+
+[bootloader.trusted_firmware]
+source = "tf-a"
+
+# The boot ROM reads idbloader and U-Boot from sector 64, outside the
+# partition table. U-Boot keeps its environment in the partition with this
+# type GUID ("U-Boot ENV", include/part_efi.h), left empty so the built-in
+# environment boots. U-Boot and Lemnos's slot writer both find it by that type
+# GUID on the boot disk, so nothing names it by PARTUUID.
+#
+# 128 KiB (PR B28; it was 64 KiB): the redundant environment is two copies in
+# this one partition, placed from its end (copy 0 at end - size, copy 1 below
+# it; env/mmc.c). With CONFIG_ENV_SIZE=0x10000 (u-boot.fragment) the two copies
+# fill the 128 KiB exactly (Gaia c7198359's env_place check: each copy fits). It
+# was sized at twice 2 x 0x8000 so the environment could grow to 0x10000 per copy
+# without a new layout, since a partition table cannot change after a board's
+# first flash; the fragment has since taken that room, so a larger environment
+# now needs a new layout.
+[[partitions]]
+name = "u-boot"
+role = "bootloader"
+offset = "32K"
+in_table = false
+# The file written at the offset: U-Boot's binman output (idbloader and U-Boot),
+# which the OS build makes. Gaia's rk35xx example names it the same way.
+content = "u-boot-rockchip.bin"
+
+[[partitions]]
+name = "uboot-env"
+role = "raw"
+type = "3de21764-95bd-54bd-a5c3-4abe786f38a8"
+offset = "16M"
+size = "128K"
+
+# Bring-up form (Gaia's sd-image, F7, at 10beed8): the rootfs partition holds
+# /boot/extlinux/extlinux.conf (the radxa-zero-3e-extlinux component, deleted in Z2 with zero-3e-base) for U-Boot's distro
+# boot; data holds the slot file. Moves to the slot boot form when Gaia's real
+# boot recipe exists.
+# rootfs and data are not declared here: sd-image makes them itself (the build
+# tree as ext4, marked bootable; and the data partition holding the slot file).
+# The board's partitions are only the areas outside the table and the env.
+
+[disk]
+scheme = "gpt"
+
+# Written by maskrom (rockusb): the boot ROM takes the board's loader over USB,
+# and the usbplug writes the storage. No vendor tool at run time.
+[flash]
+methods = ["maskrom", "sd-card"]

@@ -1,0 +1,40 @@
+# The lean all-stack HeliOS Raze OS product: raze-base (Linux 7.3.5, Lemnos, Orion, A/B slots)
+# plus the full next service stack:
+#   styx-service   Styx camera service (preview feature enabled, OV9782 + generic tuning)
+#   styx-record    Styx recording CLI (styxrec / MCAP import/export)
+#   daedalusd      Daedalus graph runtime daemon (glibc dynamic so it can dlopen plugins)
+#   daedalus-ctl   Daedalus CLI client
+#   eidos-plugin   Eidos native Daedalus plugin (libeidos_daedalus_plugin.so, NEON, glibc cdylib)
+#   helios-api     HeliOS HTTP control API shell listening on :5800
+#
+# Extends raze-base via Gaia product extends: the board, OS, slot-disk recipe, kernel, Lemnos,
+# Orion, and bench signing key settings are inherited unchanged. The image keeps raze-base's name
+# so CLI settings are `--setting raze-base.<key>=`, while `product` and `id` identify helios-raze
+# slots distinctly on the board.
+version = 1
+extends = "../raze-base/product.toml"
+name = "helios-raze"
+description = "HeliOS Raze baseline OS: raze-base with Styx, Daedalus, Eidos plugin, and HeliOS API"
+
+[components]
+styx-service = "components/styx-service/component.toml"
+styx-record = "components/styx-record/component.toml"
+daedalusd = "components/daedalusd/component.toml"
+daedalus-ctl = "components/daedalus-ctl/component.toml"
+eidos-plugin = "components/eidos-plugin/component.toml"
+helios-api = "components/helios-api/component.toml"
+
+[[images]]
+name = "raze-base"
+components = [
+  "styx-service",
+  "styx-record",
+  "daedalusd",
+  "daedalus-ctl",
+  "eidos-plugin",
+  "helios-api",
+]
+
+[images.settings]
+product = "helios-raze"
+id = "helios-raze"

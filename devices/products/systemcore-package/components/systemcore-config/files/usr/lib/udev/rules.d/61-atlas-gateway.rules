@@ -1,0 +1,6 @@
+# Grant the orion group read/write access to USB boot/maskrom devices so
+# atlas-gateway can discover and flash boards plugged into SystemCore without root.
+SUBSYSTEM=="usb", ATTR{idVendor}=="0a5c", GROUP="orion", MODE="0660"
+SUBSYSTEM=="usb", ATTR{idVendor}=="2207", GROUP="orion", MODE="0660"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1f3a", GROUP="orion", MODE="0660"
+SUBSYSTEM=="usb", ATTR{idVendor}=="29f1", GROUP="orion", MODE="0660"

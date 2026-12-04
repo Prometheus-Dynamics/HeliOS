@@ -1,0 +1,79 @@
+# Orion for the bcm2712 flasher: package orion-bin (binary orion), run as the comm core and node logic under BusyBox
+# init, from Orion's packaging/busybox (S40orion-comm, S41orion-node and their supervisor). Unified on Orion e31152f6
+# (matching components/orion and workspace Cargo.toml, Rust 1.100.1, shm crates at Lemnos c2950b2a — same rev as all
+# flasher Lemnos components, zero shm split).
+version = 1
+name = "flasher-orion"
+description = "Orion for the bcm2712 flasher: orion-bin as comm core and node logic with hello.state = flasher, under BusyBox init"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Orion.git"
+ref = "d409789edcb06b9c86aefb013ddec79c149b50a3"  # Orion d409789e (coordinator 2026-12-03, Layer 4 final convergence: shm-* pins at Lemnos 46143a55); before: 197a2fc8
+
+# The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
+# lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+# The zig 0.15.2 that cc (scripts/zigcc) runs, as for components/orion.
+[sources.tools]
+download = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "orion-bin"
+profile = "service"
+cc = "/src/scripts/zigcc"
+# ORION_REV: the source revision the binary says ("rev <sha>" in orion/version and --version; Orion I167), the
+# 40-hex [sources.src] ref above; check-devices refuses any other value, so a pin move cannot leave it behind.
+env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=d409789edcb06b9c86aefb013ddec79c149b50a3"
+
+[[install]]
+from = "bin/orion"
+to = "/usr/bin/orion"
+mode = "0755"
+
+[[install]]
+from = { source = "src", path = "packaging/busybox/S40orion-comm" }
+to = "/etc/init.d/S40orion-comm"
+mode = "0755"
+
+[[install]]
+from = { source = "src", path = "packaging/busybox/S41orion-node" }
+to = "/etc/init.d/S41orion-node"
+mode = "0755"
+
+[[install]]
+from = { source = "src", path = "packaging/busybox/orion-supervise" }
+to = "/usr/lib/orion/orion-supervise"
+mode = "0755"
+
+# The fixed settings. The comm core and node logic read /etc/orion/orion.conf, a link to /run/orion/orion.conf, which
+# flasher-lemnos0's S39flasher-net writes at boot: these settings, then peer.listen on the board's own address.
+[[install]]
+from = { file = "files/flasher.conf" }
+to = "/etc/orion/flasher.conf"
+mode = "0644"
+
+[[install]]
+from = { link = "/run/orion/orion.conf" }
+to = "/etc/orion/orion.conf"
+
+# The orion user and group, uid and gid 901, as components/orion (orion-supervise runs node logic as uid 901).
+[[groups]]
+name = "orion"
+gid = 901
+
+[[users]]
+name = "orion"
+uid = 901
+group = "orion"
+home = "/var/lib/orion"

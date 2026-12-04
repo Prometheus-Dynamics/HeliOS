@@ -1,0 +1,20 @@
+# SystemCore configuration, systemd units, sysusers, and USB gateway udev rules.
+# Depends on systemcore-orion and systemcore-lemnos so opkg installs the complete stack.
+version = 1
+name = "systemcore-config"
+description = "Orion and Atlas gateway configuration, systemd units, sysusers, and udev rules for SystemCore."
+
+[sources.files]
+path = "files"
+
+[package]
+name = "systemcore-config"
+version = "0.1.0"
+architecture = "aarch64"
+maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
+description = """
+Orion and Atlas gateway configuration for SystemCore
+Installs /etc/orion/orion.conf, systemd units for orion-comm, orion-node,
+and atlas-gateway, sysusers for orion/orion-comm, and udev rules for USB boot devices.
+"""
+depends = ["systemcore-orion", "systemcore-lemnos"]

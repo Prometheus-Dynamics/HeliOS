@@ -1,0 +1,19 @@
+# The Raze dev OS (RAZE-DEV-PRODUCT): raze-base without bundle signing, for local development only — never ships.
+# Extends products/raze-base (`extends`, Gaia docs/extends.md): the board, OS, recipe and components are raze-base's;
+# this file clears the signing settings so `--until raze-base::bundle` and `--build-mode dev-reuse` run without the
+# bench signing seed (`ATLAS_BENCH_SEED_FILE`). Its `product` and `id` settings are `raze-dev`, so a dev slot is
+# told apart from a base or bench slot on the board.
+version = 1
+extends = "../raze-base/product.toml"
+name = "raze-dev"
+description = "Raze dev OS (unsigned, never ships): raze-base without bundle signing so local bundle and dev-reuse builds run without the bench seed"
+
+[[images]]
+name = "raze-base"
+
+[images.settings]
+product = "raze-dev"
+id = "raze-dev"
+sign_key_env = ""
+sign_key_id = ""
+sign_pubkey_env = ""

@@ -1,0 +1,32 @@
+# The example app (products/raze-app-example, IMPORT.md): what an app component carries. Its program, its unit
+# (enabled), and its own user at a fixed id (any user that can own files on /data has one: os/data-owners). It writes in
+# /data/app (root:appdata 2770, made by raze-base-files) as a member of appdata. A real app that talks to Orion adds
+# "orion" to its groups (the comm core's socket, /run/orion/orion.sock, is group orion); this one does not.
+version = 1
+name = "example-app"
+description = "Example app: runs as its own user and writes a counter to /data/app every 10 s"
+
+[[install]]
+from = { file = "files/example-app" }
+to = "/usr/libexec/example-app"
+mode = "0755"
+
+[[install]]
+from = { file = "files/example-app.service" }
+to = "/etc/systemd/system/example-app.service"
+mode = "0644"
+
+[[services]]
+unit = "example-app.service"
+enable = true
+
+[[groups]]
+name = "example-app"
+gid = 905
+
+[[users]]
+name = "example-app"
+uid = 905
+group = "example-app"
+groups = ["appdata"]
+home = "/data/app"

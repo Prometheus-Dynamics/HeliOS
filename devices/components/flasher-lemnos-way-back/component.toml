@@ -1,0 +1,41 @@
+# The bcm2712 flasher's lemnos-way-back: the static tool its /init (components/flasher-init) runs on its own failure
+# paths to set the firmware's one-shot RPIBOOT through the property mailbox (/dev/vcio) before it restarts, so a
+# RAM-booted flasher that cannot start returns to the PC's USB boot instead of booting the eMMC (the return rule for
+# untried RAM images). It runs before lemnosd exists and talks to the firmware alone.
+#
+# Two Lemnos pins in one flasher, on purpose (coordinator 2026-11-22, choice A):
+#   - this component: Lemnos a6251ecf, because the tool first ships in 612aea88 (WAY-BACK-TOOL);
+#   - flasher-lemnosd, flasher-lemnos-orion, flasher-lemnos-restart: Lemnos da86d0b3 (FLASH-BCM2712), the flasher's
+#     proven daemon, an ancestor of a6251ecf that has no way-back.
+# DEBT: close the split when the flasher moves to a newer Lemnos after its flasher faults are fixed (pr/stack-D6F):
+# then all four take one rev and this paragraph goes.
+version = 1
+name = "flasher-lemnos-way-back"
+description = "the bcm2712 flasher's lemnos-way-back (Lemnos a6251ecf, service profile): RPIBOOT on /init's failure paths"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "46143a551b48720bdcde229445119011f1ec52a7"  # Lemnos 46143a55 (coordinator 2026-12-03, Layer 4 final convergence: SIM-MEMORY-ISP, LOG-LEVEL, SAMPLE-RETRY, HEALTH-UP, SYSTEM-STATS, NO-BLOCKING-CALLS); before: a3d2f579
+
+# The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
+# lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "lemnos-way-back"
+profile = "service"
+
+[[install]]
+from = "bin/lemnos-way-back"
+to = "/usr/bin/lemnos-way-back"
+mode = "0755"
