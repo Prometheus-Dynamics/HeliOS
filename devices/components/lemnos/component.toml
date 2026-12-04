@@ -14,7 +14,7 @@ description = "Lemnos packaging for systemd: the lemnosd, lemnos-orion and lemno
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"  # Lemnos 46143a55 (coordinator 2026-12-03, Layer 4 final convergence: SIM-MEMORY-ISP, LOG-LEVEL, SAMPLE-RETRY, HEALTH-UP, SYSTEM-STATS, NO-BLOCKING-CALLS); before: a3d2f579
+ref = "822f86093e9b9da7948960f8b314c765be032ec8"  # Lemnos 46143a55 (coordinator 2026-12-03, Layer 4 final convergence: SIM-MEMORY-ISP, LOG-LEVEL, SAMPLE-RETRY, HEALTH-UP, SYSTEM-STATS, NO-BLOCKING-CALLS); before: a3d2f579
 
 [[install]]
 from = { source = "src", path = "packaging/systemd/lemnosd.service" }

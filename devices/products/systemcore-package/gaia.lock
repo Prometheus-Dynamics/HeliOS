@@ -4,7 +4,7 @@ version = 1
 [source."systemcore-config.files"]
 kind = "tree"
 path = "components/systemcore-config/files"
-digest = "sha256:0fadc710f6513ec352830dbe007ed7ece81cca60412c6e9d3fdabfd5aca8fae0"
+digest = "sha256:f7ee53c124a121527d29e8809da2ce9ecdbde8bcfccd49a8eabf7bcaa64719cc"
 
 [source."systemcore-helios-api.root"]
 kind = "image"
@@ -14,8 +14,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-helios-api.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/HeliOS.git"
-ref = "bd52fc4840d587b1fd7c80c493750e9147ac4b81"
-commit = "bd52fc4840d587b1fd7c80c493750e9147ac4b81"
+ref = "889b228e2d33950c69db9c418b4e5997c40dc489"
+commit = "889b228e2d33950c69db9c418b4e5997c40dc489"
 
 [source."systemcore-helios-api.toolchain.cargo"]
 kind = "download"
@@ -40,7 +40,7 @@ digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc
 [source."systemcore-helios-ui.files"]
 kind = "tree"
 path = "components/systemcore-helios-ui/files"
-digest = "sha256:5790bb8fe2234323363d2ba9a54db9f044605774e766dae744d5b32d7920d77e"
+digest = "sha256:a4230284d90f6ebae050b0d42984ebda7d3e7a4f41e60512976dc03659235ded"
 
 [source."systemcore-lemnos-orion.root"]
 kind = "image"
@@ -50,8 +50,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-lemnos-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
-commit = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
+ref = "822f86093e9b9da7948960f8b314c765be032ec8"
+commit = "822f86093e9b9da7948960f8b314c765be032ec8"
 
 [source."systemcore-lemnos-orion.toolchain.cargo"]
 kind = "download"
@@ -81,8 +81,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-lemnos.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
-commit = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
+ref = "822f86093e9b9da7948960f8b314c765be032ec8"
+commit = "822f86093e9b9da7948960f8b314c765be032ec8"
 
 [source."systemcore-lemnos.toolchain.cargo"]
 kind = "download"
@@ -112,8 +112,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-lemnosd.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
-commit = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
+ref = "822f86093e9b9da7948960f8b314c765be032ec8"
+commit = "822f86093e9b9da7948960f8b314c765be032ec8"
 
 [source."systemcore-lemnosd.toolchain.cargo"]
 kind = "download"

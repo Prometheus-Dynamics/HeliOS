@@ -8,7 +8,7 @@ description = "Daedalus graph runtime daemon (daedalusd, glibc dynamic for plugi
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Daedalus.git"
-ref = "842656fe887aade5b80c526e6d43e3889cd314a0"
+ref = "5dbef890987f892b7751db7c67d7b978f7286e2f"
 
 [sources.toolchain]
 rust = "1.100.1"

@@ -6,7 +6,7 @@ description = "Styx Orion control bridge (styx-orion-bridge) exposing styx.* res
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "54fdff348c2690e75e13e953bbe07d1ec4342756"
+ref = "560386afdb88fb7985c27f49fc0977495c6deb18"
 
 [sources.toolchain]
 rust = "1.100.1"

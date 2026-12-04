@@ -14,7 +14,7 @@ name = "WPILib SystemCore"
 id = "identity"
 driver = "system-identity"
 owner = "host"
-config = { serial = "device-tree", name = "WPILib SystemCore" }
+config = { serial = "device-tree", family = "systemcore", name = "WPILib SystemCore" }
 
 [[devices]]
 id = "stats"

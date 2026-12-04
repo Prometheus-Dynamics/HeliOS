@@ -5,7 +5,7 @@ description = "HeliOS Orion Web Bridge (/usr/bin/helios-api) serving Atlas Web U
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/HeliOS.git"
-ref = "bd52fc4840d587b1fd7c80c493750e9147ac4b81"
+ref = "889b228e2d33950c69db9c418b4e5997c40dc489"
 
 [sources.toolchain]
 rust = "1.100.1"
@@ -25,7 +25,7 @@ profile = "release"
 
 [package]
 name = "systemcore-helios-api"
-version = "0.1.0+bd52fc48"
+version = "0.1.0+889b228e"
 architecture = "aarch64"
 maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
 description = """

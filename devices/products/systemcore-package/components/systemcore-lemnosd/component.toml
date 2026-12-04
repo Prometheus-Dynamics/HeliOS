@@ -6,7 +6,7 @@ description = "Lemnos pure-userspace hardware daemon (/usr/bin/lemnosd) for Syst
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "b1b3f26e4c77bfbd3e5a569f0ec0c99bd1bb0f5c"
+ref = "822f86093e9b9da7948960f8b314c765be032ec8"
 
 [sources.toolchain]
 rust = "1.100.1"
@@ -26,7 +26,7 @@ profile = "service"
 
 [package]
 name = "systemcore-lemnosd"
-version = "0.1.0+b1b3f26e"
+version = "0.1.0+822f8609"
 architecture = "aarch64"
 maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
 description = """
