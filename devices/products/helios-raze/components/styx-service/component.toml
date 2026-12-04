@@ -6,7 +6,7 @@ description = "Styx camera service (styx-service with preview feature), tuning t
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "e9139f318728a6d0e40b28319d8385a531c2e50c"
+ref = "765fe56a8885f52fb35e24ae7302906600eb2357"
 
 [sources.toolchain]
 rust = "1.100.1"

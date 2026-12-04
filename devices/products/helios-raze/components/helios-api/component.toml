@@ -5,7 +5,7 @@ description = "HeliOS next HTTP control API (helios-api) listening on :5800, its
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/HeliOS.git"
-ref = "10ed537e4602c4501f3414ff81b5a361a4705f11"
+ref = "bba32ed054136b0732496f5467ff92ee7d9f12e3"
 
 [sources.toolchain]
 rust = "1.100.1"

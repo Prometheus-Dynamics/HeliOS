@@ -6,7 +6,7 @@ description = "Daedalus command-line client (daedalus-ctl)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Daedalus.git"
-ref = "4d0ec4d54183499ee7b4af65f5e5bce20fa27f46"
+ref = "842656fe887aade5b80c526e6d43e3889cd314a0"
 
 [sources.toolchain]
 rust = "1.100.1"
