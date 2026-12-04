@@ -4,7 +4,7 @@ version = 1
 [source."systemcore-config.files"]
 kind = "tree"
 path = "components/systemcore-config/files"
-digest = "sha256:f7ee53c124a121527d29e8809da2ce9ecdbde8bcfccd49a8eabf7bcaa64719cc"
+digest = "sha256:925cff123f084e6d7b7c21d135da81fc7ad2a49cb6509f293e2932f1923d4f40"
 
 [source."systemcore-helios-api.root"]
 kind = "image"
@@ -40,7 +40,7 @@ digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc
 [source."systemcore-helios-ui.files"]
 kind = "tree"
 path = "components/systemcore-helios-ui/files"
-digest = "sha256:a4230284d90f6ebae050b0d42984ebda7d3e7a4f41e60512976dc03659235ded"
+digest = "sha256:3364a6b8c9a0636d99e5d4be044e0010f6ee4ebc6f9c5dbba12be92527a3c7ee"
 
 [source."systemcore-lemnos-orion.root"]
 kind = "image"
@@ -143,8 +143,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "ba1abc3383c0077a9d63f752c17a41879ae5b486"
-commit = "ba1abc3383c0077a9d63f752c17a41879ae5b486"
+ref = "eff90c72718fb2ec9bbedbb093959c7177844b95"
+commit = "eff90c72718fb2ec9bbedbb093959c7177844b95"
 
 [source."systemcore-orion.toolchain.cargo"]
 kind = "download"

@@ -7,7 +7,7 @@ description = "Orion comm core and node logic binary (/usr/bin/orion) for System
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "ba1abc3383c0077a9d63f752c17a41879ae5b486"  # Orion ba1abc33 (live NT4 config hot-reload; matches workspace Cargo.toml and devices/components/orion)
+ref = "eff90c72718fb2ec9bbedbb093959c7177844b95"  # Orion eff90c72 (live NT4 config hot-reload; matches workspace Cargo.toml and devices/components/orion)
 
 [sources.toolchain]
 rust = "1.100.1"
@@ -28,14 +28,14 @@ source = "src"
 package = "orion-bin"
 profile = "service"
 cc = "/src/scripts/zigcc"
-env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=ba1abc3383c0077a9d63f752c17a41879ae5b486"
+env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=eff90c72718fb2ec9bbedbb093959c7177844b95"
 
 [package]
 name = "systemcore-orion"
-version = "0.1.0+ba1abc33"
+version = "0.1.0+eff90c72"
 architecture = "aarch64"
 maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
 description = """
 Orion comm core and node logic for SystemCore
-Static aarch64 binary (/usr/bin/orion) built at Orion ba1abc33.
+Static aarch64 binary (/usr/bin/orion) built at Orion eff90c72.
 """
