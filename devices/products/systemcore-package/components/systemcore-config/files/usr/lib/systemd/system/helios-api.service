@@ -9,7 +9,7 @@ Type=simple
 User=helios
 Group=helios
 SupplementaryGroups=orion
-Environment=HELIOS_BIND=0.0.0.0:5800
+Environment=HELIOS_BIND=0.0.0.0:5808
 Environment=HELIOS_WEB_DIR=/usr/share/helios-ui
 ExecStart=/usr/bin/helios-api
 Restart=always
