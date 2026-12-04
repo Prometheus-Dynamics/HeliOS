@@ -1,0 +1,145 @@
+# On-board Atlas Web Mode UI (from Atlas next @ 895f6566) served by helios-api on :5800.
+version = 1
+name = "helios-ui"
+description = "Atlas Web Mode SPA assets installed into /usr/share/helios-ui for helios-api :5800"
+
+[[install]]
+from = { file = "files/assets/BufferGeometryUtils-DJd_zkhx.js" }
+to = "/usr/share/helios-ui/assets/BufferGeometryUtils-DJd_zkhx.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/core-0_kFspMt.js" }
+to = "/usr/share/helios-ui/assets/core-0_kFspMt.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/event-CfcUJN_e.js" }
+to = "/usr/share/helios-ui/assets/event-CfcUJN_e.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/GLTFLoader-F6FjP9oJ.js" }
+to = "/usr/share/helios-ui/assets/GLTFLoader-F6FjP9oJ.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-mono-latin-400-normal-CvHOgSBP.woff" }
+to = "/usr/share/helios-ui/assets/ibm-plex-mono-latin-400-normal-CvHOgSBP.woff"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-mono-latin-400-normal-DMJ8VG8y.woff2" }
+to = "/usr/share/helios-ui/assets/ibm-plex-mono-latin-400-normal-DMJ8VG8y.woff2"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-mono-latin-ext-400-normal-BmRBH3aV.woff2" }
+to = "/usr/share/helios-ui/assets/ibm-plex-mono-latin-ext-400-normal-BmRBH3aV.woff2"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-mono-latin-ext-400-normal-D3D2R8hC.woff" }
+to = "/usr/share/helios-ui/assets/ibm-plex-mono-latin-ext-400-normal-D3D2R8hC.woff"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-400-normal-CDDApCn2.woff2" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-400-normal-CDDApCn2.woff2"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-400-normal-CYLoc0-x.woff" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-400-normal-CYLoc0-x.woff"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-500-normal-6ng42L7E.woff2" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-500-normal-6ng42L7E.woff2"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-500-normal-BgVn5rGT.woff" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-500-normal-BgVn5rGT.woff"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-600-normal-Cu4Hd6ag.woff" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-600-normal-Cu4Hd6ag.woff"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-600-normal-CuJfVYMP.woff2" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-600-normal-CuJfVYMP.woff2"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-ext-400-normal-C5H60-Va.woff2" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-ext-400-normal-C5H60-Va.woff2"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-ext-400-normal-RBey6euL.woff" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-ext-400-normal-RBey6euL.woff"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-ext-500-normal-D0aIdm-b.woff" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-ext-500-normal-D0aIdm-b.woff"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-ext-500-normal-DakdToA3.woff2" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-ext-500-normal-DakdToA3.woff2"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-ext-600-normal-DIrixKbi.woff" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-ext-600-normal-DIrixKbi.woff"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/ibm-plex-sans-latin-ext-600-normal-DOrvGEcy.woff2" }
+to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-ext-600-normal-DOrvGEcy.woff2"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/index-DEMnFNaN.js" }
+to = "/usr/share/helios-ui/assets/index-DEMnFNaN.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/index-DTGqjkQ_.css" }
+to = "/usr/share/helios-ui/assets/index-DTGqjkQ_.css"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/OrbitControls-DVf70a7w.js" }
+to = "/usr/share/helios-ui/assets/OrbitControls-DVf70a7w.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/RoomEnvironment-erpXQC6y.js" }
+to = "/usr/share/helios-ui/assets/RoomEnvironment-erpXQC6y.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/three.module-CeVBJVoU.js" }
+to = "/usr/share/helios-ui/assets/three.module-CeVBJVoU.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/TransformControls-DZiqg4bM.js" }
+to = "/usr/share/helios-ui/assets/TransformControls-DZiqg4bM.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/index.html" }
+to = "/usr/share/helios-ui/index.html"
+mode = "0644"
+
+[[install]]
+from = { file = "files/models/raze-case.glb" }
+to = "/usr/share/helios-ui/models/raze-case.glb"
+mode = "0644"
+

@@ -122,8 +122,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/HeliOS.git"
-ref = "bba32ed054136b0732496f5467ff92ee7d9f12e3"
-commit = "bba32ed054136b0732496f5467ff92ee7d9f12e3"
+ref = "15979b5be760083afc82396c7a3352553171bf3f"
+commit = "15979b5be760083afc82396c7a3352553171bf3f"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
