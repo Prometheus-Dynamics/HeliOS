@@ -4,7 +4,7 @@ version = 1
 [source."systemcore-config.files"]
 kind = "tree"
 path = "components/systemcore-config/files"
-digest = "sha256:620d6e0709f10d0f171740576c8a0d9a3481a6eb51012a2ea979ea442bafc1b5"
+digest = "sha256:0fadc710f6513ec352830dbe007ed7ece81cca60412c6e9d3fdabfd5aca8fae0"
 
 [source."systemcore-helios-api.root"]
 kind = "image"

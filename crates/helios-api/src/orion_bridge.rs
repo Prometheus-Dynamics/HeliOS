@@ -2393,7 +2393,15 @@ fn detect_local_ip() -> Option<String> {
             && !ip.is_loopback()
             && !ip.is_link_local()
         {
-            if ip.octets()[0] == 172 || ip.octets()[0] == 10 || ip.octets()[0] == 192 {
+            let oct = ip.octets();
+            // Skip common Docker default bridge subnet (172.17.0.0/16) in favor of real LAN/USB IPs.
+            if oct[0] == 172 && oct[1] == 17 {
+                if candidate.is_none() {
+                    candidate = Some(ip);
+                }
+                continue;
+            }
+            if oct[0] == 172 || oct[0] == 10 || (oct[0] == 192 && oct[1] == 168) {
                 return Some(ip.to_string());
             }
             candidate = Some(ip);
