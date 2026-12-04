@@ -12,8 +12,8 @@ tuning_dirs = ["/etc/styx/tuning"]
 [camera."lemnos:cam0-sensor"]
 width = 1280
 height = 800
-fps_milli = 60000
-exposure_us = 10000
+fps_milli = 120000
+exposure_us = 7500
 gain_milli = 1000
 isp = "pisp"
 isp_format = "NV12"
@@ -22,7 +22,7 @@ aaa = true
 tuning = "ov9782.toml"
 
 [camera."lemnos:cam0-sensor".preview]
-fps_milli = 25000
+fps_milli = 120000
 max_width = 640
 quality = 65
 output = 1
