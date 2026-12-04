@@ -218,8 +218,138 @@ fn handle_connection(
     }
     body.truncate(content_len);
 
+    if let Some(stream_req) = parse_stream_request(&header_str) {
+        return serve_mjpeg_stream(stream, bridge, shutdown, stream_req);
+    }
+
     let (response, include_body) = dispatch_request(&header_str, &body, web_dir, bridge, shutdown);
     write_response(&mut stream, &response, include_body)
+}
+
+struct StreamRequest {
+    topic: String,
+    field: String,
+    target_id: Option<String>,
+}
+
+fn parse_stream_request(raw_headers: &str) -> Option<StreamRequest> {
+    let first_line = raw_headers.lines().next()?;
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next()?;
+    let target = parts.next()?;
+    if method != "GET" {
+        return None;
+    }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if path != "/stream" && !path.starts_with("/stream/") {
+        return None;
+    }
+    let mut topic = path
+        .strip_prefix("/stream/")
+        .map(|s| s.trim_end_matches(".mjpeg").to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "styx.cam0.preview".to_owned());
+    let mut field = String::new();
+    let mut target_id = None;
+    for pair in query.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            let decoded = percent_decode(v);
+            match k {
+                "topic" if !decoded.is_empty() => topic = decoded,
+                "field" => field = decoded,
+                "id" if !decoded.is_empty() => target_id = Some(decoded),
+                _ => {}
+            }
+        }
+    }
+    Some(StreamRequest {
+        topic,
+        field,
+        target_id,
+    })
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(if bytes[i] == b'+' { b' ' } else { bytes[i] });
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn serve_mjpeg_stream(
+    mut stream: TcpStream,
+    bridge: Option<&Bridge>,
+    shutdown: &AtomicBool,
+    req: StreamRequest,
+) -> io::Result<()> {
+    let Some(bridge) = bridge else {
+        return write_response(
+            &mut stream,
+            &Response::json(
+                503,
+                "Service Unavailable",
+                r#"{"error":"bridge_disabled"}"#.to_owned(),
+            ),
+            true,
+        );
+    };
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    stream.write_all(
+        b"HTTP/1.1 200 OK\r\n\
+          Content-Type: multipart/x-mixed-replace; boundary=frame\r\n\
+          Cache-Control: no-store, no-cache, must-revalidate\r\n\
+          Pragma: no-cache\r\n\
+          Access-Control-Allow-Origin: *\r\n\
+          Connection: close\r\n\r\n",
+    )?;
+    stream.flush()?;
+
+    let mut last_seq = 0_u64;
+    while !shutdown.load(Ordering::Relaxed) && !SHUTDOWN.load(Ordering::Relaxed) {
+        match bridge.camera_frame_raw(req.target_id.as_deref(), &req.topic, &req.field, last_seq) {
+            Ok(Some(frame)) => {
+                last_seq = frame.seq;
+                let part_hdr = format!(
+                    "--frame\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n",
+                    frame.mime,
+                    frame.bytes.len()
+                );
+                stream.write_all(part_hdr.as_bytes())?;
+                stream.write_all(&frame.bytes)?;
+                stream.write_all(b"\r\n")?;
+                stream.flush()?;
+            }
+            Ok(None) => {
+                thread::sleep(Duration::from_millis(4));
+            }
+            Err(_) => {
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn parse_content_length(headers: &str) -> usize {

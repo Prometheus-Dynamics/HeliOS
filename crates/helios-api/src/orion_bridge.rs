@@ -109,11 +109,23 @@ impl Feed {
     }
 }
 
+pub struct RawCameraFrame {
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
+    pub seq: u64,
+}
+
 enum WorkerCmd {
     CameraFrame {
         topic: String,
         field: String,
         reply: mpsc::Sender<Result<Value, String>>,
+    },
+    CameraFrameRaw {
+        topic: String,
+        field: String,
+        last_seq: u64,
+        reply: mpsc::Sender<Result<Option<RawCameraFrame>, String>>,
     },
     Action {
         action: String,
@@ -393,6 +405,26 @@ impl Bridge {
 
     pub fn updates_after(&self, after: u64, shutdown: &AtomicBool) -> Value {
         self.feed.after(after, shutdown)
+    }
+
+    pub fn camera_frame_raw(
+        &self,
+        target_id: Option<&str>,
+        topic: &str,
+        field: &str,
+        last_seq: u64,
+    ) -> Result<Option<RawCameraFrame>, String> {
+        let (tx, rx) = mpsc::channel();
+        self.sender_for(target_id)
+            .send(WorkerCmd::CameraFrameRaw {
+                topic: topic.to_owned(),
+                field: field.to_owned(),
+                last_seq,
+                reply: tx,
+            })
+            .map_err(|_| "Orion bridge worker is not running".to_owned())?;
+        rx.recv_timeout(Duration::from_secs(3))
+            .map_err(|_| "timed out reading raw camera frame".to_owned())?
     }
 
     pub fn handle_call(&self, name: &str, args: Value) -> Value {
@@ -1009,6 +1041,16 @@ fn run_orion_worker(
                         let res = handle_camera_frame(&orion, &mut state, &topic, &field);
                         let _ = reply.send(res);
                     }
+                    WorkerCmd::CameraFrameRaw {
+                        topic,
+                        field,
+                        last_seq,
+                        reply,
+                    } => {
+                        let res =
+                            handle_camera_frame_raw(&orion, &mut state, &topic, &field, last_seq);
+                        let _ = reply.send(res);
+                    }
                     WorkerCmd::Action {
                         action,
                         args,
@@ -1152,7 +1194,38 @@ fn run_orion_worker(
                 last_fast = Instant::now();
             }
 
-            thread::sleep(Duration::from_millis(if is_primary { 12 } else { 25 }));
+            let wait = Duration::from_millis(if is_primary { 4 } else { 15 });
+            if let Ok(cmd) = cmd_rx.recv_timeout(wait) {
+                match cmd {
+                    WorkerCmd::RefreshNow => {
+                        let _ = publish_full(&orion, &bridge, &mut state);
+                        last_full = Instant::now();
+                        last_fast = Instant::now();
+                    }
+                    WorkerCmd::CameraFrame {
+                        topic,
+                        field,
+                        reply,
+                    } => {
+                        let res = handle_camera_frame(&orion, &mut state, &topic, &field);
+                        let _ = reply.send(res);
+                    }
+                    WorkerCmd::CameraFrameRaw {
+                        topic,
+                        field,
+                        last_seq,
+                        reply,
+                    } => {
+                        let res =
+                            handle_camera_frame_raw(&orion, &mut state, &topic, &field, last_seq);
+                        let _ = reply.send(res);
+                    }
+                    other => {
+                        // Re-queue onto next immediate drain pass (non-frame command).
+                        let _ = self_tx.send(other);
+                    }
+                }
+            }
         }
     }
 }
@@ -1175,6 +1248,9 @@ fn drain_cmds_disconnected(rx: &mpsc::Receiver<WorkerCmd>) {
             | WorkerCmd::Nt4Reset { reply }
             | WorkerCmd::HostnameGet { reply }
             | WorkerCmd::HostnameSet { reply, .. } => {
+                let _ = reply.send(Err(msg));
+            }
+            WorkerCmd::CameraFrameRaw { reply, .. } => {
                 let _ = reply.send(Err(msg));
             }
             WorkerCmd::Action { reply, .. }
@@ -2060,6 +2136,58 @@ fn read_topic_fields(subscriber: &mut Subscriber) -> TopicReadResult {
     (vals, bytes_fields)
 }
 
+fn handle_camera_frame_raw(
+    orion: &Orion,
+    state: &mut SessionState,
+    topic: &str,
+    field: &str,
+    last_seq: u64,
+) -> Result<Option<RawCameraFrame>, String> {
+    let _ = orion.pump(Duration::ZERO);
+    if !state.topics.contains_key(topic) {
+        let sub = orion.subscribe(topic).map_err(|e| e.to_string())?;
+        state.topics.insert(topic.to_owned(), sub);
+    }
+    let Some(sub) = state.topics.get_mut(topic) else {
+        return Ok(None);
+    };
+    let declared: Vec<(String, FieldType)> = sub.with_declaration(|decl| {
+        decl.and_then(|bytes| Declare::decode(bytes).ok())
+            .map(|d| {
+                d.fields
+                    .iter()
+                    .flatten()
+                    .map(|f| (f.name.to_owned(), f.ty))
+                    .collect()
+            })
+            .unwrap_or_default()
+    });
+    let Some((idx, _)) = declared
+        .iter()
+        .enumerate()
+        .find(|(_, (name, ty))| *ty == FieldType::Bytes && (field.is_empty() || name == field))
+    else {
+        return Ok(None);
+    };
+    let Some(sample) = sub.latest(FieldId(idx as u16)) else {
+        return Ok(None);
+    };
+    let seq = sample.seq;
+    if last_seq != 0 && seq == last_seq {
+        return Ok(None);
+    }
+    if sample.payload.len() > MAX_FRAME_BYTES {
+        return Err(format!("camera frame exceeds {MAX_FRAME_BYTES} bytes"));
+    }
+    let (mime, img) = extract_image_payload(sample.payload)
+        .ok_or_else(|| "camera frame is not JPEG/PNG/WebP/SPV1".to_owned())?;
+    Ok(Some(RawCameraFrame {
+        mime,
+        bytes: img.to_vec(),
+        seq,
+    }))
+}
+
 fn handle_camera_frame(
     orion: &Orion,
     state: &mut SessionState,
@@ -2191,16 +2319,26 @@ fn build_styx_payload(raw_args: Option<Value>, known_cameras: &[String]) -> Stri
     let Ok(mut val) = serde_json::from_str::<Value>(&raw_str) else {
         return raw_str;
     };
-    if let Some(obj) = val.as_object_mut()
-        && let Some(cam) = obj.get("camera").and_then(Value::as_str).map(str::to_owned)
-        && !known_cameras.is_empty()
-        && !known_cameras.iter().any(|k| k == &cam)
-        && let Some(matched) = known_cameras
-            .iter()
-            .find(|k| k.contains(&cam))
-            .or_else(|| known_cameras.first())
-    {
-        obj.insert("camera".into(), json!(matched));
+    if let Some(obj) = val.as_object_mut() {
+        // Normalize common aliases (`camera_id`, `id`) to Styx's expected `camera` key.
+        if !obj.contains_key("camera")
+            && let Some(cid) = obj
+                .remove("camera_id")
+                .or_else(|| obj.remove("id"))
+                .and_then(|v| v.as_str().map(str::to_owned))
+        {
+            obj.insert("camera".into(), json!(cid));
+        }
+        if let Some(cam) = obj.get("camera").and_then(Value::as_str).map(str::to_owned)
+            && !known_cameras.is_empty()
+            && !known_cameras.iter().any(|k| k == &cam)
+            && let Some(matched) = known_cameras
+                .iter()
+                .find(|k| k.contains(&cam))
+                .or_else(|| known_cameras.first())
+        {
+            obj.insert("camera".into(), json!(matched));
+        }
     }
     val.to_string()
 }
