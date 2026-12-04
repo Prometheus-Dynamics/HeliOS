@@ -1,10 +1,13 @@
 use std::env;
+use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const DEFAULT_BIND: &str = "0.0.0.0:5800";
+const DEFAULT_WEB_DIR: &str = "/usr/share/helios-ui";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_REQUEST_BYTES: usize = 8192;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
@@ -15,6 +18,7 @@ fn main() {
     install_signal_handlers();
 
     let bind_addr = env::var("HELIOS_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_owned());
+    let web_dir = resolve_web_dir(env::var_os("HELIOS_WEB_DIR").map(PathBuf::from));
     let listener = match TcpListener::bind(&bind_addr) {
         Ok(listener) => listener,
         Err(err) => {
@@ -31,9 +35,15 @@ fn main() {
     let bound = listener
         .local_addr()
         .map_or_else(|_| bind_addr.clone(), |addr| addr.to_string());
-    eprintln!("helios-api {VERSION} listening on http://{bound}");
+    match &web_dir {
+        Some(dir) => eprintln!(
+            "helios-api {VERSION} listening on http://{bound} (web_dir={})",
+            dir.display()
+        ),
+        None => eprintln!("helios-api {VERSION} listening on http://{bound} (status page only)"),
+    }
 
-    if let Err(err) = serve_until(&listener, &SHUTDOWN) {
+    if let Err(err) = serve_until(&listener, web_dir.as_deref(), &SHUTDOWN) {
         eprintln!("helios-api: server error: {err}");
         std::process::exit(1);
     }
@@ -41,7 +51,21 @@ fn main() {
     eprintln!("helios-api: shutdown complete");
 }
 
-fn serve_until(listener: &TcpListener, shutdown: &AtomicBool) -> io::Result<()> {
+fn resolve_web_dir(configured: Option<PathBuf>) -> Option<PathBuf> {
+    let candidate = configured.unwrap_or_else(|| PathBuf::from(DEFAULT_WEB_DIR));
+    let canonical = fs::canonicalize(&candidate).ok()?;
+    if canonical.join("index.html").is_file() {
+        Some(canonical)
+    } else {
+        None
+    }
+}
+
+fn serve_until(
+    listener: &TcpListener,
+    web_dir: Option<&Path>,
+    shutdown: &AtomicBool,
+) -> io::Result<()> {
     while !shutdown.load(Ordering::Relaxed) {
         if !wait_readable(listener, Duration::from_millis(200))? {
             continue;
@@ -50,7 +74,7 @@ fn serve_until(listener: &TcpListener, shutdown: &AtomicBool) -> io::Result<()> 
         loop {
             match listener.accept() {
                 Ok((stream, _peer)) => {
-                    if let Err(err) = handle_connection(stream) {
+                    if let Err(err) = handle_connection(stream, web_dir) {
                         eprintln!("helios-api: connection error: {err}");
                     }
                 }
@@ -63,7 +87,7 @@ fn serve_until(listener: &TcpListener, shutdown: &AtomicBool) -> io::Result<()> 
     Ok(())
 }
 
-fn handle_connection(mut stream: TcpStream) -> io::Result<()> {
+fn handle_connection(mut stream: TcpStream, web_dir: Option<&Path>) -> io::Result<()> {
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
@@ -98,7 +122,7 @@ fn handle_connection(mut stream: TcpStream) -> io::Result<()> {
     }
 
     let request = String::from_utf8_lossy(&buf[..len]);
-    let (response, include_body) = dispatch_request(&request);
+    let (response, include_body) = dispatch_request(&request, web_dir);
     write_response(&mut stream, &response, include_body)
 }
 
@@ -107,8 +131,9 @@ struct Response {
     status_code: u16,
     reason: &'static str,
     content_type: &'static str,
+    cache_control: &'static str,
     allow: Option<&'static str>,
-    body: String,
+    body: Vec<u8>,
 }
 
 impl Response {
@@ -117,8 +142,9 @@ impl Response {
             status_code,
             reason,
             content_type: "application/json",
+            cache_control: "no-store",
             allow: None,
-            body,
+            body: body.into_bytes(),
         }
     }
 
@@ -127,13 +153,25 @@ impl Response {
             status_code,
             reason,
             content_type: "text/html; charset=utf-8",
+            cache_control: "no-store",
+            allow: None,
+            body: body.into_bytes(),
+        }
+    }
+
+    fn asset(content_type: &'static str, cache_control: &'static str, body: Vec<u8>) -> Self {
+        Self {
+            status_code: 200,
+            reason: "OK",
+            content_type,
+            cache_control,
             allow: None,
             body,
         }
     }
 }
 
-fn dispatch_request(raw_request: &str) -> (Response, bool) {
+fn dispatch_request(raw_request: &str, web_dir: Option<&Path>) -> (Response, bool) {
     let Some(first_line) = raw_request.lines().next() else {
         return (
             Response::json(400, "Bad Request", r#"{"error":"bad_request"}"#.to_owned()),
@@ -172,10 +210,10 @@ fn dispatch_request(raw_request: &str) -> (Response, bool) {
     };
 
     let path = target.split('?').next().unwrap_or(target);
-    (route_path(path), include_body)
+    (route_path(path, web_dir), include_body)
 }
 
-fn route_path(path: &str) -> Response {
+fn route_path(path: &str, web_dir: Option<&Path>) -> Response {
     match path {
         "/health" => Response::json(
             200,
@@ -184,33 +222,41 @@ fn route_path(path: &str) -> Response {
         ),
         "/v1/info" => {
             let arch = env::consts::ARCH;
+            let ui = web_dir.is_some();
             Response::json(
                 200,
                 "OK",
                 format!(
-                    r#"{{"product":"helios-next","version":"{VERSION}","arch":"{arch}","stack":["lemnos","orion","styx","daedalus","eidos"]}}"#
+                    r#"{{"product":"helios-next","version":"{VERSION}","arch":"{arch}","ui":{ui},"stack":["lemnos","orion","styx","daedalus","eidos"]}}"#
                 ),
             )
         }
-        "/" => {
-            let arch = env::consts::ARCH;
-            let body = format!(
-                "<!doctype html>\n\
-                 <html lang=\"en\">\n\
-                 <head><meta charset=\"utf-8\"><title>HeliOS next</title></head>\n\
-                 <body>\n\
-                 <h1>HeliOS next — Blank-Slate API Ready</h1>\n\
-                 <p>Service: <code>helios-api {VERSION}</code> ({arch})</p>\n\
-                 <ul>\n\
-                 <li><a href=\"/health\">/health</a></li>\n\
-                 <li><a href=\"/v1/info\">/v1/info</a></li>\n\
-                 </ul>\n\
-                 </body>\n\
-                 </html>\n"
-            );
-            Response::html(200, "OK", body)
-        }
         _ => {
+            if !path.starts_with("/v1/")
+                && !path.starts_with("/api/")
+                && let Some(dir) = web_dir
+                && let Some(resp) = serve_web_asset(dir, path)
+            {
+                return resp;
+            }
+            if path == "/" {
+                let arch = env::consts::ARCH;
+                let body = format!(
+                    "<!doctype html>\n\
+                     <html lang=\"en\">\n\
+                     <head><meta charset=\"utf-8\"><title>HeliOS next</title></head>\n\
+                     <body>\n\
+                     <h1>HeliOS next — API Ready</h1>\n\
+                     <p>Service: <code>helios-api {VERSION}</code> ({arch})</p>\n\
+                     <ul>\n\
+                     <li><a href=\"/health\">/health</a></li>\n\
+                     <li><a href=\"/v1/info\">/v1/info</a></li>\n\
+                     </ul>\n\
+                     </body>\n\
+                     </html>\n"
+                );
+                return Response::html(200, "OK", body);
+            }
             let escaped = escape_json_str(path);
             Response::json(
                 404,
@@ -221,17 +267,81 @@ fn route_path(path: &str) -> Response {
     }
 }
 
+fn serve_web_asset(web_dir: &Path, request_path: &str) -> Option<Response> {
+    let trimmed = request_path.trim_start_matches('/');
+    let rel = if trimmed.is_empty() {
+        Path::new("index.html")
+    } else {
+        Path::new(trimmed)
+    };
+
+    for comp in rel.components() {
+        if !matches!(comp, Component::Normal(_)) {
+            return None;
+        }
+    }
+
+    let candidate = web_dir.join(rel);
+    if let Ok(canonical) = fs::canonicalize(&candidate)
+        && canonical.starts_with(web_dir)
+        && canonical.is_file()
+        && let Ok(bytes) = fs::read(&canonical)
+    {
+        let content_type = mime_type_for(&canonical);
+        let cache = if trimmed.starts_with("assets/") {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-store"
+        };
+        return Some(Response::asset(content_type, cache, bytes));
+    }
+
+    // SPA fallback for extensionless client routes (e.g., `/pipelines`, `/devices/raze`)
+    let has_extension = rel
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| name.contains('.'));
+    if !has_extension {
+        let index = web_dir.join("index.html");
+        if let Ok(bytes) = fs::read(index) {
+            return Some(Response::asset("text/html; charset=utf-8", "no-store", bytes));
+        }
+    }
+
+    None
+}
+
+fn mime_type_for(path: &Path) -> &'static str {
+    match path.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" | "htm" => "text/html; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "json" => "application/json; charset=utf-8",
+        "svg" => "image/svg+xml",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "ico" => "image/x-icon",
+        "wasm" => "application/wasm",
+        "glb" => "model/gltf-binary",
+        "woff2" => "font/woff2",
+        "txt" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
 fn write_response(
     writer: &mut impl Write,
     response: &Response,
     include_body: bool,
 ) -> io::Result<()> {
     let mut header = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\nConnection: close\r\n",
         response.status_code,
         response.reason,
         response.content_type,
         response.body.len(),
+        response.cache_control,
     );
     if let Some(allow) = response.allow {
         header.push_str("Allow: ");
@@ -242,7 +352,7 @@ fn write_response(
 
     writer.write_all(header.as_bytes())?;
     if include_body {
-        writer.write_all(response.body.as_bytes())?;
+        writer.write_all(&response.body)?;
     }
     writer.flush()
 }
@@ -352,16 +462,21 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use std::thread;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn body_str(resp: &Response) -> &str {
+        std::str::from_utf8(&resp.body).expect("utf-8 body")
+    }
 
     #[test]
     fn health_endpoint_returns_ok_json() {
         let (resp, include_body) =
-            dispatch_request("GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            dispatch_request("GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n", None);
         assert!(include_body);
         assert_eq!(resp.status_code, 200);
         assert_eq!(resp.content_type, "application/json");
         assert_eq!(
-            resp.body,
+            body_str(&resp),
             format!(r#"{{"status":"ok","service":"helios-api","version":"{VERSION}"}}"#)
         );
     }
@@ -369,40 +484,39 @@ mod tests {
     #[test]
     fn info_endpoint_lists_stack_and_arch() {
         let (resp, include_body) =
-            dispatch_request("GET /v1/info HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            dispatch_request("GET /v1/info HTTP/1.1\r\nHost: localhost\r\n\r\n", None);
         assert!(include_body);
         assert_eq!(resp.status_code, 200);
         assert_eq!(resp.content_type, "application/json");
-        assert!(resp.body.contains(r#""product":"helios-next""#));
-        assert!(resp.body.contains(&format!(r#""version":"{VERSION}""#)));
-        assert!(
-            resp.body
-                .contains(&format!(r#""arch":"{}""#, env::consts::ARCH))
-        );
-        assert!(
-            resp.body
-                .contains(r#""stack":["lemnos","orion","styx","daedalus","eidos"]"#)
-        );
+        let body = body_str(&resp);
+        assert!(body.contains(r#""product":"helios-next""#));
+        assert!(body.contains(&format!(r#""version":"{VERSION}""#)));
+        assert!(body.contains(&format!(r#""arch":"{}""#, env::consts::ARCH)));
+        assert!(body.contains(r#""ui":false"#));
+        assert!(body.contains(r#""stack":["lemnos","orion","styx","daedalus","eidos"]"#));
     }
 
     #[test]
-    fn root_endpoint_returns_html_status_page() {
-        let (resp, include_body) = dispatch_request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    fn root_endpoint_returns_html_status_page_without_web_dir() {
+        let (resp, include_body) =
+            dispatch_request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", None);
         assert!(include_body);
         assert_eq!(resp.status_code, 200);
         assert_eq!(resp.content_type, "text/html; charset=utf-8");
-        assert!(resp.body.contains("HeliOS next — Blank-Slate API Ready"));
+        assert!(body_str(&resp).contains("HeliOS next — API Ready"));
     }
 
     #[test]
     fn unknown_path_returns_404_json_with_escaped_path() {
-        let (resp, include_body) =
-            dispatch_request("GET /missing/\"x\"?a=1 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        let (resp, include_body) = dispatch_request(
+            "GET /missing/\"x\"?a=1 HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            None,
+        );
         assert!(include_body);
         assert_eq!(resp.status_code, 404);
         assert_eq!(resp.content_type, "application/json");
         assert_eq!(
-            resp.body,
+            body_str(&resp),
             r#"{"error":"not_found","path":"/missing/\"x\""}"#
         );
     }
@@ -410,15 +524,83 @@ mod tests {
     #[test]
     fn head_and_method_not_allowed_work() {
         let (resp, include_body) =
-            dispatch_request("HEAD /health?probe=1 HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            dispatch_request("HEAD /health?probe=1 HTTP/1.1\r\nHost: localhost\r\n\r\n", None);
         assert!(!include_body);
         assert_eq!(resp.status_code, 200);
 
         let (resp, include_body) =
-            dispatch_request("POST /health HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            dispatch_request("POST /health HTTP/1.1\r\nHost: localhost\r\n\r\n", None);
         assert!(include_body);
         assert_eq!(resp.status_code, 405);
         assert_eq!(resp.allow, Some("GET, HEAD"));
+    }
+
+    #[test]
+    fn static_web_dir_serves_spa_assets_and_blocks_traversal() {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let root = env::temp_dir().join(format!("helios-api-web-{stamp}-{}", std::process::id()));
+        fs::create_dir_all(root.join("assets")).expect("mkdir assets");
+        fs::create_dir_all(root.join("models")).expect("mkdir models");
+        fs::write(root.join("index.html"), b"<!doctype html><div id=app>Atlas</div>")
+            .expect("write index");
+        fs::write(root.join("assets/app.js"), b"console.log('ok');").expect("write js");
+        fs::write(root.join("models/raze-case.glb"), b"glTF").expect("write glb");
+
+        let web_dir = resolve_web_dir(Some(root.clone())).expect("resolve web dir");
+
+        let (root_resp, _) =
+            dispatch_request("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", Some(&web_dir));
+        assert_eq!(root_resp.status_code, 200);
+        assert_eq!(root_resp.content_type, "text/html; charset=utf-8");
+        assert_eq!(root_resp.cache_control, "no-store");
+        assert!(body_str(&root_resp).contains("Atlas"));
+
+        let (js_resp, _) = dispatch_request(
+            "GET /assets/app.js HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            Some(&web_dir),
+        );
+        assert_eq!(js_resp.status_code, 200);
+        assert_eq!(js_resp.content_type, "text/javascript; charset=utf-8");
+        assert_eq!(js_resp.cache_control, "public, max-age=31536000, immutable");
+
+        let (glb_resp, _) = dispatch_request(
+            "GET /models/raze-case.glb HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            Some(&web_dir),
+        );
+        assert_eq!(glb_resp.status_code, 200);
+        assert_eq!(glb_resp.content_type, "model/gltf-binary");
+        assert_eq!(glb_resp.body, b"glTF");
+
+        let (spa_resp, _) = dispatch_request(
+            "GET /devices/raze/pipelines HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            Some(&web_dir),
+        );
+        assert_eq!(spa_resp.status_code, 200);
+        assert_eq!(spa_resp.content_type, "text/html; charset=utf-8");
+        assert!(body_str(&spa_resp).contains("Atlas"));
+
+        let (missing_asset, _) = dispatch_request(
+            "GET /assets/missing.js HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            Some(&web_dir),
+        );
+        assert_eq!(missing_asset.status_code, 404);
+
+        let (traversal, _) = dispatch_request(
+            "GET /../etc/passwd HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            Some(&web_dir),
+        );
+        assert_eq!(traversal.status_code, 404);
+
+        let (info_resp, _) = dispatch_request(
+            "GET /v1/info HTTP/1.1\r\nHost: localhost\r\n\r\n",
+            Some(&web_dir),
+        );
+        assert!(body_str(&info_resp).contains(r#""ui":true"#));
+
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -429,7 +611,7 @@ mod tests {
         let shutdown = Arc::new(AtomicBool::new(false));
         let server_shutdown = Arc::clone(&shutdown);
 
-        let handle = thread::spawn(move || serve_until(&listener, &server_shutdown));
+        let handle = thread::spawn(move || serve_until(&listener, None, &server_shutdown));
 
         let http_get = |path: &str| -> String {
             let mut stream = TcpStream::connect(addr).expect("connect");
@@ -452,7 +634,7 @@ mod tests {
 
         let index = http_get("/");
         assert!(index.starts_with("HTTP/1.1 200 OK\r\n"));
-        assert!(index.contains("HeliOS next — Blank-Slate API Ready"));
+        assert!(index.contains("HeliOS next — API Ready"));
 
         let missing = http_get("/nope");
         assert!(missing.starts_with("HTTP/1.1 404 Not Found\r\n"));
