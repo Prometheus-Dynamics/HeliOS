@@ -1,6 +1,6 @@
 [package]
 name = "helios-api"
-description = "Minimal HTTP control API shell for HeliOS next"
+description = "HeliOS next HTTP control API and on-board Atlas Web Mode bridge"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,3 +11,8 @@ name = "helios-api"
 path = "src/main.rs"
 
 [dependencies]
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d409789edcb06b9c86aefb013ddec79c149b50a3", features = ["provider", "topics", "records", "actions"] }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d409789edcb06b9c86aefb013ddec79c149b50a3" }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d409789edcb06b9c86aefb013ddec79c149b50a3" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

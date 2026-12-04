@@ -448,8 +448,13 @@ lemnos_shm_split_self_test() {  # <Cargo.lock> <Cargo.toml> <orion component.tom
   local rc=0 t out pin other db
   lemnos_shm_split_rule "$1" "$2" "$3" >/dev/null || { echo "check-devices: self-test: the real tree's shm split is refused" >&2; rc=1; }
   t=$(mktemp -d)
+  local revs
   pin=$(cargo_lemnos_rev "$2")
-  other=$(sed -n 's|^source = "git+https://github.com/Prometheus-Dynamics/Lemnos[^#]*#\([0-9a-f]*\)"$|\1|p' "$1" | sort -u | grep -vx "$pin" | head -n 1)
+  revs=$(sed -n 's|^source = "git+https://github.com/Prometheus-Dynamics/Lemnos[^#]*#\([0-9a-f]*\)"$|\1|p' "$1" | sort -u)
+  if [[ $(grep -c . <<<"$revs") -le 1 || -z $pin ]]; then
+    rm -rf "$t"; echo "check-devices: self-test: one Lemnos rev in Cargo.lock; the shm split rule passes it (closed)"; return $rc
+  fi
+  other=$(grep -vx "$pin" <<<"$revs" | head -n 1)
   if [[ -z $other ]]; then
     rm -rf "$t"; echo "check-devices: self-test: one Lemnos rev in Cargo.lock; the shm split rule passes it (closed)"; return $rc
   fi
