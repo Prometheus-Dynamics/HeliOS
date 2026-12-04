@@ -1,0 +1,745 @@
+//! Live `daedalusd` pipeline runtime bridge for `helios-api`.
+//!
+//! Connects lazily to `/run/daedalusd/daedalusd.sock` (when present, e.g. on `helios-raze`),
+//! deploys & manages real `styx.source -> eidos:detectors.apriltag_pose` vision graphs with
+//! continuous zero-pacing `auto_step = true`, exposes live per-node timing heatmaps + edge
+//! transfer/conversion metadata (`plan_explain`), and peeks structured AprilTag detections &
+//! 6-DOF poses non-destructively for Atlas Pipelines, Camera overlay, and 3D Localization.
+
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use daedalus_client::protocol::{
+    InspectTarget, Inspection, RunId, StartConfig, StopMode, TelemetryLevel,
+};
+use daedalus_client::{Client, Endpoint, Options, json as djson};
+use daedalus_graph::{
+    EdgeDoc, EdgePolicyDoc, GraphBody, GraphDoc, Lit, LitField, NodeDoc, NodeKindDoc, PortRefDoc,
+};
+use serde_json::{Value, json};
+
+const DEFAULT_DAEDALUS_SOCK: &str = "/run/daedalusd/daedalusd.sock";
+const STYX_CAMERA_DIR: &str = "/run/styx/cameras";
+const DEFAULT_GRAPH_NAME: &str = "apriltag-live";
+
+#[derive(Clone, Debug)]
+struct ActivePipeline {
+    graph: String,
+    run_id: RunId,
+    family: String,
+    tracked: bool,
+    pyramid_level: u8,
+    tag_size_m: f64,
+    socket: String,
+}
+
+#[derive(Default)]
+struct Inner {
+    client: Option<Client>,
+    last_connect_attempt: Option<Instant>,
+    active: Option<ActivePipeline>,
+    auto_booted: bool,
+}
+
+pub struct PipelineBridge {
+    sock_path: PathBuf,
+    inner: Mutex<Inner>,
+    cached_live: Mutex<Option<Value>>,
+}
+
+impl PipelineBridge {
+    pub fn start(shutdown: Arc<AtomicBool>) -> Arc<Self> {
+        let sock_path = env::var_os("DAEDALUS_SOCK")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_DAEDALUS_SOCK));
+        let bridge = Arc::new(Self {
+            sock_path,
+            inner: Mutex::new(Inner::default()),
+            cached_live: Mutex::new(None),
+        });
+        let poller = Arc::clone(&bridge);
+        let _ = thread::Builder::new()
+            .name("helios-daedalus-poller".into())
+            .spawn(move || poller.run_poller(shutdown));
+        bridge
+    }
+
+    fn run_poller(&self, shutdown: Arc<AtomicBool>) {
+        while !shutdown.load(Ordering::Relaxed) {
+            if !self.sock_path.exists() {
+                thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            let snap = self.poll_live_tags();
+            let active = snap.is_some();
+            if let Ok(mut slot) = self.cached_live.lock() {
+                *slot = snap;
+            }
+            thread::sleep(if active {
+                Duration::from_millis(33)
+            } else {
+                Duration::from_secs(2)
+            });
+        }
+    }
+
+    /// Non-blocking latest cached AprilTag detections & poses for `board_fast:<id>`.
+    pub fn cached_live(&self) -> Option<Value> {
+        self.cached_live.try_lock().ok().and_then(|g| g.clone())
+    }
+
+    /// Returns latest live AprilTag detections & 6-DOF poses if a `daedalusd` pipeline is active
+    /// (and lazily auto-starts the default AprilTag pipeline once when `daedalusd` + Styx are up).
+    pub fn poll_live_tags(&self) -> Option<Value> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !guard.auto_booted && self.ensure_default_running(&mut guard).is_ok() {
+            guard.auto_booted = true;
+        }
+        let active = guard.active.clone()?;
+        let client = guard.client.as_ref()?;
+        let dets = client.peek(active.run_id, "detections").ok().flatten();
+        let poses = client.peek(active.run_id, "poses").ok().flatten();
+        let dets_json = djson::typed(&dets);
+        let poses_json = djson::typed(&poses);
+        Some(json!({
+            "active": true,
+            "graph": active.graph,
+            "run_id": active.run_id,
+            "family": active.family,
+            "tracked": active.tracked,
+            "tag_size_m": active.tag_size_m,
+            "socket": active.socket,
+            "detections": dets_json,
+            "poses": poses_json,
+        }))
+    }
+
+    pub fn handle_call(&self, name: &str, args: &Value) -> Result<Value, String> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match name {
+            "board.pipeline.list" => self.cmd_list(&mut guard),
+            "board.pipeline.activate" => self.cmd_activate(&mut guard, args),
+            "board.pipeline.stop" => self.cmd_stop(&mut guard),
+            "board.pipeline.deploy" => self.cmd_deploy(&mut guard, args),
+            "board.pipeline.patch" => self.cmd_patch(&mut guard, args),
+            "board.pipeline.rename" => self.cmd_rename(&mut guard, args),
+            "board.pipeline.delete" => self.cmd_delete(&mut guard, args),
+            "board.pipeline.heatmap" => self.cmd_heatmap(&mut guard),
+            "board.pipeline.detections" => self.cmd_detections(&mut guard),
+            _ => Err(format!("unknown pipeline call `{name}`")),
+        }
+    }
+
+    fn ensure_client<'a>(&self, inner: &'a mut Inner) -> Result<&'a Client, String> {
+        if inner.client.is_some() {
+            return inner.client.as_ref().ok_or_else(|| "disconnected".into());
+        }
+        if !self.sock_path.exists() {
+            return Err(format!(
+                "daedalusd socket {} is not present on this device",
+                self.sock_path.display()
+            ));
+        }
+        if let Some(prev) = inner.last_connect_attempt
+            && prev.elapsed() < Duration::from_secs(2)
+        {
+            return Err("daedalusd reconnect backoff".into());
+        }
+        inner.last_connect_attempt = Some(Instant::now());
+        let opts = Options {
+            reconnect: true,
+            ..Options::default()
+        };
+        let client = Client::connect(Endpoint::Unix(self.sock_path.clone()), opts)
+            .map_err(|e| format!("cannot connect to daedalusd: {e}"))?;
+        inner.client = Some(client);
+        inner.client.as_ref().ok_or_else(|| "disconnected".into())
+    }
+
+    fn ensure_default_running(&self, inner: &mut Inner) -> Result<(), String> {
+        if inner.active.is_some() {
+            return Ok(());
+        }
+        let Some(socket) = discover_styx_socket() else {
+            return Err("no Styx camera socket found".into());
+        };
+        self.deploy_and_start_apriltag(
+            inner,
+            DEFAULT_GRAPH_NAME,
+            "apriltag_36h11",
+            true,
+            1,
+            0.1651,
+            &socket,
+        )?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn deploy_and_start_apriltag(
+        &self,
+        inner: &mut Inner,
+        graph_name: &str,
+        family: &str,
+        tracked: bool,
+        pyramid_level: u8,
+        tag_size_m: f64,
+        socket: &str,
+    ) -> Result<ActivePipeline, String> {
+        let canonical_family = normalize_family(family);
+        let graph_json = build_apriltag_graph_json(
+            socket,
+            &canonical_family,
+            tracked,
+            pyramid_level,
+            tag_size_m,
+        )?;
+
+        if let Some(prev) = inner.active.take()
+            && let Some(c) = inner.client.as_ref()
+        {
+            let _ = c.stop(prev.run_id, StopMode::Immediate);
+        }
+
+        let client = self.ensure_client(inner)?;
+        let diags = client
+            .put_graph(graph_name, &graph_json)
+            .map_err(|e| format!("daedalusd put_graph failed: {e}"))?;
+        if let Some(first_err) = diags.first() {
+            return Err(format!("graph diagnostic: {}", first_err.message));
+        }
+
+        let cfg = StartConfig {
+            telemetry: TelemetryLevel::Detailed,
+            unmerged: true,
+            node_metrics: true,
+            overhead_window: 256,
+            auto_step: true,
+            ..StartConfig::default()
+        };
+        let run_id = client
+            .start(graph_name, cfg)
+            .map_err(|e| format!("daedalusd start failed: {e}"))?;
+
+        let active = ActivePipeline {
+            graph: graph_name.to_owned(),
+            run_id,
+            family: canonical_family,
+            tracked,
+            pyramid_level,
+            tag_size_m,
+            socket: socket.to_owned(),
+        };
+        inner.active = Some(active.clone());
+        Ok(active)
+    }
+
+    fn cmd_list(&self, inner: &mut Inner) -> Result<Value, String> {
+        if !inner.auto_booted && self.ensure_default_running(inner).is_ok() {
+            inner.auto_booted = true;
+        }
+        let client = match self.ensure_client(inner) {
+            Ok(c) => c,
+            Err(reason) => {
+                return Ok(json!({
+                    "available": false,
+                    "reason": reason,
+                    "plugins": [],
+                    "graphs": [],
+                    "runs": [],
+                    "active": Value::Null,
+                    "camera_socket": discover_styx_socket(),
+                }));
+            }
+        };
+        let host_json = match client.inspect(InspectTarget::Host) {
+            Ok(insp) => djson::inspection(&insp),
+            Err(e) => return Err(format!("daedalusd inspect host failed: {e}")),
+        };
+        let active_val = inner.active.as_ref().map(|a| {
+            json!({
+                "graph": a.graph,
+                "run_id": a.run_id,
+                "family": a.family,
+                "tracked": a.tracked,
+                "pyramid_level": a.pyramid_level,
+                "tag_size_m": a.tag_size_m,
+                "socket": a.socket,
+            })
+        });
+        Ok(json!({
+            "available": true,
+            "host": host_json,
+            "active": active_val,
+            "camera_socket": discover_styx_socket(),
+        }))
+    }
+
+    fn cmd_activate(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .or_else(|| args.get("graph"))
+            .and_then(Value::as_str)
+            .unwrap_or(DEFAULT_GRAPH_NAME);
+        let family = args
+            .get("family")
+            .and_then(Value::as_str)
+            .unwrap_or("apriltag_36h11");
+        let tracked = args.get("tracked").and_then(Value::as_bool).unwrap_or(true);
+        let pyramid_level = args
+            .get("pyramid_level")
+            .and_then(Value::as_u64)
+            .map_or(1, |n| n.min(3) as u8);
+        let tag_size_m = args
+            .get("tag_size_m")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.1651);
+        let socket = args
+            .get("socket")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(discover_styx_socket)
+            .ok_or_else(|| "no live Styx camera socket found under /run/styx/cameras".to_owned())?;
+
+        let active = self.deploy_and_start_apriltag(
+            inner,
+            name,
+            family,
+            tracked,
+            pyramid_level,
+            tag_size_m,
+            &socket,
+        )?;
+        Ok(json!({
+            "ok": true,
+            "graph": active.graph,
+            "run_id": active.run_id,
+            "family": active.family,
+            "tracked": active.tracked,
+            "pyramid_level": active.pyramid_level,
+            "tag_size_m": active.tag_size_m,
+            "socket": active.socket,
+        }))
+    }
+
+    fn cmd_stop(&self, inner: &mut Inner) -> Result<Value, String> {
+        if let Some(prev) = inner.active.take()
+            && let Some(client) = inner.client.as_ref()
+        {
+            let _ = client.stop(prev.run_id, StopMode::Immediate);
+            return Ok(json!({ "ok": true, "stopped": prev.graph, "run_id": prev.run_id }));
+        }
+        Ok(json!({ "ok": true, "stopped": Value::Null }))
+    }
+
+    fn cmd_deploy(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
+        if let Some(raw_json) = args.get("graph_json").and_then(Value::as_str) {
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or(DEFAULT_GRAPH_NAME);
+            let activate = args
+                .get("activate")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let prev_active = if activate { inner.active.take() } else { None };
+            let client = self.ensure_client(inner)?;
+            let diags = client
+                .put_graph(name, raw_json)
+                .map_err(|e| format!("put_graph failed: {e}"))?;
+            let diag_json = djson::diagnostics(&diags);
+            if !diags.is_empty() {
+                if let Some(prev) = prev_active {
+                    inner.active = Some(prev);
+                }
+                return Ok(json!({ "ok": false, "diagnostics": diag_json }));
+            }
+            if activate {
+                if let Some(prev) = prev_active {
+                    let _ = client.stop(prev.run_id, StopMode::Immediate);
+                }
+                let cfg = StartConfig {
+                    telemetry: TelemetryLevel::Detailed,
+                    unmerged: true,
+                    node_metrics: true,
+                    overhead_window: 256,
+                    auto_step: true,
+                    ..StartConfig::default()
+                };
+                let run_id = client
+                    .start(name, cfg)
+                    .map_err(|e| format!("start failed: {e}"))?;
+                inner.active = Some(ActivePipeline {
+                    graph: name.to_owned(),
+                    run_id,
+                    family: "apriltag_36h11".to_owned(),
+                    tracked: true,
+                    pyramid_level: 1,
+                    tag_size_m: 0.1651,
+                    socket: discover_styx_socket().unwrap_or_default(),
+                });
+                return Ok(json!({ "ok": true, "graph": name, "run_id": run_id }));
+            }
+            return Ok(json!({ "ok": true, "graph": name }));
+        }
+        self.cmd_activate(inner, args)
+    }
+
+    fn cmd_patch(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
+        let cur = inner.active.clone();
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .or_else(|| cur.as_ref().map(|a| a.graph.as_str()))
+            .unwrap_or(DEFAULT_GRAPH_NAME)
+            .to_owned();
+        let family = args
+            .get("family")
+            .and_then(Value::as_str)
+            .or_else(|| cur.as_ref().map(|a| a.family.as_str()))
+            .unwrap_or("apriltag_36h11")
+            .to_owned();
+        let tracked = args
+            .get("tracked")
+            .and_then(Value::as_bool)
+            .or_else(|| cur.as_ref().map(|a| a.tracked))
+            .unwrap_or(true);
+        let pyramid_level = args
+            .get("pyramid_level")
+            .and_then(Value::as_u64)
+            .map(|n| n.min(3) as u8)
+            .or_else(|| cur.as_ref().map(|a| a.pyramid_level))
+            .unwrap_or(1);
+        let tag_size_m = args
+            .get("tag_size_m")
+            .and_then(Value::as_f64)
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .or_else(|| cur.as_ref().map(|a| a.tag_size_m))
+            .unwrap_or(0.1651);
+        let socket = cur
+            .as_ref()
+            .map(|a| a.socket.clone())
+            .filter(|s| !s.is_empty())
+            .or_else(discover_styx_socket)
+            .ok_or_else(|| "no Styx camera socket found".to_owned())?;
+
+        let active = self.deploy_and_start_apriltag(
+            inner,
+            &name,
+            &family,
+            tracked,
+            pyramid_level,
+            tag_size_m,
+            &socket,
+        )?;
+        Ok(json!({
+            "ok": true,
+            "graph": active.graph,
+            "run_id": active.run_id,
+            "family": active.family,
+            "tracked": active.tracked,
+            "pyramid_level": active.pyramid_level,
+            "tag_size_m": active.tag_size_m,
+        }))
+    }
+
+    fn cmd_rename(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
+        let from = args
+            .get("from")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "board.pipeline.rename requires `from`".to_owned())?;
+        let to = args
+            .get("to")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "board.pipeline.rename requires `to`".to_owned())?;
+        let client = self.ensure_client(inner)?;
+        client
+            .rename_graph(from, to)
+            .map_err(|e| format!("rename_graph failed: {e}"))?;
+        if let Some(active) = inner.active.as_mut()
+            && active.graph == from
+        {
+            active.graph = to.to_owned();
+        }
+        Ok(json!({ "ok": true, "from": from, "to": to }))
+    }
+
+    fn cmd_delete(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "board.pipeline.delete requires `name`".to_owned())?;
+        let client = self.ensure_client(inner)?;
+        client
+            .delete_graph(name)
+            .map_err(|e| format!("delete_graph failed: {e}"))?;
+        Ok(json!({ "ok": true, "deleted": name }))
+    }
+
+    fn cmd_heatmap(&self, inner: &mut Inner) -> Result<Value, String> {
+        if !inner.auto_booted && self.ensure_default_running(inner).is_ok() {
+            inner.auto_booted = true;
+        }
+        let Some(active) = inner.active.clone() else {
+            return Ok(json!({ "active": false, "heatmap": [], "plan_explain": Value::Null }));
+        };
+        let client = self.ensure_client(inner)?;
+        let run_info = client
+            .inspect(InspectTarget::Run(active.run_id))
+            .map_err(|e| format!("inspect run failed: {e}"))?;
+        let telem = client
+            .inspect(InspectTarget::Telemetry(active.run_id))
+            .map_err(|e| format!("inspect telemetry failed: {e}"))?;
+
+        let heatmap = match &telem {
+            Inspection::Telemetry(info) => djson::heatmap(info),
+            _ => Value::Array(Vec::new()),
+        };
+        let run_json = djson::inspection(&run_info);
+        let telem_json = djson::inspection(&telem);
+        Ok(json!({
+            "active": true,
+            "graph": active.graph,
+            "run_id": active.run_id,
+            "family": active.family,
+            "heatmap": heatmap,
+            "run": run_json,
+            "telemetry": telem_json,
+        }))
+    }
+
+    fn cmd_detections(&self, inner: &mut Inner) -> Result<Value, String> {
+        if !inner.auto_booted && self.ensure_default_running(inner).is_ok() {
+            inner.auto_booted = true;
+        }
+        let Some(active) = inner.active.clone() else {
+            return Ok(json!({ "active": false, "detections": Value::Null, "poses": Value::Null }));
+        };
+        let client = self.ensure_client(inner)?;
+        let dets = client
+            .peek(active.run_id, "detections")
+            .map_err(|e| format!("peek detections failed: {e}"))?;
+        let poses = client
+            .peek(active.run_id, "poses")
+            .map_err(|e| format!("peek poses failed: {e}"))?;
+        Ok(json!({
+            "active": true,
+            "graph": active.graph,
+            "run_id": active.run_id,
+            "family": active.family,
+            "tracked": active.tracked,
+            "detections": djson::typed(&dets),
+            "poses": djson::typed(&poses),
+        }))
+    }
+}
+
+fn discover_styx_socket() -> Option<String> {
+    let entries = fs::read_dir(STYX_CAMERA_DIR).ok()?;
+    let mut isp1 = Vec::new();
+    let mut isp0 = Vec::new();
+    let mut other = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".sock") {
+            continue;
+        }
+        let full = path.to_string_lossy().into_owned();
+        if name.ends_with(".isp1.sock") {
+            isp1.push(full);
+        } else if name.ends_with(".isp0.sock") {
+            isp0.push(full);
+        } else {
+            other.push(full);
+        }
+    }
+    isp1.sort();
+    isp0.sort();
+    other.sort();
+    // Prefer isp1 (640x400 fast preview/tracking stream) or isp0 (full native) over raw.
+    isp1.into_iter()
+        .next()
+        .or_else(|| isp0.into_iter().next())
+        .or_else(|| other.into_iter().next())
+}
+
+fn normalize_family(raw: &str) -> String {
+    let s = raw.trim().to_ascii_lowercase();
+    match s.as_str() {
+        "36h11" | "tag36h11" | "apriltag36h11" | "apriltag_36h11" => "apriltag_36h11".to_owned(),
+        "16h5" | "tag16h5" | "apriltag16h5" | "apriltag_16h5" => "apriltag_16h5".to_owned(),
+        "25h9" | "tag25h9" | "apriltag25h9" | "apriltag_25h9" => "apriltag_25h9".to_owned(),
+        "36h10" | "tag36h10" | "apriltag36h10" | "apriltag_36h10" => "apriltag_36h10".to_owned(),
+        "4x4_50" | "aruco4x4" | "aruco_4x4_50" => "aruco_4x4_50".to_owned(),
+        "5x5_50" | "aruco5x5" | "aruco_5x5_50" => "aruco_5x5_50".to_owned(),
+        "6x6_50" | "aruco6x6" | "aruco_6x6_50" => "aruco_6x6_50".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+fn default_camera_lit(socket: &str) -> Lit {
+    // Nominal Raze OV9782 intrinsics (width=0, height=0 accepts any resolution);
+    // scaled for 640x400 (isp1) vs 1280x800 (isp0) so 6-DOF poses work immediately
+    // out of the box before a per-unit calibration is uploaded.
+    let (fx, fy, cx, cy) = if socket.ends_with(".isp1.sock") {
+        (580.0, 580.0, 320.0, 200.0)
+    } else {
+        (1160.0, 1160.0, 640.0, 400.0)
+    };
+    Lit::Struct(vec![
+        LitField {
+            name: "fx".to_owned(),
+            value: Lit::Float(fx),
+        },
+        LitField {
+            name: "fy".to_owned(),
+            value: Lit::Float(fy),
+        },
+        LitField {
+            name: "cx".to_owned(),
+            value: Lit::Float(cx),
+        },
+        LitField {
+            name: "cy".to_owned(),
+            value: Lit::Float(cy),
+        },
+        LitField {
+            name: "width".to_owned(),
+            value: Lit::Int(0),
+        },
+        LitField {
+            name: "height".to_owned(),
+            value: Lit::Int(0),
+        },
+    ])
+}
+
+pub fn build_apriltag_graph_json(
+    socket: &str,
+    family: &str,
+    tracked: bool,
+    pyramid_level: u8,
+    tag_size_m: f64,
+) -> Result<String, String> {
+    let mut host = NodeDoc::new("host");
+    host.kind = NodeKindDoc::HostBridge;
+    host.port_types
+        .insert("detections".to_owned(), "eidos:detections".to_owned());
+    host.port_types
+        .insert("poses".to_owned(), "eidos:tag_poses".to_owned());
+
+    let mut source = NodeDoc::new("styx.source");
+    source.label = Some("Camera Input".to_owned());
+    source
+        .consts
+        .insert("socket".to_owned(), Lit::Str(socket.to_owned()));
+    source.consts.insert("latest".to_owned(), Lit::Bool(true));
+    source.consts.insert("wait_ms".to_owned(), Lit::Int(16));
+
+    let mut detector = NodeDoc::new("eidos:detectors.apriltag_pose");
+    detector.label = Some("AprilTag Pose".to_owned());
+    detector
+        .consts
+        .insert("family".to_owned(), Lit::Str(family.to_owned()));
+    detector
+        .consts
+        .insert("tracked".to_owned(), Lit::Bool(tracked));
+    detector.consts.insert(
+        "pyramid_level".to_owned(),
+        Lit::Int(i64::from(pyramid_level)),
+    );
+    detector.consts.insert("threads".to_owned(), Lit::Int(2));
+    detector
+        .consts
+        .insert("tag_size_m".to_owned(), Lit::Float(tag_size_m));
+    detector
+        .consts
+        .insert("draw_overlay".to_owned(), Lit::Bool(false));
+    detector
+        .consts
+        .insert("camera".to_owned(), default_camera_lit(socket));
+
+    let edges = vec![
+        EdgeDoc {
+            from: PortRefDoc {
+                node: 1,
+                port: "frame".to_owned(),
+            },
+            to: PortRefDoc {
+                node: 2,
+                port: "frame".to_owned(),
+            },
+            policy: EdgePolicyDoc::LatestOnly,
+        },
+        EdgeDoc {
+            from: PortRefDoc {
+                node: 2,
+                port: "detections".to_owned(),
+            },
+            to: PortRefDoc {
+                node: 0,
+                port: "detections".to_owned(),
+            },
+            policy: EdgePolicyDoc::LatestOnly,
+        },
+        EdgeDoc {
+            from: PortRefDoc {
+                node: 2,
+                port: "poses".to_owned(),
+            },
+            to: PortRefDoc {
+                node: 0,
+                port: "poses".to_owned(),
+            },
+            policy: EdgePolicyDoc::LatestOnly,
+        },
+    ];
+
+    let body = GraphBody {
+        nodes: vec![host, source, detector],
+        edges,
+        groups: Vec::new(),
+    };
+    GraphDoc::new(body)
+        .to_json()
+        .map_err(|e| format!("failed to serialize apriltag graph: {e}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_valid_apriltag_graph_doc_json() {
+        let json_str = build_apriltag_graph_json(
+            "/run/styx/cameras/cam0.isp1.sock",
+            "apriltag_36h11",
+            true,
+            1,
+            0.1651,
+        )
+        .expect("graph json");
+        let parsed = GraphDoc::parse(&json_str).expect("valid GraphDoc");
+        assert_eq!(parsed.graph.nodes.len(), 3);
+        assert_eq!(parsed.graph.edges.len(), 3);
+        assert_eq!(parsed.graph.nodes[1].id, "styx.source");
+        assert_eq!(parsed.graph.nodes[2].id, "eidos:detectors.apriltag_pose");
+    }
+
+    #[test]
+    fn normalizes_short_tag_family_names() {
+        assert_eq!(normalize_family("tag36h11"), "apriltag_36h11");
+        assert_eq!(normalize_family("16h5"), "apriltag_16h5");
+        assert_eq!(normalize_family("aruco4x4"), "aruco_4x4_50");
+    }
+}

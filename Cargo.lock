@@ -93,6 +93,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "daedalus-abi"
+version = "3.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5dbef890987f892b7751db7c67d7b978f7286e2f#5dbef890987f892b7751db7c67d7b978f7286e2f"
+
+[[package]]
+name = "daedalus-client"
+version = "3.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5dbef890987f892b7751db7c67d7b978f7286e2f#5dbef890987f892b7751db7c67d7b978f7286e2f"
+dependencies = [
+ "daedalus-types",
+ "daedalus-wire",
+ "serde_json",
+]
+
+[[package]]
+name = "daedalus-graph"
+version = "3.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5dbef890987f892b7751db7c67d7b978f7286e2f#5dbef890987f892b7751db7c67d7b978f7286e2f"
+dependencies = [
+ "daedalus-types",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+]
+
+[[package]]
+name = "daedalus-types"
+version = "3.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5dbef890987f892b7751db7c67d7b978f7286e2f#5dbef890987f892b7751db7c67d7b978f7286e2f"
+
+[[package]]
+name = "daedalus-wire"
+version = "3.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=5dbef890987f892b7751db7c67d7b978f7286e2f#5dbef890987f892b7751db7c67d7b978f7286e2f"
+dependencies = [
+ "daedalus-abi",
+ "daedalus-types",
+]
+
+[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -156,6 +196,8 @@ dependencies = [
 name = "helios-api"
 version = "0.1.0-next"
 dependencies = [
+ "daedalus-client",
+ "daedalus-graph",
  "orion",
  "orion-msg-topics",
  "orion-wire",
@@ -556,6 +598,17 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_path_to_error"
+version = "0.1.20"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457"
+dependencies = [
+ "itoa",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]

@@ -24,6 +24,7 @@ use crate::describe::{
     DeviceDesc, base64_encode, extract_image_payload, parse_boots_text, parse_describe,
     transform_slots_json,
 };
+use crate::pipeline_bridge::PipelineBridge;
 
 const FEED_KEPT: usize = 512;
 const POLL_WAIT: Duration = Duration::from_secs(20);
@@ -192,6 +193,7 @@ pub struct Bridge {
     orion_logs: Arc<Mutex<VecDeque<(u64, String)>>>,
     settings: Arc<Mutex<Value>>,
     local_tx: mpsc::Sender<WorkerCmd>,
+    pipelines: Arc<PipelineBridge>,
     shutdown: Arc<AtomicBool>,
 }
 
@@ -227,6 +229,7 @@ impl Bridge {
         }
 
         let (local_tx, local_rx) = mpsc::channel();
+        let pipelines = PipelineBridge::start(Arc::clone(&shutdown));
         let bridge = Arc::new(Self {
             version: version.to_owned(),
             feed: Arc::clone(&feed),
@@ -236,6 +239,7 @@ impl Bridge {
             orion_logs: Arc::clone(&orion_logs),
             settings: Arc::clone(&settings),
             local_tx: local_tx.clone(),
+            pipelines,
             shutdown: Arc::clone(&shutdown),
         });
 
@@ -597,6 +601,7 @@ impl Bridge {
                     .map_err(|_| "timed out updating board hostname".to_owned())?
             }
             "controller.status" => Ok(self.build_controller_status(target_id)),
+            name if name.starts_with("board.pipeline.") => self.pipelines.handle_call(name, &args),
             "board.camera.frame" => {
                 let topic = args
                     .get("topic")
@@ -2068,6 +2073,12 @@ fn publish_fast(bridge: &Bridge, state: &mut SessionState) {
         ]);
     }
 
+    let pipeline = if state.is_local {
+        bridge.pipelines.cached_live()
+    } else {
+        None
+    };
+
     bridge.publish(
         &format!("board_fast:{}", state.board_id),
         json!({
@@ -2082,6 +2093,7 @@ fn publish_fast(bridge: &Bridge, state: &mut SessionState) {
                 "euler_fused": euler_fused,
             },
             "scalars": Value::Object(scalars),
+            "pipeline": pipeline,
         }),
     );
 }
