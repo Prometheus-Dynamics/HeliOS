@@ -20,3 +20,10 @@ isp_format = "NV12"
 isp_second = "NV12:640x0"
 aaa = true
 tuning = "ov9782.toml"
+
+[camera."lemnos:cam0-sensor".preview]
+fps_milli = 5000
+max_width = 640
+quality = 65
+output = 1
+topic = "styx.cam0.preview"
