@@ -4,7 +4,43 @@ version = 1
 [source."systemcore-config.files"]
 kind = "tree"
 path = "components/systemcore-config/files"
-digest = "sha256:fcf05aa6acff57ea11c89b9faff34ba604df354c077d7684d7a85ffc8a44e32e"
+digest = "sha256:fd0f3ffdb8e115c0466115dc978b60a6913a922a63ad0054e5e90c8c6d133b83"
+
+[source."systemcore-helios-api.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."systemcore-helios-api.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/HeliOS.git"
+ref = "bd52fc4840d587b1fd7c80c493750e9147ac4b81"
+commit = "bd52fc4840d587b1fd7c80c493750e9147ac4b81"
+
+[source."systemcore-helios-api.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."systemcore-helios-api.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."systemcore-helios-api.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."systemcore-helios-api.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."systemcore-helios-ui.files"]
+kind = "tree"
+path = "components/systemcore-helios-ui/files"
+digest = "sha256:01c84f84ae5f4c5fe239c08d33e1f3bddd5980388cc7b742a6e09afdabd2fa1f"
 
 [source."systemcore-lemnos-orion.root"]
 kind = "image"
@@ -107,8 +143,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "d409789edcb06b9c86aefb013ddec79c149b50a3"
-commit = "d409789edcb06b9c86aefb013ddec79c149b50a3"
+ref = "ba1abc3383c0077a9d63f752c17a41879ae5b486"
+commit = "ba1abc3383c0077a9d63f752c17a41879ae5b486"
 
 [source."systemcore-orion.toolchain.cargo"]
 kind = "download"

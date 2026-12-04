@@ -1,0 +1,17 @@
+# Atlas On-Board Web UI static bundle packaged as an opkg .ipk for WPILib SystemCore.
+version = 1
+name = "systemcore-helios-ui"
+description = "Atlas On-Board Web Mode static SPA (/usr/share/helios-ui) served by helios-api on SystemCore :5800."
+
+[sources.files]
+path = "files"
+
+[package]
+name = "systemcore-helios-ui"
+version = "0.1.0+895f6566"
+architecture = "aarch64"
+maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
+description = """
+Atlas On-Board Web UI for SystemCore
+Installs /usr/share/helios-ui static SPA assets served on http://<systemcore>:5800.
+"""

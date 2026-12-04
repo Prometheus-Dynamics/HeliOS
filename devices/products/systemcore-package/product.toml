@@ -12,6 +12,8 @@ systemcore-orion = "components/systemcore-orion/component.toml"
 systemcore-lemnos = "components/systemcore-lemnos/component.toml"
 systemcore-lemnosd = "components/systemcore-lemnosd/component.toml"
 systemcore-lemnos-orion = "components/systemcore-lemnos-orion/component.toml"
+systemcore-helios-api = "components/systemcore-helios-api/component.toml"
+systemcore-helios-ui = "components/systemcore-helios-ui/component.toml"
 systemcore-config = "components/systemcore-config/component.toml"
 
 [[images]]
@@ -37,6 +39,18 @@ name = "systemcore-lemnos-orion"
 board = "../../boards/systemcore/board.toml"
 components = ["systemcore-lemnos-orion"]
 recipe = "ipk-bin"
+
+[[images]]
+name = "systemcore-helios-api"
+board = "../../boards/systemcore/board.toml"
+components = ["systemcore-helios-api"]
+recipe = "ipk-bin"
+
+[[images]]
+name = "systemcore-helios-ui"
+board = "../../boards/systemcore/board.toml"
+components = ["systemcore-helios-ui"]
+recipe = "ipk"
 
 [[images]]
 name = "systemcore-config"
