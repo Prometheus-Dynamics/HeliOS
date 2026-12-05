@@ -32,7 +32,7 @@ env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cac
 
 [package]
 name = "systemcore-orion"
-version = "0.1.0+eff90c72"
+version = "@setting:version@"
 architecture = "aarch64"
 maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
 description = """

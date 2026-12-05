@@ -35,3 +35,8 @@ control = ["pkg.control"]
 
 [outputs]
 ipk = "pkg.package"
+
+[parameters.version]
+type = "string"
+description = "The package's version: the build's own version string, which scripts/build-product.sh gives."
+sets = []

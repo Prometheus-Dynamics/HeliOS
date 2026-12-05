@@ -70,7 +70,9 @@ slot_product() {  # <product.toml> -> the product name its [images.settings] giv
 # The --setting arguments a product's images take from the rule, one token per line (read with mapfile): for a
 # slot-boot product's image --setting IMAGE.version=VERSION, --setting IMAGE.slot=SLOT (slot-boot and slot-disk declare
 # both); for every firmware image (a recipe of the esp-flash-ota family, which declares firmware_version)
-# --setting IMAGE.firmware_version=VERSION. A product with neither gets none.
+# --setting IMAGE.firmware_version=VERSION; for every package image (recipe ipk or ipk-bin, whose `version` its
+# components' `[package] version = "@setting:version@"` reads) --setting IMAGE.version=VERSION. A product with none
+# of these gets none.
 slot_settings_args() {  # <product.toml> <version> -> one token per line
   local product=$1 version=$2 image pname slot whole
   whole=$(product_whole "$product") || { echo "version-rule: $product could not be read whole (above)" >&2; return 1; }
@@ -80,6 +82,7 @@ slot_settings_args() {  # <product.toml> <version> -> one token per line
     /^\[/ { next }
     $1 == "name" && name == "" { name = $3; gsub(/"/, "", name) }
     $1 == "recipe" && $3 ~ /^"esp-flash-ota(-prebuilt)?"$/ { printf "--setting\n%s.firmware_version=%s\n", name, v }
+    $1 == "recipe" && $3 ~ /^"ipk(-bin)?"$/ { printf "--setting\n%s.version=%s\n", name, v }
   ' <<<"$whole"
   grep -qE '^recipe = "slot-(boot|disk)"' <<<"$whole" || return 0
   image=$(awk '/^\[\[images\]\]/ { on = 1; next } /^\[/ { on = 0 } on && $1 == "name" { gsub(/"/, "", $3); print $3; exit }' <<<"$whole")

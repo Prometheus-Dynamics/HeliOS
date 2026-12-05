@@ -25,7 +25,7 @@ profile = "release"
 
 [package]
 name = "systemcore-helios-api"
-version = "0.1.0+next"
+version = "@setting:version@"
 architecture = "aarch64"
 maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
 description = """

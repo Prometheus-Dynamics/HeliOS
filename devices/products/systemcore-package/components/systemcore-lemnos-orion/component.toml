@@ -25,7 +25,7 @@ profile = "service"
 
 [package]
 name = "systemcore-lemnos-orion"
-version = "0.1.0+822f8609"
+version = "@setting:version@"
 architecture = "aarch64"
 maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
 description = """

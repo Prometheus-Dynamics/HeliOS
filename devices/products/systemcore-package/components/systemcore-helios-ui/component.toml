@@ -35,7 +35,7 @@ targets = "build"
 
 [package]
 name = "systemcore-helios-ui"
-version = "0.3.4"
+version = "@setting:version@"
 architecture = "aarch64"
 maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
 description = """
