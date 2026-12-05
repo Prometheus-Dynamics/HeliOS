@@ -13,6 +13,9 @@ the one UI, and its web build is what a board serves; Daedalus runs graphs as a 
 - `crates/helios-api`: the one program HeliOS adds to a board. It serves Atlas's web UI and gives
   it the board over HTTP (`POST /call`, `GET /updates`, `GET /stream`), by way of Orion and
   `daedalusd`. It holds no vision code and no UI code. UI work goes into Atlas.
+- `api/board.toml`: the board API, described once for `helios-api` and the MCU firmware. Change a
+  call there and run `scripts/api-gen` (from `scripts/api-gen`, `cargo run`); never edit the
+  generated `api.rs` files.
 
 ## Working here
 

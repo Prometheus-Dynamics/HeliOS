@@ -3,14 +3,16 @@
 # landing on `next` needs.
 #
 #   scripts/check.sh                 api and devices (the default)
-#   scripts/check.sh api             crates/: format, clippy with warnings as errors, tests
+#   scripts/check.sh api             crates/: format, clippy with warnings as errors, tests; and the board API's
+#                                    generator (scripts/api-gen) linted, tested and its tables compared
 #   scripts/check.sh devices         devices/ and scripts/: scripts/check-devices.sh (Gaia at devices/gaia.lock), the
 #                                    rules on the descriptions (scripts/check-*.py, each with its self-test), the
 #                                    boot scripts, the Orion settings test, then every board's kernel and U-Boot
 #                                    configuration resolved and every product's config-only build. A cold cache
 #                                    fetches the pinned kernel and U-Boot trees and the LLVM tools (network, once)
 #   scripts/check.sh boards [CRATE]  boards/: `cargo check --release` of each firmware crate for its target
-#                                    and of the host tool `m3-bridge` (or the one named); needs the RISC-V
+#                                    and of the host tool `m3-bridge` (or the one named), after the board API's
+#                                    tables are compared with api/board.toml; needs the RISC-V
 #                                    targets and, for the S3 boards, the `esp` toolchain
 #
 # Builds go to $CARGO_TARGET_DIR when set (a shared build runner sets it), else to target/ of this
@@ -27,7 +29,20 @@ export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6}
 run() { echo "check: $*" >&2; nice -n 19 ionice -c 3 "$@"; }
 
 # The workspace is crates/ (its Cargo.toml says why).
+# The board API's generated tables (crates/helios-api/src/api.rs, boards/helios-mcu/src/api.rs) match
+# api/board.toml. scripts/api-gen is its own workspace; `full` also formats, lints and tests the generator.
+api_gen_check() {
+  ( cd "$repo/scripts/api-gen" && export CARGO_TARGET_DIR=$CARGO_TARGET_DIR/api-gen \
+    && if [[ ${1:-} == full ]]; then
+      run cargo fmt --check \
+        && run cargo clippy --locked --all-targets -- -D warnings \
+        && run cargo test --locked -- --test-threads="$CARGO_BUILD_JOBS"
+    fi \
+    && run cargo run --locked --quiet -- --check )
+}
+
 lane_api() {
+  api_gen_check full
   cd "$repo/crates"
   run cargo fmt --all --check
   run cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -76,6 +91,7 @@ BOARDS=(
 
 lane_boards() {
   local only=${1:-} found=0 crate target toolchain
+  api_gen_check
   for row in "${BOARDS[@]}"; do
     read -r crate target toolchain <<<"$row"
     [[ -z $only || $only == "$crate" ]] || continue

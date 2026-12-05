@@ -1,0 +1,15 @@
+# A host tool, its own workspace: writes the HeliOS board API's Rust table, from api/board.toml, into helios-api and
+# helios-mcu (`--check` compares instead of writing). scripts/check.sh runs it in the api and boards lanes.
+[workspace]
+
+[package]
+name = "helios-api-gen"
+description = "Writes crates/helios-api/src/api.rs and boards/helios-mcu/src/api.rs from api/board.toml"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"

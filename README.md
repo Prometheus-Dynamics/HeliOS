@@ -31,6 +31,9 @@ program HeliOS adds to a board.
 - `crates/testing/orion-settings`: a test crate of the `devices` lane. It reads every setting an
   image gives Orion with the pinned Orion's own code.
 - `boards/`: the MCU firmware, one crate per board, its own Cargo workspace (`boards/README.md`).
+- `api/board.toml`: the HeliOS board API described once (calls, update topics, result shapes, the module
+  each needs). `scripts/api-gen` generates the same table into `crates/helios-api/src/api.rs` and
+  `boards/helios-mcu/src/api.rs`; the `api` and `boards` lanes check the files match.
 - `crates/helios-api/`: see below.
 - `docs/architecture.md`: how the parts fit and the decisions behind it.
 - `TODO.md`: what is done and what is next. `AGENTS.md`: the rules for working here.

@@ -77,9 +77,15 @@ fn read_back(image: &Path, slot_file: &Path) -> Result<(), String> {
             flash.manifest.board(),
             flash.manifest.image_size(),
             flash.manifest.image_sha256(),
-            match flash.signature {
-                atlas_image::SignatureState::Unsigned => "unsigned",
-                atlas_image::SignatureState::Signed { .. } => "signed",
+            match &flash.signature {
+                atlas_image::SignatureState::Unsigned => "unsigned".to_string(),
+                atlas_image::SignatureState::Signed { key_id, .. } => format!(
+                    "signed, key id {}",
+                    key_id
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>()
+                ),
             }
         );
     }

@@ -20,6 +20,7 @@ use orion_wire::Decode;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::api;
 use crate::describe::{
     DeviceDesc, base64_encode, extract_image_payload, parse_boots_text, parse_describe,
     transform_slots_json,
@@ -456,6 +457,7 @@ impl Bridge {
     }
 
     fn dispatch_call(&self, name: &str, args: Value) -> Result<Value, String> {
+        check_call(name, &args)?;
         let target_id = args.get("id").and_then(Value::as_str);
         match name {
             "snapshot" => {
@@ -839,7 +841,7 @@ impl Bridge {
                 let to = args.get("to").and_then(Value::as_str).unwrap_or("");
                 local_files_rename(root, from, to)
             }
-            _ => Err(format!("`{name}` is not available in on-board web mode")),
+            _ => Err(format!("`{name}` is not on this board")),
         }
     }
 
@@ -2830,6 +2832,19 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
+/// The API description's entry for a call, once its required arguments are there: an unknown name, or a
+/// required argument that is missing or null, is refused before anything runs.
+fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
+    let call = api::call(name).ok_or_else(|| format!("`{name}` is not a call of the board API"))?;
+    match call
+        .required()
+        .find(|a| args.get(a.name).is_none_or(Value::is_null))
+    {
+        Some(missing) => Err(format!("`{name}` needs `{}`", missing.name)),
+        None => Ok(call),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2894,5 +2909,38 @@ mod tests {
         assert!(!root.join("keep.txt").exists());
         assert!(root.is_dir(), "the root itself stays");
         let _ = fs::remove_dir_all(&root);
+    }
+    #[test]
+    fn a_call_outside_the_description_or_without_its_arguments_is_refused() {
+        assert!(check_call("snapshot", &Value::Null).is_ok());
+        assert!(
+            check_call("no.such.call", &json!({}))
+                .unwrap_err()
+                .contains("not a call")
+        );
+        let missing = check_call("board.files.read", &json!({ "root": "data" })).unwrap_err();
+        assert!(missing.contains("`path`"), "{missing}");
+        let null = check_call("board.files.read", &json!({ "root": "data", "path": null }));
+        assert!(null.is_err());
+        assert!(check_call("board.files.read", &json!({ "root": "data", "path": "a" })).is_ok());
+    }
+
+    #[test]
+    fn every_described_call_is_dispatched() {
+        let here = include_str!("orion_bridge.rs");
+        let pipelines = include_str!("pipeline_bridge.rs");
+        for call in api::CALLS {
+            let quoted = format!("\"{}\"", call.name);
+            let source = if call.name.starts_with("board.pipeline.") {
+                pipelines
+            } else {
+                here
+            };
+            assert!(
+                source.contains(&quoted),
+                "`{}` is in api/board.toml but no dispatch arm names it",
+                call.name
+            );
+        }
     }
 }

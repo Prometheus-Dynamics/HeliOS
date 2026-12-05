@@ -18,6 +18,12 @@ The firmware's version is HeliOS's version rule (`scripts/version-rule.sh`): `he
 is `HELIOS_VERSION` at build time, and the OTA manifests and fleet release carry the version
 `scripts/build-product.sh` gives them.
 
+## The API
+
+The calls, update topics and result shapes a board serves are described once in `api/board.toml`, with
+the module each needs. `scripts/api-gen` generates `helios-mcu/src/api.rs` from it (the same file as
+`helios-api`'s); the `boards` lane fails when they differ.
+
 ## Dependencies
 
 The stack's crates (Daedalus, Eidos, Lemnos, Styx) are git pins in `[workspace.dependencies]` of

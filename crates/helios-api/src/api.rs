@@ -1,0 +1,1601 @@
+//! The HeliOS board API, as `api/board.toml` describes it: the calls, update topics and result shapes.
+//! Written by scripts/api-gen; do not edit. Change api/board.toml and run scripts/api-gen. The same file is
+//! crates/helios-api/src/api.rs and boards/helios-mcu/src/api.rs: plain data, with or without `std`.
+#![allow(dead_code)]
+
+/// The description's format version.
+pub const API_VERSION: u32 = 1;
+
+/// What a board must have to serve a call or a topic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Module {
+    Core,
+    Board,
+    Files,
+    Camera,
+    Vision,
+    Nt4,
+    Hostname,
+    Slots,
+    Hardware,
+}
+
+impl Module {
+    /// Every module, in the description's order.
+    pub const ALL: &'static [Module] = &[
+        Module::Core,
+        Module::Board,
+        Module::Files,
+        Module::Camera,
+        Module::Vision,
+        Module::Nt4,
+        Module::Hostname,
+        Module::Slots,
+        Module::Hardware,
+    ];
+
+    /// The module's name, as `/v1/info` and `board.toml` spell it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Module::Core => "core",
+            Module::Board => "board",
+            Module::Files => "files",
+            Module::Camera => "camera",
+            Module::Vision => "vision",
+            Module::Nt4 => "nt4",
+            Module::Hostname => "hostname",
+            Module::Slots => "slots",
+            Module::Hardware => "hardware",
+        }
+    }
+}
+
+/// An argument of a call. `default` is JSON text; an argument with none is required.
+#[derive(Clone, Copy, Debug)]
+pub struct Arg {
+    pub name: &'static str,
+    pub ty: &'static str,
+    pub default: Option<&'static str>,
+}
+
+/// A call `POST /call` takes.
+#[derive(Clone, Copy, Debug)]
+pub struct Call {
+    pub name: &'static str,
+    pub module: Module,
+    pub summary: &'static str,
+    pub args: &'static [Arg],
+    pub ok: &'static str,
+}
+
+impl Call {
+    /// The arguments the caller must give.
+    pub fn required(&self) -> impl Iterator<Item = &'static Arg> {
+        self.args.iter().filter(|a| a.default.is_none())
+    }
+}
+
+/// An update topic (`GET /updates`); a `*` in the name is the board id.
+#[derive(Clone, Copy, Debug)]
+pub struct Topic {
+    pub name: &'static str,
+    pub module: Module,
+    pub data: &'static str,
+}
+
+/// A field of a result shape; a type `?T` may be null or absent.
+#[derive(Clone, Copy, Debug)]
+pub struct Field {
+    pub name: &'static str,
+    pub ty: &'static str,
+}
+
+/// A named result object.
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    pub name: &'static str,
+    pub fields: &'static [Field],
+}
+
+/// Every call, in the description's order.
+pub const CALLS: &[Call] = &[
+    Call {
+        name: "snapshot",
+        module: Module::Core,
+        summary: "Every update topic's last data, with the API's version",
+        args: &[],
+        ok: "snapshot",
+    },
+    Call {
+        name: "scan.now",
+        module: Module::Core,
+        summary: "Read every board again now",
+        args: &[],
+        ok: "null",
+    },
+    Call {
+        name: "scan.pause",
+        module: Module::Core,
+        summary: "Accepted for the UI; does nothing",
+        args: &[],
+        ok: "null",
+    },
+    Call {
+        name: "scan.resume",
+        module: Module::Core,
+        summary: "Accepted for the UI; does nothing",
+        args: &[],
+        ok: "null",
+    },
+    Call {
+        name: "log.first_paint",
+        module: Module::Core,
+        summary: "The UI's first paint; does nothing",
+        args: &[],
+        ok: "null",
+    },
+    Call {
+        name: "log.ui_error",
+        module: Module::Core,
+        summary: "Logs an error the UI met",
+        args: &[
+            Arg {
+                name: "place",
+                ty: "string",
+                default: Some("ui"),
+            },
+            Arg {
+                name: "message",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "null",
+    },
+    Call {
+        name: "log.breadcrumb",
+        module: Module::Core,
+        summary: "Logs a step the UI took",
+        args: &[Arg {
+            name: "message",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "null",
+    },
+    Call {
+        name: "support.logs",
+        module: Module::Core,
+        summary: "The API's own log, for a support report",
+        args: &[],
+        ok: "support_logs",
+    },
+    Call {
+        name: "settings.set",
+        module: Module::Core,
+        summary: "Merges the arguments (an object) into the UI settings and publishes them on `settings`",
+        args: &[],
+        ok: "null",
+    },
+    Call {
+        name: "controller.status",
+        module: Module::Core,
+        summary: "The board's Orion state and hardware readings",
+        args: &[Arg {
+            name: "id",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "controller_status",
+    },
+    Call {
+        name: "board.open",
+        module: Module::Board,
+        summary: "Reads the board again now",
+        args: &[Arg {
+            name: "id",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "null",
+    },
+    Call {
+        name: "board.close",
+        module: Module::Board,
+        summary: "Accepted for the UI; does nothing",
+        args: &[],
+        ok: "null",
+    },
+    Call {
+        name: "board.busy.stop",
+        module: Module::Board,
+        summary: "Accepted for the UI; does nothing",
+        args: &[],
+        ok: "null",
+    },
+    Call {
+        name: "board.action",
+        module: Module::Board,
+        summary: "Runs an action a resource of the board offers (`styx.*`, or `<contract>.<method>`); its output as text",
+        args: &[
+            Arg {
+                name: "action",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "args",
+                ty: "json",
+                default: Some("null"),
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "string",
+    },
+    Call {
+        name: "board.locate",
+        module: Module::Board,
+        summary: "Flashes the board's lights so a person can find it",
+        args: &[Arg {
+            name: "id",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "string",
+    },
+    Call {
+        name: "board.logs.fetch",
+        module: Module::Board,
+        summary: "The board's recent log lines, newest last",
+        args: &[Arg {
+            name: "limit",
+            ty: "u64",
+            default: Some("300"),
+        }],
+        ok: "logs",
+    },
+    Call {
+        name: "board.ring.set",
+        module: Module::Hardware,
+        summary: "Sets the board's light ring, one [r, g, b, w] per pixel (1 to 256 pixels)",
+        args: &[
+            Arg {
+                name: "pixels",
+                ty: "[[u8]]",
+                default: None,
+            },
+            Arg {
+                name: "resource",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "ring_set",
+    },
+    Call {
+        name: "board.power_switch.set",
+        module: Module::Hardware,
+        summary: "Turns a power switch of the board on or off",
+        args: &[
+            Arg {
+                name: "resource",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "on",
+                ty: "bool",
+                default: None,
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "string",
+    },
+    Call {
+        name: "board.camera.frame",
+        module: Module::Camera,
+        summary: "The camera's latest preview frame; null before the first",
+        args: &[
+            Arg {
+                name: "topic",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "field",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "?frame",
+    },
+    Call {
+        name: "board.nt4.get",
+        module: Module::Nt4,
+        summary: "The board's NetworkTables 4 link",
+        args: &[Arg {
+            name: "id",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "nt4",
+    },
+    Call {
+        name: "board.nt4.set",
+        module: Module::Nt4,
+        summary: "Changes the NetworkTables 4 link; an argument left out is left as it is (`team` gives the server when `server` is left out)",
+        args: &[
+            Arg {
+                name: "server",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "team",
+                ty: "u64",
+                default: Some("0"),
+            },
+            Arg {
+                name: "name",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "period_ms",
+                ty: "u32",
+                default: Some("0"),
+            },
+            Arg {
+                name: "max_payload",
+                ty: "u32",
+                default: Some("0"),
+            },
+            Arg {
+                name: "publish",
+                ty: "[string]",
+                default: Some("[]"),
+            },
+            Arg {
+                name: "accept",
+                ty: "[string]",
+                default: Some("[]"),
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "nt4",
+    },
+    Call {
+        name: "board.nt4.reset",
+        module: Module::Nt4,
+        summary: "Puts the NetworkTables 4 link back to the image's settings",
+        args: &[Arg {
+            name: "id",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "nt4",
+    },
+    Call {
+        name: "board.hostname.get",
+        module: Module::Hostname,
+        summary: "The board's network name",
+        args: &[Arg {
+            name: "id",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "hostname",
+    },
+    Call {
+        name: "board.hostname.set",
+        module: Module::Hostname,
+        summary: "Changes the board's network name",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "hostname",
+    },
+    Call {
+        name: "board.slots.default",
+        module: Module::Slots,
+        summary: "Makes a slot the one the board starts",
+        args: &[
+            Arg {
+                name: "slot",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "string",
+    },
+    Call {
+        name: "board.slots.remove",
+        module: Module::Slots,
+        summary: "Removes a slot",
+        args: &[
+            Arg {
+                name: "slot",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "string",
+    },
+    Call {
+        name: "board.slots.pin",
+        module: Module::Slots,
+        summary: "Keeps a slot from being removed to make room",
+        args: &[
+            Arg {
+                name: "slot",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "string",
+    },
+    Call {
+        name: "board.slots.unpin",
+        module: Module::Slots,
+        summary: "Lets a slot be removed to make room again",
+        args: &[
+            Arg {
+                name: "slot",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "string",
+    },
+    Call {
+        name: "board.slots.confirm",
+        module: Module::Slots,
+        summary: "Keeps the slot on trial",
+        args: &[Arg {
+            name: "id",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "string",
+    },
+    Call {
+        name: "board.slots.rollback",
+        module: Module::Slots,
+        summary: "Goes back to the slot before the one on trial",
+        args: &[Arg {
+            name: "id",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "string",
+    },
+    Call {
+        name: "board.slots.keep",
+        module: Module::Slots,
+        summary: "How many slots the board keeps",
+        args: &[
+            Arg {
+                name: "keep",
+                ty: "u64",
+                default: Some("3"),
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "string",
+    },
+    Call {
+        name: "board.files.roots",
+        module: Module::Files,
+        summary: "The file roots the board offers",
+        args: &[],
+        ok: "file_roots",
+    },
+    Call {
+        name: "board.files.list",
+        module: Module::Files,
+        summary: "A directory's entries, directories first",
+        args: &[
+            Arg {
+                name: "root",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "path",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "file_list",
+    },
+    Call {
+        name: "board.files.read",
+        module: Module::Files,
+        summary: "A text file (up to 256 KiB)",
+        args: &[
+            Arg {
+                name: "root",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "path",
+                ty: "string",
+                default: None,
+            },
+        ],
+        ok: "file_text",
+    },
+    Call {
+        name: "board.files.write",
+        module: Module::Files,
+        summary: "Writes a text file (up to 256 KiB) under a writable root",
+        args: &[
+            Arg {
+                name: "root",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "path",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "text",
+                ty: "string",
+                default: None,
+            },
+        ],
+        ok: "file_written",
+    },
+    Call {
+        name: "board.files.mkdir",
+        module: Module::Files,
+        summary: "Makes a directory and its parents",
+        args: &[
+            Arg {
+                name: "root",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "path",
+                ty: "string",
+                default: None,
+            },
+        ],
+        ok: "null",
+    },
+    Call {
+        name: "board.files.remove",
+        module: Module::Files,
+        summary: "Removes a file or a directory with what it holds (never the root)",
+        args: &[
+            Arg {
+                name: "root",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "path",
+                ty: "string",
+                default: None,
+            },
+        ],
+        ok: "null",
+    },
+    Call {
+        name: "board.files.rename",
+        module: Module::Files,
+        summary: "Renames or moves an entry within a root",
+        args: &[
+            Arg {
+                name: "root",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "from",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "to",
+                ty: "string",
+                default: None,
+            },
+        ],
+        ok: "null",
+    },
+    Call {
+        name: "board.pipeline.list",
+        module: Module::Vision,
+        summary: "The pipelines, the runs and the active one",
+        args: &[],
+        ok: "pipeline_list",
+    },
+    Call {
+        name: "board.pipeline.catalog",
+        module: Module::Vision,
+        summary: "The nodes a pipeline can use",
+        args: &[],
+        ok: "pipeline_catalog",
+    },
+    Call {
+        name: "board.pipeline.activate",
+        module: Module::Vision,
+        summary: "Runs a pipeline on the camera",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: Some("apriltag-live"),
+            },
+            Arg {
+                name: "graph",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "family",
+                ty: "string",
+                default: Some("apriltag_36h11"),
+            },
+            Arg {
+                name: "tracked",
+                ty: "bool",
+                default: Some("true"),
+            },
+            Arg {
+                name: "pyramid_level",
+                ty: "u8",
+                default: Some("1"),
+            },
+            Arg {
+                name: "tag_size_m",
+                ty: "f64",
+                default: Some("0.1651"),
+            },
+            Arg {
+                name: "socket",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "pipeline_active",
+    },
+    Call {
+        name: "board.pipeline.stop",
+        module: Module::Vision,
+        summary: "Stops the active pipeline",
+        args: &[],
+        ok: "pipeline_stopped",
+    },
+    Call {
+        name: "board.pipeline.deploy",
+        module: Module::Vision,
+        summary: "Stores a graph document (`graph_json`) and runs it unless `activate` is false; without one, as activate",
+        args: &[
+            Arg {
+                name: "graph_json",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "name",
+                ty: "string",
+                default: Some("apriltag-live"),
+            },
+            Arg {
+                name: "activate",
+                ty: "bool",
+                default: Some("true"),
+            },
+            Arg {
+                name: "family",
+                ty: "string",
+                default: Some("apriltag_36h11"),
+            },
+            Arg {
+                name: "tracked",
+                ty: "bool",
+                default: Some("true"),
+            },
+            Arg {
+                name: "pyramid_level",
+                ty: "u8",
+                default: Some("1"),
+            },
+            Arg {
+                name: "tag_size_m",
+                ty: "f64",
+                default: Some("0.1651"),
+            },
+            Arg {
+                name: "socket",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "pipeline_deployed",
+    },
+    Call {
+        name: "board.pipeline.patch",
+        module: Module::Vision,
+        summary: "Changes the active pipeline's settings; one left out keeps its value",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "family",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "tracked",
+                ty: "bool",
+                default: Some("true"),
+            },
+            Arg {
+                name: "pyramid_level",
+                ty: "u8",
+                default: Some("1"),
+            },
+            Arg {
+                name: "tag_size_m",
+                ty: "f64",
+                default: Some("0.1651"),
+            },
+        ],
+        ok: "pipeline_patched",
+    },
+    Call {
+        name: "board.pipeline.rename",
+        module: Module::Vision,
+        summary: "Renames a stored pipeline",
+        args: &[
+            Arg {
+                name: "from",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "to",
+                ty: "string",
+                default: None,
+            },
+        ],
+        ok: "pipeline_renamed",
+    },
+    Call {
+        name: "board.pipeline.delete",
+        module: Module::Vision,
+        summary: "Deletes a stored pipeline",
+        args: &[Arg {
+            name: "name",
+            ty: "string",
+            default: None,
+        }],
+        ok: "pipeline_deleted",
+    },
+    Call {
+        name: "board.pipeline.heatmap",
+        module: Module::Vision,
+        summary: "Per-node timing of the active pipeline",
+        args: &[],
+        ok: "pipeline_heatmap",
+    },
+    Call {
+        name: "board.pipeline.detections",
+        module: Module::Vision,
+        summary: "The active pipeline's latest detections and poses",
+        args: &[],
+        ok: "pipeline_detections",
+    },
+];
+
+/// Every update topic.
+pub const TOPICS: &[Topic] = &[
+    Topic {
+        name: "inventory",
+        module: Module::Core,
+        data: "inventory",
+    },
+    Topic {
+        name: "settings",
+        module: Module::Core,
+        data: "json",
+    },
+    Topic {
+        name: "board:*",
+        module: Module::Board,
+        data: "json",
+    },
+    Topic {
+        name: "board_fast:*",
+        module: Module::Board,
+        data: "board_fast",
+    },
+];
+
+/// Every result shape, by name.
+pub const SHAPES: &[Shape] = &[
+    Shape {
+        name: "board_fast",
+        fields: &[
+            Field {
+                name: "ts_ms",
+                ty: "u64",
+            },
+            Field {
+                name: "live",
+                ty: "bool",
+            },
+            Field {
+                name: "imu",
+                ty: "json",
+            },
+            Field {
+                name: "scalars",
+                ty: "json",
+            },
+            Field {
+                name: "pipeline",
+                ty: "json",
+            },
+        ],
+    },
+    Shape {
+        name: "controller_status",
+        fields: &[
+            Field {
+                name: "orion_live",
+                ty: "bool",
+            },
+            Field {
+                name: "orion_version",
+                ty: "string",
+            },
+            Field {
+                name: "node_name",
+                ty: "string",
+            },
+            Field {
+                name: "resources",
+                ty: "[json]",
+            },
+            Field {
+                name: "boards_behind",
+                ty: "[json]",
+            },
+            Field {
+                name: "hardware",
+                ty: "[hardware]",
+            },
+            Field {
+                name: "packages",
+                ty: "[json]",
+            },
+        ],
+    },
+    Shape {
+        name: "file_entry",
+        fields: &[
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "kind",
+                ty: "string",
+            },
+            Field {
+                name: "size",
+                ty: "u64",
+            },
+            Field {
+                name: "mtime",
+                ty: "u64",
+            },
+            Field {
+                name: "too_long",
+                ty: "bool",
+            },
+        ],
+    },
+    Shape {
+        name: "file_list",
+        fields: &[
+            Field {
+                name: "root",
+                ty: "string",
+            },
+            Field {
+                name: "path",
+                ty: "string",
+            },
+            Field {
+                name: "entries",
+                ty: "[file_entry]",
+            },
+        ],
+    },
+    Shape {
+        name: "file_root",
+        fields: &[
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "writable",
+                ty: "bool",
+            },
+        ],
+    },
+    Shape {
+        name: "file_roots",
+        fields: &[
+            Field {
+                name: "offered",
+                ty: "bool",
+            },
+            Field {
+                name: "roots",
+                ty: "[file_root]",
+            },
+        ],
+    },
+    Shape {
+        name: "file_text",
+        fields: &[
+            Field {
+                name: "root",
+                ty: "string",
+            },
+            Field {
+                name: "path",
+                ty: "string",
+            },
+            Field {
+                name: "text",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "file_written",
+        fields: &[
+            Field {
+                name: "root",
+                ty: "string",
+            },
+            Field {
+                name: "path",
+                ty: "string",
+            },
+            Field {
+                name: "bytes",
+                ty: "u64",
+            },
+        ],
+    },
+    Shape {
+        name: "frame",
+        fields: &[
+            Field {
+                name: "mime",
+                ty: "string",
+            },
+            Field {
+                name: "data_base64",
+                ty: "string",
+            },
+            Field {
+                name: "bytes",
+                ty: "u64",
+            },
+            Field {
+                name: "at_ms",
+                ty: "u64",
+            },
+        ],
+    },
+    Shape {
+        name: "hardware",
+        fields: &[
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "shown",
+                ty: "string",
+            },
+            Field {
+                name: "kind",
+                ty: "json",
+            },
+            Field {
+                name: "health",
+                ty: "json",
+            },
+            Field {
+                name: "readings",
+                ty: "[reading]",
+            },
+        ],
+    },
+    Shape {
+        name: "hostname",
+        fields: &[
+            Field {
+                name: "supported",
+                ty: "bool",
+            },
+            Field {
+                name: "hostname",
+                ty: "string",
+            },
+            Field {
+                name: "default_hostname",
+                ty: "string",
+            },
+            Field {
+                name: "said",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "inventory",
+        fields: &[
+            Field {
+                name: "devices",
+                ty: "[json]",
+            },
+            Field {
+                name: "robots",
+                ty: "[json]",
+            },
+            Field {
+                name: "activity",
+                ty: "[json]",
+            },
+        ],
+    },
+    Shape {
+        name: "log_entry",
+        fields: &[
+            Field {
+                name: "source",
+                ty: "string",
+            },
+            Field {
+                name: "unit",
+                ty: "string",
+            },
+            Field {
+                name: "level",
+                ty: "string",
+            },
+            Field {
+                name: "text",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "logs",
+        fields: &[
+            Field {
+                name: "entries",
+                ty: "[log_entry]",
+            },
+            Field {
+                name: "roots_checked",
+                ty: "[string]",
+            },
+            Field {
+                name: "files_read",
+                ty: "[string]",
+            },
+        ],
+    },
+    Shape {
+        name: "nt4",
+        fields: &[
+            Field {
+                name: "supported",
+                ty: "bool",
+            },
+            Field {
+                name: "mode",
+                ty: "string",
+            },
+            Field {
+                name: "server",
+                ty: "?string",
+            },
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "period_ms",
+                ty: "u32",
+            },
+            Field {
+                name: "max_payload",
+                ty: "u32",
+            },
+            Field {
+                name: "connected",
+                ty: "bool",
+            },
+            Field {
+                name: "overridden",
+                ty: "bool",
+            },
+            Field {
+                name: "publish",
+                ty: "[string]",
+            },
+            Field {
+                name: "accept",
+                ty: "[string]",
+            },
+            Field {
+                name: "sent",
+                ty: "?u64",
+            },
+            Field {
+                name: "taken",
+                ty: "?u64",
+            },
+            Field {
+                name: "expired",
+                ty: "?u64",
+            },
+            Field {
+                name: "refused",
+                ty: "?u64",
+            },
+            Field {
+                name: "status",
+                ty: "string",
+            },
+            Field {
+                name: "reason",
+                ty: "?string",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_active",
+        fields: &[
+            Field {
+                name: "ok",
+                ty: "?bool",
+            },
+            Field {
+                name: "graph",
+                ty: "string",
+            },
+            Field {
+                name: "run_id",
+                ty: "u64",
+            },
+            Field {
+                name: "family",
+                ty: "string",
+            },
+            Field {
+                name: "tracked",
+                ty: "bool",
+            },
+            Field {
+                name: "pyramid_level",
+                ty: "u8",
+            },
+            Field {
+                name: "tag_size_m",
+                ty: "f64",
+            },
+            Field {
+                name: "socket",
+                ty: "?string",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_catalog",
+        fields: &[
+            Field {
+                name: "available",
+                ty: "bool",
+            },
+            Field {
+                name: "reason",
+                ty: "?string",
+            },
+            Field {
+                name: "count",
+                ty: "?u64",
+            },
+            Field {
+                name: "nodes",
+                ty: "[json]",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_deleted",
+        fields: &[
+            Field {
+                name: "ok",
+                ty: "bool",
+            },
+            Field {
+                name: "deleted",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_deployed",
+        fields: &[
+            Field {
+                name: "ok",
+                ty: "bool",
+            },
+            Field {
+                name: "diagnostics",
+                ty: "?json",
+            },
+            Field {
+                name: "graph",
+                ty: "?string",
+            },
+            Field {
+                name: "run_id",
+                ty: "?u64",
+            },
+            Field {
+                name: "family",
+                ty: "?string",
+            },
+            Field {
+                name: "tracked",
+                ty: "?bool",
+            },
+            Field {
+                name: "pyramid_level",
+                ty: "?u8",
+            },
+            Field {
+                name: "tag_size_m",
+                ty: "?f64",
+            },
+            Field {
+                name: "socket",
+                ty: "?string",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_detections",
+        fields: &[
+            Field {
+                name: "active",
+                ty: "bool",
+            },
+            Field {
+                name: "graph",
+                ty: "?string",
+            },
+            Field {
+                name: "run_id",
+                ty: "?u64",
+            },
+            Field {
+                name: "family",
+                ty: "?string",
+            },
+            Field {
+                name: "tracked",
+                ty: "?bool",
+            },
+            Field {
+                name: "frame_width",
+                ty: "?json",
+            },
+            Field {
+                name: "frame_height",
+                ty: "?json",
+            },
+            Field {
+                name: "detections",
+                ty: "[json]",
+            },
+            Field {
+                name: "poses",
+                ty: "[json]",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_heatmap",
+        fields: &[
+            Field {
+                name: "active",
+                ty: "bool",
+            },
+            Field {
+                name: "graph",
+                ty: "?string",
+            },
+            Field {
+                name: "run_id",
+                ty: "?u64",
+            },
+            Field {
+                name: "family",
+                ty: "?string",
+            },
+            Field {
+                name: "heatmap",
+                ty: "[json]",
+            },
+            Field {
+                name: "run",
+                ty: "?json",
+            },
+            Field {
+                name: "telemetry",
+                ty: "?json",
+            },
+            Field {
+                name: "plan_explain",
+                ty: "?json",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_list",
+        fields: &[
+            Field {
+                name: "available",
+                ty: "bool",
+            },
+            Field {
+                name: "reason",
+                ty: "?string",
+            },
+            Field {
+                name: "host",
+                ty: "?json",
+            },
+            Field {
+                name: "plugins",
+                ty: "?[json]",
+            },
+            Field {
+                name: "graphs",
+                ty: "?[json]",
+            },
+            Field {
+                name: "runs",
+                ty: "?[json]",
+            },
+            Field {
+                name: "active",
+                ty: "?pipeline_active",
+            },
+            Field {
+                name: "camera_socket",
+                ty: "?string",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_patched",
+        fields: &[
+            Field {
+                name: "ok",
+                ty: "bool",
+            },
+            Field {
+                name: "graph",
+                ty: "string",
+            },
+            Field {
+                name: "run_id",
+                ty: "u64",
+            },
+            Field {
+                name: "family",
+                ty: "string",
+            },
+            Field {
+                name: "tracked",
+                ty: "bool",
+            },
+            Field {
+                name: "pyramid_level",
+                ty: "u8",
+            },
+            Field {
+                name: "tag_size_m",
+                ty: "f64",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_renamed",
+        fields: &[
+            Field {
+                name: "ok",
+                ty: "bool",
+            },
+            Field {
+                name: "from",
+                ty: "string",
+            },
+            Field {
+                name: "to",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_stopped",
+        fields: &[
+            Field {
+                name: "ok",
+                ty: "bool",
+            },
+            Field {
+                name: "stopped",
+                ty: "?string",
+            },
+            Field {
+                name: "run_id",
+                ty: "?u64",
+            },
+        ],
+    },
+    Shape {
+        name: "reading",
+        fields: &[
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "value",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "ring_set",
+        fields: &[
+            Field {
+                name: "ok",
+                ty: "bool",
+            },
+            Field {
+                name: "resource",
+                ty: "string",
+            },
+            Field {
+                name: "count",
+                ty: "u64",
+            },
+        ],
+    },
+    Shape {
+        name: "snapshot",
+        fields: &[
+            Field {
+                name: "version",
+                ty: "string",
+            },
+            Field {
+                name: "mode",
+                ty: "string",
+            },
+            Field {
+                name: "topics",
+                ty: "json",
+            },
+        ],
+    },
+    Shape {
+        name: "support_logs",
+        fields: &[
+            Field {
+                name: "path",
+                ty: "string",
+            },
+            Field {
+                name: "lines",
+                ty: "[string]",
+            },
+            Field {
+                name: "text",
+                ty: "string",
+            },
+        ],
+    },
+];
+
+/// The call of this name, if the API has one.
+pub fn call(name: &str) -> Option<&'static Call> {
+    CALLS.iter().find(|c| c.name == name)
+}
+
+/// The shape of this name, if the API has one.
+pub fn shape(name: &str) -> Option<&'static Shape> {
+    SHAPES.iter().find(|s| s.name == name)
+}

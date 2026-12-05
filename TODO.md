@@ -41,7 +41,7 @@ built it.
 - [x] A real Gaia build: five merged images, five OTA bundles, the fleet release and the two clip bundles (Eidos from a clone, `--git-local`)
 - [x] The host tools and recorded clips in `boards/` (`scripts/`, `tools/m3-bridge`, `fixtures/clips`); the vision bench in `boards/bench/`
 - [x] `boards/helios-mcu`: the HeliOS MCU core the board crates share
-- [ ] The HeliOS API described once (`api/board.toml`) and generated for `helios-api` and `helios-mcu`
+- [x] The HeliOS API described once (`api/board.toml`) and generated for `helios-api` and `helios-mcu`
 - [ ] The `helios-mcu` main loop; board crates thin (pins, memory, drivers)
 - [ ] The API over the Orion device session on USB serial; the text protocol, the telemetry lines and `m3-bridge` replaced
 - [ ] Screen, vision and camera as modules a board's `board.toml` turns on

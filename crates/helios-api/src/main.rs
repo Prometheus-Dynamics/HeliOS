@@ -1,3 +1,4 @@
+mod api;
 mod describe;
 mod orion_bridge;
 mod pipeline_bridge;
@@ -538,11 +539,18 @@ fn route_path(path: &str, web_dir: Option<&Path>, has_bridge: bool) -> Response 
         "/v1/info" => {
             let arch = env::consts::ARCH;
             let ui = web_dir.is_some();
+            // A Linux board serves every module of the API; an MCU board names the ones its build has.
+            let modules = api::Module::ALL
+                .iter()
+                .map(|m| format!("\"{}\"", m.name()))
+                .collect::<Vec<_>>()
+                .join(",");
+            let api_version = api::API_VERSION;
             Response::json(
                 200,
                 "OK",
                 format!(
-                    r#"{{"product":"helios-next","version":"{VERSION}","arch":"{arch}","ui":{ui},"bridge":{has_bridge},"stack":["lemnos","orion","styx","daedalus","eidos"]}}"#
+                    r#"{{"product":"helios-next","version":"{VERSION}","arch":"{arch}","ui":{ui},"bridge":{has_bridge},"api":{api_version},"modules":[{modules}],"stack":["lemnos","orion","styx","daedalus","eidos"]}}"#
                 ),
             )
         }
@@ -820,6 +828,7 @@ mod tests {
         assert!(body.contains(r#""product":"helios-next""#));
         assert!(body.contains(r#""ui":false"#));
         assert!(body.contains(r#""stack":["lemnos","orion","styx","daedalus","eidos"]"#));
+        assert!(body.contains(r#""modules":["core","board","#), "{body}");
     }
 
     #[test]

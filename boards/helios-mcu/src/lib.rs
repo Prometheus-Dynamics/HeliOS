@@ -14,6 +14,7 @@
 
 extern crate alloc;
 
+pub mod api;
 pub mod dashboard;
 pub mod esp;
 pub mod node_proto;
