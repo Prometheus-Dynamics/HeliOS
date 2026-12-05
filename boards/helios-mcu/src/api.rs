@@ -259,6 +259,36 @@ pub const CALLS: &[Call] = &[
         ok: "logs",
     },
     Call {
+        name: "board.journal",
+        module: Module::Board,
+        summary: "The board's journal: the newest lines of one unit or of all, oldest first; with `after`, only the lines after that cursor (follow mode asks again with the cursor it was given)",
+        args: &[
+            Arg {
+                name: "unit",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "lines",
+                ty: "u64",
+                default: Some("300"),
+            },
+            Arg {
+                name: "after",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "journal",
+    },
+    Call {
+        name: "board.journal.units",
+        module: Module::Board,
+        summary: "The units the board's journal has lines of, sorted",
+        args: &[],
+        ok: "journal_units",
+    },
+    Call {
         name: "board.ring.set",
         module: Module::Hardware,
         summary: "Sets the board's light ring, one [r, g, b, w] per pixel (1 to 256 pixels)",
@@ -1155,6 +1185,55 @@ pub const SHAPES: &[Shape] = &[
                 ty: "[json]",
             },
         ],
+    },
+    Shape {
+        name: "journal",
+        fields: &[
+            Field {
+                name: "entries",
+                ty: "[journal_entry]",
+            },
+            Field {
+                name: "cursor",
+                ty: "?string",
+            },
+        ],
+    },
+    Shape {
+        name: "journal_entry",
+        fields: &[
+            Field {
+                name: "source",
+                ty: "string",
+            },
+            Field {
+                name: "ts_ms",
+                ty: "u64",
+            },
+            Field {
+                name: "unit",
+                ty: "string",
+            },
+            Field {
+                name: "ident",
+                ty: "?string",
+            },
+            Field {
+                name: "level",
+                ty: "string",
+            },
+            Field {
+                name: "text",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "journal_units",
+        fields: &[Field {
+            name: "units",
+            ty: "[string]",
+        }],
     },
     Shape {
         name: "log_entry",

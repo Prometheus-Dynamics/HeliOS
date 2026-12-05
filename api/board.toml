@@ -143,6 +143,20 @@ summary = "The board's recent log lines, newest last"
 args = [{ name = "limit", type = "u64", default = "300" }]
 ok = "logs"
 
+[[call]]
+name = "board.journal"
+module = "board"
+summary = "The board's journal: the newest lines of one unit or of all, oldest first; with `after`, only the lines after that cursor (follow mode asks again with the cursor it was given)"
+args = [{ name = "unit", type = "string", default = "" }, { name = "lines", type = "u64", default = "300" }, { name = "after", type = "string", default = "" }]
+ok = "journal"
+
+[[call]]
+name = "board.journal.units"
+module = "board"
+summary = "The units the board's journal has lines of, sorted"
+args = []
+ok = "journal_units"
+
 # ------------------------------------------------------------------------------------------------------ hardware
 [[call]]
 name = "board.ring.set"
@@ -472,6 +486,22 @@ fields = [{ name = "source", type = "string" }, { name = "unit", type = "string"
 
 [shape.logs]
 fields = [{ name = "entries", type = "[log_entry]" }, { name = "roots_checked", type = "[string]" }, { name = "files_read", type = "[string]" }]
+
+[shape.journal_entry]
+fields = [
+  { name = "source", type = "string" },
+  { name = "ts_ms", type = "u64" },
+  { name = "unit", type = "string" },
+  { name = "ident", type = "?string" },
+  { name = "level", type = "string" },
+  { name = "text", type = "string" },
+]
+
+[shape.journal]
+fields = [{ name = "entries", type = "[journal_entry]" }, { name = "cursor", type = "?string" }]
+
+[shape.journal_units]
+fields = [{ name = "units", type = "[string]" }]
 
 [shape.ring_set]
 fields = [{ name = "ok", type = "bool" }, { name = "resource", type = "string" }, { name = "count", type = "u64" }]

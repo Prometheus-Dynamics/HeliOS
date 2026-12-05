@@ -806,6 +806,8 @@ impl Bridge {
                     .map_or(300, |n| (n as usize).clamp(20, 2000));
                 Ok(self.fetch_local_logs(limit))
             }
+            "board.journal" => crate::journal::read(&crate::journal::Ask::from_args(&args)?),
+            "board.journal.units" => crate::journal::units(),
             "board.files.roots" => Ok(local_file_roots()),
             "board.files.list" => {
                 let root = args.get("root").and_then(Value::as_str).unwrap_or("");
