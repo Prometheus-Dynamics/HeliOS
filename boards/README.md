@@ -27,6 +27,13 @@ The calls, update topics and result shapes a board serves are described once in 
 the module each needs. `scripts/api-gen` generates `helios-mcu/src/api.rs` from it (the same file as
 `helios-api`'s); the `boards` lane fails when they differ.
 
+## A panic
+
+A board that panics prints its backtrace on its port (esp-backtrace) and restarts: never a halt. Each
+board's esp-backtrace has `custom-halt`, and `helios_mcu::esp::system::custom_halt` waits for the text to
+leave the port, then resets the chip. Orion keeps the printed text as the port's `last_fault` and takes
+the board up again when it says hello after the restart.
+
 ## Dependencies
 
 The stack's crates (Daedalus, Eidos, Lemnos, Styx) are git pins in `[workspace.dependencies]` of

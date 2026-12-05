@@ -423,6 +423,16 @@ pub mod system {
     pub fn restart() -> ! {
         esp_hal::system::software_reset()
     }
+
+    /// What esp-backtrace's `custom-halt` calls once a panic's backtrace is printed on the port: the
+    /// board restarts instead of halting. Orion keeps the printed text as the port's `last_fault` and
+    /// takes the board up again when it says hello after the restart. The wait lets the text leave
+    /// the port's FIFO first.
+    #[unsafe(no_mangle)]
+    pub fn custom_halt() -> ! {
+        esp_hal::delay::Delay::new().delay_millis(200);
+        restart()
+    }
 }
 
 #[cfg(feature = "esp-ws2812")]
