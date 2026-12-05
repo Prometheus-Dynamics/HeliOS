@@ -14,7 +14,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:197703cd42db77e894bea85552f487e828cc7eac532f0f2ef8b593b7f43ac100"
+digest = "sha256:38a039285c527c21bf29044c27248c70087001871e16b1522f57e20617bb697a"
 
 [source."systemcore-helios-api.toolchain.cargo"]
 kind = "download"
@@ -65,8 +65,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-lemnos-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd"
-commit = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd"
+ref = "ca72f3a454632048f26acd398b256890858ad58f"
+commit = "ca72f3a454632048f26acd398b256890858ad58f"
 
 [source."systemcore-lemnos-orion.toolchain.cargo"]
 kind = "download"
@@ -96,8 +96,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-lemnos.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd"
-commit = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd"
+ref = "ca72f3a454632048f26acd398b256890858ad58f"
+commit = "ca72f3a454632048f26acd398b256890858ad58f"
 
 [source."systemcore-lemnos.toolchain.cargo"]
 kind = "download"
@@ -127,8 +127,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-lemnosd.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd"
-commit = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd"
+ref = "ca72f3a454632048f26acd398b256890858ad58f"
+commit = "ca72f3a454632048f26acd398b256890858ad58f"
 
 [source."systemcore-lemnosd.toolchain.cargo"]
 kind = "download"
@@ -158,8 +158,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "e007ecfe885a2c96cd28d0922a2a3e80e940b99a"
-commit = "e007ecfe885a2c96cd28d0922a2a3e80e940b99a"
+ref = "960a03c7f7660412a6bc2da84b63f899e674d91f"
+commit = "960a03c7f7660412a6bc2da84b63f899e674d91f"
 
 [source."systemcore-orion.toolchain.cargo"]
 kind = "download"

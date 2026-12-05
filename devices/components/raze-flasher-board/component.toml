@@ -13,7 +13,7 @@ description = "the Raze's flasher board file (Lemnos bcm2712-flasher.toml with t
 # lemnos-ctl, at the flasher's one Lemnos rev (the other flasher components' rev: flasher-lemnosd).
 [sources.lemnos]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd"  # Lemnos next, round 8 (coordinator, 2026-12-05); before: 5f54787b
+ref = "ca72f3a454632048f26acd398b256890858ad58f"  # Lemnos next, round 9 (coordinator, 2026-12-05); before: a70a733b
 
 # The Rust release the generator tool is built with (Gaia 08e71181): rustc, cargo and std, pinned by the lock. The tool
 # runs on the build machine, and Gaia always gives a build the host's own std, so no further target is named

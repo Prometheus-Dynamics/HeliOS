@@ -21,36 +21,36 @@ rust-version = "1.95"
 # cross into Eidos. Styx aa7ea169 is the rev Eidos 371af59d pins.
 [workspace.dependencies]
 daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "169ee56db895e486bf996ff4e27ff53df59b8d94", default-features = false }
-eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "49da4a198ea94c23fe1ad203c339782a20b43815", default-features = false }
-eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "49da4a198ea94c23fe1ad203c339782a20b43815", default-features = false }
-eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "49da4a198ea94c23fe1ad203c339782a20b43815", default-features = false }
-eidos-depth = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "49da4a198ea94c23fe1ad203c339782a20b43815", default-features = false }
-eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "49da4a198ea94c23fe1ad203c339782a20b43815", default-features = false }
-eidos-features = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "49da4a198ea94c23fe1ad203c339782a20b43815", default-features = false }
-eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "49da4a198ea94c23fe1ad203c339782a20b43815", default-features = false }
-eidos-motion = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "49da4a198ea94c23fe1ad203c339782a20b43815", default-features = false }
-eidos-reconstruction = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "49da4a198ea94c23fe1ad203c339782a20b43815", default-features = false }
-lemnos-contract-display = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd", default-features = false }
-lemnos-driver-gt911 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd", default-features = false }
-lemnos-driver-orientation = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd", default-features = false }
-lemnos-driver-ov5647 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd", default-features = false }
-lemnos-driver-pcf85063 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd", default-features = false }
-lemnos-driver-qmi8658 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd", default-features = false }
-lemnos-driver-st7789 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd", default-features = false }
-lemnos-driver-ws2812 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd", default-features = false }
-lemnos-hal = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd", default-features = false }
-orion-device-actions = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e007ecfe885a2c96cd28d0922a2a3e80e940b99a", default-features = false }
-orion-device-core = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e007ecfe885a2c96cd28d0922a2a3e80e940b99a", default-features = false }
-orion-device-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e007ecfe885a2c96cd28d0922a2a3e80e940b99a", default-features = false }
+eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6bed79602663d6ac64cb9d63bbda46ed96cb6adc", default-features = false }
+eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6bed79602663d6ac64cb9d63bbda46ed96cb6adc", default-features = false }
+eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6bed79602663d6ac64cb9d63bbda46ed96cb6adc", default-features = false }
+eidos-depth = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6bed79602663d6ac64cb9d63bbda46ed96cb6adc", default-features = false }
+eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6bed79602663d6ac64cb9d63bbda46ed96cb6adc", default-features = false }
+eidos-features = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6bed79602663d6ac64cb9d63bbda46ed96cb6adc", default-features = false }
+eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6bed79602663d6ac64cb9d63bbda46ed96cb6adc", default-features = false }
+eidos-motion = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6bed79602663d6ac64cb9d63bbda46ed96cb6adc", default-features = false }
+eidos-reconstruction = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6bed79602663d6ac64cb9d63bbda46ed96cb6adc", default-features = false }
+lemnos-contract-display = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "ca72f3a454632048f26acd398b256890858ad58f", default-features = false }
+lemnos-driver-gt911 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "ca72f3a454632048f26acd398b256890858ad58f", default-features = false }
+lemnos-driver-orientation = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "ca72f3a454632048f26acd398b256890858ad58f", default-features = false }
+lemnos-driver-ov5647 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "ca72f3a454632048f26acd398b256890858ad58f", default-features = false }
+lemnos-driver-pcf85063 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "ca72f3a454632048f26acd398b256890858ad58f", default-features = false }
+lemnos-driver-qmi8658 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "ca72f3a454632048f26acd398b256890858ad58f", default-features = false }
+lemnos-driver-st7789 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "ca72f3a454632048f26acd398b256890858ad58f", default-features = false }
+lemnos-driver-ws2812 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "ca72f3a454632048f26acd398b256890858ad58f", default-features = false }
+lemnos-hal = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "ca72f3a454632048f26acd398b256890858ad58f", default-features = false }
+orion-device-actions = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "960a03c7f7660412a6bc2da84b63f899e674d91f", default-features = false }
+orion-device-core = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "960a03c7f7660412a6bc2da84b63f899e674d91f", default-features = false }
+orion-device-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "960a03c7f7660412a6bc2da84b63f899e674d91f", default-features = false }
 # helios-mcu's tests: a host played by the test, on the wire.
-orion-device-host = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e007ecfe885a2c96cd28d0922a2a3e80e940b99a" }
-orion-msg-actions = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e007ecfe885a2c96cd28d0922a2a3e80e940b99a" }
-orion-msg-session = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e007ecfe885a2c96cd28d0922a2a3e80e940b99a" }
-orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e007ecfe885a2c96cd28d0922a2a3e80e940b99a" }
-orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e007ecfe885a2c96cd28d0922a2a3e80e940b99a" }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "a1fe723d0935084c67dfcc9e9e99f2e6ae502cbb", default-features = false }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "a1fe723d0935084c67dfcc9e9e99f2e6ae502cbb", default-features = false }
-styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "a1fe723d0935084c67dfcc9e9e99f2e6ae502cbb", default-features = false }
+orion-device-host = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "960a03c7f7660412a6bc2da84b63f899e674d91f" }
+orion-msg-actions = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "960a03c7f7660412a6bc2da84b63f899e674d91f" }
+orion-msg-session = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "960a03c7f7660412a6bc2da84b63f899e674d91f" }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "960a03c7f7660412a6bc2da84b63f899e674d91f" }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "960a03c7f7660412a6bc2da84b63f899e674d91f" }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "0f426cc914f316a54c6c7828f88fdb00592f5d9f", default-features = false }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "0f426cc914f316a54c6c7828f88fdb00592f5d9f", default-features = false }
+styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "0f426cc914f316a54c6c7828f88fdb00592f5d9f", default-features = false }
 
 [profile.dev]
 # Rust debug builds on bare-metal MCUs can exceed flash/RAM or run too slowly;
