@@ -182,6 +182,27 @@ pub fn run_with_link<B: Board, E: Executor>(
     }
 }
 
+/// `rgb` at `percent` of its brightness.
+fn dimmed(rgb: [u8; 3], percent: u8) -> [u8; 3] {
+    rgb.map(|c| (u16::from(c) * u16::from(percent.min(100)) / 100) as u8)
+}
+
+/// Takes the settings the board kept as the user's, before the link first speaks.
+fn restore_settings<B: Board>(board: &mut B, link: &mut OrionLink) {
+    let mut buf = [0u8; crate::SETTINGS_STORED_MAX];
+    let n = board.load_settings(&mut buf);
+    if n == 0 {
+        return;
+    }
+    let taken = core::str::from_utf8(&buf[..n])
+        .map_err(|_| alloc::string::String::from("not UTF-8"))
+        .and_then(|text| link.calls.restore_settings(text));
+    match taken {
+        Ok(()) => crate::log!("[MCU] settings kept across the restart taken ({n} bytes)"),
+        Err(error) => crate::log!("WARNING: the kept settings were not taken: {error}"),
+    }
+}
+
 /// The vision module's state: the scene, the pipeline's buffers, the live runner and the pipeline's settings.
 #[cfg(feature = "vision")]
 struct Pipeline {
@@ -226,6 +247,9 @@ pub struct Core<B: Board, E: Executor> {
     link: OrionLink,
     /// While `board.locate` flashes the lights: until when.
     locate_until_us: Option<u64>,
+    /// The level the screen's backlight is at, in percent.
+    #[cfg(feature = "screen")]
+    backlight: u8,
     fps: FpsMeter,
     hist: RollingLogLinearHist<16>,
     cores: CoreLoadTracker<2>,
@@ -259,6 +283,7 @@ impl<B: Board, E: Executor> Core<B, E> {
     ) -> Self {
         let clock = board.clock();
         crate::log::set_now_ms(clock.now_us() / 1000);
+        restore_settings(&mut board, &mut link);
         let _ = link.service(&mut BoardPort(&mut board), link_ms(clock.now_us()));
         #[cfg(feature = "vision")]
         let vision = modules.vision;
@@ -336,7 +361,7 @@ impl<B: Board, E: Executor> Core<B, E> {
                 screen.present(0, B::CAPS.height);
                 screen.wait_pending();
             }
-            board.screen().set_backlight(true);
+            board.screen().set_backlight(link.calls.brightness());
             let heap = all_heap::<B>();
             crate::log!("Dashboard live (heap used={}B free={}B).", heap.used, heap.free);
             Dashboard {
@@ -395,6 +420,8 @@ impl<B: Board, E: Executor> Core<B, E> {
             pipeline,
             #[cfg(feature = "screen")]
             dashboard,
+            #[cfg(feature = "screen")]
+            backlight: link.calls.brightness(),
             link,
             locate_until_us: None,
             fps: FpsMeter::new(),
@@ -444,6 +471,11 @@ impl<B: Board, E: Executor> Core<B, E> {
             crate::log!("[MCU] board={} event=software_restart", B::ID);
             self.board.restart();
         }
+        if let Some(chosen) = self.link.calls.take_settings_to_store()
+            && !self.board.store_settings(chosen.as_bytes())
+        {
+            crate::log!("WARNING: settings not kept across a restart (no store, or its write failed)");
+        }
         if requests.locate {
             crate::log!("[MCU] board={} event=locate", B::ID);
             self.locate_until_us = Some(frame_start_us + LOCATE_US);
@@ -484,15 +516,20 @@ impl<B: Board, E: Executor> Core<B, E> {
         #[cfg(not(feature = "vision"))]
         let step = LiveStepReport::default();
 
+        // The lights at the brightness setting; a locate flashes them at full, whatever it is.
+        let brightness = self.link.calls.brightness();
         let locating = self.locate_until_us.filter(|&until| frame_start_us < until);
         let blink_on = (frame_start_us / LOCATE_BLINK_US).is_multiple_of(2);
         #[cfg(feature = "screen")]
         {
-            if self.locate_until_us.is_some() && locating.is_none() {
-                self.board.screen().set_backlight(true);
-            }
-            if locating.is_some() {
-                self.board.screen().set_backlight(blink_on);
+            let level = match locating {
+                Some(_) if blink_on => 100,
+                Some(_) => 0,
+                None => brightness,
+            };
+            if level != self.backlight {
+                self.board.screen().set_backlight(level);
+                self.backlight = level;
             }
         }
         if self.locate_until_us.is_some() && locating.is_none() {
@@ -501,7 +538,7 @@ impl<B: Board, E: Executor> Core<B, E> {
         let rgb = if locating.is_some() {
             if blink_on { [0xFF, 0xFF, 0xFF] } else { [0, 0, 0] }
         } else {
-            self.led_rgb(&step)
+            dimmed(self.led_rgb(&step), brightness)
         };
         self.board.set_led(rgb);
 
@@ -982,7 +1019,8 @@ mod tests {
     struct FakeScreen<K: Kind> {
         buffers: Vec<Vec<u8>>,
         back: usize,
-        lit: bool,
+        /// The backlight's level, in percent.
+        level: u8,
         /// `(buffer, y0, y1)` of each row send and each present.
         sync_rows: Vec<(usize, usize, usize)>,
         presented: Vec<(usize, usize, usize)>,
@@ -995,7 +1033,7 @@ mod tests {
             Self {
                 buffers: vec![vec![0u8; K::CAPS.width * K::CAPS.height * 2]; K::BUFFERS],
                 back: K::BUFFERS - 1,
-                lit: false,
+                level: 0,
                 sync_rows: Vec::new(),
                 presented: Vec::new(),
                 kind: PhantomData,
@@ -1017,8 +1055,8 @@ mod tests {
             self.back = (self.back + 1) % K::BUFFERS;
         }
         fn wait_pending(&mut self) {}
-        fn set_backlight(&mut self, on: bool) {
-            self.lit = on;
+        fn set_backlight(&mut self, level: u8) {
+            self.level = level;
         }
     }
 
@@ -1030,6 +1068,8 @@ mod tests {
         host_in: VecDeque<u8>,
         host_out: Vec<u8>,
         led: Option<[u8; 3]>,
+        /// The settings the board keeps (`None`: it keeps none).
+        kept: Option<Vec<u8>>,
         button: bool,
         imu: Option<Attitude>,
         imu_reads: Vec<u32>,
@@ -1114,6 +1154,20 @@ mod tests {
         fn set_led(&mut self, rgb: [u8; 3]) {
             self.led = Some(rgb);
         }
+        fn load_settings(&mut self, buf: &mut [u8]) -> usize {
+            let kept = self.kept.as_deref().unwrap_or_default();
+            buf[..kept.len()].copy_from_slice(kept);
+            kept.len()
+        }
+        fn store_settings(&mut self, bytes: &[u8]) -> bool {
+            match self.kept.as_mut() {
+                Some(kept) => {
+                    *kept = bytes.to_vec();
+                    true
+                }
+                None => false,
+            }
+        }
         fn button_pressed(&mut self) -> bool {
             self.button
         }
@@ -1168,7 +1222,7 @@ mod tests {
         let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
         let board = core.board();
         assert!(
-            board.screen.lit,
+            board.screen.level == 100,
             "the backlight comes on after the first paint"
         );
         assert_eq!(
@@ -1239,7 +1293,7 @@ mod tests {
             "the LED blinks white: {:?}",
             board.led
         );
-        assert_eq!(board.screen.lit, white, "the backlight blinks with it");
+        assert_eq!(board.screen.level == 100, white, "the backlight blinks with it");
         let until = core.locate_until_us.expect("locating");
         while core.clock.now_us() < until {
             core.tick();
@@ -1247,7 +1301,49 @@ mod tests {
         core.tick();
         assert!(core.locate_until_us.is_none());
         assert_eq!(core.board().led, Some([0x00, 0xFF, 0x50]));
-        assert!(core.board().screen.lit, "the backlight is back on");
+        assert_eq!(core.board().screen.level, 100, "the backlight is back on");
+    }
+
+    /// The brightness setting dims the LED and the backlight, is kept, and is what the board starts with again.
+    #[test]
+    fn brightness_dims_the_lights_and_is_kept_across_a_restart() {
+        let mem = || Memory {
+            scene: leak(40 * 1024),
+        };
+        let board = CompactBoard {
+            kept: Some(Vec::new()),
+            ..CompactBoard::default()
+        };
+        let mut core = Core::start(board, InlineExecutor, mem(), modules());
+        core.tick();
+        let full = core.board().led.expect("the LED is set");
+        #[cfg(feature = "screen")]
+        assert_eq!(core.board().screen.level, 100);
+        assert!(
+            core.link.calls
+                .answer("settings.set", r#"{"brightness":40}"#)
+                .is_ok()
+        );
+        core.tick();
+        assert_eq!(core.board().led, Some(dimmed(full, 40)));
+        #[cfg(feature = "screen")]
+        assert_eq!(core.board().screen.level, 40);
+        let kept = core.board().kept.clone().expect("a board that keeps settings");
+        assert_eq!(kept, br#"{"brightness":40}"#);
+
+        // A restart: the board starts with what it kept.
+        let board = CompactBoard {
+            kept: Some(kept),
+            ..CompactBoard::default()
+        };
+        let mut core = Core::start(board, InlineExecutor, mem(), modules());
+        assert_eq!(core.link.calls.brightness(), 40);
+        #[cfg(feature = "screen")]
+        assert_eq!(core.board().screen.level, 40, "lit at the kept level from the first paint");
+        core.tick();
+        assert_eq!(core.board().led, Some(dimmed(full, 40)));
+        assert_eq!(dimmed([200, 100, 0], 0), [0, 0, 0]);
+        assert_eq!(dimmed([200, 100, 1], 100), [200, 100, 1]);
     }
 
     #[cfg(feature = "screen")]
@@ -1379,7 +1475,7 @@ mod tests {
         let mem = Memory { scene: leak(0) };
         let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
         assert!(said_hello(core.board()));
-        assert!(core.board().screen.lit);
+        assert_eq!(core.board().screen.level, 100);
         assert_eq!(core.board().screen.presented, [(0, 0, 320)]);
         for _ in 0..4 {
             core.tick();

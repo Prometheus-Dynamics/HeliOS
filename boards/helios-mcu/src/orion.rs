@@ -23,11 +23,18 @@ use orion_device_topics::{Field, FieldType, Heard as TopicHeard, PublishError, T
 
 use crate::api::{self, Call, Module};
 use crate::json;
-use crate::log::{self, LogLine};
+use crate::log::{self, LogLine, Page, PageAsk};
 
 /// The longest frame the board takes, and the longest it sends.
 pub const RX: usize = 4608;
 pub const TX: usize = 4608;
+/// What an answer leaves of a frame for the result's header and the link's framing. The longest answer (a
+/// call's JSON) is the session's longest frame (the smaller of [`TX`] and what the host's welcome takes) less
+/// this ([`Calls::answer_max`]). A call whose answer can be longer pages it ([`crate::log::page`]); one that
+/// would still be longer fails in words rather than being lost.
+pub const ANSWER_OVERHEAD: usize = 256;
+/// The room a log page's other members and cursors take in an answer, beside its entries.
+const PAGE_MEMBERS: usize = 256;
 /// How many actions the board can register: at least every call of the modules it serves.
 const MAX_ACTIONS: usize = 48;
 /// The topics, in their declaration order.
@@ -40,6 +47,8 @@ static TOPIC_FIELDS: [Field; 1] = [Field::new("json", FieldType::Text, "")];
 const ANSWERED: &[Module] = &[Module::Core, Module::Board];
 /// The journal's one unit.
 const UNIT: &str = "helios-mcu";
+/// The journal of a unit this board does not have.
+const NO_LINES: &str = r#"{"entries":[],"cursor":null,"older":null,"next":null,"truncated":false}"#;
 
 /// `support.panic`: a bench build's call (feature `bench-panic`), never in a shipping image
 /// (scripts/build-product.sh fails one that holds it). It answers, then panics once the answer has left
@@ -61,6 +70,60 @@ fn find_call(name: &str) -> Option<&'static Call> {
         return Some(&BENCH_PANIC);
     }
     api::call(name)
+}
+
+/// The cursor argument `key` of a log call (a line number this board gave), `None` when absent or empty.
+fn cursor_arg(name: &str, args: &str, key: &str) -> Result<Option<u64>, String> {
+    match json::member(args, key).and_then(json::as_str) {
+        None => Ok(None),
+        Some(text) if text.is_empty() => Ok(None),
+        Some(text) => text
+            .parse::<u64>()
+            .map(Some)
+            .map_err(|_| format!("{name}: `{key}` {text:?} is not a cursor of this board")),
+    }
+}
+
+/// A log call's page: `lines` lines after its `after` cursor or before its `before` one (not both), or the newest.
+fn page_ask(name: &str, args: &str, lines: usize) -> Result<PageAsk, String> {
+    let ask = PageAsk {
+        after: cursor_arg(name, args, "after")?,
+        before: cursor_arg(name, args, "before")?,
+        lines,
+    };
+    if ask.after.is_some() && ask.before.is_some() {
+        return Err(format!(
+            "{name}: ask for the lines `after` a cursor or `before` one, not both"
+        ));
+    }
+    Ok(ask)
+}
+
+/// A page's entries as a JSON array.
+fn push_entries(out: &mut String, page: &Page) {
+    out.push('[');
+    for (i, entry) in page.entries.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(entry);
+    }
+    out.push(']');
+}
+
+/// A page's `older`, `next` and `truncated` members, each after a comma.
+fn push_cursors(out: &mut String, page: &Page) {
+    match page.older {
+        Some(older) => {
+            let _ = write!(out, ",\"older\":\"{older}\"");
+        }
+        None => out.push_str(",\"older\":null"),
+    }
+    let _ = write!(
+        out,
+        ",\"next\":\"{}\",\"truncated\":{}",
+        page.next, page.truncated
+    );
 }
 
 /// What a board's serial port does for the link: read what came, write what fits, neither waiting.
@@ -104,13 +167,19 @@ impl Identity {
     }
 }
 
-/// The UI settings, as `settings.set` takes them and the `settings` topic carries them.
+/// The UI settings, as `settings.set` takes them and the `settings` topic carries them. `brightness` (percent) is
+/// the board's own: its status LED and its screen's backlight. The board keeps what a user chose
+/// ([`Settings::chosen_json`]) across a restart; the defaults are the firmware's, so a changed default reaches every
+/// board whose user never picked that setting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub theme: String,
     pub keep_last: u32,
     pub security: bool,
     pub channel: String,
+    pub brightness: u8,
+    /// The settings a user chose, a bit each in the order above.
+    chosen: u8,
 }
 
 impl Default for Settings {
@@ -120,58 +189,123 @@ impl Default for Settings {
             keep_last: 50,
             security: false,
             channel: "stable".to_string(),
+            brightness: 100,
+            chosen: 0,
         }
     }
 }
 
+const THEME: u8 = 1;
+const KEEP_LAST: u8 = 2;
+const SECURITY: u8 = 4;
+const CHANNEL: u8 = 8;
+const BRIGHTNESS: u8 = 16;
+
 impl Settings {
     fn to_json(&self) -> String {
-        let mut out = String::from("{\"theme\":");
-        json::push_str(&mut out, &self.theme);
-        let _ = write!(
-            out,
-            ",\"keep_last\":{},\"security\":{},\"channel\":",
-            self.keep_last, self.security
-        );
-        json::push_str(&mut out, &self.channel);
+        self.json_of(u8::MAX)
+    }
+
+    /// What a user chose, as a JSON object of those settings alone: what the board keeps.
+    pub fn chosen_json(&self) -> String {
+        self.json_of(self.chosen)
+    }
+
+    /// The settings in `which` as a JSON object.
+    fn json_of(&self, which: u8) -> String {
+        let mut out = String::from("{");
+        let sep = |out: &mut String, key: &str| {
+            if out.len() > 1 {
+                out.push(',');
+            }
+            json::push_str(out, key);
+            out.push(':');
+        };
+        if which & THEME != 0 {
+            sep(&mut out, "theme");
+            json::push_str(&mut out, &self.theme);
+        }
+        if which & KEEP_LAST != 0 {
+            sep(&mut out, "keep_last");
+            let _ = write!(out, "{}", self.keep_last);
+        }
+        if which & SECURITY != 0 {
+            sep(&mut out, "security");
+            let _ = write!(out, "{}", self.security);
+        }
+        if which & CHANNEL != 0 {
+            sep(&mut out, "channel");
+            json::push_str(&mut out, &self.channel);
+        }
+        if which & BRIGHTNESS != 0 {
+            sep(&mut out, "brightness");
+            let _ = write!(out, "{}", self.brightness);
+        }
         out.push('}');
         out
     }
 
-    /// Takes the members of `args` it knows, a `null` going back to the default.
+    /// Takes the members of `args` it knows, a `null` going back to the default. Nothing changes when one is
+    /// refused.
     fn apply(&mut self, args: &str) -> Result<(), String> {
         let default = Settings::default();
+        let mut next = self.clone();
         let mut error = None;
         let ok = json::for_each_member(args, |key, value| {
             let null = json::is_null(value);
             let bad = || Some(format!("settings.set: `{key}` has the wrong type"));
+            let bit = match key {
+                "theme" => THEME,
+                "keep_last" => KEEP_LAST,
+                "security" => SECURITY,
+                "channel" => CHANNEL,
+                "brightness" => BRIGHTNESS,
+                _ => return,
+            };
+            if null {
+                next.chosen &= !bit;
+            } else {
+                next.chosen |= bit;
+            }
             match key {
-                "theme" if null => self.theme = default.theme.clone(),
+                "theme" if null => next.theme = default.theme.clone(),
                 "theme" => match json::as_str(value) {
-                    Some(v) => self.theme = v,
+                    Some(v) => next.theme = v,
                     None => error = bad(),
                 },
-                "keep_last" if null => self.keep_last = default.keep_last,
+                "keep_last" if null => next.keep_last = default.keep_last,
                 "keep_last" => match json::as_u64(value).and_then(|v| u32::try_from(v).ok()) {
-                    Some(v) => self.keep_last = v,
+                    Some(v) => next.keep_last = v,
                     None => error = bad(),
                 },
-                "security" if null => self.security = default.security,
+                "security" if null => next.security = default.security,
                 "security" => match json::as_bool(value) {
-                    Some(v) => self.security = v,
+                    Some(v) => next.security = v,
                     None => error = bad(),
                 },
-                "channel" if null => self.channel = default.channel.clone(),
+                "channel" if null => next.channel = default.channel.clone(),
                 "channel" => match json::as_str(value) {
-                    Some(v) => self.channel = v,
+                    Some(v) => next.channel = v,
                     None => error = bad(),
+                },
+                "brightness" if null => next.brightness = default.brightness,
+                "brightness" => match json::as_u64(value).filter(|v| *v <= 100) {
+                    Some(v) => next.brightness = v as u8,
+                    None => {
+                        error = Some(
+                            "settings.set: `brightness` is a percent, 0 to 100".to_string(),
+                        )
+                    }
                 },
                 _ => {}
             }
         });
         match error {
             Some(error) => Err(error),
-            None if ok => Ok(()),
+            None if ok => {
+                *self = next;
+                Ok(())
+            }
             None => Err("settings.set takes an object".to_string()),
         }
     }
@@ -193,6 +327,8 @@ struct Answer {
     output: Vec<u8>,
     detail: String,
     then: Then,
+    /// It is the short error that stands in for an answer the link could not send.
+    stand_in: bool,
 }
 
 /// What a call asks for once its answer has left the port.
@@ -213,8 +349,12 @@ pub struct Calls {
     board_fast: Option<String>,
     readings: Vec<(&'static str, String)>,
     pub(crate) settings_dirty: bool,
+    /// A user's choices changed since the board last kept them.
+    settings_to_store: bool,
     pub(crate) board_dirty: bool,
     locate: bool,
+    /// The longest answer the session carries now.
+    answer_max: usize,
 }
 
 impl Calls {
@@ -226,9 +366,16 @@ impl Calls {
             board_fast: None,
             readings: Vec::new(),
             settings_dirty: true,
+            settings_to_store: false,
             board_dirty: true,
             locate: false,
+            answer_max: TX - ANSWER_OVERHEAD,
         }
+    }
+
+    /// The longest answer (a call's JSON) the session carries now.
+    pub fn answer_max(&self) -> usize {
+        self.answer_max
     }
 
     /// The device's name.
@@ -273,6 +420,25 @@ impl Calls {
     /// The `settings` topic's data.
     pub fn settings_json(&self) -> String {
         self.settings.to_json()
+    }
+
+    /// The brightness setting: the status LED's and the backlight's, in percent.
+    pub fn brightness(&self) -> u8 {
+        self.settings.brightness
+    }
+
+    /// Takes the choices the board kept ([`Settings::chosen_json`] at the last store) as the user's settings.
+    pub fn restore_settings(&mut self, stored: &str) -> Result<(), String> {
+        let mut settings = Settings::default();
+        settings.apply(stored)?;
+        self.settings = settings;
+        self.settings_dirty = true;
+        Ok(())
+    }
+
+    /// A user's choices, once after each change: what the board keeps.
+    pub fn take_settings_to_store(&mut self) -> Option<String> {
+        core::mem::take(&mut self.settings_to_store).then(|| self.settings.chosen_json())
     }
 
     /// The last `board_fast` data the loop gave.
@@ -339,28 +505,38 @@ impl Calls {
                 Ok("null".to_string())
             }
             "support.logs" => {
+                // The newest lines, each twice (in `lines` and in `text`), as many as fit.
+                let page = log::page(
+                    PageAsk {
+                        lines: usize::MAX,
+                        ..PageAsk::default()
+                    },
+                    (self.answer_max - PAGE_MEMBERS) / 2,
+                    |line| line.text.clone(),
+                );
                 let mut lines = String::from("[");
                 let mut text = String::new();
-                log::for_each_after(0, usize::MAX, |line| {
-                    if lines.len() > 1 {
+                for (i, line) in page.entries.iter().enumerate() {
+                    if i > 0 {
                         lines.push(',');
                     }
-                    json::push_str(&mut lines, &line.text);
-                    text.push_str(&line.text);
+                    json::push_str(&mut lines, line);
+                    text.push_str(line);
                     text.push('\n');
-                });
+                }
                 lines.push(']');
                 let mut out = String::from("{\"path\":\"memory\",\"lines\":");
                 out.push_str(&lines);
                 out.push_str(",\"text\":");
                 json::push_str(&mut out, &text);
-                out.push('}');
+                let _ = write!(out, ",\"truncated\":{}}}", page.truncated);
                 Ok(out)
             }
             "settings.set" => {
                 let mut next = self.settings.clone();
                 next.apply(args)?;
                 if next != self.settings {
+                    self.settings_to_store |= next.chosen_json() != self.settings.chosen_json();
                     self.settings = next;
                     self.settings_dirty = true;
                 }
@@ -401,53 +577,50 @@ impl Calls {
                 Ok("\"flashing the lights\"".to_string())
             }
             "board.logs.fetch" => {
-                let limit = usize::try_from(u64_arg("limit", 300)).unwrap_or(usize::MAX);
-                let mut out = String::from("{\"entries\":[");
-                let mut first = true;
-                log::for_each_after(0, limit, |line| {
-                    if !first {
-                        out.push(',');
-                    }
-                    first = false;
-                    out.push_str("{\"source\":\"memory\",\"unit\":\"helios-mcu\",\"level\":\"info\",\"text\":");
-                    json::push_str(&mut out, &line.text);
-                    out.push('}');
+                let ask = page_ask(
+                    name,
+                    args,
+                    usize::try_from(u64_arg("limit", 300)).unwrap_or(usize::MAX),
+                )?;
+                let page = log::page(ask, self.answer_max - PAGE_MEMBERS, |line| {
+                    let mut entry = String::from(
+                        "{\"source\":\"memory\",\"unit\":\"helios-mcu\",\"level\":\"info\",\"text\":",
+                    );
+                    json::push_str(&mut entry, &line.text);
+                    entry.push('}');
+                    entry
                 });
-                out.push_str("],\"roots_checked\":[],\"files_read\":[]}");
+                let mut out = String::from("{\"entries\":");
+                push_entries(&mut out, &page);
+                out.push_str(",\"roots_checked\":[],\"files_read\":[]");
+                push_cursors(&mut out, &page);
+                out.push('}');
                 Ok(out)
             }
             "board.journal" => {
                 let unit = text_arg("unit", "");
                 if !unit.is_empty() && unit != UNIT {
-                    return Ok("{\"entries\":[],\"cursor\":null}".to_string());
+                    return Ok(NO_LINES.to_string());
                 }
-                let lines = usize::try_from(u64_arg("lines", 300)).unwrap_or(usize::MAX);
-                let after = text_arg("after", "");
-                let after = if after.is_empty() {
-                    0
-                } else {
-                    after.parse::<u64>().map_err(|_| {
-                        format!("board.journal: `after` {after:?} is not a cursor of this board")
-                    })?
-                };
-                let mut out = String::from("{\"entries\":[");
-                let mut last = after;
-                let mut first = true;
-                log::for_each_after(after, lines, |line: &LogLine| {
-                    if !first {
-                        out.push(',');
-                    }
-                    first = false;
-                    last = line.seq;
-                    let _ = write!(
-                        out,
+                let ask = page_ask(
+                    name,
+                    args,
+                    usize::try_from(u64_arg("lines", 300)).unwrap_or(usize::MAX),
+                )?;
+                let page = log::page(ask, self.answer_max - PAGE_MEMBERS, |line: &LogLine| {
+                    let mut entry = format!(
                         "{{\"source\":\"memory\",\"ts_ms\":{},\"unit\":\"{UNIT}\",\"ident\":null,\"level\":\"info\",\"text\":",
                         line.ts_ms
                     );
-                    json::push_str(&mut out, &line.text);
-                    out.push('}');
+                    json::push_str(&mut entry, &line.text);
+                    entry.push('}');
+                    entry
                 });
-                let _ = write!(out, "],\"cursor\":\"{last}\"}}");
+                let mut out = String::from("{\"entries\":");
+                push_entries(&mut out, &page);
+                let _ = write!(out, ",\"cursor\":\"{}\"", page.next);
+                push_cursors(&mut out, &page);
+                out.push('}');
                 Ok(out)
             }
             "board.journal.units" => Ok(format!("{{\"units\":[\"{UNIT}\"]}}")),
@@ -478,6 +651,10 @@ pub struct OrionLink {
     #[cfg(feature = "bench-panic")]
     panic_sent: bool,
     connected: bool,
+    /// The most an answer carries, in place of what the session allows: lets a test hand the link an answer it
+    /// cannot send.
+    #[cfg(test)]
+    answer_max_override: Option<usize>,
 }
 
 impl OrionLink {
@@ -516,6 +693,8 @@ impl OrionLink {
             served,
             calls,
             answers: VecDeque::new(),
+            #[cfg(test)]
+            answer_max_override: None,
             tx: Box::new([0; TX]),
             tx_len: 0,
             tx_pos: 0,
@@ -583,6 +762,17 @@ impl OrionLink {
         }
 
         let mut requests = Requests::default();
+        self.calls.answer_max = self
+            .device
+            .link
+            .max_frame()
+            .min(TX)
+            .saturating_sub(ANSWER_OVERHEAD);
+        #[cfg(test)]
+        if let Some(max) = self.answer_max_override {
+            self.calls.answer_max = max;
+        }
+        let answer_max = self.calls.answer_max;
         for (action, call, args) in runs {
             let Some(spec) = self.served.get(action) else {
                 continue;
@@ -597,6 +787,15 @@ impl OrionLink {
                 _ => Then::Nothing,
             };
             let (outcome, output, detail) = match result {
+                Ok(json) if json.len() > answer_max => (
+                    Outcome::Failed,
+                    Vec::new(),
+                    format!(
+                        "{}: the answer has {} bytes, more than the {answer_max} an answer of this session carries",
+                        spec.name,
+                        json.len()
+                    ),
+                ),
                 Ok(json) => (Outcome::Succeeded, json.into_bytes(), String::new()),
                 Err(error) => (Outcome::Failed, Vec::new(), error),
             };
@@ -606,6 +805,7 @@ impl OrionLink {
                 output,
                 detail,
                 then,
+                stand_in: false,
             });
         }
         requests.locate = core::mem::take(&mut self.calls.locate);
@@ -646,6 +846,22 @@ impl OrionLink {
             );
             match sent {
                 Err(SendError::Busy) => break,
+                // An answer the link cannot send is never dropped in silence: the caller waits for it, so it gets
+                // a short error in its place, which frees its call and says why.
+                Err(error) if !answer.stand_in => {
+                    crate::log!(
+                        "[orion] answer to call {} not sent ({error:?}): an error goes in its place",
+                        answer.call
+                    );
+                    let answer = self.answers.front_mut().expect("front");
+                    let bytes = answer.output.len() + answer.detail.len();
+                    answer.outcome = Outcome::Failed;
+                    answer.output = Vec::new();
+                    answer.detail =
+                        format!("the answer ({bytes} bytes) could not be sent: {error:?}");
+                    answer.stand_in = true;
+                    continue;
+                }
                 Err(error) => crate::log!("[orion] answer to call {} lost: {error:?}", answer.call),
                 Ok(_) => {}
             }
@@ -798,10 +1014,39 @@ mod tests {
         assert!(calls.settings_dirty);
         assert_eq!(
             calls.settings_json(),
-            r#"{"theme":"light","keep_last":7,"security":false,"channel":"stable"}"#
+            r#"{"theme":"light","keep_last":7,"security":false,"channel":"stable","brightness":100}"#
         );
+        assert_eq!(
+            calls.take_settings_to_store().as_deref(),
+            Some(r#"{"theme":"light","keep_last":7}"#),
+            "the board keeps what a user chose"
+        );
+        assert_eq!(calls.take_settings_to_store(), None, "once");
         calls.answer("settings.set", r#"{"theme":null}"#).unwrap();
         assert!(calls.settings_json().starts_with(r#"{"theme":"dark""#));
+        assert_eq!(
+            calls.take_settings_to_store().as_deref(),
+            Some(r#"{"keep_last":7}"#),
+            "a null drops the choice"
+        );
+
+        calls.answer("settings.set", r#"{"brightness":20}"#).unwrap();
+        assert_eq!(calls.brightness(), 20);
+        for bad in [r#"{"brightness":101}"#, r#"{"brightness":-1}"#, r#"{"brightness":"x"}"#] {
+            assert!(calls.answer("settings.set", bad).is_err(), "{bad}");
+        }
+        assert!(
+            calls
+                .answer("settings.set", r#"{"theme":"light","brightness":400}"#)
+                .is_err()
+        );
+        assert!(calls.settings_json().starts_with(r#"{"theme":"dark""#), "a refused set changes nothing");
+        let kept = calls.take_settings_to_store().unwrap();
+        let mut back = Calls::new(ID);
+        back.restore_settings(&kept).unwrap();
+        assert_eq!(back.brightness(), 20);
+        assert_eq!(back.settings_json(), calls.settings_json(), "what was kept comes back");
+        assert_eq!(back.take_settings_to_store(), None, "restoring is not a change to keep");
         assert!(
             calls
                 .answer("settings.set", r#"{"keep_last":"x"}"#)
@@ -848,11 +1093,114 @@ mod tests {
             calls
                 .answer("board.journal", r#"{"unit":"other"}"#)
                 .as_deref(),
-            Ok(r#"{"entries":[],"cursor":null}"#)
+            Ok(NO_LINES)
         );
         assert_eq!(
             calls.answer("board.journal.units", "").as_deref(),
             Ok(r#"{"units":["helios-mcu"]}"#)
+        );
+    }
+
+    /// The answer's string member `key`, or `None` when it is null.
+    fn text_member(answer: &str, key: &str) -> Option<String> {
+        json::member(answer, key).and_then(json::as_str)
+    }
+
+    #[test]
+    fn a_full_log_comes_in_pages_that_fit_an_answer() {
+        let _log = crate::log::test_guard();
+        let mut calls = Calls::new(ID);
+        // Lines of the longest kind fill the whole log: more than one answer holds.
+        for i in 0..(crate::log::LOG_BYTES / crate::log::LINE_MAX + 4) {
+            crate::log!("page-test {i:04} {}", "x".repeat(crate::log::LINE_MAX));
+        }
+        for call in ["board.journal", "board.logs.fetch", "support.logs"] {
+            let answer = calls.answer(call, "{}").unwrap();
+            assert!(answer.len() <= calls.answer_max(), "{call}: {} bytes", answer.len());
+            assert!(answer.contains(r#""truncated":true"#), "{call} says it was cut");
+        }
+
+        // Back through the journal with `older`, to the oldest line kept: every page fits and none repeats.
+        let mut seen = Vec::new();
+        let mut before = String::new();
+        loop {
+            let page = calls
+                .answer("board.journal", &format!(r#"{{"before":"{before}"}}"#))
+                .unwrap();
+            assert!(page.len() <= calls.answer_max());
+            let mut lines = Vec::new();
+            json::for_each_member(&page, |key, value| {
+                if key == "entries" {
+                    json::for_each_element(value, |entry| {
+                        lines.push(text_member(entry, "text").unwrap());
+                    });
+                }
+            });
+            if lines.is_empty() {
+                // Lines other tests wrote meanwhile pushed out the ones before this page: nothing is older.
+                assert_eq!(text_member(&page, "older"), None, "{page}");
+                break;
+            }
+            lines.extend(seen);
+            seen = lines;
+            match text_member(&page, "older") {
+                Some(older) => before = older,
+                None => break,
+            }
+        }
+        // Other tests write to the log too: these look only at this test's lines.
+        let ours = |lines: &[String]| -> Vec<String> {
+            lines
+                .iter()
+                .filter(|line| line.starts_with("page-test"))
+                .cloned()
+                .collect()
+        };
+        let seen = ours(&seen);
+        assert!(seen.len() > 1);
+        let mut ordered = seen.clone();
+        ordered.sort();
+        ordered.dedup();
+        assert_eq!(ordered, seen, "in order, no line twice");
+
+        // Following from the start with `next` gives the same lines.
+        let mut followed = Vec::new();
+        let mut after = "0".to_string();
+        loop {
+            let page = calls
+                .answer("board.journal", &format!(r#"{{"after":"{after}"}}"#))
+                .unwrap();
+            let mut got = 0;
+            json::for_each_member(&page, |key, value| {
+                if key == "entries" {
+                    json::for_each_element(value, |entry| {
+                        followed.push(text_member(entry, "text").unwrap());
+                        got += 1;
+                    });
+                }
+            });
+            if got == 0 {
+                break;
+            }
+            after = text_member(&page, "next").unwrap();
+        }
+        // The same lines as paging back, but for the oldest of them, which lines other tests wrote meanwhile may
+        // have pushed out of the log.
+        let followed = ours(&followed);
+        assert!(!followed.is_empty());
+        assert!(
+            seen.ends_with(&followed),
+            "following reads the lines paging back read: {followed:?}"
+        );
+        assert!(
+            calls
+                .answer("board.logs.fetch", r#"{"before":"nope"}"#)
+                .is_err()
+        );
+        assert!(
+            calls
+                .answer("board.journal", r#"{"after":"1","before":"9"}"#)
+                .is_err()
         );
     }
 
@@ -969,7 +1317,13 @@ mod tests {
                     }
                 }
             }
-            panic!("no result for {name}");
+            let mut lost = Vec::new();
+            crate::log::for_each_after(0, usize::MAX, |line| {
+                if line.text.contains("[orion]") {
+                    lost.push(line.text.clone());
+                }
+            });
+            panic!("no result for {name}: {lost:?}");
         }
     }
 
@@ -1053,7 +1407,17 @@ mod tests {
         };
         let (_, _) = host.pass(&mut link);
         assert!(!link.connected());
-        let welcome = host.host.welcome();
+        // The test host reads frames of at most 1024 bytes, so it takes no longer ones: the board sizes its
+        // answers to the session's frames.
+        let welcome = host.host.frame(&orion_msg_session::Welcome {
+            node: "board".parse().expect("name"),
+            session: 1,
+            heartbeat_ms: 100,
+            max_frame: 1024,
+            revision: 1,
+            idle_ms: 0,
+            level: orion_wire::INTERFACE_LEVEL,
+        });
         host.wire.to_board.extend(welcome);
         for _ in 0..500 {
             host.pass(&mut link);
@@ -1062,6 +1426,7 @@ mod tests {
             }
         }
         assert!(link.connected());
+        assert_eq!(link.calls.answer_max(), 1024 - ANSWER_OVERHEAD);
         assert_eq!(
             host.registered,
             link.served.len(),
@@ -1069,7 +1434,34 @@ mod tests {
         );
 
         let units = host.run(&mut link, 7, "board.journal.units", "").unwrap();
+        // A full log over the wire: the answer is a page that fits, never lost.
+        {
+            let _log = crate::log::test_guard();
+            for i in 0..(crate::log::LOG_BYTES / crate::log::LINE_MAX + 4) {
+                crate::log!("wire-test {i:04} {}", "y".repeat(crate::log::LINE_MAX));
+            }
+            for (id, call) in [(11, "board.journal"), (12, "board.logs.fetch")] {
+                let page = host.run(&mut link, id, call, "{}").unwrap();
+                assert!(page.contains(r#""truncated":true"#), "{call}: {page}");
+            }
+        }
         assert_eq!(units, r#"{"units":["helios-mcu"]}"#);
+
+        // An answer the link cannot send (here one past the session's frames) comes back as an error, and the
+        // next call answers as ever.
+        {
+            let _log = crate::log::test_guard();
+            for i in 0..(crate::log::LOG_BYTES / crate::log::LINE_MAX + 4) {
+                crate::log!("wire-test {i:04} {}", "z".repeat(crate::log::LINE_MAX));
+            }
+            link.answer_max_override = Some(crate::log::LOG_BYTES * 2);
+            let lost = host
+                .run(&mut link, 13, "board.logs.fetch", "{}")
+                .unwrap_err();
+            assert!(lost.contains("could not be sent"), "{lost}");
+            link.answer_max_override = None;
+        }
+        assert!(host.run(&mut link, 14, "board.locate", "").is_ok());
         let snapshot = host.run(&mut link, 8, "snapshot", "{}").unwrap();
         assert!(snapshot.contains(r#""mode":"real""#), "{snapshot}");
         let refused = host

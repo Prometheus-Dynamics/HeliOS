@@ -65,7 +65,8 @@ pub trait Board {
     fn serial_write(&mut self, bytes: &[u8]) -> usize;
     /// Restarts the board, when [`Board::CAN_RESTART`].
     fn restart(&mut self) {}
-    /// The status LED, red, green, blue. A board without one ignores it.
+    /// The status LED, red, green, blue (the core has scaled them to the brightness setting). A board without one
+    /// ignores it.
     fn set_led(&mut self, _rgb: [u8; 3]) {}
     /// The chip's temperature in tenths of a degree, or [`DeviceStats::TEMP_NA`].
     fn soc_temp_c_x10(&mut self) -> i16 {
@@ -85,6 +86,16 @@ pub trait Board {
     /// The real-time clock's hour, minute and second; `None` without one, or when it did not answer.
     fn rtc_hms(&mut self) -> Option<(u8, u8, u8)> {
         None
+    }
+    /// The settings a user chose, as [`Board::store_settings`] last kept them: copied into `buf`, giving their
+    /// length; 0 when none are kept (or the board keeps none).
+    fn load_settings(&mut self, _buf: &mut [u8]) -> usize {
+        0
+    }
+    /// Keeps `bytes` (at most [`crate::SETTINGS_STORED_MAX`]) as the settings a user chose, across a restart and
+    /// a power cut; `false` if the board keeps none or the write failed.
+    fn store_settings(&mut self, _bytes: &[u8]) -> bool {
+        false
     }
 }
 
@@ -109,5 +120,6 @@ pub trait Screen {
     fn present(&mut self, y0: usize, y1: usize);
     /// Waits until the last presented frame is shown, so the back buffer can be drawn into.
     fn wait_pending(&mut self);
-    fn set_backlight(&mut self, on: bool);
+    /// The backlight at `level` percent (0 off, 100 full). A backlight that is only on or off is on above 0.
+    fn set_backlight(&mut self, level: u8);
 }

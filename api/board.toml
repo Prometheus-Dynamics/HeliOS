@@ -144,15 +144,15 @@ ok = "string"
 [[call]]
 name = "board.logs.fetch"
 module = "board"
-summary = "The board's recent log lines, newest last"
-args = [{ name = "limit", type = "u64", default = "300" }]
+summary = "The board's recent log lines, newest last, a page at a time: `older` asked as `before` gives the page before, `next` asked as `after` the lines after, not both (`limit` lines at most, fewer when the page is cut to fit an answer, which `truncated` says)"
+args = [{ name = "limit", type = "u64", default = "300" }, { name = "after", type = "string", default = "" }, { name = "before", type = "string", default = "" }]
 ok = "logs"
 
 [[call]]
 name = "board.journal"
 module = "board"
-summary = "The board's journal: the newest lines of one unit or of all, oldest first; with `after`, only the lines after that cursor (follow mode asks again with the cursor it was given)"
-args = [{ name = "unit", type = "string", default = "" }, { name = "lines", type = "u64", default = "300" }, { name = "after", type = "string", default = "" }]
+summary = "The board's journal: the newest lines of one unit or of all, oldest first; with `after`, the oldest lines after that cursor (follow mode asks again with `next`); with `before`, the newest lines before it (`older` pages back); not both. A page is cut to fit an answer, which `truncated` says"
+args = [{ name = "unit", type = "string", default = "" }, { name = "lines", type = "u64", default = "300" }, { name = "after", type = "string", default = "" }, { name = "before", type = "string", default = "" }]
 ok = "journal"
 
 [[call]]
@@ -527,17 +527,21 @@ data = "board_fast"
 fields = [{ name = "version", type = "string" }, { name = "mode", type = "string" }, { name = "topics", type = "json" }]
 
 # The UI settings: the defaults with the user's choices over them. `theme` is "system" (follow the system's light or
-# dark), "light" or "dark"; other keys a UI sets are kept as given.
+# dark), "light" or "dark"; other keys a UI sets are kept as given. `brightness` (percent, 0 to 100; 100 by default)
+# is the board's status LED and screen backlight, dimmed by PWM where the board has it (else on above 0); a locate
+# flashes them at full. A board keeps the choices across a restart (an MCU board in its `nvs` partition).
 [shape.settings]
 fields = [
   { name = "theme", type = "string" },
   { name = "keep_last", type = "u32" },
   { name = "security", type = "bool" },
   { name = "channel", type = "string" },
+  { name = "brightness", type = "u8" },
 ]
 
+# `truncated` true when the newest lines alone were kept, to fit an answer.
 [shape.support_logs]
-fields = [{ name = "path", type = "string" }, { name = "lines", type = "[string]" }, { name = "text", type = "string" }]
+fields = [{ name = "path", type = "string" }, { name = "lines", type = "[string]" }, { name = "text", type = "string" }, { name = "truncated", type = "?bool" }]
 
 [shape.reading]
 fields = [{ name = "name", type = "string" }, { name = "value", type = "string" }]
@@ -565,8 +569,18 @@ fields = [
 [shape.log_entry]
 fields = [{ name = "source", type = "string" }, { name = "unit", type = "string" }, { name = "level", type = "string" }, { name = "text", type = "string" }]
 
+# A page of log lines (`logs`, `journal`): `older` is the cursor to ask `before` for the page before it, null when it
+# holds the oldest line kept; `next` the cursor to ask `after` for the lines after it; `truncated` true when the page
+# holds fewer lines than asked for, cut to fit an answer (an MCU's answer fits a frame of its serial link).
 [shape.logs]
-fields = [{ name = "entries", type = "[log_entry]" }, { name = "roots_checked", type = "[string]" }, { name = "files_read", type = "[string]" }]
+fields = [
+  { name = "entries", type = "[log_entry]" },
+  { name = "roots_checked", type = "[string]" },
+  { name = "files_read", type = "[string]" },
+  { name = "older", type = "?string" },
+  { name = "next", type = "?string" },
+  { name = "truncated", type = "bool" },
+]
 
 [shape.journal_entry]
 fields = [
@@ -578,8 +592,15 @@ fields = [
   { name = "text", type = "string" },
 ]
 
+# A journal page, as `logs` pages (`cursor` is `next`, kept for a client that follows with it).
 [shape.journal]
-fields = [{ name = "entries", type = "[journal_entry]" }, { name = "cursor", type = "?string" }]
+fields = [
+  { name = "entries", type = "[journal_entry]" },
+  { name = "cursor", type = "?string" },
+  { name = "older", type = "?string" },
+  { name = "next", type = "?string" },
+  { name = "truncated", type = "bool" },
+]
 
 [shape.journal_units]
 fields = [{ name = "units", type = "[string]" }]

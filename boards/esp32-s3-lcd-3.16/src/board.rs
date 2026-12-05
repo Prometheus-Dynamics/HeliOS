@@ -36,6 +36,8 @@ pub const BOARD_CAPS: BoardCaps = BoardCaps {
 
 /// The drivers `main` brought up.
 pub struct S316Board<'b, 'd> {
+    /// The settings a user chose, kept in the `nvs` partition (`None`: the image has none).
+    pub settings: Option<helios_mcu::stored::Stored<helios_mcu::esp::EspFlash>>,
     pub screen: DpiScreen<'d>,
     pub imu: Option<Qmi8658<I2cBus<'b, 'd>>>,
     pub fusion: ComplementaryFixed,
@@ -62,6 +64,14 @@ impl<'b, 'd> Board for S316Board<'b, 'd> {
 
     fn screen(&mut self) -> &mut DpiScreen<'d> {
         &mut self.screen
+    }
+
+    fn load_settings(&mut self, buf: &mut [u8]) -> usize {
+        self.settings.as_mut().map_or(0, |store| store.load(buf))
+    }
+
+    fn store_settings(&mut self, bytes: &[u8]) -> bool {
+        self.settings.as_mut().is_some_and(|store| store.store(bytes))
     }
 
     fn delay_us(&mut self, us: u32) {

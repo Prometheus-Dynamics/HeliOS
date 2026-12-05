@@ -290,7 +290,8 @@ mod st7789_screen_impl {
     use super::St7789DmaBlitter;
     use crate::board::Screen;
 
-    /// An ST7789 panel on the DMA blitter, its framebuffer and its backlight on a GPIO: the core's [`Screen`].
+    /// An ST7789 panel on the DMA blitter, its framebuffer and its backlight on a GPIO (on or off, so lit at any
+    /// level above 0): the core's [`Screen`].
     pub struct St7789Screen<'d> {
         pub blitter: St7789DmaBlitter<'d>,
         pub fb: &'static mut [u8],
@@ -314,8 +315,8 @@ mod st7789_screen_impl {
             self.blitter.wait_pending();
         }
 
-        fn set_backlight(&mut self, on: bool) {
-            if on {
+        fn set_backlight(&mut self, level: u8) {
+            if level > 0 {
                 self.backlight.set_high();
             } else {
                 self.backlight.set_low();
@@ -495,6 +496,122 @@ mod ws2812_impl {
 
 #[cfg(feature = "esp-ws2812")]
 pub use ws2812_impl::Ws2812Rmt;
+
+#[cfg(feature = "esp-ledc")]
+mod pwm_backlight_impl {
+    use alloc::boxed::Box;
+
+    use esp_hal::gpio::DriveMode;
+    use esp_hal::gpio::interconnect::PeripheralOutput;
+    use esp_hal::ledc::channel::{self, ChannelIFace};
+    use esp_hal::ledc::timer::{self, TimerIFace};
+    use esp_hal::ledc::{LSGlobalClkSource, Ledc, LowSpeed};
+    use esp_hal::peripherals::LEDC;
+    use esp_hal::time::Rate;
+
+    /// A screen backlight dimmed by the LEDC's PWM: low-speed timer 0 at 20 kHz (above hearing, so the panel does
+    /// not whine) with 8-bit duty, channel 0. An active-low backlight takes the inverse duty.
+    pub struct PwmBacklight {
+        channel: channel::Channel<'static, LowSpeed>,
+        active_low: bool,
+    }
+
+    impl PwmBacklight {
+        /// The backlight on `pin`, off. `None` when the LEDC refuses the timer or the channel.
+        pub fn new(
+            ledc: LEDC<'static>,
+            pin: impl PeripheralOutput<'static>,
+            active_low: bool,
+        ) -> Option<Self> {
+            let mut ledc = Ledc::new(ledc);
+            ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
+            let mut timer = ledc.timer::<LowSpeed>(timer::Number::Timer0);
+            timer
+                .configure(timer::config::Config {
+                    duty: timer::config::Duty::Duty8Bit,
+                    clock_source: timer::LSClockSource::APBClk,
+                    frequency: Rate::from_khz(20),
+                })
+                .ok()?;
+            // The channel holds the timer for as long as the board runs.
+            let timer: &'static timer::Timer<'static, LowSpeed> = Box::leak(Box::new(timer));
+            let mut channel = ledc.channel(channel::Number::Channel0, pin);
+            channel
+                .configure(channel::config::Config {
+                    timer,
+                    duty_pct: if active_low { 100 } else { 0 },
+                    drive_mode: DriveMode::PushPull,
+                })
+                .ok()?;
+            Some(Self {
+                channel,
+                active_low,
+            })
+        }
+
+        /// At `level` percent (0 off, 100 full).
+        pub fn set(&mut self, level: u8) {
+            let level = level.min(100);
+            let duty = if self.active_low { 100 - level } else { level };
+            let _ = self.channel.set_duty(duty);
+        }
+    }
+}
+
+#[cfg(feature = "esp-ledc")]
+pub use pwm_backlight_impl::PwmBacklight;
+
+#[cfg(feature = "esp-flash")]
+mod flash_impl {
+    use esp_bootloader_esp_idf::partitions::{
+        self, DataPartitionSubType, PARTITION_TABLE_MAX_LEN, PartitionType,
+    };
+    use esp_storage::FlashStorage;
+
+    use crate::stored::{SectorFlash, Stored};
+
+    /// Two sectors of the chip's flash, from `base`.
+    pub struct EspFlash {
+        flash: FlashStorage<'static>,
+        base: u32,
+    }
+
+    impl SectorFlash for EspFlash {
+        const SECTOR: u32 = FlashStorage::SECTOR_SIZE;
+
+        fn read(&mut self, offset: u32, buf: &mut [u8]) -> bool {
+            self.flash.read(self.base + offset, buf).is_ok()
+        }
+
+        fn rewrite_sector(&mut self, offset: u32, bytes: &[u8]) -> bool {
+            let at = self.base + offset;
+            self.flash.erase(at, at + Self::SECTOR).is_ok() && self.flash.write_nor(at, bytes).is_ok()
+        }
+    }
+
+    /// The settings store, in the first two sectors of the image's `nvs` data partition (nothing else on the board
+    /// uses it). `flash` is the chip's flash, made to park the other core during a write on a dual-core chip
+    /// (`FlashStorage::multicore_auto_park`). `None` when the partition table has no `nvs` of two sectors or more.
+    pub fn settings_store(mut flash: FlashStorage<'static>) -> Option<Stored<EspFlash>> {
+        let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
+        let nvs = partitions::read_partition_table(&mut flash, &mut table)
+            .ok()?
+            .find_partition(PartitionType::Data(DataPartitionSubType::Nvs))
+            .ok()??;
+        if nvs.len() < 2 * FlashStorage::SECTOR_SIZE {
+            return None;
+        }
+        Some(Stored::new(EspFlash {
+            base: nvs.offset(),
+            flash,
+        }))
+    }
+}
+
+#[cfg(feature = "esp-flash")]
+pub use esp_storage::FlashStorage;
+#[cfg(feature = "esp-flash")]
+pub use flash_impl::{EspFlash, settings_store};
 
 #[cfg(feature = "st7789-tuning")]
 mod st7789_tuning_impl {

@@ -86,6 +86,43 @@ fn answer(bridge: &Bridge, name: &str, args: Value) -> Value {
     got.unwrap_or_else(|err| panic!("{name} failed: {err}"))
 }
 
+/// Pages back through a log call (`board.logs.fetch` or `board.journal`, whose page size is `size`): the
+/// newest 3 lines, then `before` each page's `older` until `older` is null, each answer conforming and
+/// uncut, then `after` the newest page's `next` (nothing new, `next` unchanged). Both cursors are refused.
+fn page_back(bridge: &Bridge, name: &str, size: &str) {
+    let first = answer(bridge, name, json!({ size: 3 }));
+    let next = first["next"].clone();
+    assert_eq!(first["truncated"], false, "{name}: {first}");
+    let mut page = first;
+    let mut pages = 1;
+    while let Some(older) = page["older"].as_str().map(str::to_owned) {
+        assert!(
+            !page["entries"].as_array().unwrap().is_empty(),
+            "{name}: {page}"
+        );
+        page = answer(bridge, name, json!({ size: 3, "before": older }));
+        assert_eq!(page["truncated"], false, "{name}: {page}");
+        pages += 1;
+        if pages > 4 {
+            break;
+        }
+    }
+    assert!(pages > 1, "{name}: a page back was asked for");
+    if let Some(next) = next.as_str() {
+        let idle = answer(bridge, name, json!({ size: 3, "after": next }));
+        assert!(
+            idle["next"].is_string(),
+            "{name}: a page after the newest says where it is: {idle}"
+        );
+    }
+    assert!(
+        bridge
+            .call(name, json!({ "after": "1", "before": "2" }))
+            .is_err(),
+        "{name}: after and before together"
+    );
+}
+
 /// A directory of the test's own, empty.
 fn scratch(name: &str) -> PathBuf {
     let dir =
@@ -694,11 +731,19 @@ fn every_answer_is_what_board_toml_says() {
         json!({ "name": "doubled" }),
     );
 
-    // The board's journal (this machine's, here).
+    // The board's logs, a page at a time: the newest, then back with `before` to the oldest line kept.
+    for i in 0..12 {
+        bridge.push_orion_log(&format!("conformance log line {i:02}"));
+    }
+    page_back(&bridge, "board.logs.fetch", "limit");
+    // The board's journal (this machine's, here), the same way when this machine keeps one.
     check(
         "board.journal",
         &bridge.call("board.journal", json!({ "lines": 5 })),
     );
+    if bridge.call("board.journal", json!({ "lines": 2 })).is_ok() {
+        page_back(&bridge, "board.journal", "lines");
+    }
     check(
         "board.journal.units",
         &bridge.call("board.journal.units", json!({})),

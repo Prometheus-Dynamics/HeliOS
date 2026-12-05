@@ -1,5 +1,6 @@
-//! The board's journal, read with `journalctl -o json`: the newest lines of one unit or of all, the lines after a
-//! cursor (follow mode: the UI asks again with the cursor it was given), and the units the journal has lines of.
+//! The board's journal, read with `journalctl -o json`, a page at a time: the newest lines of one unit or of all,
+//! the oldest lines after a cursor (follow mode asks again with `next`), or the newest before one (paging back
+//! with `older`); and the units the journal has lines of. A page is cut to fit an answer ([`PAGE_BYTES`]).
 //! helios-api reads it as a member of `systemd-journal` (its unit says so on a Raze); where it may not read the
 //! journal, the call says what journalctl said.
 
@@ -15,6 +16,9 @@ pub const MAX_LINES: u64 = 2000;
 const MAX_OUTPUT: u64 = 8 * 1024 * 1024;
 /// How long journalctl may take.
 const WAIT: Duration = Duration::from_secs(5);
+/// The most entry JSON one page holds: well inside a frame of an Orion session (64 KiB), which a run's whole
+/// output must fit (as `board.pipeline.catalog`'s pages).
+pub const PAGE_BYTES: usize = 32 * 1024;
 
 /// What `board.journal` asks for.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -23,8 +27,10 @@ pub struct Ask {
     pub unit: Option<String>,
     /// At most this many, the newest.
     pub lines: u64,
-    /// Only the lines after this cursor.
+    /// The oldest lines after this cursor.
     pub after: Option<String>,
+    /// The newest lines before this cursor.
+    pub before: Option<String>,
 }
 
 impl Ask {
@@ -43,17 +49,26 @@ impl Ask {
             return Err(format!("`{unit}` is not a unit name"));
         }
         let after = text("after");
-        if let Some(cursor) = &after
-            && (cursor.len() > 512 || !cursor.bytes().all(|b| b.is_ascii_graphic()))
-        {
-            return Err("the cursor is not one the journal gave".into());
+        let before = text("before");
+        for cursor in after.iter().chain(&before) {
+            if cursor.len() > 512 || !cursor.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err("the cursor is not one the journal gave".into());
+            }
+        }
+        if after.is_some() && before.is_some() {
+            return Err("ask for the lines `after` a cursor or `before` one, not both".into());
         }
         let lines = args
             .get("lines")
             .and_then(Value::as_u64)
             .unwrap_or(300)
             .clamp(1, MAX_LINES);
-        Ok(Self { unit, lines, after })
+        Ok(Self {
+            unit,
+            lines,
+            after,
+            before,
+        })
     }
 
     /// journalctl's arguments for this ask.
@@ -62,13 +77,23 @@ impl Ask {
             "--no-pager".to_owned(),
             "--quiet".to_owned(),
             "--output=json".to_owned(),
-            format!("--lines={}", self.lines),
         ];
+        match (&self.after, &self.before) {
+            // The oldest lines after it.
+            (Some(cursor), _) => {
+                args.push(format!("--lines=+{}", self.lines));
+                args.push(format!("--after-cursor={cursor}"));
+            }
+            // From it backwards: it and the lines before it, newest first.
+            (None, Some(cursor)) => {
+                args.push(format!("--lines={}", self.lines + 1));
+                args.push(format!("--cursor={cursor}"));
+                args.push("--reverse".to_owned());
+            }
+            (None, None) => args.push(format!("--lines={}", self.lines)),
+        }
         if let Some(unit) = &self.unit {
             args.push(format!("--unit={unit}"));
-        }
-        if let Some(cursor) = &self.after {
-            args.push(format!("--after-cursor={cursor}"));
         }
         args
     }
@@ -84,22 +109,75 @@ fn is_unit_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"@._:-\\".contains(&b))
 }
 
-/// The lines the ask names, oldest first, and the cursor to follow from (the last line's, or the one asked
-/// after when nothing is new).
+/// The page the ask names: its lines oldest first, `older` and `next` (the cursors to page back and to follow
+/// from) and whether it was cut to fit [`PAGE_BYTES`].
 pub fn read(ask: &Ask) -> Result<Value, String> {
-    let out = journalctl(&ask.journalctl_args())?;
-    let mut entries = Vec::new();
-    let mut cursor = ask.after.clone();
-    for line in out.lines() {
-        let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        if let Some(c) = fields.get("__CURSOR").and_then(Value::as_str) {
-            cursor = Some(c.to_owned());
+    Ok(page(&journalctl(&ask.journalctl_args())?, ask, PAGE_BYTES))
+}
+
+/// [`read`] of journalctl's output `out` for `ask`, entries cut to `budget` bytes.
+fn page(out: &str, ask: &Ask, budget: usize) -> Value {
+    let mut lines: Vec<(String, Value)> = out
+        .lines()
+        .filter_map(|line| match serde_json::from_str::<Value>(line) {
+            Ok(Value::Object(fields)) => Some((
+                fields
+                    .get("__CURSOR")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+                entry(&fields),
+            )),
+            _ => None,
+        })
+        .collect();
+    let backwards = ask.after.is_none() && ask.before.is_some();
+    if backwards {
+        // Newest first from the cursor itself: drop it, and put the rest oldest first.
+        if lines.first().map(|(c, _)| c) == ask.before.as_ref() {
+            lines.remove(0);
         }
-        entries.push(entry(&fields));
+        lines.truncate(ask.lines as usize);
+        lines.reverse();
     }
-    Ok(json!({ "entries": entries, "cursor": cursor }))
+    let read = lines.len();
+    // Cut: a follow page keeps its oldest lines, any other its newest.
+    let forward = ask.after.is_some();
+    let mut used = 0;
+    let mut fits = |(_, entry): &(String, Value)| {
+        let len = serde_json::to_vec(entry).map_or(0, |b| b.len()) + 1;
+        used += len;
+        used <= budget
+    };
+    let kept = if forward {
+        lines.iter().take_while(|l| fits(l)).count()
+    } else {
+        lines.iter().rev().take_while(|l| fits(l)).count()
+    };
+    if forward {
+        lines.truncate(kept);
+    } else {
+        lines.drain(..read - kept);
+    }
+    let truncated = kept < read;
+    let first = lines.first().map(|(c, _)| c.clone());
+    let last = lines.last().map(|(c, _)| c.clone());
+    // Older lines are there when this page follows a cursor, was cut, or is as long as asked.
+    let older = if forward || truncated || read as u64 >= ask.lines {
+        // An empty follow page starts after its cursor: paging back from it begins there.
+        first.or_else(|| ask.after.clone())
+    } else {
+        None
+    };
+    let next = last.or_else(|| ask.after.clone());
+    let entries: Vec<Value> = lines.into_iter().map(|(_, entry)| entry).collect();
+    json!({
+        "entries": entries,
+        "cursor": next,
+        "older": older,
+        "next": next,
+        "truncated": truncated,
+    })
 }
 
 /// The units the journal has lines of, sorted.
@@ -222,11 +300,19 @@ mod tests {
         );
         let follow = Ask::from_args(&json!({ "after": "s=abc;i=1f" })).unwrap();
         assert_eq!(follow.lines, 300);
+        let args = follow.journalctl_args();
+        assert!(args.contains(&"--after-cursor=s=abc;i=1f".to_owned()));
         assert!(
-            follow
-                .journalctl_args()
-                .contains(&"--after-cursor=s=abc;i=1f".to_owned())
+            args.contains(&"--lines=+300".to_owned()),
+            "the oldest after it"
         );
+        let back = Ask::from_args(&json!({ "before": "s=abc;i=1f", "lines": 5 })).unwrap();
+        assert_eq!(
+            back.journalctl_args()[3..],
+            ["--lines=6", "--cursor=s=abc;i=1f", "--reverse"]
+        );
+        assert!(Ask::from_args(&json!({ "after": "s=1", "before": "s=2" })).is_err());
+        assert!(Ask::from_args(&json!({ "before": "two words" })).is_err());
         assert_eq!(
             Ask::from_args(&json!({ "lines": 99999 })).unwrap().lines,
             MAX_LINES
@@ -235,6 +321,85 @@ mod tests {
         assert!(Ask::from_args(&json!({ "unit": "--root=/" })).is_err());
         assert!(Ask::from_args(&json!({ "unit": "a b" })).is_err());
         assert!(Ask::from_args(&json!({ "after": "two words" })).is_err());
+    }
+
+    /// journalctl's JSON for lines `seqs` (cursor `c<seq>`, message `line <seq>`), in that order.
+    fn output(seqs: impl IntoIterator<Item = u32>) -> String {
+        seqs.into_iter()
+            .map(|seq| {
+                json!({ "__CURSOR": format!("c{seq}"), "MESSAGE": format!("line {seq}") })
+                    .to_string()
+                    + "\n"
+            })
+            .collect()
+    }
+
+    fn texts(page: &Value) -> Vec<String> {
+        page["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["text"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn a_page_says_where_the_lines_before_and_after_it_are() {
+        let ask = |args: Value| Ask::from_args(&args).unwrap();
+        // The newest 3: older lines are there.
+        let newest = page(&output(8..=10), &ask(json!({ "lines": 3 })), PAGE_BYTES);
+        assert_eq!(texts(&newest), ["line 8", "line 9", "line 10"]);
+        assert_eq!(newest["older"], "c8");
+        assert_eq!(newest["next"], "c10");
+        assert_eq!(newest["cursor"], "c10");
+        assert_eq!(newest["truncated"], false);
+        // Fewer than asked: the oldest line is in it.
+        let all = page(&output(1..=2), &ask(json!({ "lines": 3 })), PAGE_BYTES);
+        assert_eq!(all["older"], Value::Null);
+
+        // Back from c8: journalctl gives c8 and what is before it, newest first.
+        let back = page(
+            &output([8, 7, 6, 5]),
+            &ask(json!({ "before": "c8", "lines": 3 })),
+            PAGE_BYTES,
+        );
+        assert_eq!(texts(&back), ["line 5", "line 6", "line 7"]);
+        assert_eq!(back["older"], "c5");
+        assert_eq!(back["next"], "c7");
+        let oldest = page(
+            &output([2, 1]),
+            &ask(json!({ "before": "c2", "lines": 3 })),
+            PAGE_BYTES,
+        );
+        assert_eq!(texts(&oldest), ["line 1"]);
+        assert_eq!(oldest["older"], Value::Null);
+
+        // Following: nothing new keeps the cursor.
+        let idle = page("", &ask(json!({ "after": "c10" })), PAGE_BYTES);
+        assert_eq!(idle["next"], "c10");
+        assert_eq!(idle["older"], "c10");
+    }
+
+    #[test]
+    fn a_page_too_big_is_cut_and_says_so() {
+        let one = serde_json::to_vec(&entry(json!({ "MESSAGE": "line 10" }).as_object().unwrap()))
+            .unwrap()
+            .len()
+            + 1;
+        let budget = 2 * one;
+        let ask = |args: Value| Ask::from_args(&args).unwrap();
+        let newest = page(&output(10..=13), &ask(json!({ "lines": 4 })), budget);
+        assert_eq!(texts(&newest), ["line 12", "line 13"]);
+        assert_eq!(newest["truncated"], true);
+        assert_eq!(newest["older"], "c12");
+        let follow = page(
+            &output(10..=13),
+            &ask(json!({ "after": "c9", "lines": 4 })),
+            budget,
+        );
+        assert_eq!(texts(&follow), ["line 10", "line 11"]);
+        assert_eq!(follow["next"], "c11");
+        assert_eq!(follow["truncated"], true);
     }
 
     #[test]

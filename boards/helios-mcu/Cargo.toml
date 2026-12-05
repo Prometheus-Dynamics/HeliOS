@@ -35,6 +35,11 @@ esp-ws2812 = ["dep:esp-hal", "dep:lemnos-driver-ws2812"]
 esp-usb-serial-jtag = ["dep:esp-hal"]
 # The chip's id (its factory MAC) and restart.
 esp-system = ["dep:esp-hal"]
+# A screen backlight dimmed by the LEDC's PWM (`esp::PwmBacklight`), on chips whose esp-hal has the LEDC.
+esp-ledc = ["dep:esp-hal"]
+# The settings a user chose, kept in the image's `nvs` partition (`esp::settings_store`). The board crate's
+# esp-bootloader-esp-idf dependency names the chip.
+esp-flash = ["dep:esp-hal", "dep:esp-storage", "dep:esp-bootloader-esp-idf"]
 st7789-tuning = ["dep:lemnos-contract-display", "dep:lemnos-driver-st7789", "dep:lemnos-hal"]
 # Bench builds only: the call `support.panic`, which answers and then panics, for the panic path's proof.
 # A shipping image never has it: scripts/build-product.sh fails a firmware image that holds the call.
@@ -47,7 +52,9 @@ eidos-aruco = { workspace = true }
 eidos-core = { workspace = true }
 eidos-detectors = { workspace = true }
 eidos-frame = { workspace = true }
+esp-bootloader-esp-idf = { version = "0.6.0", optional = true }
 esp-hal = { version = "1.2.3", optional = true, features = ["unstable"] }
+esp-storage = { version = "0.10.0", optional = true }
 lemnos-contract-display = { workspace = true, optional = true }
 lemnos-driver-st7789 = { workspace = true, optional = true }
 lemnos-driver-ws2812 = { workspace = true, optional = true }

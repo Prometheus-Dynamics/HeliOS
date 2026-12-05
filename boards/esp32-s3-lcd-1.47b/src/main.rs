@@ -263,7 +263,8 @@ fn main() -> ! {
     }
 
     // 5. ST7789T on SPI2; the backlight (GPIO46) stays off until the dashboard's first paint.
-    let backlight = Output::new(peripherals.GPIO46, Level::Low, OutputConfig::default());
+    let backlight = helios_mcu::esp::PwmBacklight::new(peripherals.LEDC, peripherals.GPIO46, false)
+        .expect("the LEDC takes the backlight's timer and channel");
     let lcd_cs = Output::new(peripherals.GPIO42, Level::High, OutputConfig::default());
     let lcd_dc = Output::new(peripherals.GPIO41, Level::High, OutputConfig::default());
     let mut lcd_rst = Output::new(peripherals.GPIO39, Level::High, OutputConfig::default());
@@ -299,7 +300,17 @@ fn main() -> ! {
         info.width, info.height, info.format
     );
 
+    // The settings a user chose, kept across a restart in the image's `nvs` partition.
+    let settings = helios_mcu::esp::settings_store(
+        helios_mcu::esp::FlashStorage::new(peripherals.FLASH)
+        // The other core is parked while the flash is written.
+        .multicore_auto_park(),
+    );
+    if settings.is_none() {
+        helios_mcu::log!("WARNING: no `nvs` partition: settings are not kept across a restart");
+    }
     let board = S3Board {
+        settings,
         screen: S3Screen::new(display, fb, backlight),
         led,
         imu,

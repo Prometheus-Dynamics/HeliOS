@@ -102,6 +102,31 @@ pub fn for_each_member<'a>(text: &'a str, mut f: impl FnMut(&str, &'a str)) -> b
     }
 }
 
+/// Calls `f` with each element of the array `text`, as its JSON text. `false` if `text` is not an array.
+pub fn for_each_element<'a>(text: &'a str, mut f: impl FnMut(&'a str)) -> bool {
+    let s = text.as_bytes();
+    let mut i = skip_ws(s, 0);
+    if s.get(i) != Some(&b'[') {
+        return false;
+    }
+    i = skip_ws(s, i + 1);
+    if s.get(i) == Some(&b']') {
+        return true;
+    }
+    loop {
+        let Some(end) = value_end(s, i) else {
+            return false;
+        };
+        f(&text[i..end]);
+        i = skip_ws(s, end);
+        match s.get(i) {
+            Some(b',') => i = skip_ws(s, i + 1),
+            Some(b']') => return true,
+            _ => return false,
+        }
+    }
+}
+
 /// The value of member `key` of the object `text`, as JSON text; `None` if absent or `text` is not an object.
 pub fn member<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     let mut found = None;

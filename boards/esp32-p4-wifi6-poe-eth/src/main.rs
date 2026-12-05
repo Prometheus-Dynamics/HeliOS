@@ -2821,7 +2821,17 @@ fn main() -> ! {
 
     // Without the camera (absent, or its self-check failed) the board runs the HeliOS core loop on the
     // rendered 640x480 scene, in the PSRAM the benchmarks used.
+    // The settings a user chose, kept across a restart in the image's `nvs` partition.
+    let settings = helios_mcu::esp::settings_store(
+        helios_mcu::esp::FlashStorage::new(peripherals.FLASH)
+        // The other core is parked while the flash is written.
+        .multicore_auto_park(),
+    );
+    if settings.is_none() {
+        helios_mcu::log!("WARNING: no `nvs` partition: settings are not kept across a restart");
+    }
     let board = P4Board {
+        settings,
         screen: DsiScreen::new(dpi, dsi_mcu_present.then_some(i2c)),
         delay,
     };

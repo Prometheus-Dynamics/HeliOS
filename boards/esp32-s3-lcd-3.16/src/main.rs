@@ -283,7 +283,9 @@ fn main() -> ! {
     );
 
     // 3. Backlight off (GPIO6 high: it is active low) until the dashboard's first paint.
-    let backlight = Output::new(peripherals.GPIO6, Level::High, OutputConfig::default());
+    // Active low: off until the dashboard's first paint.
+    let backlight = helios_mcu::esp::PwmBacklight::new(peripherals.LEDC, peripherals.GPIO6, true)
+        .expect("the LEDC takes the backlight's timer and channel");
 
     // 4. The shared sensor bus: QMI8658 IMU and PCF85063 RTC.
     let i2c = I2c::new(
@@ -440,7 +442,17 @@ fn main() -> ! {
     };
     let screen = DpiScreen::start(dpi, [fb_a, fb_b], descs, backlight);
 
+    // The settings a user chose, kept across a restart in the image's `nvs` partition.
+    let settings = helios_mcu::esp::settings_store(
+        helios_mcu::esp::FlashStorage::new(peripherals.FLASH)
+        // The other core is parked while the flash is written.
+        .multicore_auto_park(),
+    );
+    if settings.is_none() {
+        helios_mcu::log!("WARNING: no `nvs` partition: settings are not kept across a restart");
+    }
     let board = S316Board {
+        settings,
         screen,
         imu,
         fusion: ComplementaryFixed::default(),

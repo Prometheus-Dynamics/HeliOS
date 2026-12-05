@@ -19,7 +19,7 @@ use crate::pins::{LCD_HEIGHT, LCD_WIDTH};
 /// The shared I2C0 bus, as each device on it holds it.
 pub type I2cBus<'b, 'd> = RefCellDevice<'b, I2c<'d, Blocking>>;
 
-/// The backlight's PWM duty when lit (of 255).
+/// The backlight's PWM duty at full brightness (of 255).
 const BACKLIGHT_DUTY: u8 = 220;
 
 /// The panel: SPI2 with DMA for the pixels from its framebuffer, and the CH32V003 expander for its backlight (and
@@ -48,9 +48,9 @@ impl Screen for C3Screen<'_, '_> {
         self.blitter.wait_pending();
     }
 
-    fn set_backlight(&mut self, on: bool) {
+    fn set_backlight(&mut self, level: u8) {
         if let Some(exp) = self.expander.as_mut() {
-            let duty = if on { BACKLIGHT_DUTY } else { 0 };
+            let duty = (u16::from(BACKLIGHT_DUTY) * u16::from(level.min(100)) / 100) as u8;
             if exp.set_backlight(duty, &mut self.delay).is_err() {
                 helios_mcu::log!("WARNING: CH32V003 backlight PWM write failed");
             }
@@ -60,6 +60,8 @@ impl Screen for C3Screen<'_, '_> {
 
 /// The drivers `main` brought up.
 pub struct C3Board<'b, 'd> {
+    /// The settings a user chose, kept in the `nvs` partition (`None`: the image has none).
+    pub settings: Option<helios_mcu::stored::Stored<helios_mcu::esp::EspFlash>>,
     pub screen: C3Screen<'b, 'd>,
     pub tsens: Option<TemperatureSensor<'d>>,
     pub imu: Option<Qmi8658<I2cBus<'b, 'd>>>,
@@ -96,6 +98,14 @@ impl<'b, 'd> Board for C3Board<'b, 'd> {
 
     fn screen(&mut self) -> &mut C3Screen<'b, 'd> {
         &mut self.screen
+    }
+
+    fn load_settings(&mut self, buf: &mut [u8]) -> usize {
+        self.settings.as_mut().map_or(0, |store| store.load(buf))
+    }
+
+    fn store_settings(&mut self, bytes: &[u8]) -> bool {
+        self.settings.as_mut().is_some_and(|store| store.store(bytes))
     }
 
     fn delay_us(&mut self, us: u32) {

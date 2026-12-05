@@ -44,7 +44,7 @@ impl<'d> DsiScreen<'d> {
             latch_pending: false,
             vsync_timeouts: 0,
         };
-        screen.set_backlight(false);
+        screen.set_backlight(0);
         screen
     }
 
@@ -103,9 +103,10 @@ impl Screen for DsiScreen<'_> {
         self.latch_pending = false;
     }
 
-    fn set_backlight(&mut self, on: bool) {
+    fn set_backlight(&mut self, level: u8) {
         if let Some(i2c) = self.panel_i2c.as_mut() {
-            let level = if on { BACKLIGHT_ON } else { 0x00 };
+            // The panel MCU's level, scaled from the one it is lit at.
+            let level = (u16::from(BACKLIGHT_ON) * u16::from(level.min(100)) / 100) as u8;
             let _ = i2c.write(PANEL_MCU_ADDR, &[BACKLIGHT_REG, level]);
         }
     }

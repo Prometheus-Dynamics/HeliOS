@@ -14,6 +14,8 @@ use crate::{BOARD_CAPS, L2_HEAP_BYTES, PSRAM_HEAP_BYTES, PSRAM_STATIC_BYTES, rea
 
 /// The drivers `main` brought up.
 pub struct P4Board<'d> {
+    /// The settings a user chose, kept in the `nvs` partition (`None`: the image has none).
+    pub settings: Option<helios_mcu::stored::Stored<helios_mcu::esp::EspFlash>>,
     pub screen: DsiScreen<'d>,
     pub delay: Delay,
 }
@@ -40,6 +42,14 @@ impl<'d> Board for P4Board<'d> {
 
     fn screen(&mut self) -> &mut DsiScreen<'d> {
         &mut self.screen
+    }
+
+    fn load_settings(&mut self, buf: &mut [u8]) -> usize {
+        self.settings.as_mut().map_or(0, |store| store.load(buf))
+    }
+
+    fn store_settings(&mut self, bytes: &[u8]) -> bool {
+        self.settings.as_mut().is_some_and(|store| store.store(bytes))
     }
 
     fn delay_us(&mut self, us: u32) {

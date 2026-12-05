@@ -291,6 +291,8 @@ impl Bridge {
             "keep_last": 3,
             "security": false,
             "channel": "next",
+            // The board's status LED and backlight, in percent (an MCU board dims them; here it is kept).
+            "brightness": 100,
             // The board's web UI follows the system's light or dark until a user picks one.
             "theme": "system",
         }) {
@@ -521,6 +523,13 @@ impl Bridge {
         (last, updates)
     }
 
+    /// A line as if Orion's log topic had carried it (the conformance test pages through them).
+    #[cfg(test)]
+    pub(crate) fn push_orion_log(&self, text: &str) {
+        let mut logs = self.orion_logs.lock().unwrap_or_else(|e| e.into_inner());
+        logs.push_back((now_ms(), text.to_owned()));
+    }
+
     pub fn log_line(&self, line: &str) {
         let mut logs = self.app_logs.lock().unwrap_or_else(|e| e.into_inner());
         logs.push_back(format!("[{}] {line}", now_ms()));
@@ -642,6 +651,12 @@ impl Bridge {
             }
             "settings.set" => {
                 if let Some(obj) = args.as_object() {
+                    if let Some(brightness) = obj.get("brightness")
+                        && !brightness.is_null()
+                        && !brightness.as_u64().is_some_and(|b| b <= 100)
+                    {
+                        return Err("settings.set: `brightness` is a percent, 0 to 100".to_owned());
+                    }
                     let mut cur = self.settings.lock().unwrap_or_else(|e| e.into_inner());
                     cur.choose(obj);
                     let next = cur.merged();
@@ -891,8 +906,15 @@ impl Bridge {
                 let limit = args
                     .get("limit")
                     .and_then(Value::as_u64)
-                    .map_or(300, |n| (n as usize).clamp(20, 2000));
-                Ok(self.fetch_local_logs(limit))
+                    .map_or(300, |n| (n as usize).clamp(1, 2000));
+                let (entries, files_read) = self.fetch_local_logs();
+                logs_page(
+                    entries,
+                    files_read,
+                    &args,
+                    limit,
+                    crate::journal::PAGE_BYTES,
+                )
             }
             "board.journal" => crate::journal::read(&crate::journal::Ask::from_args(&args)?),
             "board.journal.units" => crate::journal::units(),
@@ -1003,7 +1025,9 @@ impl Bridge {
         })
     }
 
-    fn fetch_local_logs(&self, limit: usize) -> Value {
+    /// Every log line this board can give, oldest first: Orion's, then each log file's (its last 64 KiB), and
+    /// the files read.
+    fn fetch_local_logs(&self) -> (Vec<Value>, Vec<String>) {
         let mut entries: Vec<Value> = Vec::new();
         let mut files_read: Vec<String> = Vec::new();
 
@@ -1048,7 +1072,7 @@ impl Bridge {
                 let text = String::from_utf8_lossy(slice);
                 let src = p.display().to_string();
                 files_read.push(src.clone());
-                for line in text.lines().filter(|l| !l.trim().is_empty()).take(limit) {
+                for line in text.lines().filter(|l| !l.trim().is_empty()) {
                     entries.push(json!({
                         "source": src,
                         "unit": infer_unit(line),
@@ -1059,15 +1083,90 @@ impl Bridge {
             }
         }
 
-        if entries.len() > limit {
-            entries.drain(0..entries.len() - limit);
-        }
-        json!({
-            "entries": entries,
-            "roots_checked": ["orion.log", "/data/logs", "/var/log"],
-            "files_read": files_read,
-        })
+        (entries, files_read)
     }
+}
+
+/// A page of `entries` (oldest first), as `board.logs.fetch` answers: at most `limit` lines, after the cursor
+/// `after` (the oldest of them) or before `before` (the newest), or the newest; cut to `budget` bytes of entry
+/// JSON. A cursor is a line's place in the list.
+fn logs_page(
+    mut entries: Vec<Value>,
+    files_read: Vec<String>,
+    args: &Value,
+    limit: usize,
+    budget: usize,
+) -> Result<Value, String> {
+    let cursor = |key: &str| -> Result<Option<usize>, String> {
+        match args
+            .get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            None => Ok(None),
+            Some(text) => text.parse().map(Some).map_err(|_| {
+                format!("board.logs.fetch: `{key}` {text:?} is not a cursor of this board")
+            }),
+        }
+    };
+    let (after, before) = (cursor("after")?, cursor("before")?);
+    if after.is_some() && before.is_some() {
+        return Err(
+            "board.logs.fetch: ask for the lines `after` a cursor or `before` one, not both".into(),
+        );
+    }
+    // The window, as places in the list.
+    let (mut start, mut end) = match (after, before) {
+        (Some(a), _) => {
+            let start = (a + 1).min(entries.len());
+            (start, (start + limit).min(entries.len()))
+        }
+        (None, b) => {
+            let end = b.unwrap_or(entries.len()).min(entries.len());
+            (end.saturating_sub(limit), end)
+        }
+    };
+    let size = |entry: &Value| serde_json::to_vec(entry).map_or(0, |b| b.len()) + 1;
+    let mut used = 0;
+    let read = end - start;
+    if after.is_some() {
+        let kept = entries[start..end]
+            .iter()
+            .take_while(|e| {
+                used += size(e);
+                used <= budget
+            })
+            .count();
+        end = start + kept;
+    } else {
+        let kept = entries[start..end]
+            .iter()
+            .rev()
+            .take_while(|e| {
+                used += size(e);
+                used <= budget
+            })
+            .count();
+        start = end - kept;
+    }
+    let truncated = end - start < read;
+    let older = (start > 0).then(|| start.to_string());
+    // The last line's place; an empty page's is just before where it starts.
+    let next = if end > start {
+        Some(end - 1)
+    } else {
+        start.checked_sub(1)
+    };
+    let next = next.map(|n| n.to_string());
+    let page: Vec<Value> = entries.drain(start..end).collect();
+    Ok(json!({
+        "entries": page,
+        "roots_checked": ["orion.log", "/data/logs", "/var/log"],
+        "files_read": files_read,
+        "older": older,
+        "next": next,
+        "truncated": truncated,
+    }))
 }
 
 /// Where a board that can restart its applications alone takes the ask (raze-base's raze-apps-restart.path).
@@ -3241,6 +3340,57 @@ fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn logs_come_in_pages_with_cursors_and_are_cut_to_fit() {
+        let lines = |n: usize| -> Vec<Value> {
+            (0..n)
+                .map(|i| json!({ "text": format!("l{i:02}") }))
+                .collect()
+        };
+        let texts = |page: &Value| -> Vec<String> {
+            page["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["text"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let newest = logs_page(lines(10), vec![], &json!({}), 3, usize::MAX).unwrap();
+        assert_eq!(texts(&newest), ["l07", "l08", "l09"]);
+        assert_eq!(
+            (&newest["older"], &newest["next"]),
+            (&json!("7"), &json!("9"))
+        );
+        let back = logs_page(lines(10), vec![], &json!({ "before": "7" }), 5, usize::MAX).unwrap();
+        assert_eq!(texts(&back), ["l02", "l03", "l04", "l05", "l06"]);
+        let oldest =
+            logs_page(lines(10), vec![], &json!({ "before": "2" }), 5, usize::MAX).unwrap();
+        assert_eq!(texts(&oldest), ["l00", "l01"]);
+        assert_eq!(oldest["older"], Value::Null);
+        let follow = logs_page(lines(10), vec![], &json!({ "after": "4" }), 2, usize::MAX).unwrap();
+        assert_eq!(texts(&follow), ["l05", "l06"]);
+        assert_eq!(follow["next"], "6");
+        let idle = logs_page(lines(10), vec![], &json!({ "after": "9" }), 2, usize::MAX).unwrap();
+        assert!(texts(&idle).is_empty());
+        assert_eq!(idle["next"], "9");
+
+        let one = serde_json::to_vec(&json!({ "text": "l00" })).unwrap().len() + 1;
+        let cut = logs_page(lines(10), vec![], &json!({}), 10, 3 * one).unwrap();
+        assert_eq!(texts(&cut), ["l07", "l08", "l09"]);
+        assert_eq!(cut["truncated"], true);
+        assert!(
+            logs_page(
+                lines(1),
+                vec![],
+                &json!({ "after": "1", "before": "2" }),
+                1,
+                1
+            )
+            .is_err()
+        );
+        assert!(logs_page(lines(1), vec![], &json!({ "after": "x" }), 1, 1).is_err());
+    }
 
     /// The Linux board's entry is a `board` of `api/board.toml`, as an MCU board's is.
     #[test]

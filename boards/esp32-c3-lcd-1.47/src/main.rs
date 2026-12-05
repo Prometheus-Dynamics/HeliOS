@@ -444,7 +444,15 @@ fn main() -> ! {
         LCD_Y_OFFSET,
     );
 
+    // The settings a user chose, kept across a restart in the image's `nvs` partition.
+    let settings = helios_mcu::esp::settings_store(
+        helios_mcu::esp::FlashStorage::new(peripherals.FLASH),
+    );
+    if settings.is_none() {
+        helios_mcu::log!("WARNING: no `nvs` partition: settings are not kept across a restart");
+    }
     let mut board = C3Board {
+        settings,
         screen: C3Screen {
             blitter,
             fb,

@@ -9,11 +9,11 @@ use esp_hal::{
         BurstConfig, DmaDescriptor, DmaDescriptorFlags, DmaTxBuffer, ExternalBurstConfig,
         Preparation, aligned::DmaAlignedMut,
     },
-    gpio::Output,
     lcd_cam::lcd::dpi::{Dpi, DpiTransfer},
     peripherals::{DMA, LCD_CAM},
 };
 use helios_mcu::Screen;
+use helios_mcu::esp::PwmBacklight;
 
 use crate::pins::{FRAME_BYTES, LCD_HEIGHT, LCD_WIDTH};
 
@@ -130,14 +130,14 @@ fn restart_dma_at(head: *mut DmaDescriptor) {
     ch.out_link().modify(|_, w| w.outlink_start().set_bit());
 }
 
-/// The panel's two framebuffers and the DMA that scans them; the backlight is active low.
+/// The panel's two framebuffers and the DMA that scans them; the backlight (active low) is dimmed by the LEDC's PWM.
 pub struct DpiScreen<'d> {
     fbs: [&'static mut [u8]; 2],
     heads: [*mut DmaDescriptor; 2],
     front: usize,
     flip_pending: bool,
     _transfer: DpiTransfer<'d, CircularPsramStart, Blocking>,
-    backlight: Output<'d>,
+    backlight: PwmBacklight,
 }
 
 impl<'d> DpiScreen<'d> {
@@ -147,7 +147,7 @@ impl<'d> DpiScreen<'d> {
         dpi: Dpi<'d, Blocking>,
         fbs: [&'static mut [u8]; 2],
         descs: [&'static mut [DmaDescriptor; NUM_DESCS]; 2],
-        backlight: Output<'d>,
+        backlight: PwmBacklight,
     ) -> Self {
         let [desc_a, desc_b] = descs;
         init_circular_chain(desc_a, fbs[0].as_mut_ptr());
@@ -203,11 +203,7 @@ impl Screen for DpiScreen<'_> {
         }
     }
 
-    fn set_backlight(&mut self, on: bool) {
-        if on {
-            self.backlight.set_low();
-        } else {
-            self.backlight.set_high();
-        }
+    fn set_backlight(&mut self, level: u8) {
+        self.backlight.set(level);
     }
 }

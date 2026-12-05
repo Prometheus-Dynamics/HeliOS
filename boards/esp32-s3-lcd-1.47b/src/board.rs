@@ -10,6 +10,7 @@ use esp_hal::{
     i2c::master::I2c,
     spi::master::Spi,
 };
+use helios_mcu::esp::PwmBacklight;
 use helios_mcu::{
     Attitude, Board, HeapUse, Screen,
     dashboard::{BoardCaps, PixelOrder},
@@ -29,17 +30,17 @@ use crate::{FB_STRIDE, PSRAM_HEAP_BYTES, PSRAM_STATIC_BYTES, PSRAM_TOTAL_KB, SRA
 pub type PanelBus<'d> =
     SpiCommandBus<ExclusiveDevice<Spi<'d, Blocking>, Output<'d>, NoDelay>, Output<'d>>;
 
-/// The ST7789T on SPI2, its framebuffer and its backlight on GPIO46. The framebuffer is in PSRAM, which the SPI
+/// The ST7789T on SPI2, its framebuffer and its backlight on GPIO46 (dimmed by the LEDC's PWM). The framebuffer is in PSRAM, which the SPI
 /// DMA blitter does not read, so the CPU sends the rows and a send is done when it returns.
 pub struct S3Screen<'d> {
     display: St7789<PanelBus<'d>>,
     fb: &'static mut [u8],
-    backlight: Output<'d>,
+    backlight: PwmBacklight,
     failed_sends: u32,
 }
 
 impl<'d> S3Screen<'d> {
-    pub fn new(display: St7789<PanelBus<'d>>, fb: &'static mut [u8], backlight: Output<'d>) -> Self {
+    pub fn new(display: St7789<PanelBus<'d>>, fb: &'static mut [u8], backlight: PwmBacklight) -> Self {
         Self {
             display,
             fb,
@@ -82,17 +83,15 @@ impl Screen for S3Screen<'_> {
 
     fn wait_pending(&mut self) {}
 
-    fn set_backlight(&mut self, on: bool) {
-        if on {
-            self.backlight.set_high();
-        } else {
-            self.backlight.set_low();
-        }
+    fn set_backlight(&mut self, level: u8) {
+        self.backlight.set(level);
     }
 }
 
 /// The drivers `main` brought up.
 pub struct S3Board<'d> {
+    /// The settings a user chose, kept in the `nvs` partition (`None`: the image has none).
+    pub settings: Option<helios_mcu::stored::Stored<helios_mcu::esp::EspFlash>>,
     pub screen: S3Screen<'d>,
     pub led: Ws2812Rmt<'d>,
     pub imu: Option<Qmi8658<I2c<'d, Blocking>>>,
@@ -131,6 +130,14 @@ impl<'d> Board for S3Board<'d> {
 
     fn screen(&mut self) -> &mut S3Screen<'d> {
         &mut self.screen
+    }
+
+    fn load_settings(&mut self, buf: &mut [u8]) -> usize {
+        self.settings.as_mut().map_or(0, |store| store.load(buf))
+    }
+
+    fn store_settings(&mut self, bytes: &[u8]) -> bool {
+        self.settings.as_mut().is_some_and(|store| store.store(bytes))
     }
 
     fn delay_us(&mut self, us: u32) {

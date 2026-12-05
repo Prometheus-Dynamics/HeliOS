@@ -253,18 +253,30 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.logs.fetch",
         module: Module::Board,
-        summary: "The board's recent log lines, newest last",
-        args: &[Arg {
-            name: "limit",
-            ty: "u64",
-            default: Some("300"),
-        }],
+        summary: "The board's recent log lines, newest last, a page at a time: `older` asked as `before` gives the page before, `next` asked as `after` the lines after, not both (`limit` lines at most, fewer when the page is cut to fit an answer, which `truncated` says)",
+        args: &[
+            Arg {
+                name: "limit",
+                ty: "u64",
+                default: Some("300"),
+            },
+            Arg {
+                name: "after",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "before",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
         ok: "logs",
     },
     Call {
         name: "board.journal",
         module: Module::Board,
-        summary: "The board's journal: the newest lines of one unit or of all, oldest first; with `after`, only the lines after that cursor (follow mode asks again with the cursor it was given)",
+        summary: "The board's journal: the newest lines of one unit or of all, oldest first; with `after`, the oldest lines after that cursor (follow mode asks again with `next`); with `before`, the newest lines before it (`older` pages back); not both. A page is cut to fit an answer, which `truncated` says",
         args: &[
             Arg {
                 name: "unit",
@@ -278,6 +290,11 @@ pub const CALLS: &[Call] = &[
             },
             Arg {
                 name: "after",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "before",
                 ty: "string",
                 default: Some(""),
             },
@@ -1602,6 +1619,18 @@ pub const SHAPES: &[Shape] = &[
                 name: "cursor",
                 ty: "?string",
             },
+            Field {
+                name: "older",
+                ty: "?string",
+            },
+            Field {
+                name: "next",
+                ty: "?string",
+            },
+            Field {
+                name: "truncated",
+                ty: "bool",
+            },
         ],
     },
     Shape {
@@ -1675,6 +1704,18 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "files_read",
                 ty: "[string]",
+            },
+            Field {
+                name: "older",
+                ty: "?string",
+            },
+            Field {
+                name: "next",
+                ty: "?string",
+            },
+            Field {
+                name: "truncated",
+                ty: "bool",
             },
         ],
     },
@@ -2090,6 +2131,10 @@ pub const SHAPES: &[Shape] = &[
                 name: "channel",
                 ty: "string",
             },
+            Field {
+                name: "brightness",
+                ty: "u8",
+            },
         ],
     },
     Shape {
@@ -2123,6 +2168,10 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "text",
                 ty: "string",
+            },
+            Field {
+                name: "truncated",
+                ty: "?bool",
             },
         ],
     },
