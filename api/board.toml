@@ -236,6 +236,27 @@ args = [{ name = "camera", type = "string", default = "" }, { name = "width", ty
 ok = "calibration_file"
 
 [[call]]
+name = "calibration.put"
+module = "calibration"
+summary = "Imports a calibration (eidos:camera_calibration: `lens` pinhole or fisheye, `fx`, `fy`, `cx`, `cy`, `skew`, `k1` to `k6`, `p1`, `p2`, and `uncertainty` and `prior` as a solve gives them) of `camera` (a stream or a camera) for `width` x `height`: checked (focal lengths over 0, the principal point inside the image, no other field), stored as calibration.save stores a solve's, and the tag graph runs again with it when it reads that stream"
+args = [{ name = "camera", type = "string", default = "" }, { name = "width", type = "u32" }, { name = "height", type = "u32" }, { name = "calibration", type = "json" }]
+ok = "calibration_saved"
+
+[[call]]
+name = "camera.mount.get"
+module = "calibration"
+summary = "Where `camera` (a stream or a camera; empty: the first) sits on the robot, as camera.mount.set keeps it; `transform` null before one is set"
+args = [{ name = "camera", type = "string", default = "" }]
+ok = "camera_mount"
+
+[[call]]
+name = "camera.mount.set"
+module = "calibration"
+summary = "Keeps where `camera` sits on the robot, on /data beside its calibrations: `transform` is rig_from_camera (eidos:camera_extrinsics), the camera's optical frame (x right, y down, z forward) in the robot's frame, as {translation: {x, y, z} in metres, rotation: {w, x, y, z} a quaternion, made unit length}. The tag graph takes it as its extrinsics, running again when it reads that stream"
+args = [{ name = "camera", type = "string", default = "" }, { name = "transform", type = "json" }]
+ok = "camera_mount"
+
+[[call]]
 name = "calibration.stop"
 module = "calibration"
 summary = "Ends the calibration session"
@@ -627,6 +648,11 @@ fields = [{ name = "camera", type = "string" }, { name = "path", type = "string"
 
 [shape.calibration_file]
 fields = [{ name = "camera", type = "string" }, { name = "width", type = "u32" }, { name = "height", type = "u32" }, { name = "calibration", type = "json" }]
+
+# A camera's mount: `transform` as camera.mount.set keeps it (null before one is set); `path` and `tag_graph` (what
+# became of the running tag graph) answer a set.
+[shape.camera_mount]
+fields = [{ name = "camera", type = "string" }, { name = "transform", type = "?json" }, { name = "path", type = "?string" }, { name = "tag_graph", type = "?string" }]
 
 [shape.calibration_stopped]
 fields = [{ name = "stopped", type = "string" }, { name = "camera", type = "string" }, { name = "socket", type = "string" }]

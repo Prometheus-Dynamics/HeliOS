@@ -31,10 +31,12 @@ use daedalus_graph::{
     NodeKindDoc, PortRefDoc,
 };
 use daedalus_types::Scalar;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 /// Where saved calibrations are kept unless `HELIOS_CALIBRATIONS` says otherwise.
 pub const DEFAULT_DIR: &str = "/data/calibrations";
+/// The file a camera's mount is kept in, beside its calibrations (`<root>/<stream>/mount.json`).
+const MOUNT_FILE: &str = "mount.json";
 /// The calibration graph's name in daedalusd.
 const GRAPH_NAME: &str = "calibration";
 /// How long a capture waits for the frame that answers it.
@@ -120,6 +122,7 @@ impl CalibrationBridge {
             "calibration.reset" => self.reset(args),
             "calibration.solve" => self.solve(args),
             "calibration.get" => get(&self.root, &self.styx_dir, args),
+            "camera.mount.get" => self.mount_get(args),
             "calibration.stop" => self.stop(args),
             _ => Err(format!("`{name}` is not on this board")),
         }
@@ -481,6 +484,49 @@ impl CalibrationBridge {
         })
     }
 
+    /// `calibration.put`: checks an imported calibration of a camera for its image size and stores it
+    /// as `calibration.save` stores a solve's.
+    pub fn put(&self, args: &Value) -> Result<Saved, String> {
+        let stream = camera_stream(&self.root, &self.styx_dir, &text(args, "camera"))?;
+        let size = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_u64)
+                .filter(|v| *v > 0 && *v <= u64::from(u32::MAX))
+        };
+        let (Some(width), Some(height)) = (size("width"), size("height")) else {
+            return Err(
+                "`width` and `height` are the image size the calibration is for, in pixels".into(),
+            );
+        };
+        let calibration = check_calibration(&args["calibration"], width, height)?;
+        let path = store_calibration(&self.root, &stream, &calibration)?;
+        Ok(Saved {
+            answer: json!({ "camera": stream, "path": path.display().to_string() }),
+            stream,
+        })
+    }
+
+    /// `camera.mount.get`: where a camera sits on the robot, `null` before one is set.
+    fn mount_get(&self, args: &Value) -> Result<Value, String> {
+        let stream = camera_stream(&self.root, &self.styx_dir, &text(args, "camera"))?;
+        Ok(json!({ "camera": stream, "transform": mount(&self.root, &stream) }))
+    }
+
+    /// `camera.mount.set`: keeps where a camera sits on the robot (`rig_from_camera`).
+    pub fn mount_set(&self, args: &Value) -> Result<Saved, String> {
+        let stream = camera_stream(&self.root, &self.styx_dir, &text(args, "camera"))?;
+        let transform = check_transform(&args["transform"])?;
+        let path = write_json(&camera_dir(&self.root, &stream)?, MOUNT_FILE, &transform)?;
+        Ok(Saved {
+            answer: json!({
+                "camera": stream,
+                "transform": transform,
+                "path": path.display().to_string(),
+            }),
+            stream,
+        })
+    }
+
     /// Ends the session here at once, whatever else is running, then stops its run.
     fn stop(&self, args: &Value) -> Result<Value, String> {
         let session = {
@@ -770,27 +816,47 @@ fn save_result(root: &Path, stream: &str, result: &Value, force: bool) -> Result
             reasons.join(", ")
         ));
     }
+    store_calibration(root, stream, calibration)
+}
+
+/// Writes `calibration` as `<root>/<stream>/<width>x<height>.json`, its own size.
+fn store_calibration(root: &Path, stream: &str, calibration: &Value) -> Result<PathBuf, String> {
     let (Some(width), Some(height)) = (
         calibration["width"].as_u64().filter(|w| *w > 0),
         calibration["height"].as_u64().filter(|h| *h > 0),
     ) else {
         return Err("the calibration names no image size".into());
     };
+    write_json(
+        &camera_dir(root, stream)?,
+        &format!("{width}x{height}.json"),
+        calibration,
+    )
+}
+
+/// A camera's directory under the root, made when missing.
+fn camera_dir(root: &Path, stream: &str) -> Result<PathBuf, String> {
     if stream.is_empty() || stream.contains('/') || stream.starts_with('.') {
-        return Err(format!("`{stream}` cannot name a calibration"));
+        return Err(format!("`{stream}` cannot name a camera's directory"));
     }
     let dir = root.join(stream);
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let path = dir.join(format!("{width}x{height}.json"));
-    let tmp = dir.join(format!("{width}x{height}.json.tmp"));
-    let bytes = serde_json::to_vec_pretty(calibration).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// Writes `value` as `<dir>/<name>`, atomically: a temporary file beside it, synced, renamed over
+/// it, and the directory synced.
+fn write_json(dir: &Path, name: &str, value: &Value) -> Result<PathBuf, String> {
+    let path = dir.join(name);
+    let tmp = dir.join(format!("{name}.tmp"));
+    let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
     let written = (|| {
         let mut file = File::create(&tmp)?;
         file.write_all(&bytes)?;
         file.write_all(b"\n")?;
         file.sync_all()?;
         fs::rename(&tmp, &path)?;
-        File::open(&dir)?.sync_all()
+        File::open(dir)?.sync_all()
     })();
     if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
@@ -799,13 +865,24 @@ fn save_result(root: &Path, stream: &str, result: &Value, force: bool) -> Result
     Ok(path)
 }
 
+/// Whether `path` names a saved calibration, `<width>x<height>.json` (a camera's directory also
+/// holds its `mount.json`).
+fn is_calibration_file(path: &Path) -> bool {
+    path.extension().is_some_and(|x| x == "json")
+        && path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.split_once('x'))
+            .is_some_and(|(w, h)| w.parse::<u32>().is_ok() && h.parse::<u32>().is_ok())
+}
+
 /// The newest saved calibration of `stream`, if any.
 pub fn newest(root: &Path, stream: &str) -> Option<Value> {
     let mut files: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(root.join(stream))
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter(|p| is_calibration_file(p))
         .filter_map(|p| Some((fs::metadata(&p).ok()?.modified().ok()?, p)))
         .collect();
     files.sort();
@@ -816,12 +893,7 @@ pub fn newest(root: &Path, stream: &str) -> Option<Value> {
 /// `calibration.get`: the saved calibration of a camera (a stream, or a camera whose stream is
 /// found as `calibration.start` finds it) at `width` x `height`, or its newest when they are 0.
 fn get(root: &Path, styx_dir: &Path, args: &Value) -> Result<Value, String> {
-    let camera = text(args, "camera");
-    let stream = if !camera.is_empty() && root.join(&camera).is_dir() {
-        camera.clone()
-    } else {
-        stream_of(&resolve_socket(styx_dir, &camera)?)
-    };
+    let stream = camera_stream(root, styx_dir, &text(args, "camera"))?;
     let size = |key: &str| args.get(key).and_then(Value::as_u64).unwrap_or(0);
     let (width, height) = (size("width"), size("height"));
     let calibration = if width == 0 && height == 0 {
@@ -844,6 +916,134 @@ fn get(root: &Path, styx_dir: &Path, args: &Value) -> Result<Value, String> {
         "height": calibration["height"],
         "calibration": calibration,
     }))
+}
+
+/// The stream `camera` names: a stream that has a directory under the root, else found as
+/// `calibration.start` finds it (a stream or a camera; empty: the first camera).
+fn camera_stream(root: &Path, styx_dir: &Path, camera: &str) -> Result<String, String> {
+    if !camera.is_empty() && !camera.contains('/') && root.join(camera).is_dir() {
+        return Ok(camera.to_owned());
+    }
+    Ok(stream_of(&resolve_socket(styx_dir, camera)?))
+}
+
+/// Where `stream`'s camera sits on the robot (`{translation, rotation}`, `rig_from_camera`), if set.
+pub fn mount(root: &Path, stream: &str) -> Option<Value> {
+    let bytes = fs::read(root.join(stream).join(MOUNT_FILE)).ok()?;
+    check_transform(&serde_json::from_slice(&bytes).ok()?).ok()
+}
+
+/// A mount as the tag detector's `extrinsics` constant (`eidos:camera_extrinsics`).
+pub fn extrinsics_lit(transform: &Value) -> Option<Lit> {
+    json_lit(&json!({ "rig_from_camera": transform }))
+}
+
+/// What a mount must be: `rig_from_camera`, the camera's optical frame (`x` right, `y` down, `z`
+/// forward) in the robot's frame, as `{translation: {x, y, z}` in metres, `rotation: {w, x, y, z}`
+/// a quaternion`}`. Answers it with the quaternion made unit length.
+fn check_transform(transform: &Value) -> Result<Value, String> {
+    const SHAPE: &str = "`transform` is {\"translation\": {x, y, z} in metres, \"rotation\": {w, x, y, z} a quaternion}: the camera's optical frame (x right, y down, z forward) in the robot's frame";
+    let part = |value: &Value, name: &str, keys: &[&str]| -> Result<Vec<f64>, String> {
+        let fields = value.as_object().ok_or(SHAPE)?;
+        if let Some(other) = fields.keys().find(|k| !keys.contains(&k.as_str())) {
+            return Err(format!(
+                "`transform.{name}.{other}` is not a field; {SHAPE}"
+            ));
+        }
+        keys.iter()
+            .map(|k| {
+                fields
+                    .get(*k)
+                    .and_then(Value::as_f64)
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| format!("`transform.{name}.{k}` is a finite number"))
+            })
+            .collect()
+    };
+    let fields = transform.as_object().ok_or(SHAPE)?;
+    if let Some(other) = fields
+        .keys()
+        .find(|k| *k != "translation" && *k != "rotation")
+    {
+        return Err(format!("`transform.{other}` is not a field; {SHAPE}"));
+    }
+    let t = part(&transform["translation"], "translation", &["x", "y", "z"])?;
+    let q = part(&transform["rotation"], "rotation", &["w", "x", "y", "z"])?;
+    let norm = q.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if norm < 1e-9 {
+        return Err("`transform.rotation` is all zero, no rotation".into());
+    }
+    Ok(json!({
+        "translation": { "x": t[0], "y": t[1], "z": t[2] },
+        "rotation": { "w": q[0] / norm, "x": q[1] / norm, "y": q[2] / norm, "z": q[3] / norm },
+    }))
+}
+
+/// What an imported calibration must be: an `eidos:camera_calibration` (`lens` pinhole or fisheye,
+/// `fx` and `fy` over 0, `cx` and `cy` inside the image, the rest finite numbers) for `width` x
+/// `height`. Answers it with its size set.
+fn check_calibration(calibration: &Value, width: u64, height: u64) -> Result<Value, String> {
+    const NUMBERS: [&str; 13] = [
+        "fx", "fy", "cx", "cy", "skew", "k1", "k2", "k3", "k4", "k5", "k6", "p1", "p2",
+    ];
+    let fields = calibration.as_object().ok_or(
+        "`calibration` is an eidos:camera_calibration: {lens, fx, fy, cx, cy, skew, k1 to k6, p1, p2}",
+    )?;
+    let mut out = Map::new();
+    for (key, value) in fields {
+        match key.as_str() {
+            "lens" => match value.as_str() {
+                Some(lens @ ("pinhole" | "fisheye")) => {
+                    out.insert(key.clone(), json!(lens));
+                }
+                _ => return Err("`calibration.lens` is pinhole or fisheye".into()),
+            },
+            "width" | "height" => {
+                let given = if key == "width" { width } else { height };
+                if value.as_u64() != Some(given) {
+                    return Err(format!(
+                        "`calibration.{key}` is {value}, not the {key} given ({given})"
+                    ));
+                }
+            }
+            "uncertainty" | "prior" if value.is_object() || value.is_null() => {
+                out.insert(key.clone(), value.clone());
+            }
+            name if NUMBERS.contains(&name) => {
+                let n = value
+                    .as_f64()
+                    .filter(|v| v.is_finite())
+                    .ok_or_else(|| format!("`calibration.{name}` is a finite number"))?;
+                out.insert(key.clone(), json!(n));
+            }
+            other => {
+                return Err(format!(
+                    "`calibration.{other}` is not a field of eidos:camera_calibration"
+                ));
+            }
+        }
+    }
+    if !out.contains_key("lens") {
+        return Err("`calibration.lens` is pinhole or fisheye (it says what k1 to k4 mean)".into());
+    }
+    let number = |key: &str| out.get(key).and_then(Value::as_f64);
+    for key in ["fx", "fy"] {
+        if !number(key).is_some_and(|v| v > 0.0) {
+            return Err(format!(
+                "`calibration.{key}` is the focal length in pixels, over 0"
+            ));
+        }
+    }
+    for (key, size) in [("cx", width), ("cy", height)] {
+        if !number(key).is_some_and(|v| v > 0.0 && v < size as f64) {
+            return Err(format!(
+                "`calibration.{key}` is the principal point in pixels, inside the image (0 to {size})"
+            ));
+        }
+    }
+    out.insert("width".into(), json!(width));
+    out.insert("height".into(), json!(height));
+    Ok(Value::Object(out))
 }
 
 #[cfg(test)]
@@ -1086,5 +1286,109 @@ mod tests {
             }
             assert_eq!(seen, [1, 3], "both drops reached the node");
         }
+    }
+
+    #[test]
+    fn an_imported_calibration_is_checked_and_stored_for_its_size() {
+        let root = scratch("put");
+        let good = json!({ "lens": "fisheye", "fx": 431.2, "fy": 431.0, "cx": 641.5, "cy": 398.2,
+            "k1": -0.035, "k2": 0.004, "k3": -0.001, "k4": 0.0002, "width": 1280, "height": 800 });
+        let checked = check_calibration(&good, 1280, 800).unwrap();
+        assert_eq!(checked, good);
+        let path = store_calibration(&root, "cam0.isp0", &checked).unwrap();
+        assert!(path.ends_with("cam0.isp0/1280x800.json"));
+        assert_eq!(newest(&root, "cam0.isp0"), Some(good.clone()));
+
+        let without_size =
+            json!({ "lens": "pinhole", "fx": 580.0, "fy": 580.0, "cx": 320.0, "cy": 200.0 });
+        assert_eq!(
+            check_calibration(&without_size, 640, 400).unwrap()["width"],
+            640
+        );
+        for (bad, why) in [
+            (
+                json!({ "fx": 1.0, "fy": 1.0, "cx": 1.0, "cy": 1.0 }),
+                "lens",
+            ),
+            (
+                json!({ "lens": "pinhole", "fx": 0.0, "fy": 1.0, "cx": 1.0, "cy": 1.0 }),
+                "fx",
+            ),
+            (
+                json!({ "lens": "pinhole", "fx": 1.0, "fy": 1.0, "cx": 700.0, "cy": 1.0 }),
+                "cx",
+            ),
+            (
+                json!({ "lens": "pinhole", "fx": 1.0, "fy": 1.0, "cx": 1.0, "cy": 1.0, "k9": 0.0 }),
+                "k9",
+            ),
+            (
+                json!({ "lens": "pinhole", "fx": 1.0, "fy": 1.0, "cx": 1.0, "cy": 1.0, "width": 320 }),
+                "width",
+            ),
+            (
+                json!({ "lens": "pinhole", "fx": "1", "fy": 1.0, "cx": 1.0, "cy": 1.0 }),
+                "fx",
+            ),
+            (json!([1, 2]), "eidos:camera_calibration"),
+        ] {
+            let refused = check_calibration(&bad, 640, 400).unwrap_err();
+            assert!(refused.contains(why), "{bad}: {refused}");
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_mount_is_kept_beside_the_calibrations_and_is_no_calibration() {
+        let root = scratch("mount");
+        let calibration = json!({ "lens": "pinhole", "fx": 580.0, "fy": 580.0, "cx": 320.0, "cy": 200.0,
+            "width": 640, "height": 400 });
+        store_calibration(&root, "cam0.isp1", &calibration).unwrap();
+        let transform = check_transform(&json!({
+            "translation": { "x": 0.3, "y": -0.1, "z": 0.5 },
+            "rotation": { "w": 2.0, "x": 0.0, "y": 0.0, "z": 0.0 },
+        }))
+        .unwrap();
+        assert_eq!(transform["rotation"]["w"], 1.0, "made unit length");
+        write_json(
+            &camera_dir(&root, "cam0.isp1").unwrap(),
+            MOUNT_FILE,
+            &transform,
+        )
+        .unwrap();
+        assert_eq!(mount(&root, "cam0.isp1"), Some(transform.clone()));
+        assert_eq!(mount(&root, "cam1.isp0"), None);
+        assert_eq!(
+            newest(&root, "cam0.isp1"),
+            Some(calibration),
+            "mount.json is not a calibration"
+        );
+        let Some(Lit::Struct(fields)) = extrinsics_lit(&transform) else {
+            panic!("a struct")
+        };
+        assert_eq!(fields[0].name, "rig_from_camera");
+        for (bad, why) in [
+            (
+                json!({ "translation": { "x": 0, "y": 0, "z": 0 } }),
+                "rotation",
+            ),
+            (
+                json!({ "translation": { "x": 0, "y": 0, "z": 0 }, "rotation": { "w": 0, "x": 0, "y": 0, "z": 0 } }),
+                "all zero",
+            ),
+            (
+                json!({ "translation": { "x": 0, "y": 0, "z": 0, "q": 1 }, "rotation": { "w": 1, "x": 0, "y": 0, "z": 0 } }),
+                "translation.q",
+            ),
+            (
+                json!({ "translation": { "x": 0, "y": 0 }, "rotation": { "w": 1, "x": 0, "y": 0, "z": 0 } }),
+                "translation.z",
+            ),
+            (json!("up"), "metres"),
+        ] {
+            let refused = check_transform(&bad).unwrap_err();
+            assert!(refused.contains(why), "{bad}: {refused}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 }

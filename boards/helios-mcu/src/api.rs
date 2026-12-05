@@ -470,6 +470,63 @@ pub const CALLS: &[Call] = &[
         ok: "calibration_file",
     },
     Call {
+        name: "calibration.put",
+        module: Module::Calibration,
+        summary: "Imports a calibration (eidos:camera_calibration: `lens` pinhole or fisheye, `fx`, `fy`, `cx`, `cy`, `skew`, `k1` to `k6`, `p1`, `p2`, and `uncertainty` and `prior` as a solve gives them) of `camera` (a stream or a camera) for `width` x `height`: checked (focal lengths over 0, the principal point inside the image, no other field), stored as calibration.save stores a solve's, and the tag graph runs again with it when it reads that stream",
+        args: &[
+            Arg {
+                name: "camera",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "width",
+                ty: "u32",
+                default: None,
+            },
+            Arg {
+                name: "height",
+                ty: "u32",
+                default: None,
+            },
+            Arg {
+                name: "calibration",
+                ty: "json",
+                default: None,
+            },
+        ],
+        ok: "calibration_saved",
+    },
+    Call {
+        name: "camera.mount.get",
+        module: Module::Calibration,
+        summary: "Where `camera` (a stream or a camera; empty: the first) sits on the robot, as camera.mount.set keeps it; `transform` null before one is set",
+        args: &[Arg {
+            name: "camera",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "camera_mount",
+    },
+    Call {
+        name: "camera.mount.set",
+        module: Module::Calibration,
+        summary: "Keeps where `camera` sits on the robot, on /data beside its calibrations: `transform` is rig_from_camera (eidos:camera_extrinsics), the camera's optical frame (x right, y down, z forward) in the robot's frame, as {translation: {x, y, z} in metres, rotation: {w, x, y, z} a quaternion, made unit length}. The tag graph takes it as its extrinsics, running again when it reads that stream",
+        args: &[
+            Arg {
+                name: "camera",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "transform",
+                ty: "json",
+                default: None,
+            },
+        ],
+        ok: "camera_mount",
+    },
+    Call {
         name: "calibration.stop",
         module: Module::Calibration,
         summary: "Ends the calibration session",
@@ -1375,6 +1432,27 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "socket",
                 ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "camera_mount",
+        fields: &[
+            Field {
+                name: "camera",
+                ty: "string",
+            },
+            Field {
+                name: "transform",
+                ty: "?json",
+            },
+            Field {
+                name: "path",
+                ty: "?string",
+            },
+            Field {
+                name: "tag_graph",
+                ty: "?string",
             },
         ],
     },

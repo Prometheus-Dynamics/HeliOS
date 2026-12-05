@@ -561,6 +561,46 @@ fn calibrate(bridge: &Bridge, showing: &AtomicUsize, sock: &Path, camera_socket:
         !got.is_null(),
         "the saved calibration is read back: {got}; solved {solved}"
     );
+    // An imported calibration is stored as a saved one is, and read back the same.
+    let put = answer(
+        bridge,
+        "calibration.put",
+        json!({ "camera": camera, "width": CAMERA.0, "height": CAMERA.1, "calibration": got["calibration"] }),
+    );
+    assert!(put["path"].is_string(), "{put}");
+    let again = answer(
+        bridge,
+        "calibration.get",
+        json!({ "camera": camera, "width": CAMERA.0, "height": CAMERA.1 }),
+    );
+    assert_eq!(
+        again["calibration"]["fx"], got["calibration"]["fx"],
+        "{again}"
+    );
+    // A mount is kept and read back, the quaternion made unit length.
+    let unset = answer(bridge, "camera.mount.get", json!({ "camera": camera }));
+    assert!(unset["transform"].is_null(), "{unset}");
+    // With the tag graph running on that camera, a set runs it again with the mount as its extrinsics.
+    answer(
+        bridge,
+        "board.pipeline.activate",
+        json!({ "socket": camera_socket.to_string_lossy(), "family": "16h5" }),
+    );
+    let set = answer(
+        bridge,
+        "camera.mount.set",
+        json!({ "camera": camera, "transform": {
+            "translation": { "x": 0.25, "y": 0.0, "z": 0.4 },
+            "rotation": { "w": 0.0, "x": 0.0, "y": 0.0, "z": 2.0 } } }),
+    );
+    assert_eq!(set["transform"]["rotation"]["z"], 1.0, "{set}");
+    assert_eq!(
+        set["tag_graph"], "reloaded with it",
+        "the tag graph takes the mount as its extrinsics: {set}"
+    );
+    answer(bridge, "board.pipeline.stop", json!({}));
+    let read = answer(bridge, "camera.mount.get", json!({ "camera": camera }));
+    assert_eq!(read["transform"], set["transform"], "{read}");
     answer(bridge, "calibration.reset", json!({ "session": session }));
     answer(bridge, "calibration.frames", json!({ "session": session }));
     answer(bridge, "calibration.stop", json!({ "session": session }));
@@ -809,7 +849,9 @@ fn answers_with_daedalusd_down_are_what_board_toml_says() {
         let args = json!({});
         if call.name.starts_with("board.pipeline.") {
             check(call.name, &pipelines.handle_call(call.name, &args));
-        } else if call.name.starts_with("calibration.") && call.name != "calibration.save" {
+        } else if call.name.starts_with("calibration.")
+            && !["calibration.save", "calibration.put"].contains(&call.name)
+        {
             check(call.name, &calibration.handle_call(call.name, &args));
         }
     }
