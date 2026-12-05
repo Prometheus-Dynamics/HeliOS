@@ -1,27 +1,30 @@
-# The firmware of the Waveshare ESP32 boards, built by Gaia from boards/ of this checkout: one image per board
-# (the ELF checked for its target, float ABI, forbidden symbols, section and flash/RAM budgets, then packed
-# by espflash into one merged .bin that is flashed at offset 0 and checked again, and packaged as a chunked,
-# checked OTA bundle) and `fleet`, which gathers the images into a release tree with a fleet manifest, a flash
-# manifest and SHA256SUMS. Two more images are the recorded camera clips the P4 CV bench replays, each a
-# checked clip bundle.
+# HeliOS for microcontrollers: the firmware of every MCU board HeliOS runs on, built by Gaia from boards/ of this
+# checkout (the helios-mcu core and one thin crate per board). One image per board, `helios-<board>`: the ELF checked
+# for its target, float ABI, forbidden symbols, section and flash/RAM budgets, packed by espflash into one merged .bin
+# flashed at offset 0 and checked again, and packaged as a chunked, checked OTA bundle. `fleet` gathers the images
+# into a release tree with a fleet manifest, a flash manifest and SHA256SUMS. The two clip images are the recorded
+# camera clips the vision bench (boards/bench) replays, each a checked clip bundle.
 #
-# All five boards are in it: the C5, the C3 and the P4 (RISC-V, the pinned Rust release) and the two ESP32-S3
-# boards (Xtensa, Espressif's Rust; their components say how).
+# The boards: the C5, the C3 and the P4 (RISC-V, the pinned Rust release) and the two ESP32-S3 boards (Xtensa,
+# Espressif's Rust; their components say how).
 #
-# The budgets (max_bytes, max_flash_bytes, max_ram_bytes, section_caps) are the lab's, except for the two ESP32-S3
-# boards. Static RAM is counted as Gaia counts it: .data and every writable section with no file bytes. In the
-# Xtensa firmware that takes in the stack and the linker scripts' placeholder sections (.rotext_dummy,
-# .rwdata_dummy) with .bss: 472,792 bytes (S3-1.47B) and 538,336 (S3-3.16), over the lab's 458,752, so those two
-# RAM budgets are set from the count. The RISC-V firmware counts 325,720 to 334,664 bytes, inside the lab's.
+# The version is HeliOS's version rule (scripts/version-rule.sh): scripts/build-product.sh gives every firmware image
+# its `firmware_version`, which the OTA manifest and the fleet release carry.
+#
+# Budgets are HeliOS's own: each is the size Gaia measured at HeliOS b7840137 plus 10%, rounded up to 4 KiB, and a
+# RAM budget is capped at the chip's RAM. Static RAM is what Gaia counts: .data and every writable section with no
+# file bytes. The Xtensa linker scripts add two such sections that hold no data of ours, the stack and a placeholder
+# for the flash-mapped code (.rotext_dummy), so the two S3 images leave them out (`ram_exclude`); .rwdata_dummy stays
+# in, since its bytes are the code loaded into RAM. The fleet totals are the sums of the per-board budgets.
 #
 # The firmware depends on Eidos, a private repository: a real build gives Gaia a clone of it,
-#   scripts/build-product.sh waveshare-lab --jobs 6 --git-local https://github.com/Prometheus-Dynamics/Eidos.git=<clone>
+#   scripts/build-product.sh helios-mcu --jobs 6 --git-local https://github.com/Prometheus-Dynamics/Eidos.git=<clone>
 # (or [git.local] in Gaia's user config). The clone must hold the commit boards/Cargo.lock names.
 #
 # A change under boards/ changes what this product's lock holds: scripts/check-devices.sh --write-locks.
 version = 1
-name = "waveshare-lab"
-description = "Firmware of the Waveshare ESP32 boards (C5, C3, the two S3, P4), built from boards/, their OTA bundles and their fleet release"
+name = "helios-mcu"
+description = "HeliOS for microcontrollers: the firmware of each MCU board (C5, C3, the two S3, P4), built from boards/, its OTA bundle and the fleet release"
 
 [components]
 esp32-c5-lcd-147 = "components/esp32-c5-lcd-147/component.toml"
@@ -32,14 +35,13 @@ esp32-p4-wifi6-poe-eth = "components/esp32-p4-wifi6-poe-eth/component.toml"
 ov5647-wall-clips = "components/ov5647-wall-clips/component.toml"
 
 [[images]]
-name = "esp32-c5-lcd-147"
+name = "helios-esp32-c5-lcd-147"
 board = "../../boards/esp32-c5-lcd-1.47/board.toml"
 components = ["esp32-c5-lcd-147"]
 recipe = "esp-flash-ota"
 
 [images.settings]
 board = "esp32-c5-lcd-1.47"
-firmware_version = "0.1.0"
 chunk_size = 4096
 chip = "esp32c5"
 target_triple = "riscv32imac-unknown-none-elf"
@@ -49,21 +51,20 @@ flash_mode = "qio"
 flash_freq = "80mhz"
 xtal_freq = "48mhz"
 skip_padding = true
-max_bytes = 1310720
-max_flash_bytes = 1280000
-max_ram_bytes = 368640
-section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=256,.text=640K,.rodata=768K,.data=4K,.bss=320K,.dram2_uninit=64K"
+max_bytes = 696320
+max_flash_bytes = 626688
+max_ram_bytes = 360448
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=500K,.rodata=76K,.data=4K,.bss=280K,.dram2_uninit=72K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
-name = "esp32-c3-lcd-147"
+name = "helios-esp32-c3-lcd-147"
 board = "../../boards/esp32-c3-lcd-1.47/board.toml"
 components = ["esp32-c3-lcd-147"]
 recipe = "esp-flash-ota"
 
 [images.settings]
 board = "esp32-c3-lcd-1.47"
-firmware_version = "0.1.0"
 chunk_size = 4096
 chip = "esp32c3"
 target_triple = "riscv32imc-unknown-none-elf"
@@ -73,21 +74,20 @@ flash_mode = "qio"
 flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
-max_bytes = 1310720
-max_flash_bytes = 1280000
+max_bytes = 753664
+max_flash_bytes = 643072
 max_ram_bytes = 368640
-section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=256,.text=640K,.rodata=768K,.data=4K,.bss=280K,.dram2_uninit=64K"
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=524K,.rodata=80K,.data=4K,.bss=288K,.dram2_uninit=72K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
-name = "esp32-s3-lcd-147b"
+name = "helios-esp32-s3-lcd-147b"
 board = "../../boards/esp32-s3-lcd-1.47b/board.toml"
 components = ["esp32-s3-lcd-147b"]
 recipe = "esp-flash-ota"
 
 [images.settings]
 board = "esp32-s3-lcd-1.47b"
-firmware_version = "0.1.0"
 chunk_size = 4096
 chip = "esp32s3"
 target_triple = "xtensa-esp32s3-none-elf"
@@ -96,23 +96,21 @@ flash_mode = "dio"
 flash_freq = "40mhz"
 xtal_freq = "40mhz"
 skip_padding = true
-# .text is 602,941 and .rodata 75,776 bytes as Gaia builds it; the lab's values (720896, 620000, .text=560K,
-# .rodata=64K) were set for the firmware of 2026-11-27, which was smaller.
-max_bytes = 917504
-max_flash_bytes = 786432
-max_ram_bytes = 524288
-section_caps = ".vectors=1K,.rwtext=16K,.flash.appdesc=256,.text=640K,.rodata=96K,.data=16K,.bss=256K,.stack=128K"
+max_bytes = 880640
+max_flash_bytes = 770048
+ram_exclude = ".stack,.rotext_dummy"
+max_ram_bytes = 258048
+section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=648K,.rodata=84K,.data=12K,.bss=232K,.stack=120K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
-name = "esp32-s3-lcd-316"
+name = "helios-esp32-s3-lcd-316"
 board = "../../boards/esp32-s3-lcd-3.16/board.toml"
 components = ["esp32-s3-lcd-316"]
 recipe = "esp-flash-ota"
 
 [images.settings]
 board = "esp32-s3-lcd-3.16"
-firmware_version = "0.1.0"
 chunk_size = 4096
 chip = "esp32s3"
 target_triple = "xtensa-esp32s3-none-elf"
@@ -121,21 +119,21 @@ flash_mode = "qio"
 flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
-max_bytes = 2621440
-max_flash_bytes = 2516582
-max_ram_bytes = 589824
-section_caps = ".vectors=1K,.rwtext=16K,.flash.appdesc=256,.text=768K,.rodata=1792K,.data=16K,.bss=256K,.stack=128K"
+max_bytes = 860160
+max_flash_bytes = 786432
+ram_exclude = ".stack,.rotext_dummy"
+max_ram_bytes = 405504
+section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=588K,.rodata=84K,.data=12K,.bss=224K,.stack=48K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
-name = "esp32-p4-wifi6-poe-eth"
+name = "helios-esp32-p4-wifi6-poe-eth"
 board = "../../boards/esp32-p4-wifi6-poe-eth/board.toml"
 components = ["esp32-p4-wifi6-poe-eth"]
 recipe = "esp-flash-ota"
 
 [images.settings]
 board = "esp32-p4-wifi6-poe-eth"
-firmware_version = "0.1.0"
 chunk_size = 4096
 chip = "esp32p4"
 target_triple = "riscv32imafc-unknown-none-elf"
@@ -145,10 +143,10 @@ flash_mode = "qio"
 flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
-max_bytes = 2621440
-max_flash_bytes = 2516582
-max_ram_bytes = 393216
-section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=256,.text=832K,.rodata=1792K,.data=16K,.bss=384K"
+max_bytes = 905216
+max_flash_bytes = 831488
+max_ram_bytes = 360448
+section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=4K,.text=624K,.rodata=92K,.data=12K,.bss=276K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,__addsf3,__subsf3,__mulsf3,__divsf3,malloc,printf,std::"
 
 # The fleet: every image above that gives a manifest and an image, in this order. The hints say how a
@@ -159,21 +157,21 @@ board = "../../boards/esp32-c5-lcd-1.47/board.toml"
 recipe = "firmware-fleet"
 
 [images.settings]
-max_total_flash_bytes = 9437184
-max_total_ram_bytes = 2097152
+max_total_flash_bytes = 3657728
+max_total_ram_bytes = 1753088
 flash_hints = '''
 {
   "*": {
     "usb_match": [{ "vid": "0x303a", "pid": "0x1001" }]
   },
-  "esp32-p4-wifi6-poe-eth": {
+  "helios-esp32-p4-wifi6-poe-eth": {
     "baud": 460800,
     "usb_match": [{ "vid": "0x1a86", "pid": "0x55d3" }]
   }
 }
 '''
 
-# The recorded clips (boards/fixtures/clips), each as a clip bundle with its manifest and check.
+# The recorded clips (boards/fixtures/clips) the vision bench replays, each as a clip bundle with its manifest and check.
 [[images]]
 name = "clip-ov5647-wall-qvga-btc4"
 board = "../../boards/esp32-p4-wifi6-poe-eth/board.toml"

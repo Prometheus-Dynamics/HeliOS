@@ -1,5 +1,5 @@
 # Waveshare ESP32-C5-LCD-1.47 (SKU 34961): a microcontroller board. Its firmware is boards/ of this repository; the image is
-# products/waveshare-lab.
+# products/helios-mcu.
 version = 1
 name = "esp32-c5-lcd-1.47"
 

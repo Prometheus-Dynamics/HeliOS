@@ -151,7 +151,7 @@ build_only=()
 echo "build-product: build mode $build_mode"
 
 # The version (the Atlas dev scheme of this checkout's HEAD; a tracked change is refused) and, for a slot-boot
-# product, the slot: both as Gaia --settings, printed before anything runs.
+# product, the slot, for a firmware image its firmware_version: all as Gaia --settings, printed before anything runs.
 version=$(atlas_version "$repo") || die "no version for the build (see above)"
 setting=$(slot_settings_args "$product" "$version") || die "$pname's slot settings could not be read (see above)"
 setargs=()

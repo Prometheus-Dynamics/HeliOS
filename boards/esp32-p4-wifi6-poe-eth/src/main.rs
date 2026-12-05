@@ -1,6 +1,6 @@
 //! Bare-metal 2-lane MIPI-CSI OV5647 live camera + Styx closed-loop AE/AWB & dual-core SWAR ISP +
 //! Eidos `AprilTag16h5` `TrackedTagDetector` + IPPE 6-DOF pose triads + unified
-//! `lab_demo_common::{dashboard, vision}` Device Stats & Stretch-Ladder Dashboard
+//! `helios_mcu::{dashboard, vision}` Device Stats & Stretch-Ladder Dashboard
 //! on Waveshare ESP32-P4-WIFI6-POE-ETH-D (`10.1-DSI-TOUCH-A` 800x1280 JD9365DA).
 //!
 //! Sources (see `coord/boards.md`):
@@ -17,7 +17,7 @@
 //! - Fiducial tracking & pose: `eidos-aruco` + `eidos-detectors` (`TrackedTagDetector`,
 //!   `AprilTag16h5`, `CameraCalibrationF32` IPPE 6-DOF).
 //! - Telemetry & Dashboard: `daedalus_cpu::chip::{CoreLoadTracker, DeviceStats, FpsMeter,
-//!   RollingLogLinearHist, SampleRing, StrBuf}` + `lab_demo_common::{dashboard, vision}`.
+//!   RollingLogLinearHist, SampleRing, StrBuf}` + `helios_mcu::{dashboard, vision}`.
 
 #![no_std]
 #![no_main]
@@ -60,7 +60,7 @@ use esp_hal::{
     time::{Duration, Instant, Rate},
 };
 use esp_println::{print, println};
-use lab_demo_common::{
+use helios_mcu::{
     AtlasTelemetry, Clock,
     dashboard::{
         AR_POSE_SMOOTHER_CONFIG, ArCubeScratch, ArPoseSmoother, BoardCaps, CachedCard1, PixelOrder,
@@ -973,7 +973,7 @@ fn main() -> ! {
     // (ZERO synthetic pixels!) verified against the CRC-32C fixtures packaged by Gaia.
     #[cfg(feature = "clip-replay")]
     {
-        use lab_demo_common::vision::run_btc4_clip_replay;
+        use helios_mcu::vision::run_btc4_clip_replay;
         const CLIP_QVGA: &[u8] =
             include_bytes!("../../../fixtures/clips/ov5647_wall_qvga_btc4/frames.bin");
         const CLIP_480P: &[u8] =
@@ -1449,7 +1449,8 @@ fn main() -> ! {
                     let mut stream_buf = Box::new([0u8; STREAM_BYTES]);
                     let mut graph_scratch = Box::new([0u8; STREAM_BYTES]);
                     println!(
-                        "[MCU-BOOT] board=esp32-p4 chip=esp32p4 fw=full-v3 cam=ov5647 res={}x{} heap_used={}KiB heap_free={}KiB",
+                        "[MCU-BOOT] board=esp32-p4 chip=esp32p4 fw={} cam=ov5647 res={}x{} heap_used={}KiB heap_free={}KiB",
+                        helios_mcu::FW_VERSION,
                         W_CAM,
                         H_CAM,
                         esp_alloc::HEAP.used() / 1024,
@@ -2869,7 +2870,8 @@ fn main() -> ! {
     let mut stream_buf = Box::new([0u8; STREAM_BYTES]);
 
     println!(
-        "[MCU-BOOT] board=esp32-p4 chip=esp32p4 fw=full-v3 cam=synthetic res={}x{} heap_used={}KiB heap_free={}KiB",
+        "[MCU-BOOT] board=esp32-p4 chip=esp32p4 fw={} cam=synthetic res={}x{} heap_used={}KiB heap_free={}KiB",
+        helios_mcu::FW_VERSION,
         W_480P,
         H_480P,
         esp_alloc::HEAP.used() / 1024,

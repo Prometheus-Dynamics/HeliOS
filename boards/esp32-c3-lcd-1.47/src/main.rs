@@ -1,5 +1,5 @@
 //! Thin hardware BSP for Waveshare ESP32-C3-LCD-1.47 (SKU 34663) driving the unified
-//! `lab-demo-common::{dashboard, vision}` firmware.
+//! `helios-mcu::{dashboard, vision}` firmware.
 //!
 //! Hardware verified from `coord/boards.md` and Waveshare schematic (`ESP32-C3-LCD-1.47.pdf`):
 //! - MCU: ESP32-C3FH4 (160 MHz single-core RISC-V `riscv32imc`, 400 KiB SRAM, 4 MB Flash, no PSRAM)
@@ -51,7 +51,7 @@ use esp_hal::{
     tsens::{Config as TsensConfig, TemperatureSensor},
 };
 use esp_println::println;
-use lab_demo_common::{
+use helios_mcu::{
     AtlasTelemetry, Clock,
     dashboard::{
         BoardCaps, DashboardSnapshot, PixelOrder, StageBar, draw_chrome,
@@ -546,7 +546,8 @@ fn main() -> ! {
     let graph_scratch: &mut [u8; STREAM_BYTES] =
         (&mut graph_tail[..STREAM_BYTES]).try_into().expect("graph_scratch");
     println!(
-        "[MCU-BOOT] board=esp32-c3-147 chip=esp32c3 fw=full-v3 res={}x{} heap_used={}KiB heap_free={}KiB",
+        "[MCU-BOOT] board=esp32-c3-147 chip=esp32c3 fw={} res={}x{} heap_used={}KiB heap_free={}KiB",
+        helios_mcu::FW_VERSION,
         LIVE_W,
         LIVE_H,
         esp_alloc::HEAP.used() / 1024,

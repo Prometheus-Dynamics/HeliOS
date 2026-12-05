@@ -23,7 +23,7 @@ use eidos_frame::{FourCc, StaticMutMemory, frame_in_memory};
 use embedded_hal::{delay::DelayNs, i2c::I2c as EhI2c};
 use esp_hal::peripherals::MIPI_DSI_BRIDGE;
 use esp_println::println;
-use lab_demo_common::{
+use helios_mcu::{
     Clock,
     vision::{MarkerPlacement, render_tag_scene},
 };
@@ -738,7 +738,7 @@ pub fn run_hires_live_probe<I: EhI2c, D: DelayNs, C: Clock>(
 #[cfg(feature = "clip-capture")]
 fn dump_base64_frame(tag: &str, idx: usize, data: &[u8], ids: &[u32]) {
     const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let crc = lab_demo_common::vision::crc32c(data);
+    let crc = helios_mcu::vision::crc32c(data);
     println!(
         "CLIP_FRAME_BEGIN tag={} idx={} bytes={} crc32c={:08x} tags={:?}",
         tag,

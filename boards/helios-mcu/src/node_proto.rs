@@ -1,5 +1,5 @@
 //! Shared zero-alloc `#![no_std]` mini HeliOS Vision Node USB-serial protocol, dynamic
-//! fixed-size `[GraphStage; 8]` pipeline executor, and integer CV kernels (`full-v3`).
+//! fixed-size `[GraphStage; 8]` pipeline executor, and integer CV kernels.
 //!
 //! Supported host line commands (case-insensitive verb, `\n` or `\r\n` terminated):
 //! - `GET CFG` -> `[CFG] {"board":"...","camera":"ov5647"|"virtual","family":"...","mode":"...","threshold":128,"decimate":2,"led":[r,g,b],"fps_cap":0}`

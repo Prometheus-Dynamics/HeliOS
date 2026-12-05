@@ -42,7 +42,7 @@ use eidos_reconstruction::{
 };
 use esp_alloc::MemoryCapability;
 use esp_println::println;
-use lab_demo_common::{Clock, esp::EspClock};
+use helios_mcu::{Clock, esp::EspClock};
 use styx_format::FourCc;
 
 use crate::{dual_core::BenchDualCore, pie_stereo::stereo_sad_5x5};

@@ -24,7 +24,7 @@ esp-backtrace = { version = "0.20.0", features = ["esp32s3", "panic-handler", "p
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3"] }
 esp-hal = { version = "1.2.3", features = ["esp32s3", "unstable"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["esp32s3", "jtag-serial", "colors", "critical-section"] }
-lab-demo-common = { path = "../demo-common" }
+helios-mcu = { path = "../helios-mcu" }
 lemnos-contract-display = { workspace = true }
 lemnos-driver-indicator = { workspace = true }
 lemnos-driver-orientation = { workspace = true }

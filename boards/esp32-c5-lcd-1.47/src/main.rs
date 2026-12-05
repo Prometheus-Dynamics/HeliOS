@@ -7,7 +7,7 @@
 //! - Die Temp: Hardware TSENS via `PCR` + `APB_SARADC` registers (same register map as ESP32-C6)
 //!
 //! All dashboard rendering, Stretch-Ladder benchmarking, and live fiducial tracking delegate to
-//! `lab_demo_common::{dashboard, vision}` powered by Eidos (`DICT_APRILTAG_16H5` only so unused
+//! `helios_mcu::{dashboard, vision}` powered by Eidos (`DICT_APRILTAG_16H5` only so unused
 //! dictionaries dead-strip), Styx SWAR 2D widgets, and Daedalus zero-float telemetry.
 
 #![no_std]
@@ -46,7 +46,7 @@ use esp_hal::{
     time::Rate,
 };
 use esp_println::println;
-use lab_demo_common::{
+use helios_mcu::{
     AtlasTelemetry, Clock,
     dashboard::{
         BoardCaps, DashboardSnapshot, PixelOrder, StageBar, draw_chrome,
@@ -435,7 +435,8 @@ fn main() -> ! {
     let graph_scratch: &mut [u8; STREAM_BYTES] =
         (&mut graph_tail[..STREAM_BYTES]).try_into().expect("graph_scratch");
     println!(
-        "[MCU-BOOT] board=esp32-c5-147 chip=esp32c5 fw=full-v3 res={}x{} heap_used={}KiB heap_free={}KiB",
+        "[MCU-BOOT] board=esp32-c5-147 chip=esp32c5 fw={} res={}x{} heap_used={}KiB heap_free={}KiB",
+        helios_mcu::FW_VERSION,
         LIVE_W,
         LIVE_H,
         esp_alloc::HEAP.used() / 1024,

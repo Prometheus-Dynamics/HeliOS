@@ -1,6 +1,6 @@
 //! Opt-in shared ESP-HAL / Waveshare board hardware adapters deduplicated across board crates.
 //!
-//! Every item is feature-gated so `lab-demo-common` stays zero-HAL by default (host-testable)
+//! Every item is feature-gated so `helios-mcu` stays zero-HAL by default (host-testable)
 //! and each board enables only the adapters its chip supports.
 
 #[cfg(feature = "esp-clock")]

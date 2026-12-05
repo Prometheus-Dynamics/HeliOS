@@ -17,7 +17,7 @@
 
 use core::ptr::{read_volatile, write_volatile};
 
-use lab_demo_common::Clock;
+use helios_mcu::Clock;
 
 use crate::csi::cache_writeback_l1;
 

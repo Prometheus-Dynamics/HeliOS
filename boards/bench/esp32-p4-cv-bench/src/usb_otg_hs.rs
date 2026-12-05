@@ -16,7 +16,7 @@ use core::ptr::{addr_of_mut, read_volatile, write_volatile};
 
 use esp32p4::{HP_SYS, HP_SYS_CLKRST, LP_AON_CLKRST, LP_SYS};
 use esp_println::println;
-use lab_demo_common::{Clock, esp::EspClock};
+use helios_mcu::{Clock, esp::EspClock};
 
 const DWC2_BASE: usize = 0x5000_0000;
 

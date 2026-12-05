@@ -1,5 +1,5 @@
 //! Thin hardware BSP for Waveshare ESP32-S3-LCD-1.47B (SKU 31501) driving the unified
-//! `lab-demo-common` Device Stats & Eidos Stretch-Ladder dashboard:
+//! `helios-mcu` Device Stats & Eidos Stretch-Ladder dashboard:
 //!
 //! - **Display:** 172x320 ST7789T SPI2 @ 40 MHz (`lemnos-driver-st7789` dirty-row
 //!   `blit_window_strided` from a 110,080 B RGB565-BE PSRAM framebuffer).
@@ -9,7 +9,7 @@
 //! - **Sensors & Indicator:** `lemnos-driver-qmi8658` (`read_fixed` integer 6-axis + die temp),
 //!   `lemnos-driver-orientation` (`ComplementaryFixed` zero-float roll/pitch), and
 //!   `lemnos-driver-indicator` + `lemnos-driver-ws2812` over RMT `GPIO38`.
-//! - **Vision & Telemetry:** `lab_demo_common::{dashboard, vision}` + Daedalus `FpsMeter`,
+//! - **Vision & Telemetry:** `helios_mcu::{dashboard, vision}` + Daedalus `FpsMeter`,
 //!   `RollingLogLinearHist<16>`, `CoreLoadTracker<2>`, and `SampleRing<u32, 48>`.
 
 #![no_std]
@@ -45,7 +45,7 @@ use esp_hal::{
     time::{Instant, Rate},
 };
 use esp_println::println;
-use lab_demo_common::{
+use helios_mcu::{
     AtlasTelemetry, Clock,
     dashboard::{
         BoardCaps, DashboardSnapshot, PixelOrder, StageBar, draw_chrome, draw_r8_live_frame,
@@ -525,7 +525,8 @@ fn main() -> ! {
     let mut graph_scratch = alloc::boxed::Box::new([0u8; STREAM_BYTES]);
 
     println!(
-        "[MCU-BOOT] board=esp32-s3-147b chip=esp32s3 fw=full-v3 res={}x{} heap_used={}KiB heap_free={}KiB",
+        "[MCU-BOOT] board=esp32-s3-147b chip=esp32s3 fw={} res={}x{} heap_used={}KiB heap_free={}KiB",
+        helios_mcu::FW_VERSION,
         LIVE_W,
         LIVE_H,
         esp_alloc::HEAP.used() / 1024,

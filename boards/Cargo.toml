@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
 members = [
-    "demo-common",
+    "helios-mcu",
     "esp32-c3-lcd-1.47",
     "esp32-c5-lcd-1.47",
-    "esp32-p4-cv-bench",
     "esp32-p4-wifi6-poe-eth",
     "esp32-s3-lcd-1.47b",
     "esp32-s3-lcd-3.16",
+    "bench/esp32-p4-cv-bench",
 ]
 
 [workspace.package]

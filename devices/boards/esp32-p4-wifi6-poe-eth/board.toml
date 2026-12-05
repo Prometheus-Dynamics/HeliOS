@@ -1,5 +1,5 @@
 # Waveshare ESP32-P4-WIFI6-POE-ETH (SKU 32834): a microcontroller board. Its firmware is boards/ of this repository; the image is
-# products/waveshare-lab.
+# products/helios-mcu.
 version = 1
 name = "esp32-p4-wifi6-poe-eth"
 

@@ -1,5 +1,5 @@
 # Waveshare ESP32-S3-LCD-3.16 (SKU 31786): a microcontroller board. Its firmware is boards/ of this repository; the image is
-# products/waveshare-lab.
+# products/helios-mcu.
 version = 1
 name = "esp32-s3-lcd-3.16"
 

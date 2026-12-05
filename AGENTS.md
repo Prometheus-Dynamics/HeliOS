@@ -24,16 +24,15 @@ the one UI, and its web build is what a board serves; Daedalus runs graphs as a 
 - On the team's machine there is one tree, `/mnt/nvme-wd/agy/wt/helios`, on `next`: all edits,
   builds, commits and the push happen there, and no other worktree or clone is made. Every build
   and test goes through `/mnt/nvme-wd/coordinator/bin/run.sh helios <command>` from inside the
-  tree (`run.sh lab <command>` for `boards/`, whose warm build folder is the lab's): it sets the
-  build folder under `/mnt/nvme-wd/agy/target/`, 6 jobs and the lowest priority. One build at a
+  tree: it sets the build folder under `/mnt/nvme-wd/agy/target/`, 6 jobs and the lowest priority. One build at a
   time. Nothing big goes on the hard disk, in `/tmp` or under `~/.cache`; the scripts keep the
   pinned Gaia and Lemnos builds under the build folder.
 - For `boards/`, check the firmware you changed (`scripts/check.sh boards CRATE`), all of them
-  only for shared code. Never build inside `boards/`: `waveshare-lab` locks its tree.
+  only for shared code. Never build inside `boards/`: `helios-mcu` locks its tree.
 - A dependency on another repo of the stack is a git pin, never a path outside this repository.
   `boards/Cargo.toml` holds the firmware's pins in one place; `devices/` holds each component's.
 - A change to `devices/` that alters what a product's lock holds needs
-  `scripts/check-devices.sh --write-locks`. So does a change under `boards/` (`waveshare-lab`
+  `scripts/check-devices.sh --write-locks`. So does a change under `boards/` (`helios-mcu`
   builds the firmware from it and locks its tree) and under `crates/` (`helios-raze` and
   `systemcore-package` build `helios-api` from it). Never build inside either.
 - Board and product names in code are allowed. What is not wanted is solving something for one

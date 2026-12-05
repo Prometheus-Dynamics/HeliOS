@@ -22,7 +22,7 @@ Local Tee (optional, non-blocking, frame-aligned raw `BTC4` broadcast):
 Strictly allowlisted port discovery via `./scripts/esp-ports.sh`; explicitly refuses
 `1a86:55d2` dual-serial bench consoles.
 
-Wire frame format (`lab_demo_common::vision::UsbBtc4Receiver`):
+Wire frame format (`helios_mcu::vision::UsbBtc4Receiver`):
   `b"BTC4" | width:u16 LE | height:u16 LE | seq:u32 LE | crc32c:u32 LE | payload[..]`
 """
 

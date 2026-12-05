@@ -31,8 +31,12 @@ pub trait Clock {
     fn now_us(&self) -> u64;
 }
 
-/// Firmware version tag emitted in `[MCU-BOOT]` and `[MCU]` serial telemetry lines.
-pub const FW_VERSION: &str = "full-v3";
+/// The firmware's version, by HeliOS's version rule (`<release>-dev.<count>+<commit>`), given at build time as
+/// `HELIOS_VERSION`. A build that gives none says `unversioned`.
+pub const FW_VERSION: &str = match option_env!("HELIOS_VERSION") {
+    Some(version) => version,
+    None => "unversioned",
+};
 
 /// Standardized zero-alloc Atlas Desktop & Orion-friendly serial telemetry line (`fps=`, `avg=..ms`,
 /// `p50=..ms`, `p90=..ms`, `p99=..ms`, `max=..ms` — strictly omits `min` and any soak fail-pattern

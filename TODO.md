@@ -36,11 +36,18 @@ built it.
 - [x] The web UI built by Gaia from a pinned Atlas commit (`devices/components/helios-ui`), in the `helios-raze` image and the SystemCore package
 
 ## Wave 4: MCU firmware
-- [x] Firmware for the five Waveshare ESP32 boards (`full-v3`: vision node, pipeline graph over USB serial), dependencies as git pins
-- [x] The `waveshare-lab` Gaia product in `devices/`: the firmware of all five boards from `boards/` (the S3 boards with Espressif's Rust), their OTA bundles and fleet release, checked and planned
-- [x] A real Gaia build of `waveshare-lab`: five merged images, five OTA bundles, the fleet release and the two clip bundles (Eidos from a clone, `--git-local`)
-- [x] The lab's host tools and recorded clips in `boards/` (`scripts/`, `tools/m3-bridge`, `fixtures/clips`), the clips as `clip-bundle` images of `waveshare-lab`
-- [ ] The vision-node protocol and wire types shared between Linux and the firmware (today in `boards/demo-common`)
+- [x] Firmware for the five Waveshare ESP32 boards (vision node, pipeline graph over USB serial), dependencies as git pins
+- [x] The `helios-mcu` Gaia product in `devices/`: one image per board from `boards/` (the S3 boards with Espressif's Rust), their OTA bundles and fleet release, versioned by HeliOS's version rule, budgets measured plus 10%
+- [x] A real Gaia build: five merged images, five OTA bundles, the fleet release and the two clip bundles (Eidos from a clone, `--git-local`)
+- [x] The host tools and recorded clips in `boards/` (`scripts/`, `tools/m3-bridge`, `fixtures/clips`); the vision bench in `boards/bench/`
+- [x] `boards/helios-mcu`: the HeliOS MCU core the board crates share
+- [ ] The HeliOS API described once (`api/board.toml`) and generated for `helios-api` and `helios-mcu`
+- [ ] The `helios-mcu` main loop; board crates thin (pins, memory, drivers)
+- [ ] The API over the Orion device session on USB serial; the text protocol, the telemetry lines and `m3-bridge` replaced
+- [ ] Screen, vision and camera as modules a board's `board.toml` turns on
+- [ ] A/B firmware update (`board.slots.*`)
+- [ ] IP links (USB network, Ethernet, Wi-Fi), all on at once beside USB serial; HTTP on each
+- [ ] The web UI in its own partition on every board, inside 4 MB with two firmware slots
 
 ## SystemCore
 - [x] `systemcore-package`: Orion, Lemnos (`lemnosd`, `lemnos-ctl`, `lemnos-orion`), `helios-api`, the web UI and config (five CAN buses) as `.ipk` packages

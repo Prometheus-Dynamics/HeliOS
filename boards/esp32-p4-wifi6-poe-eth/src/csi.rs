@@ -27,7 +27,7 @@ use esp_hal::{
     peripherals::{HP_SYS_CLKRST, VDMA, VDMA_CH1},
     sync::RawPriorityLimitedMutex,
 };
-use lab_demo_common::Clock;
+use helios_mcu::Clock;
 
 /// Serializes ESP32-P4 ROM cache-sync calls (`Cache_Invalidate_Addr` / `Cache_WriteBack_Addr`)
 /// against `esp-hal`'s 51.5 Hz `vdma_block_done_isr`, which also invokes `Cache_WriteBack_Addr` on

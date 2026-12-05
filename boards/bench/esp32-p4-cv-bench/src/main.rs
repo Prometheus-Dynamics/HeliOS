@@ -34,7 +34,7 @@ use esp_hal::{
     psram::{Psram, PsramConfig},
 };
 use esp_println::println;
-use lab_demo_common::{Clock, esp::EspClock};
+use helios_mcu::{Clock, esp::EspClock};
 
 use crate::{
     bench_cv::{

@@ -1,5 +1,5 @@
 //! Thin hardware BSP for Waveshare ESP32-S3-LCD-3.16 (SKU 31786) calling the unified
-//! `lab_demo_common::{dashboard, vision}` firmware core.
+//! `helios_mcu::{dashboard, vision}` firmware core.
 //!
 //! Hardware & stack summary:
 //! - Display: 320x820 ST7701S IPS panel — 3-wire 9-bit SPI init (`CS=GPIO0+GPIO42`, `SCK=GPIO2`,
@@ -59,7 +59,7 @@ use esp_hal::{
     time::Rate,
 };
 use esp_println::println;
-use lab_demo_common::{
+use helios_mcu::{
     AtlasTelemetry, Clock,
     dashboard::{
         BoardCaps, CachedCard1, PixelOrder, StageBar, draw_chrome,
@@ -550,7 +550,7 @@ fn main() -> ! {
     // (ZERO synthetic pixels!) on dual-core 240 MHz ESP32-S3!
     #[cfg(feature = "clip-replay")]
     {
-        use lab_demo_common::vision::run_btc4_clip_replay;
+        use helios_mcu::vision::run_btc4_clip_replay;
         const CLIP_QVGA: &[u8] =
             include_bytes!("../../../fixtures/clips/ov5647_wall_qvga_btc4/frames.bin");
         const CLIP_480P: &[u8] =
@@ -747,7 +747,8 @@ fn main() -> ! {
     let mut graph_scratch = Box::new([0u8; STREAM_BYTES]);
 
     println!(
-        "[MCU-BOOT] board=esp32-s3-316 chip=esp32s3 fw=full-v3 res={}x{} heap_used={}KiB heap_free={}KiB",
+        "[MCU-BOOT] board=esp32-s3-316 chip=esp32s3 fw={} res={}x{} heap_used={}KiB heap_free={}KiB",
+        helios_mcu::FW_VERSION,
         LIVE_W,
         LIVE_H,
         esp_alloc::HEAP.used() / 1024,
