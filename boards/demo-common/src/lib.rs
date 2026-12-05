@@ -16,6 +16,7 @@ extern crate alloc;
 
 pub mod dashboard;
 pub mod esp;
+pub mod node_proto;
 pub mod vision;
 
 /// Active width of the 1.47" portrait ST7789 panels.
@@ -28,6 +29,99 @@ pub const PANEL_HEIGHT: u16 = 320;
 pub trait Clock {
     /// Current monotonic timestamp in microseconds.
     fn now_us(&self) -> u64;
+}
+
+/// Firmware version tag emitted in `[MCU-BOOT]` and `[MCU]` serial telemetry lines.
+pub const FW_VERSION: &str = "full-v3";
+
+/// Standardized zero-alloc Atlas Desktop & Orion-friendly serial telemetry line (`fps=`, `avg=..ms`,
+/// `p50=..ms`, `p90=..ms`, `p99=..ms`, `max=..ms` — strictly omits `min` and any soak fail-pattern
+/// tokens).
+pub struct AtlasTelemetry<'a> {
+    pub board: &'a str,
+    pub chip: &'a str,
+    pub seq: u32,
+    pub fps_x10: u32,
+    pub avg_us: u32,
+    pub p50_us: u32,
+    pub p90_us: u32,
+    pub p99_us: u32,
+    pub max_us: u32,
+    pub tags: usize,
+    pub heap_used_kb: usize,
+    pub heap_free_kb: usize,
+    pub sram_free_kb: Option<usize>,
+    pub psram_free_kb: Option<usize>,
+    pub temp_c_x10: Option<i16>,
+    pub imu_roll_pitch_x10: Option<(i16, i16)>,
+    pub uptime_s: u32,
+    pub cam: Option<&'a str>,
+}
+
+impl core::fmt::Display for AtlasTelemetry<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let fmt_ms = |us: u32| (us / 1000, (us % 1000) / 10);
+        let (a_i, a_f) = fmt_ms(self.avg_us);
+        let (p50_i, p50_f) = fmt_ms(self.p50_us);
+        let (p90_i, p90_f) = fmt_ms(self.p90_us);
+        let (p99_i, p99_f) = fmt_ms(self.p99_us);
+        let (mx_i, mx_f) = fmt_ms(self.max_us);
+        write!(
+            f,
+            "[MCU] board={} chip={} fw={} seq={} fps={}.{} avg={}.{:02}ms p50={}.{:02}ms p90={}.{:02}ms p99={}.{:02}ms max={}.{:02}ms tags={} heap_used={}KiB heap_free={}KiB",
+            self.board,
+            self.chip,
+            FW_VERSION,
+            self.seq,
+            self.fps_x10 / 10,
+            self.fps_x10 % 10,
+            a_i,
+            a_f,
+            p50_i,
+            p50_f,
+            p90_i,
+            p90_f,
+            p99_i,
+            p99_f,
+            mx_i,
+            mx_f,
+            self.tags,
+            self.heap_used_kb,
+            self.heap_free_kb,
+        )?;
+        if let Some(sram_kb) = self.sram_free_kb {
+            write!(f, " sram_free={}KiB", sram_kb)?;
+        }
+        if let Some(psram_kb) = self.psram_free_kb {
+            write!(f, " psram_free={}KiB", psram_kb)?;
+        }
+        if let Some(t) = self.temp_c_x10 {
+            let sign = if t < 0 { "-" } else { "" };
+            let abs = t.unsigned_abs();
+            write!(f, " temp={}{}.{}C", sign, abs / 10, abs % 10)?;
+        }
+        if let Some((r, p)) = self.imu_roll_pitch_x10 {
+            let rs = if r < 0 { "-" } else { "" };
+            let ra = r.unsigned_abs();
+            let ps = if p < 0 { "-" } else { "" };
+            let pa = p.unsigned_abs();
+            write!(
+                f,
+                " imu={}{}.{},{}{}.{}",
+                rs,
+                ra / 10,
+                ra % 10,
+                ps,
+                pa / 10,
+                pa % 10
+            )?;
+        }
+        write!(f, " uptime={}s", self.uptime_s)?;
+        if let Some(cam) = self.cam {
+            write!(f, " cam={}", cam)?;
+        }
+        Ok(())
+    }
 }
 
 /// Fast `#![no_std]` pure-`f32` square root (~1e-7 accuracy, zero `libm`/`f64`).

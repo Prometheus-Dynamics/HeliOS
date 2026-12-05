@@ -1,5 +1,5 @@
 # Default Flash XIP config when running `espflash` from `boards/`.
-# Matches repo-root `../espflash.toml`; board-local `boards/<crate>/espflash.toml`
+# A board-local `boards/<crate>/espflash.toml`
 # takes precedence when running inside a board crate directory.
 [flash]
 mode = "qio"

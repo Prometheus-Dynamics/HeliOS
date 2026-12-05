@@ -22,11 +22,11 @@ clip-capture = []
 clip-replay = []
 
 [dependencies]
-daedalus-cpu = { path = "/mnt/nvme-wd/agy/wt/daedalus/backends/cpu", default-features = false, features = ["chip"] }
-eidos-aruco = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/aruco", default-features = false }
-eidos-core = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/core", default-features = false }
-eidos-detectors = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/detectors", default-features = false }
-eidos-frame = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/frame", default-features = false }
+daedalus-cpu = { workspace = true, features = ["chip"] }
+eidos-aruco = { workspace = true }
+eidos-core = { workspace = true }
+eidos-detectors = { workspace = true }
+eidos-frame = { workspace = true }
 embedded-hal = "1.0.0"
 esp32p4 = "0.3.0"
 esp-alloc = { version = "0.11.0", features = ["esp32p4"] }
@@ -34,11 +34,8 @@ esp-backtrace = { version = "0.20.0", features = ["esp32p4", "panic-handler", "p
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32p4"] }
 esp-hal = { version = "1.2.3", features = ["esp32p4", "unstable"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["esp32p4", "uart", "colors"] }
-helios-mcu = { path = "/mnt/nvme-wd/agy/wt/helios/backend/src/helios/mcu", default-features = false, features = ["bundled-ui-full"] }
 lab-demo-common = { path = "../demo-common", features = ["esp-clock"] }
-lemnos-contract-net-link = { path = "/mnt/nvme-wd/agy/wt/lemnos/contracts/net-link", default-features = false }
-lemnos-driver-gt911 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/gt911", default-features = false }
-lemnos-driver-ov5647 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/ov5647", default-features = false }
-smoltcp = { version = "0.13.1", default-features = false, features = ["alloc", "medium-ethernet", "proto-ipv4", "socket-tcp"] }
-styx-format = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/format", default-features = false }
-styx-simd = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/simd", default-features = false }
+lemnos-driver-gt911 = { workspace = true }
+lemnos-driver-ov5647 = { workspace = true }
+styx-format = { workspace = true }
+styx-simd = { workspace = true }

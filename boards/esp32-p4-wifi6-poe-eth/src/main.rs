@@ -26,11 +26,9 @@ extern crate alloc;
 
 mod csi;
 mod dual_core;
-mod eth_net;
 #[cfg(any(feature = "hires-probe", feature = "clip-capture"))]
 mod hires_and_clip;
 mod jd9365;
-mod mcu_host;
 mod ppa_srm;
 
 use alloc::{boxed::Box, vec, vec::Vec};
@@ -47,7 +45,6 @@ use eidos_aruco::{
 use eidos_detectors::aruco::{
     TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
 };
-use eidos_core::BandExecutor;
 use eidos_frame::{StaticMutMemory, frame_in_memory};
 use embedded_hal::{delay::DelayNs, i2c::I2c as EhI2c};
 use esp32p4::{LP_PERI, LP_TSENS, UART0};
@@ -62,28 +59,25 @@ use esp_hal::{
     psram::{Psram, PsramConfig},
     time::{Duration, Instant, Rate},
 };
-use esp_println::println;
-use helios_mcu::{
-    engine::{CameraFault, LoopLatency, MAX_DETECTIONS, PipelineLatency, TagObservation},
-    graph::{ActiveGraphPlan, SearchMode, VisionWorkload},
-    node::SystemMetrics,
-};
+use esp_println::{print, println};
 use lab_demo_common::{
-    Clock,
+    AtlasTelemetry, Clock,
     dashboard::{
         AR_POSE_SMOOTHER_CONFIG, ArCubeScratch, ArPoseSmoother, BoardCaps, CachedCard1, PixelOrder,
-        ProjectedArCube, StageBar, blit_rgb565_rect_u32, draw_blob_overlays_clipped, draw_chrome,
-        draw_r8_live_frame, draw_sobel_edges_in_viewport, draw_tablet_telemetry_slice_in_band,
-        draw_viewport_ar_cube_lines_band_u16, draw_viewport_fault_banner,
-        draw_viewport_tag_overlays_clipped, draw_viewport_triads_clipped,
-        project_smoothed_ar_cubes_f32_with_scratch, render_det_speed_badge_rgb565,
-        render_tag_card_to_l2, select_largest_tag_indices, solve_projected_triads_f32,
-        solve_raw_tag_poses_indexed_f32, viewport_rect,
+        ProjectedArCube, StageBar, blit_rgb565_rect_u32, draw_chrome, draw_r8_live_frame,
+        draw_tablet_telemetry_slice_in_band, draw_viewport_ar_cube_lines_band_u16,
+        draw_viewport_fault_banner, draw_viewport_tag_overlays_clipped,
+        draw_viewport_triads_clipped, project_smoothed_ar_cubes_f32_with_scratch,
+        render_det_speed_badge_rgb565, render_tag_card_to_l2, select_largest_tag_indices,
+        solve_projected_triads_f32, solve_raw_tag_poses_indexed_f32, viewport_rect,
     },
     esp::EspClock,
+    node_proto::{
+        NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60,
+        downsample_uyvy_to_80x60, emit_frame_r8_b64, execute_graph_r8,
+    },
     vision::{
-        BTC4_WIRE_HDR_BYTES, BenchRow, BenchSuiteSpec, LiveTagRunner, hue_range_to_color_gate,
-        run_bench_suite, run_bench_suite_coarse, write_btc4_wire_header,
+        BenchRow, BenchSuiteSpec, LiveTagRunner, run_bench_suite, run_bench_suite_coarse,
     },
 };
 use lemnos_driver_gt911::Gt911;
@@ -93,48 +87,30 @@ use lemnos_driver_ov5647::{
 };
 use styx_format::{FourCc, MediaFormat, Resolution, plane_sizes};
 use styx_simd::{
-    isp::{
-        ae_awb::{
-            AeConfig, BayerStats, FrameHealthVerdict, GammaCurve, GammaLut,
-            compute_gray_world_gains_q8, uyvy_frame_health_band,
-        },
-        uyvy_to_btc4_5x_band,
+    isp::ae_awb::{
+        AeConfig, BayerStats, FrameHealthVerdict, GammaCurve, GammaLut,
+        compute_gray_world_gains_q8, uyvy_frame_health_band,
     },
-    mcu::{
-        Blob, BlobConnectivity, Btc4x4, Rgb565Order, TabBarStyle, draw_tab_bar_rgb565,
-        hit_test_tab_bar, r8_find_blobs, r8_sobel_mag_band, rgb565_color_mask_band,
-    },
+    mcu::{Rgb565Order, TabBarStyle, draw_tab_bar_rgb565, hit_test_tab_bar},
 };
 
 use crate::{
     csi::{MipiCsiRx, cache_invalidate_psram, cache_writeback_psram, with_cache_sync_lock},
-    dual_core::{
-        DualCoreExecutor, abort_uart0_tx, copy_btc4_staged_l2, enable_uart0_rx,
-        encode_and_start_uart0_tx_l2, flush_uart0_rx_tail, is_uart0_tx_active,
-        pause_uart0_rx_and_clear, pop_uart0_rx, stage_btc4_band_l2, start_uart0_tx_copy,
-    },
-    eth_net::{P4EthNet, P4EthPins},
+    dual_core::DualCoreExecutor,
     jd9365::{
         DSI_LANE_BIT_RATE_MBPS, FRAME_BYTES, LCD_HEIGHT, LCD_WIDTH, dpi_config_rgb565,
         init_10_1_dsi_touch_a_traced,
     },
-    mcu_host::{HmcuRxSplitter, P4HeliosMcu},
     ppa_srm::PpaSrm,
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
+/// Exact 5:2 SWAR downsample constants kept for optional clip-replay.
 #[cfg(feature = "clip-replay")]
 const W_QVGA: usize = 320;
 #[cfg(feature = "clip-replay")]
 const H_QVGA: usize = 240;
-
-/// Exact 5:2 SWAR downsample (`styx_simd::isp::rgb565_le_to_btc4_decimated_band`) of PPA's
-/// `640x360` RGB565 viewport for the Proof 3 live USB `BTC4` stream: `256x144` (`64x36` blocks =
-/// `9,216 B` payload / `9,232 B` wire frame) — 25% faster encode & relay while preserving exact
-/// horizontal pixel density so `s3-316`, `c5`, and `c3` decode live wall AprilTags cleanly!
-const W_BTC4_STREAM: usize = 256;
-const H_BTC4_STREAM: usize = 144;
 
 const W_480P: usize = 640;
 const H_480P: usize = 480;
@@ -263,11 +239,6 @@ unsafe fn psram_fb_uncached_mut(fb: &mut [u8]) -> &mut [u8] {
     unsafe { core::slice::from_raw_parts_mut(nc_ptr, fb.len()) }
 }
 
-/// Non-blocking UART0 TX FIFO refill for on-demand live `BTC4` camera tap (`Proof 3`).
-const UART0_FAST_BAUD_2M: u32 = 2_000_000;
-const UART0_FAST_BAUD_3M: u32 = 3_000_000;
-const UART0_FAST_WATCHDOG_US: u64 = 5_000_000;
-
 /// Builds the 16 uniform sRGB gamma knee points (`x = 16, 32, ..., 240, 255`) for ESP32-P4's
 /// hardware `ISP::GAMMA` piecewise-linear block directly from `styx_simd::isp::ae_awb::GammaLut`.
 fn build_srgb_gamma_16() -> [u8; 16] {
@@ -321,32 +292,6 @@ fn uyvy_stats_band(
         y += step.max(1);
     }
     st
-}
-
-#[inline]
-fn uart0_read_clkdiv() -> (u16, u8) {
-    let uart = unsafe { &*UART0::ptr() };
-    let r = uart.clkdiv().read();
-    (r.clkdiv().bits(), r.clkdiv_frag().bits())
-}
-
-#[inline]
-fn uart0_clkdiv_for_baud(boot_clkdiv: u16, boot_frag: u8, target_baud: u32) -> (u16, u8) {
-    let boot_x16 = u64::from(boot_clkdiv) * 16 + u64::from(boot_frag);
-    let new_x16 = (boot_x16 * 115_200 + u64::from(target_baud / 2)) / u64::from(target_baud);
-    let div = (new_x16 / 16).clamp(1, 0x0FFF) as u16;
-    let frag = (new_x16 % 16) as u8;
-    (div, frag)
-}
-
-fn uart0_wait_tx_idle(clock: &EspClock, guard_us: u64) {
-    let uart = unsafe { &*UART0::ptr() };
-    let t0 = clock.now_us();
-    while uart.status().read().txfifo_cnt().bits() > 0
-        && clock.now_us().saturating_sub(t0) < 50_000
-    {}
-    let t1 = clock.now_us();
-    while clock.now_us().saturating_sub(t1) < guard_us {}
 }
 
 const FULL_SEARCH_EVERY: u32 = 50;
@@ -408,176 +353,6 @@ fn alloc_tag_out() -> Box<TrackedTagOutput> {
 #[inline(never)]
 fn alloc_cached_card1() -> Box<CachedCard1> {
     Box::new(CachedCard1::empty(BOARD_CAPS.target_budget_us * 2))
-}
-
-fn uart0_set_clkdiv(clock: &EspClock, clkdiv: u16, frag: u8, guard_us: u64) {
-    pause_uart0_rx_and_clear();
-    uart0_wait_tx_idle(clock, guard_us);
-    let uart = unsafe { &*UART0::ptr() };
-    uart.clkdiv().write(|w| unsafe {
-        w.clkdiv().bits(clkdiv);
-        w.clkdiv_frag().bits(frag)
-    });
-    uart.reg_update().write(|w| w.reg_update().set_bit());
-    let t0 = clock.now_us();
-    while uart.reg_update().read().reg_update().bit_is_set()
-        && clock.now_us().saturating_sub(t0) < 5_000
-    {}
-    while uart.status().read().rxfifo_cnt().bits() > 0 {
-        let _ = uart.fifo().read().rxfifo_rd_byte().bits();
-    }
-    enable_uart0_rx();
-}
-
-/// Non-blocking `UART0` Proof 3 live `BTC4` streamer supporting legacy `115200` baud single-frame
-/// taps (`b'F'`) AND dynamic `2,000,000` (`HI2M`->`OK2M`) / `4,000,000` (`HI4M`->`OK4M`) baud
-/// continuous streaming (refreshed by `b'K'`, cleanly reverted on `b'Q'` or 5 s watchdog).
-/// Actual TX FIFO draining runs lock-free in the background on HP Core 1!
-struct Uart0StreamState {
-    boot_clkdiv: u16,
-    boot_frag: u8,
-    fast2m_clkdiv: u16,
-    fast2m_frag: u8,
-    fast3m_clkdiv: u16,
-    fast3m_frag: u8,
-    fast_stream: bool,
-    last_keepalive_us: u64,
-    cmd_win: [u8; 4],
-    seq: u32,
-}
-
-impl Uart0StreamState {
-    fn new(boot_clkdiv: u16, boot_frag: u8) -> Self {
-        let (fast2m_clkdiv, fast2m_frag) =
-            uart0_clkdiv_for_baud(boot_clkdiv, boot_frag, UART0_FAST_BAUD_2M);
-        let (fast3m_clkdiv, fast3m_frag) =
-            uart0_clkdiv_for_baud(boot_clkdiv, boot_frag, UART0_FAST_BAUD_3M);
-        Self {
-            boot_clkdiv,
-            boot_frag,
-            fast2m_clkdiv,
-            fast2m_frag,
-            fast3m_clkdiv,
-            fast3m_frag,
-            fast_stream: false,
-            last_keepalive_us: 0,
-            cmd_win: [0; 4],
-            seq: 0,
-        }
-    }
-
-    #[inline]
-    fn tx_idle(&self) -> bool {
-        !is_uart0_tx_active()
-    }
-
-    #[inline]
-    fn can_print_text(&self) -> bool {
-        !self.fast_stream && self.tx_idle()
-    }
-
-    fn revert_to_boot_baud(&mut self, clock: &EspClock, reason: &str) {
-        abort_uart0_tx();
-        self.fast_stream = false;
-        self.cmd_win = [0; 4];
-        uart0_set_clkdiv(clock, self.boot_clkdiv, self.boot_frag, 300);
-        println!(
-            "UART0 BTC4 fast-stream stopped ({}) -> reverted to 115200 baud (div={}/{})",
-            reason, self.boot_clkdiv, self.boot_frag
-        );
-    }
-
-    /// Polls lock-free Core 1 `UART0` RX ring buffer + watchdog, separating `HMCU` v1 binary
-    /// frames cleanly from `BTC4` control commands (`HI2M`/`HI3M`/`K`/`Q`/`F`). Returns `true`
-    /// if a new `BTC4` frame should be encoded.
-    fn poll_rx_and_watchdog(&mut self, clock: &EspClock, hmcu_rx: &mut HmcuRxSplitter) -> bool {
-        let now = clock.now_us();
-        let uart = unsafe { &*UART0::ptr() };
-        let mut legacy_trigger = false;
-        let mut enter_mode: u8 = 0; // 0=none, 2=2Mbps, 3=3Mbps
-        let mut quit_fast = false;
-
-        flush_uart0_rx_tail();
-        hmcu_rx.expire_stale_partial(now, 200_000);
-        while let Some(b) = pop_uart0_rx() {
-            if hmcu_rx.push_byte(b, now) {
-                if self.fast_stream {
-                    self.last_keepalive_us = now;
-                }
-                continue;
-            }
-            if self.fast_stream {
-                if b == b'K' {
-                    self.last_keepalive_us = now;
-                }
-                self.cmd_win[0] = self.cmd_win[1];
-                self.cmd_win[1] = self.cmd_win[2];
-                self.cmd_win[2] = self.cmd_win[3];
-                self.cmd_win[3] = b;
-                if &self.cmd_win == b"BYE!" {
-                    quit_fast = true;
-                    self.cmd_win = [0; 4];
-                }
-            } else {
-                self.cmd_win[0] = self.cmd_win[1];
-                self.cmd_win[1] = self.cmd_win[2];
-                self.cmd_win[2] = self.cmd_win[3];
-                self.cmd_win[3] = b;
-                if &self.cmd_win == b"HI3M" {
-                    enter_mode = 3;
-                    self.cmd_win = [0; 4];
-                } else if &self.cmd_win == b"HI2M" {
-                    enter_mode = 2;
-                    self.cmd_win = [0; 4];
-                } else if b == b'F' {
-                    legacy_trigger = true;
-                }
-            }
-        }
-
-        if quit_fast && self.fast_stream {
-            self.revert_to_boot_baud(clock, "host Q");
-            return false;
-        }
-
-        if self.fast_stream && now.saturating_sub(self.last_keepalive_us) > UART0_FAST_WATCHDOG_US {
-            self.revert_to_boot_baud(clock, "5s keepalive watchdog");
-            return false;
-        }
-
-        if enter_mode != 0 && !self.fast_stream {
-            abort_uart0_tx();
-            // Discard any stale 115200-baud boot log bytes still sitting in UART0 TX FIFO instead
-            // of spinning up to ~11.1 ms draining them before switching to 2 Mbps (`HI2M`->`OK2M`).
-            // On ESP32-P4, `UART_CONF0` is in the `reg_update` shadow domain, so pulse
-            // `reg_update` after setting and clearing `txfifo_rst` so the FIFO actually flushes!
-            uart.conf0().modify(|_, w| w.txfifo_rst().set_bit());
-            uart.reg_update().write(|w| w.reg_update().set_bit());
-            let t_rst0 = clock.now_us();
-            while uart.reg_update().read().reg_update().bit_is_set()
-                && clock.now_us().saturating_sub(t_rst0) < 1_000
-            {}
-            uart.conf0().modify(|_, w| w.txfifo_rst().clear_bit());
-            uart.reg_update().write(|w| w.reg_update().set_bit());
-            let t_rst1 = clock.now_us();
-            while uart.reg_update().read().reg_update().bit_is_set()
-                && clock.now_us().saturating_sub(t_rst1) < 1_000
-            {}
-            let (ack, div, frag) = if enter_mode == 3 {
-                (b"\nOK3M\n", self.fast3m_clkdiv, self.fast3m_frag)
-            } else {
-                (b"\nOK2M\n", self.fast2m_clkdiv, self.fast2m_frag)
-            };
-            for &b in ack {
-                uart.fifo().write(|w| unsafe { w.rxfifo_rd_byte().bits(b) });
-            }
-            uart0_set_clkdiv(clock, div, frag, 400);
-            self.fast_stream = true;
-            self.last_keepalive_us = clock.now_us();
-        }
-
-        self.tx_idle() && (self.fast_stream || legacy_trigger)
-    }
 }
 
 fn read_reg8<I: EhI2c>(i2c: &mut I, addr: u8, reg: u8) -> Option<u8> {
@@ -908,7 +683,6 @@ fn log_dsi_diag(tag: &str) {
 fn main() -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
-    let (boot_uart_clkdiv, boot_uart_frag) = uart0_read_clkdiv();
 
     // 216 KiB primary L2MEM heap + 64 KiB bootloader-reclaimed `dram2_seg` (`280 KiB` total
     // internal 400 MHz L2MEM heap, leaving `48.7 KiB` for `.rwtext.hot` + `71.1 KiB` stack).
@@ -984,10 +758,6 @@ fn main() -> ! {
     let (csi_buf_b, rest) = rest.split_at_mut(BYTES_CAM_UYVY);
     let (mut bench_buf, rest) = rest.split_at_mut(BYTES_1080P);
     let (psram_heap, psram_tail) = rest.split_at_mut(PSRAM_HEAP_BYTES);
-    // Live `BTC4` USB camera stream size (`16 B header + 9,216 B 256x144 BTC4 payload`, encoded
-    // directly into 400 MHz internal L2MEM `UART0_TX_L2_BUF` via `encode_and_start_uart0_tx_l2`).
-    const BTC4_STREAM_PAYLOAD: usize = (W_BTC4_STREAM / 4) * (H_BTC4_STREAM / 4) * 4; // 9,216 B
-    const BTC4_STREAM_FRAME_WIRE: usize = BTC4_WIRE_HDR_BYTES + BTC4_STREAM_PAYLOAD; // 9,232 B
     let psram_hires = psram_tail;
     #[cfg(not(feature = "hires-probe"))]
     let _ = psram_hires;
@@ -1610,27 +1380,20 @@ fn main() -> ! {
                     let mut mcu_raw_sols: Vec<Option<TagPoseSolutionF32>> =
                         vec![None; MAX_AR_CUBES];
                     let mut ar_cubes: Vec<Option<ProjectedArCube>> = vec![None; MAX_AR_CUBES];
-                    let mut mcu_obs: Vec<TagObservation> =
-                        vec![TagObservation::default(); MAX_DETECTIONS];
                     let mut focal_est = alloc_focal_est();
                     let mut prior_board_normal: Option<[f32; 3]> = None;
                     let mut zero_tag_streak: u8 = 0;
-                    let mut manual_cal_override = false;
                     let mut last_auto_fx_px: u32 = 0;
                     let mut last_auto_fx_n: u16 = 0;
                     let mut last_cubes_n: usize = 0;
                     let mut last_sel_n: usize = 0;
                     let mut active_cal = OV5647_720P_CAL;
-                    let mut active_tag_size_m: f32 = 0.10;
-                    let mut pipeline_enabled = true;
-                    let mut ae_enabled = true;
-                    let mut frames_since_jpeg: u8 = 0;
+                    let active_tag_size_m: f32 = 0.10;
                     let mut det_hist = RollingLogLinearHist::<16>::with_base_shift(30, 4);
 
                     // Prime frame 0 into `csi_buf_a` and pre-warm `TrackedTagDetector` + `tag_out`
-                    // (1 full-search + 1 tracking pass) BEFORE `P4HeliosMcu` / `P4EthNet` so all
-                    // hot Eidos working buffers allocate inside 400 MHz Internal L2MEM (`0x4ff...`)
-                    // instead of spilling into external Hex PSRAM (`0x48...`)!
+                    // (1 full-search + 1 tracking pass) so all hot Eidos working buffers allocate
+                    // inside 400 MHz Internal L2MEM (`0x4ff...`).
                     csi.arm_capture(csi_buf_a);
                     let _ = csi.finish_full_frame(&clock, csi_buf_a, 500_000);
                     csi.stop();
@@ -1669,89 +1432,28 @@ fn main() -> ! {
                     };
                     let l2_free_after_warm =
                         esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-
-                    // Temporarily pin remaining Internal L2MEM so cold `P4HeliosMcu` (~210 KiB)
-                    // and `P4EthNet` (~180 KiB) buffers spill cleanly into 12 MiB Hex PSRAM
-                    // (`0x48...`), leaving free Internal L2MEM headroom for dense multi-tag frames!
-                    let mut l2_guards: Vec<Vec<u8>> = Vec::new();
-                    for _ in 0..48 {
-                        let rem = esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-                        if rem < 2048 {
-                            break;
-                        }
-                        let chunk = (rem - 1024).min(8 * 1024);
-                        l2_guards.push(Vec::with_capacity(chunk));
-                    }
-
-                    // 100% On-Chip `#![no_std]` HeliOS MCU server (`helios-mcu` + `bundled-ui-full`
-                    // + `HMCU` v1 USB-UART tunnel + Styx JPEG preview), allocated in 32 MB Hex PSRAM!
-                    let mut mcu = P4HeliosMcu::new(
-                        "5CF7193675",
-                        W_CAM as u16,
-                        H_CAM as u16,
-                        12560,
-                        12560,
-                    );
-                    let (ui_files, ui_bytes) = P4HeliosMcu::ui_bundle_info();
                     println!(
-                        "HeliOS-MCU ON-CHIP ONLINE [PASS]: bundled-ui-full={} files ({} B in Flash), HMCU v1 UART0 tunnel + Styx JPEG preview ready",
-                        ui_files, ui_bytes
-                    );
-                    #[inline(never)]
-                    fn alloc_hmcu_rx() -> Box<HmcuRxSplitter> {
-                        Box::new(HmcuRxSplitter::new())
-                    }
-                    let mut hmcu_rx = alloc_hmcu_rx();
-
-                    // Native 100 Mbps RMII Ethernet (`IP101GRI` PHY) + `lemnos-contract-net-link`
-                    // `AutoIpManager` (DHCPv4 -> RFC 3927 Link-Local + `.local` mDNS) + `smoltcp`
-                    // TCP port 80 `helios-mcu` server (coexists cleanly with `HMCU` v1 USB-UART!).
-                    let mut eth_net = P4EthNet::init(
-                        P4EthPins {
-                            eth: peripherals.ETH,
-                            rmii_clk: peripherals.GPIO50,
-                            rxd0: peripherals.GPIO29,
-                            rxd1: peripherals.GPIO30,
-                            crs_dv: peripherals.GPIO28,
-                            txd0: peripherals.GPIO34,
-                            txd1: peripherals.GPIO35,
-                            tx_en: peripherals.GPIO49,
-                            mdc: peripherals.GPIO31,
-                            mdio: peripherals.GPIO52,
-                            phy_rst: peripherals.GPIO51,
-                        },
-                        &mut delay,
-                        &clock,
-                    );
-                    // Pre-allocate zero-drift dynamic vision graph scratch buffers in 32 MB Hex
-                    // PSRAM BEFORE dropping `l2_guards` (`0 B` L2MEM, `0 B` runtime heap delta!)
-                    // for live `VisionWorkload::{ColorBlobs, SobelEdges}` hot-swaps (`160x90`,
-                    // exact 8x of `1280x720` and exact 4x of `640x360`, 100% L2-cache resident!).
-                    const GRAPH_W: usize = 160;
-                    const GRAPH_H: usize = 90;
-                    let mut graph_r8: Vec<u8> = alloc::vec![0u8; GRAPH_W * GRAPH_H];
-                    let mut graph_out_u32: Vec<u32> = alloc::vec![0u32; (GRAPH_W / 4) * GRAPH_H];
-                    let mut graph_rgb565: Vec<u8> = alloc::vec![0u8; GRAPH_W * GRAPH_H * 2];
-                    let mut active_plan: ActiveGraphPlan = mcu.engine.active_graph_plan();
-                    let mut active_dict_tag: u8 = 0; // 0=16h5, 1=36h11, 2=4x4_50
-                    let mut active_blobs: [Blob; 16] = [Blob::default(); 16];
-                    let mut active_blob_count: usize = 0;
-                    drop(l2_guards);
-                    let l2_free_after_mcu_eth =
-                        esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-                    println!(
-                        "L2MEM AUDIT: total={}B free_pre_warm={}B free_post_warm={}B free_post_mcu_eth={}B | warm_fs={}us warm_trk={}us tags={} | ptrs: tag_out={:p} refined={:p} ar_cubes={:p} mcu_box={:p}",
+                        "L2MEM AUDIT: total={}B free_pre_warm={}B free_post_warm={}B | warm_fs={}us warm_trk={}us tags={} | ptrs: tag_out={:p} refined={:p} ar_cubes={:p}",
                         L2_HEAP_BYTES,
                         l2_free_before_warm,
                         l2_free_after_warm,
-                        l2_free_after_mcu_eth,
                         warm_fs_us,
                         warm_trk_us,
                         warm_tags,
                         &*tag_out as *const TrackedTagOutput,
                         tag_out.refined.items.as_ptr(),
                         ar_cubes.as_ptr(),
-                        &*mcu as *const P4HeliosMcu,
+                    );
+                    let mut proto = NodeProto::new("esp32-p4", "ov5647", 1, 2);
+                    let mut raw_small = Box::new([0u8; STREAM_BYTES]);
+                    let mut stream_buf = Box::new([0u8; STREAM_BYTES]);
+                    let mut graph_scratch = Box::new([0u8; STREAM_BYTES]);
+                    println!(
+                        "[MCU-BOOT] board=esp32-p4 chip=esp32p4 fw=full-v3 cam=ov5647 res={}x{} heap_used={}KiB heap_free={}KiB",
+                        W_CAM,
+                        H_CAM,
+                        esp_alloc::HEAP.used() / 1024,
+                        esp_alloc::HEAP.free() / 1024,
                     );
 
                     let csi_bufs: [&mut [u8]; 2] = [csi_buf_a, csi_buf_b];
@@ -1761,24 +1463,15 @@ fn main() -> ! {
                     let mut ui_mode: usize = 0; // 0=3D AR CUBE, 1=POSE+TAG, 2=CLEAN CAM
                     let mut tab_dirty_mask: u8 = 0;
                     let mut touch_was_down = false;
-                    let mut uart_stream = Uart0StreamState::new(boot_uart_clkdiv, boot_uart_frag);
-                    enable_uart0_rx();
-                    println!(
-                        "UART0 BTC4+HMCU dynamic fast-stream ready: boot 115200 (div={}/{}) <-> 2M (div={}/{}) / 3M (div={}/{}) (Core 1 4KiB RX ring)",
-                        uart_stream.boot_clkdiv,
-                        uart_stream.boot_frag,
-                        uart_stream.fast2m_clkdiv,
-                        uart_stream.fast2m_frag,
-                        uart_stream.fast3m_clkdiv,
-                        uart_stream.fast3m_frag
-                    );
 
                     // Arm `csi_bufs[1]` immediately so frame 1 captures in hardware while CPU
                     // processes primed frame 0 (`csi_bufs[0]`)!
                     csi.arm_capture(csi_bufs[1]);
 
                     let mut frame_idx = 0u32;
+                    let mut mcu_seq = 0u32;
                     let mut prev_t0 = clock.now_us();
+                    let mut last_mcu_log_us = prev_t0;
                     let mut last_draw_us = 0u32;
                     let mut last_csi_us = 0u32;
                     let mut last_qwords = 307_199u32;
@@ -1796,11 +1489,6 @@ fn main() -> ! {
                     let mut frames_since_card1: u32 = 45;
                     let mut frames_since_card1_slice: u8 = 2;
                     let mut badge_dirty_mask: u8 = 0b111;
-                    let mut frames_since_btc4: u32 = 0;
-                    let mut btc4_step: u8 = 0;
-                    let mut hmcu_rx_wait: u8 = 0;
-                    let mut cached_pipe_lat = PipelineLatency::default();
-                    let mut cached_loop_lat = LoopLatency::default();
                     let mut cached_l2_free: usize = 0;
                     let mut cached_ps_heap_free: usize = 0;
                     let mut cached_soc_temp_c_x10: i16 = DeviceStats::TEMP_NA;
@@ -1831,6 +1519,35 @@ fn main() -> ! {
                         let frame_period_us = now.saturating_sub(prev_t0) as u32;
                         prev_t0 = now;
                         frame_idx = frame_idx.wrapping_add(1);
+
+                        // Non-blocking UART0 RX FIFO command drain (`GET CFG`, `SET ...`, `SNAP`, `STREAM ON/OFF`).
+                        let mut actions = NodeActions::default();
+                        {
+                            let uart = unsafe { &*UART0::ptr() };
+                            for _ in 0..128 {
+                                if uart.status().read().rxfifo_cnt().bits() == 0 {
+                                    break;
+                                }
+                                let byte = uart.fifo().read().rxfifo_rd_byte().bits();
+                                proto.push_rx_byte(byte, &mut actions);
+                            }
+                        }
+                        if actions.family_changed {
+                            tracker = build_live_tracker(proto.cfg.family.dictionary());
+                            pose_smoother = alloc_pose_smoother();
+                            prior_board_normal = None;
+                        }
+                        if actions.mode_changed {
+                            tag_out.validated.kept.items.clear();
+                            tag_out.refined.items.clear();
+                        }
+                        if actions.emit_graph {
+                            println!("{}", proto.graph_json());
+                        }
+                        if actions.emit_cfg {
+                            println!("{}", proto.cfg);
+                        }
+
                         {
                             let brg_top = MIPI_DSI_BRIDGE::regs();
                             if brg_top.int_raw().read().vsync().bit_is_set() {
@@ -1848,18 +1565,14 @@ fn main() -> ! {
                         };
 
                         let cap_idx = 1 - ready_idx;
+                        let has_px = proto.graph.has_pixel_ops();
+                        let has_tag = proto.graph.has_apriltag();
 
                         // 0a. EARLY-KICK Hardware `PPA SRM 0.5x` (`1280x720 UYVY` PSRAM ->
-                        //     `640x360 RGB565` backbuffer centered at `(vx, vy + 64)`) at the
-                        //     VERY TOP of the loop so DMA runs 100% in parallel with Eidos+IPPE!
+                        //     `640x360 RGB565` backbuffer centered at `(vx, vy + 64)`) when no
+                        //     pixel filter graph ops overwrite the viewport.
                         let t_ppa_kick0 = clock.now_us();
-                        // Skip redundant Hardware PPA SRM 0.5x color blit during `SobelEdges`
-                        // since `draw_sobel_edges_in_viewport` overwrites the entire `640x360`
-                        // viewport, freeing ~11 ms of Hex PSRAM DMA bandwidth for 63.6 FPS Sobel!
-                        let is_sobel_mode = pipeline_enabled
-                            && active_plan.enabled
-                            && active_plan.workload == VisionWorkload::SobelEdges;
-                        let ppa_kicked = use_ppa_srm && !is_sobel_mode;
+                        let ppa_kicked = use_ppa_srm && !has_px;
                         if ppa_kicked {
                             ppa.start_scale_half_yuv422_to_rgb565(
                                 csi_bufs[ready_idx].as_ptr() as u32,
@@ -1874,11 +1587,8 @@ fn main() -> ! {
                         }
                         let mut ppa_us = clock.now_us().saturating_sub(t_ppa_kick0) as u32;
 
-                        // 0a-bis. Invalidate the CPU L1/L2 cache lines for the freshly captured
-                        //         `1.84 MB` CSI UYVY buffer RIGHT AFTER kicking Hardware
-                        //         `PPA SRM 0.5x`! PPA DMA reads physical PSRAM directly (never CPU
-                        //         cache), so overlapping `Cache_Invalidate_Addr` (`~505 us`) with
-                        //         PPA hides 100% of its latency off the frame critical path!
+                        // 0a-bis. Invalidate CPU L1/L2 cache lines for the freshly captured UYVY
+                        //         buffer RIGHT AFTER kicking Hardware `PPA SRM 0.5x`!
                         let mut inv_us = 0u32;
                         if csi_needs_invalidate {
                             let t_inv0 = clock.now_us();
@@ -1887,77 +1597,51 @@ fn main() -> ! {
                             csi_needs_invalidate = false;
                         }
 
-                        // 0b. Fast lock-free UART0 RX ring drain (`HMCU` v1 splitter + `BTC4`
-                        //     control/keepalive watchdog). Heavy `HMCU` HTTP/asset dispatch runs
-                        //     in step 4b-bis overlapped with the Hardware PPA `0.5x` tail so
-                        //     multi-asset browser bursts NEVER collide with slow `det` frames!
-                        let t_hmcu0 = clock.now_us();
-                        let btc4_trigger = uart_stream.poll_rx_and_watchdog(&clock, &mut hmcu_rx);
-                        let mut hmcu_us = clock.now_us().saturating_sub(t_hmcu0) as u32;
-
-                        let mut btc4_us = 0u32;
-                        if uart_stream.tx_idle()
-                            && let Some((ptr, len)) = mcu.stage_next_tx_chunk()
-                        {
-                            // Copy staged HMCU chunk into internal L2MEM so Core 1 UART0 TX never
-                            // reads PSRAM during Core 0 `Cache_Invalidate_Addr`!
-                            let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
-                            start_uart0_tx_copy(slice);
-                        }
-
-                        // 1. Styx AE + Gray-World AWB (`step=64`, ~0.5 ms on `f&31 == 7`, strictly
-                        //    off `sl=0` at `f%16 == 1`!), UYVY frame-health watchdog (`step=64`,
-                        //    ~0.3 ms on `f&31 == 23`), and GT911 touch poll (`f&7 == 5`, ~5 Hz).
+                        // 1. Styx AE + Gray-World AWB (`step=64`, ~0.5 ms on `f&31 == 7`),
+                        //    UYVY frame-health watchdog (`step=64`, ~0.3 ms on `f&31 == 23`),
+                        //    and GT911 capacitive touch poll (`f&15 == 6`).
                         let t_isp0 = clock.now_us();
                         if frame_idx == 1 || (frame_idx & 31) == 7 {
                             let uyvy_stats =
                                 uyvy_stats_band(csi_bufs[ready_idx], W_CAM, H_CAM, 64, 250);
                             mean_luma = uyvy_stats.mean_luma();
-                            if ae_enabled {
-                                let next_dec = AE_CFG.step_from_stats(ae_dec.ev_units, &uyvy_stats);
-                                let mut wbg_dirty = next_dec.disp_boost_q8 != ae_dec.disp_boost_q8;
-                                if next_dec.exposure_us != ae_dec.exposure_us {
-                                    let _ = cam.set_exposure_us(next_dec.exposure_us);
-                                }
-                                if next_dec.gain_q8 != ae_dec.gain_q8 {
-                                    let _ = cam.set_gain_q8(next_dec.gain_q8);
-                                }
-                                ae_dec = next_dec;
+                            let next_dec = AE_CFG.step_from_stats(ae_dec.ev_units, &uyvy_stats);
+                            let mut wbg_dirty = next_dec.disp_boost_q8 != ae_dec.disp_boost_q8;
+                            if next_dec.exposure_us != ae_dec.exposure_us {
+                                let _ = cam.set_exposure_us(next_dec.exposure_us);
+                            }
+                            if next_dec.gain_q8 != ae_dec.gain_q8 {
+                                let _ = cam.set_gain_q8(next_dec.gain_q8);
+                            }
+                            ae_dec = next_dec;
 
-                                // Since `ISP::WBG` already scales sensor RGB before `UYVY` output,
-                                // `compute_gray_world_gains_q8` measures the residual color error;
-                                // apply a damped multiplicative update to `wb_gains_q8`.
-                                let residual_wb = compute_gray_world_gains_q8(
-                                    &uyvy_stats,
-                                    192,
-                                    340,
-                                );
-                                for (gain, &res) in wb_gains_q8.iter_mut().zip(&residual_wb) {
-                                    let target = ((u32::from(*gain) * u32::from(res) + 128) >> 8)
-                                        .clamp(u32::from(AWB_MIN_GAIN_Q8), u32::from(AWB_MAX_GAIN_Q8));
-                                    let smoothed = ((u32::from(*gain) * 3 + target + 2) >> 2) as u16;
-                                    if smoothed != *gain {
-                                        *gain = smoothed;
-                                        wbg_dirty = true;
-                                    }
-                                }
-                                if wbg_dirty {
-                                    let boost = u32::from(ae_dec.disp_boost_q8);
-                                    let combined = [
-                                        ((u32::from(wb_gains_q8[0]) * boost + 128) >> 8)
-                                            .min(0x0FFF) as u16,
-                                        ((u32::from(wb_gains_q8[1]) * boost + 128) >> 8)
-                                            .min(0x0FFF) as u16,
-                                        ((u32::from(wb_gains_q8[2]) * boost + 128) >> 8)
-                                            .min(0x0FFF) as u16,
-                                    ];
-                                    csi.set_isp_wb_gains_q8(combined);
+                            let residual_wb = compute_gray_world_gains_q8(
+                                &uyvy_stats,
+                                192,
+                                340,
+                            );
+                            for (gain, &res) in wb_gains_q8.iter_mut().zip(&residual_wb) {
+                                let target = ((u32::from(*gain) * u32::from(res) + 128) >> 8)
+                                    .clamp(u32::from(AWB_MIN_GAIN_Q8), u32::from(AWB_MAX_GAIN_Q8));
+                                let smoothed = ((u32::from(*gain) * 3 + target + 2) >> 2) as u16;
+                                if smoothed != *gain {
+                                    *gain = smoothed;
+                                    wbg_dirty = true;
                                 }
                             }
+                            if wbg_dirty {
+                                let boost = u32::from(ae_dec.disp_boost_q8);
+                                let combined = [
+                                    ((u32::from(wb_gains_q8[0]) * boost + 128) >> 8)
+                                        .min(0x0FFF) as u16,
+                                    ((u32::from(wb_gains_q8[1]) * boost + 128) >> 8)
+                                        .min(0x0FFF) as u16,
+                                    ((u32::from(wb_gains_q8[2]) * boost + 128) >> 8)
+                                        .min(0x0FFF) as u16,
+                                ];
+                                csi.set_isp_wb_gains_q8(combined);
+                            }
                         } else if (frame_idx & 31) == 23 {
-                            // Styx `be586ef9` UYVY frame-health watchdog: catches BlankZero,
-                            // GreenStall, FlatConstant (incl. 0x5A sentinel), and
-                            // VerticalBarsStatic before silent green/bars can ever reach display!
                             let uyvy_u32 = unsafe {
                                 core::slice::from_raw_parts(
                                     csi_bufs[ready_idx].as_ptr() as *const u32,
@@ -1976,10 +1660,9 @@ fn main() -> ! {
                             let next_fh = fh_stats.classify();
                             if next_fh != FrameHealthVerdict::Healthy
                                 && (next_fh != frame_health || (frame_idx & 63) == 23)
-                                && uart_stream.can_print_text()
                             {
                                 println!(
-                                    "FAULT frame_health={:?} span={} mean_y={} zero_pm={} green_pm={}",
+                                    "CAM_HEALTH state={:?} span={} mean_y={} zero_pm={} green_pm={}",
                                     next_fh,
                                     fh_stats.luma_span(),
                                     fh_stats.mean_luma(),
@@ -2007,26 +1690,22 @@ fn main() -> ! {
                                 {
                                     if tab == 3 {
                                         tracker.request_full_search();
-                                        if uart_stream.can_print_text() {
-                                            println!("GT911 tap ({},{}) -> RE-LOCK full search", tx, ty);
-                                        }
+                                        println!("GT911 tap ({},{}) -> RE-LOCK full search", tx, ty);
                                     } else if tab != ui_mode {
                                         ui_mode = tab;
                                         tab_dirty_mask = 0b111;
-                                        if uart_stream.can_print_text() {
-                                            println!(
-                                                "GT911 tap ({},{}) -> mode {} ({})",
-                                                tx, ty, ui_mode, TAB_LABELS[ui_mode]
-                                            );
-                                        }
+                                        println!(
+                                            "GT911 tap ({},{}) -> mode {} ({})",
+                                            tx, ty, ui_mode, TAB_LABELS[ui_mode]
+                                        );
                                     }
                                 }
                             }
                         }
 
-                        // 2. Dual-core ZERO-COPY `1280x960 UYVY` Eidos detection (running in
-                        //    parallel with early-kicked Hardware `PPA SRM 0.5x` DMA!), then
-                        //    wait for PPA completion strictly before drawing HUD overlays!
+                        // 2. Dual-core ZERO-COPY `1280x720 UYVY` Eidos tag detection (whenever
+                        //    `apriltag` is in `proto.graph`) + dynamic `[GraphStage; 8]` pixel ops.
+                        let mut cv_feature_count: usize = 0;
                         let (
                             mut isp_cpu_us,
                             det_us,
@@ -2040,234 +1719,59 @@ fn main() -> ! {
                         ) = {
                             let t_det0 = clock.now_us();
                             let isp_cpu = t_det0.saturating_sub(t_isp0) as u32;
-
-                            let (d_us, fs, r_rel, r_rois, r_rec, r_lpx, r_cands, r_slice) =
-                                if pipeline_enabled && active_plan.enabled {
-                                    match active_plan.workload {
-                                        VisionWorkload::AprilTag | VisionWorkload::Aruco => {
-                                            if active_plan.search_mode == SearchMode::Full {
-                                                tracker.request_full_search();
-                                            }
-                                            let csi_ptr = csi_bufs[ready_idx].as_mut_ptr();
-                                            let csi_len = csi_bufs[ready_idx].len();
-                                            let uyvy_slice = unsafe {
-                                                core::slice::from_raw_parts_mut(csi_ptr, csi_len)
-                                            };
-                                            let frame = frame_in_memory(
-                                                FourCc::UYVY,
-                                                W_CAM as u32,
-                                                H_CAM as u32,
-                                                StaticMutMemory::new(uyvy_slice),
-                                            )
-                                            .expect("1280x960 UYVY frame");
-                                            let rep = tracker
-                                                .apply_frame_into_with_executor(
-                                                    &frame, &mut tag_out, &dual_exec,
-                                                )
-                                                .expect("live 1280x960 UYVY TrackedTagDetector");
-                                            (
-                                                clock.now_us().saturating_sub(t_det0) as u32,
-                                                rep.plan.full_search.is_some(),
-                                                rep.direct_relock_hits,
-                                                rep.rois,
-                                                rep.recovery_rois,
-                                                rep.level_pixels as u32,
-                                                rep.candidate_quads,
-                                                rep.discovery_slice.map_or(-1i8, |s| s as i8),
-                                            )
-                                        }
-                                        VisionWorkload::SobelEdges => {
-                                            tag_out.validated.kept.items.clear();
-                                            tag_out.refined.items.clear();
-                                            let uyvy = &csi_bufs[ready_idx];
-                                            let uyvy_stride = W_CAM * 2;
-                                            // 2-core exact 8x luma extract `1280x720 UYVY -> 160x90 R8`
-                                            // (packed u32 bursts, 14.4 KiB L2-resident!) + 2-core Sobel!
-                                            dual_exec.run_bands_mut(
-                                                GRAPH_H,
-                                                GRAPH_W,
-                                                &mut graph_r8,
-                                                |_b, yr, dst_band| {
-                                                    for (ry, gy) in yr.enumerate() {
-                                                        let sy = gy << 3;
-                                                        let srow =
-                                                            &uyvy[sy * uyvy_stride..(sy + 1) * uyvy_stride];
-                                                        let drow = &mut dst_band
-                                                            [ry * GRAPH_W..(ry + 1) * GRAPH_W];
-                                                        let drow_u32 = unsafe {
-                                                            core::slice::from_raw_parts_mut(
-                                                                drow.as_mut_ptr().cast::<u32>(),
-                                                                GRAPH_W >> 2,
-                                                            )
-                                                        };
-                                                        for w in 0..(GRAPH_W >> 2) {
-                                                            let base = (w << 6) + 1;
-                                                            let y0 = srow[base];
-                                                            let y1 = srow[base + 16];
-                                                            let y2 = srow[base + 32];
-                                                            let y3 = srow[base + 48];
-                                                            drow_u32[w] = u32::from_le_bytes([
-                                                                y0, y1, y2, y3,
-                                                            ]);
-                                                        }
-                                                    }
-                                                },
-                                            );
-                                            let r8_ref: &[u8] = &graph_r8;
-                                            let dst_stride_u32 = GRAPH_W / 4;
-                                            let graph_out_bytes: &mut [u8] = unsafe {
-                                                core::slice::from_raw_parts_mut(
-                                                    graph_out_u32.as_mut_ptr().cast::<u8>(),
-                                                    graph_out_u32.len() * 4,
-                                                )
-                                            };
-                                            dual_exec.run_bands_mut(
-                                                GRAPH_H,
-                                                GRAPH_W,
-                                                graph_out_bytes,
-                                                |_b, yr, dst_band| {
-                                                    let dst_u32: &mut [u32] = unsafe {
-                                                        core::slice::from_raw_parts_mut(
-                                                            dst_band.as_mut_ptr().cast::<u32>(),
-                                                            dst_band.len() >> 2,
-                                                        )
-                                                    };
-                                                    r8_sobel_mag_band(
-                                                        r8_ref,
-                                                        GRAPH_W,
-                                                        dst_u32,
-                                                        dst_stride_u32,
-                                                        GRAPH_W,
-                                                        GRAPH_H,
-                                                        yr,
-                                                    );
-                                                },
-                                            );
-                                            (
-                                                clock.now_us().saturating_sub(t_det0) as u32,
-                                                false,
-                                                0,
-                                                0,
-                                                0,
-                                                (GRAPH_W * GRAPH_H) as u32,
-                                                0,
-                                                -1i8,
-                                            )
-                                        }
-                                        VisionWorkload::ColorBlobs => {
-                                            tag_out.validated.kept.items.clear();
-                                            tag_out.refined.items.clear();
-                                            // Run 2-core exact 4x UYVY -> 320x180 RGB565 + Styx
-                                            // `rgb565_color_mask_band` + `r8_find_blobs` 100% IN
-                                            // PARALLEL with Hardware PPA SRM 0.5x color DMA so
-                                            // ColorBlobs locks cleanly at 63.6 FPS!
-                                            let uyvy = &csi_bufs[ready_idx];
-                                            let uyvy_stride = W_CAM * 2;
-                                            dual_exec.run_bands_mut(
-                                                GRAPH_H,
-                                                GRAPH_W * 2,
-                                                &mut graph_rgb565,
-                                                |_b, yr, dst_band| {
-                                                    let mut line_u32 = [0u32; GRAPH_W / 2];
-                                                    for (ry, gy) in yr.enumerate() {
-                                                        let sy = gy << 3;
-                                                        let srow =
-                                                            &uyvy[sy * uyvy_stride..(sy + 1) * uyvy_stride];
-                                                        for p in 0..(GRAPH_W / 2) {
-                                                            let b0 = p << 5; // 16 pixels = 32 B UYVY
-                                                            let u0 = i32::from(srow[b0]) - 128;
-                                                            let y0 = i32::from(srow[b0 + 1]);
-                                                            let v0 = i32::from(srow[b0 + 2]) - 128;
-                                                            let r0 = (y0 + ((359 * v0) >> 8)).clamp(0, 255) as u16;
-                                                            let g0 = (y0 - ((88 * u0 + 183 * v0) >> 8)).clamp(0, 255) as u16;
-                                                            let bl0 = (y0 + ((454 * u0) >> 8)).clamp(0, 255) as u16;
-                                                            let px0 = ((r0 & 0xF8) << 8) | ((g0 & 0xFC) << 3) | (bl0 >> 3);
-
-                                                            let b1 = b0 + 16;
-                                                            let u1 = i32::from(srow[b1]) - 128;
-                                                            let y1 = i32::from(srow[b1 + 1]);
-                                                            let v1 = i32::from(srow[b1 + 2]) - 128;
-                                                            let r1 = (y1 + ((359 * v1) >> 8)).clamp(0, 255) as u16;
-                                                            let g1 = (y1 - ((88 * u1 + 183 * v1) >> 8)).clamp(0, 255) as u16;
-                                                            let bl1 = (y1 + ((454 * u1) >> 8)).clamp(0, 255) as u16;
-                                                            let px1 = ((r1 & 0xF8) << 8) | ((g1 & 0xFC) << 3) | (bl1 >> 3);
-
-                                                            line_u32[p] = u32::from(px0) | (u32::from(px1) << 16);
-                                                        }
-                                                        let src_b = unsafe {
-                                                            core::slice::from_raw_parts(
-                                                                line_u32.as_ptr().cast::<u8>(),
-                                                                GRAPH_W * 2,
-                                                            )
-                                                        };
-                                                        dst_band[ry * GRAPH_W * 2..(ry + 1) * GRAPH_W * 2]
-                                                            .copy_from_slice(src_b);
-                                                    }
-                                                },
-                                            );
-                                            let gate = hue_range_to_color_gate(
-                                                active_plan.hue_min,
-                                                active_plan.hue_max,
-                                                active_plan.sat_min,
-                                            );
-                                            let rgb_ref: &[u8] = &graph_rgb565;
-                                            dual_exec.run_bands_mut(
-                                                GRAPH_H,
-                                                GRAPH_W,
-                                                &mut graph_r8,
-                                                |_b, yr, dst_band| {
-                                                    rgb565_color_mask_band(
-                                                        rgb_ref,
-                                                        GRAPH_W * 2,
-                                                        dst_band,
-                                                        GRAPH_W,
-                                                        GRAPH_W,
-                                                        Rgb565Order::Le,
-                                                        gate,
-                                                        yr,
-                                                    );
-                                                },
-                                            );
-                                            active_blob_count = r8_find_blobs(
-                                                &graph_r8,
-                                                GRAPH_W,
-                                                GRAPH_W,
-                                                GRAPH_H,
-                                                128,
-                                                8,
-                                                BlobConnectivity::Four,
-                                                &mut active_blobs,
-                                            );
-                                            (
-                                                clock.now_us().saturating_sub(t_det0) as u32,
-                                                false,
-                                                0,
-                                                0,
-                                                0,
-                                                (GRAPH_W * GRAPH_H) as u32,
-                                                active_blob_count,
-                                                -1i8,
-                                            )
-                                        }
-                                        VisionWorkload::Passthrough => {
-                                            tag_out.validated.kept.items.clear();
-                                            tag_out.refined.items.clear();
-                                            active_blob_count = 0;
-                                            (0u32, false, 0, 0, 0, 0, 0, -1i8)
-                                        }
-                                    }
-                                } else {
-                                    tag_out.validated.kept.items.clear();
-                                    tag_out.refined.items.clear();
-                                    (0u32, false, 0, 0, 0, 0, 0, -1i8)
+                            if has_px {
+                                downsample_uyvy_to_80x60(
+                                    csi_bufs[ready_idx],
+                                    W_CAM,
+                                    H_CAM,
+                                    &mut raw_small,
+                                );
+                                cv_feature_count = execute_graph_r8(
+                                    &proto.graph,
+                                    &*raw_small,
+                                    &mut *stream_buf,
+                                    &mut *graph_scratch,
+                                    STREAM_W,
+                                    STREAM_H,
+                                )
+                                .features;
+                            }
+                            if has_tag {
+                                let csi_ptr = csi_bufs[ready_idx].as_mut_ptr();
+                                let csi_len = csi_bufs[ready_idx].len();
+                                let uyvy_slice = unsafe {
+                                    core::slice::from_raw_parts_mut(csi_ptr, csi_len)
                                 };
-
-                            // NOTE: `ppa.wait_done()` is deferred until AFTER IPPE + Coplanar +
-                            // L2MEM HUD card staging + `helios-mcu` telemetry/JPEG so those
-                            // `3-8 ms` of CPU work overlap 100% with Hardware PPA SRM DMA!
-                            (
-                                isp_cpu, d_us, fs, r_rel, r_rois, r_rec, r_lpx, r_cands, r_slice,
-                            )
+                                let frame = frame_in_memory(
+                                    FourCc::UYVY,
+                                    W_CAM as u32,
+                                    H_CAM as u32,
+                                    StaticMutMemory::new(uyvy_slice),
+                                )
+                                .expect("1280x720 UYVY frame");
+                                let rep = tracker
+                                    .apply_frame_into_with_executor(
+                                        &frame, &mut tag_out, &dual_exec,
+                                    )
+                                    .expect("live 1280x720 UYVY TrackedTagDetector");
+                                let d_us = clock.now_us().saturating_sub(t_det0) as u32;
+                                (
+                                    isp_cpu,
+                                    d_us,
+                                    rep.plan.full_search.is_some(),
+                                    rep.direct_relock_hits,
+                                    rep.rois,
+                                    rep.recovery_rois,
+                                    rep.level_pixels as u32,
+                                    rep.candidate_quads,
+                                    rep.discovery_slice.map_or(-1i8, |s| s as i8),
+                                )
+                            } else {
+                                tag_out.validated.kept.items.clear();
+                                tag_out.refined.items.clear();
+                                let d_us = clock.now_us().saturating_sub(t_det0) as u32;
+                                (isp_cpu, d_us, false, 0, 0, 0, (STREAM_W * STREAM_H) as u32, 0, -1i8)
+                            }
                         };
 
                         // 3. Collect decoded tag IDs + Daedalus telemetry!
@@ -2275,7 +1779,11 @@ fn main() -> ! {
                             full_search_window = full_search_window.saturating_add(1);
                         }
                         let mut det_ids = [0u32; 4];
-                        let det_n = tag_out.validated.kept.items.len();
+                        let det_n = if has_tag {
+                            tag_out.validated.kept.items.len()
+                        } else {
+                            cv_feature_count
+                        };
                         for (i, d) in tag_out.validated.kept.items.iter().take(4).enumerate() {
                             det_ids[i] = d.id;
                         }
@@ -2345,7 +1853,6 @@ fn main() -> ! {
                             && !is_full_search
                             && det_us <= 9_200
                             && frames_since_card1_slice >= 2
-                            && !hmcu_rx.has_complete_frame()
                             && (frame_idx & 3) != 1
                             && (badge_dirty_mask & fb_cur_bit) == 0
                             && (frame_idx & 7) != 0
@@ -2364,24 +1871,13 @@ fn main() -> ! {
                         let redraw_card1 = card1_slice_now.is_some();
                         if snapshot_now {
                             let mut extra = StrBuf::<32>::new();
-                            if let Some(ip) = eth_net.as_ref().and_then(|e| e.active_ip()) {
-                                let _ = extra.push_str("IP:");
-                                let _ = extra.push_u32(u32::from(ip[0]));
-                                let _ = extra.push_byte(b'.');
-                                let _ = extra.push_u32(u32::from(ip[1]));
-                                let _ = extra.push_byte(b'.');
-                                let _ = extra.push_u32(u32::from(ip[2]));
-                                let _ = extra.push_byte(b'.');
-                                let _ = extra.push_u32(u32::from(ip[3]));
-                            } else {
-                                let _ = extra.push_str("AE:");
-                                let _ = extra.push_ms(ae_dec.exposure_us);
-                                let _ = extra.push_str("MS G:");
-                                let gain_x = (u32::from(ae_dec.gain_q8) + 128) >> 8;
-                                let _ = extra.push_u32(gain_x);
-                                let _ = extra.push_str("X Y:");
-                                let _ = extra.push_u32(u32::from(mean_luma));
-                            }
+                            let _ = extra.push_str("AE:");
+                            let _ = extra.push_ms(ae_dec.exposure_us);
+                            let _ = extra.push_str("MS G:");
+                            let gain_x = (u32::from(ae_dec.gain_q8) + 128) >> 8;
+                            let _ = extra.push_u32(gain_x);
+                            let _ = extra.push_str("X Y:");
+                            let _ = extra.push_u32(u32::from(mean_luma));
 
                             live_cached.fps_x10 = fps_meter.fps_x10();
                             live_cached.avg_us = lat_hist.avg_us();
@@ -2446,12 +1942,10 @@ fn main() -> ! {
                             // once every 60 frames (`~0.8 Hz`) on fast frames so near-frontal walls
                             // (where `valid_quads` may stay `< 16`) NEVER run 4x homography/SVD on
                             // every single frame or collide with BTC4/JPEG/Card1!
-                            let sample_focal_now = !manual_cal_override
-                                && !redraw_card1
+                            let sample_focal_now = !redraw_card1
                                 && (frame_idx <= 30
                                     || (frame_idx.is_multiple_of(60) && det_us <= 11_500));
                             if sample_focal_now {
-                                focal_sampled = true;
                                 let n_ref = tag_out.refined.items.len().min(det_n);
                                 for r in tag_out.refined.items.iter().take(n_ref) {
                                     let sq = [
@@ -2477,9 +1971,6 @@ fn main() -> ! {
                                                 OV5647_720P_CAL.cx,
                                                 OV5647_720P_CAL.cy,
                                             );
-                                            let fx_x10 = (est.focal_px * 10.0 + 0.5) as u32;
-                                            mcu.engine.calibration.fx_x10 = fx_x10;
-                                            mcu.engine.calibration.fy_x10 = fx_x10;
                                         }
                                     }
                                 }
@@ -2501,21 +1992,8 @@ fn main() -> ! {
                         last_cubes_n = 0;
                         last_sel_n = 0;
 
-                        let is_tag_workload = pipeline_enabled
-                            && active_plan.enabled
-                            && matches!(
-                                active_plan.workload,
-                                VisionWorkload::AprilTag | VisionWorkload::Aruco
-                            );
-                        let draw_ar_cubes = is_tag_workload
-                            && ui_mode == 0
-                            && active_plan.solve_pose
-                            && active_plan.overlay_ar_cube;
-                        let draw_pose_tags = is_tag_workload && ui_mode == 1 && active_plan.solve_pose;
-                        let draw_tag_2d_only = is_tag_workload
-                            && !draw_ar_cubes
-                            && !draw_pose_tags
-                            && active_plan.overlay_hud;
+                        let draw_ar_cubes = has_tag && !has_px && ui_mode == 0;
+                        let draw_pose_tags = has_tag && !has_px && ui_mode == 1;
                         let hud_staged: bool;
                         let mut ppa_card_coords = [(0usize, 0usize); MAX_PPA_CARDS];
                         let mut ppa_card_count = 0usize;
@@ -2769,318 +2247,14 @@ fn main() -> ! {
                         }
 
                         const CARD1_SPLIT_Y: usize = 600;
-                        let live_tick_now = (frame_idx & 3) == 3
-                            && det_us <= 9_200
-                            && !redraw_card1
-                            && !focal_sampled;
-                        let live_tick_ran = live_tick_now;
+                        let _ = focal_sampled;
 
-                        // 4a-bis. Run `eth.poll` + ONE of (`HMCU` rx / `JPEG` band / `BTC4` band /
-                        //         `Card 1` slice on disjoint `fb_bot` y>=600) STRICTLY BEFORE
-                        //         `ppa.wait_done()` so all four hide 100% inside the ~4.0 ms
-                        //         Hardware `PPA 0.5x` tail (0 us net wall-clock cost)!
-                        let t_eth0 = clock.now_us();
-                        let eth_link_polled = if let Some(ref mut eth) = eth_net {
-                            eth.poll(&clock, &mut mcu, uart_stream.can_print_text())
-                        } else {
-                            false
-                        };
-                        let eth_us = clock.now_us().saturating_sub(t_eth0) as u32;
-                        if uart_stream.tx_idle()
-                            && mcu.has_pending_tx()
-                            && let Some((ptr, len)) = mcu.stage_next_tx_chunk()
-                        {
-                            let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
-                            start_uart0_tx_copy(slice);
-                        }
-                        let mut jpeg_us = 0u32;
-                        let has_hmcu_frame = hmcu_rx.has_complete_frame();
-                        if has_hmcu_frame {
-                            hmcu_rx_wait = hmcu_rx_wait.saturating_add(1);
-                        } else {
-                            hmcu_rx_wait = 0;
-                        }
-                        let eth_want_jpeg = eth_net
-                            .as_ref()
-                            .is_some_and(|e| e.has_streaming_clients());
-                        let jpeg_demanded = mcu.wants_preview_jpeg(eth_want_jpeg);
-                        if jpeg_demanded {
-                            frames_since_jpeg = frames_since_jpeg.saturating_add(1);
-                        } else {
-                            frames_since_jpeg = 4;
-                        }
-                        let btc4_ready = if btc4_step < 3 {
-                            uart_stream.fast_stream || btc4_trigger
-                        } else {
-                            btc4_trigger && uart_stream.tx_idle() && !mcu.has_pending_tx()
-                        };
-                        if btc4_ready {
-                            frames_since_btc4 = frames_since_btc4.saturating_add(1);
-                        } else if btc4_step == 0 {
-                            frames_since_btc4 = 0;
-                        }
-                        let phase_ok = (frame_idx & 7) != 0
-                            && (frame_idx & 7) != 3
-                            && (frame_idx & 7) != 5
-                            && (frame_idx & 15) != 6
-                            && (frame_idx & 31) != 7
-                            && (frame_idx & 31) != 23;
-                        let det_jpeg_ok = det_us <= 9_200
-                            && (frame_idx & 3) != 1
-                            && (badge_dirty_mask & fb_cur_bit) == 0;
-                        let det_btc4_ok = det_us <= 9_200
-                            && (frame_idx & 3) != 1
-                            && (badge_dirty_mask & fb_cur_bit) == 0;
-                        let want_hmcu_rx_now = has_hmcu_frame
-                            && !is_full_search
-                            && ((det_us <= 9_200 && !redraw_card1 && !live_tick_ran)
-                                || hmcu_rx_wait >= 8);
-                        let jpeg_min_gap = if uart_stream.fast_stream { 8 } else { 2 };
-                        let want_jpeg_now = use_ppa_srm
-                            && !want_hmcu_rx_now
-                            && !live_tick_ran
-                            && !focal_sampled
-                            && phase_ok
-                            && jpeg_demanded
-                            && ((mcu.jpeg_in_progress() && det_jpeg_ok)
-                                || (frames_since_jpeg >= jpeg_min_gap && det_jpeg_ok)
-                                || (frames_since_jpeg >= 60 && det_us <= 9_800))
-                            && !redraw_card1
-                            && !is_full_search
-                            && csi_consec_errs == 0
-                            && frame_health == FrameHealthVerdict::Healthy;
-                        let want_btc4_now = use_ppa_srm
-                            && !want_hmcu_rx_now
-                            && !live_tick_ran
-                            && !focal_sampled
-                            && phase_ok
-                            && !want_jpeg_now
-                            && !redraw_card1
-                            && btc4_ready
-                            && (det_btc4_ok || (frames_since_btc4 >= 80 && det_us <= 9_800))
-                            && !is_full_search;
+                        // 4a-bis. Render Card 1 slice `0..=6` CACHED into offscreen PSRAM
+                        //         `card1_buf` (`y = 624..928`) STRICTLY BEFORE `ppa.wait_done()`
+                        //         so it hides inside the Hardware `PPA 0.5x` tail!
                         let mut card1_pre_us = 0u32;
                         let mut card1_wb_us = 0u32;
-                        if want_hmcu_rx_now {
-                            let t_hrx0 = clock.now_us();
-                            if mcu.process_rx_budget(&mut hmcu_rx, 1, 1_000, || clock.now_us()) > 0
-                            {
-                                hmcu_rx_wait = 0;
-                            }
-                            if let Some(patch) = mcu.take_control_patch() {
-                                if let Some(ae) = patch.ae_enable {
-                                    ae_enabled = ae;
-                                }
-                                if let Some(exp) = patch.exposure_us {
-                                    ae_enabled = false;
-                                    ae_dec.exposure_us = exp.clamp(100, AE_CFG.max_exposure_us);
-                                    let _ = cam.set_exposure_us(ae_dec.exposure_us);
-                                }
-                                if let Some(gain) = patch.gain_q8 {
-                                    ae_enabled = false;
-                                    ae_dec.gain_q8 = gain.clamp(256, 8192);
-                                    let _ = cam.set_gain_q8(ae_dec.gain_q8);
-                                }
-                            }
-                            if let Some(cal) = mcu.take_calibration_dirty() {
-                                manual_cal_override = true;
-                                active_cal = CameraCalibrationF32::pinhole(
-                                    (cal.fx_x10 as f32 * 0.1).max(10.0),
-                                    (cal.fy_x10 as f32 * 0.1).max(10.0),
-                                    cal.cx_x10 as f32 * 0.1,
-                                    cal.cy_x10 as f32 * 0.1,
-                                );
-                            }
-                            if let Some(pp) = mcu.take_pipeline_patch() {
-                                if let Some(en) = pp.enabled {
-                                    pipeline_enabled = en;
-                                }
-                                if let Some(sz_mm) = pp.tag_size_mm {
-                                    active_tag_size_m = f32::from(sz_mm.clamp(10, 2000)) * 0.001;
-                                }
-                                if let Some(dict_str) = pp.dictionary {
-                                    let new_dict = match dict_str.as_str() {
-                                        "aruco_4x4_50" | "4x4_50" => Some(&DICT_4X4_50),
-                                        "apriltag_36h11" | "36h11" => Some(&DICT_APRILTAG_36H11),
-                                        "apriltag_16h5" | "16h5" => Some(&DICT_APRILTAG_16H5),
-                                        _ => None,
-                                    };
-                                    if let Some(d) = new_dict {
-                                        tracker = build_live_tracker(d);
-                                        pose_smoother = alloc_pose_smoother();
-                                        prior_board_normal = None;
-                                    }
-                                }
-                            }
-                            if uart_stream.tx_idle()
-                                && mcu.has_pending_tx()
-                                && let Some((ptr, len)) = mcu.stage_next_tx_chunk()
-                            {
-                                let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
-                                start_uart0_tx_copy(slice);
-                            }
-                            hmcu_us = hmcu_us
-                                .saturating_add(clock.now_us().saturating_sub(t_hrx0) as u32);
-                        } else if want_jpeg_now {
-                            let uyvy_u32: &[u32] = unsafe {
-                                core::slice::from_raw_parts(
-                                    csi_bufs[ready_idx].as_ptr() as *const u32,
-                                    csi_bufs[ready_idx].len() / 4,
-                                )
-                            };
-                            let tj0 = clock.now_us();
-                            let ts_ns = now.saturating_mul(1000);
-                            let (jpeg_done, eth_jpeg) = mcu.maybe_step_preview_jpeg_uyvy_8x(
-                                &dual_exec,
-                                uyvy_u32,
-                                W_CAM / 2,
-                                W_CAM,
-                                H_CAM,
-                                ts_ns,
-                                eth_want_jpeg,
-                                || clock.now_us(),
-                            );
-                            if let Some(jpeg_bytes) = eth_jpeg
-                                && let Some(ref mut eth) = eth_net
-                            {
-                                eth.maybe_push_preview_jpeg(
-                                    jpeg_bytes,
-                                    (W_CAM >> 3) as u16,
-                                    (H_CAM >> 3) as u16,
-                                    ts_ns,
-                                );
-                            }
-                            jpeg_us = clock.now_us().saturating_sub(tj0) as u32;
-                            if jpeg_done {
-                                frames_since_jpeg = 0;
-                                if uart_stream.tx_idle()
-                                    && mcu.has_pending_tx()
-                                    && let Some((ptr, len)) = mcu.stage_next_tx_chunk()
-                                {
-                                    let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
-                                    start_uart0_tx_copy(slice);
-                                }
-                            }
-                        } else if want_btc4_now {
-                            let t_b4 = clock.now_us();
-                            let uyvy_u32: &[u32] = unsafe {
-                                core::slice::from_raw_parts(
-                                    csi_bufs[ready_idx].as_ptr() as *const u32,
-                                    csi_bufs[ready_idx].len() / 4,
-                                )
-                            };
-                            // 4-frame symmetric `BTC4` (`9` block-rows/frame = `4 || 5` rows/core,
-                            // ~2.1 ms/frame) so PSRAM reads stay well inside Hardware PPA `0.5x`'s
-                            // tail at 65+ Hz with zero PSRAM contention spikes!
-                            let blk_rows = Btc4x4::blocks_y(H_BTC4_STREAM); // 36
-                            let blk_words_per_row = W_BTC4_STREAM / 4; // 64
-                            let step_rows = blk_rows / 4; // 9 block-rows per frame
-                            let c0_rows = step_rows / 2; // 4 rows Core 0, 5 rows Core 1
-                            let step_bytes = step_rows * blk_words_per_row * 4; // 2,304 B
-                            let step_idx = usize::from(btc4_step);
-                            let row_start = step_idx * step_rows;
-                            let row_mid = row_start + c0_rows;
-                            let row_end = row_start + step_rows;
-                            if btc4_step < 3 {
-                                stage_btc4_band_l2(step_idx * step_bytes, step_bytes, |band_l2| {
-                                    debug_assert_eq!((band_l2.as_ptr() as usize) & 3, 0);
-                                    let band_u32: &mut [u32] = unsafe {
-                                        core::slice::from_raw_parts_mut(
-                                            band_l2.as_mut_ptr() as *mut u32,
-                                            band_l2.len() / 4,
-                                        )
-                                    };
-                                    let (p0, p1) = band_u32.split_at_mut(c0_rows * blk_words_per_row);
-                                    dual_exec.join(
-                                        || {
-                                            let _ = uyvy_to_btc4_5x_band(
-                                                uyvy_u32,
-                                                W_CAM / 2,
-                                                W_CAM,
-                                                H_CAM,
-                                                row_start..row_mid,
-                                                p0,
-                                            );
-                                        },
-                                        || {
-                                            let _ = uyvy_to_btc4_5x_band(
-                                                uyvy_u32,
-                                                W_CAM / 2,
-                                                W_CAM,
-                                                H_CAM,
-                                                row_mid..row_end,
-                                                p1,
-                                            );
-                                        },
-                                    );
-                                });
-                                btc4_step += 1;
-                            } else {
-                                uart_stream.seq = uart_stream.seq.wrapping_add(1);
-                                let seq = uart_stream.seq;
-                                let staged_bytes = 3 * step_bytes;
-                                encode_and_start_uart0_tx_l2(
-                                    BTC4_STREAM_FRAME_WIRE,
-                                    |tx_l2| {
-                                        let (hdr_slice, payload_slice) =
-                                            tx_l2.split_at_mut(BTC4_WIRE_HDR_BYTES);
-                                        debug_assert_eq!(
-                                            (payload_slice.as_ptr() as usize) & 3,
-                                            0
-                                        );
-                                        copy_btc4_staged_l2(&mut payload_slice[..staged_bytes]);
-                                        let payload_u32: &mut [u32] = unsafe {
-                                            core::slice::from_raw_parts_mut(
-                                                payload_slice.as_mut_ptr() as *mut u32,
-                                                payload_slice.len() / 4,
-                                            )
-                                        };
-                                        let (_, bot_u32) =
-                                            payload_u32.split_at_mut(3 * step_rows * blk_words_per_row);
-                                        let (p0, p1) =
-                                            bot_u32.split_at_mut(c0_rows * blk_words_per_row);
-                                        dual_exec.join(
-                                            || {
-                                                let _ = uyvy_to_btc4_5x_band(
-                                                    uyvy_u32,
-                                                    W_CAM / 2,
-                                                    W_CAM,
-                                                    H_CAM,
-                                                    row_start..row_mid,
-                                                    p0,
-                                                );
-                                            },
-                                            || {
-                                                let _ = uyvy_to_btc4_5x_band(
-                                                    uyvy_u32,
-                                                    W_CAM / 2,
-                                                    W_CAM,
-                                                    H_CAM,
-                                                    row_mid..row_end,
-                                                    p1,
-                                                );
-                                            },
-                                        );
-                                        let hdr_arr: &mut [u8; BTC4_WIRE_HDR_BYTES] =
-                                            hdr_slice.try_into().expect("16B hdr");
-                                        let _ = write_btc4_wire_header(
-                                            hdr_arr,
-                                            W_BTC4_STREAM as u16,
-                                            H_BTC4_STREAM as u16,
-                                            seq,
-                                            payload_slice,
-                                        );
-                                    },
-                                );
-                                btc4_step = 0;
-                                frames_since_btc4 = 0;
-                            }
-                            btc4_us = clock.now_us().saturating_sub(t_b4) as u32;
-                        } else if let Some(c1_slice) = card1_slice_now {
-                            // Phase 1: Render Card 1 slice `0..=6` CACHED into the offscreen PSRAM
-                            // `card1_buf` (y = 624..928, NEVER visible half-drawn!) while
-                            // Hardware PPA `0.5x` scales the camera frame in parallel, then issue
-                            // ONE `cache_writeback_psram` once slice 6 (or boot `0xFF`) completes!
+                        if let Some(c1_slice) = card1_slice_now {
                             let t_c10 = clock.now_us();
                             let card1_cached = &mut bench_buf[..CARD1_BUF_BYTES];
                             let snap_pre = live_cached.as_snapshot(true);
@@ -3101,63 +2275,8 @@ fn main() -> ! {
                             }
                         }
 
-                        // 4a-ter. Universal zero-alloc Dynamic Vision Graph hot-swap hook
-                        //         (applies changes from BOTH Ethernet HTTP :80 AND `:5810` HMCU
-                        //         tunnel on the very next frame with zero reboot!).
-                        if mcu.engine.take_graph_dirty() {
-                            let plan = mcu.engine.active_graph_plan();
-                            active_plan = plan;
-                            pipeline_enabled = plan.enabled;
-                            active_tag_size_m = f32::from(plan.tag_size_mm.clamp(10, 2000)) * 0.001;
-                            active_blob_count = 0;
-                            if matches!(
-                                plan.workload,
-                                VisionWorkload::AprilTag | VisionWorkload::Aruco
-                            ) {
-                                let (new_tag, new_dict): (u8, &'static ArucoDictionary) =
-                                    match plan.dictionary.as_str() {
-                                        "aruco_4x4_50" | "4x4_50" => (2, &DICT_4X4_50),
-                                        "apriltag_36h11" | "36h11" => (1, &DICT_APRILTAG_36H11),
-                                        _ => {
-                                            if plan.workload == VisionWorkload::Aruco {
-                                                (2, &DICT_4X4_50)
-                                            } else {
-                                                (0, &DICT_APRILTAG_16H5)
-                                            }
-                                        }
-                                    };
-                                if new_tag != active_dict_tag {
-                                    active_dict_tag = new_tag;
-                                    tracker = build_live_tracker(new_dict);
-                                    pose_smoother = alloc_pose_smoother();
-                                    prior_board_normal = None;
-                                }
-                            } else {
-                                tag_out.validated.kept.items.clear();
-                                tag_out.refined.items.clear();
-                            }
-                            let mut gmsg = StrBuf::<96>::new();
-                            let _ = gmsg.push_str("hot-swap rev=");
-                            let _ = gmsg.push_u32(plan.revision);
-                            let _ = gmsg.push_str(" wl=");
-                            let _ = gmsg.push_str(plan.workload.as_str());
-                            let _ = gmsg.push_str(" dict=");
-                            let _ = gmsg.push_str(plan.dictionary.as_str());
-                            let _ = gmsg.push_str(" en=");
-                            let _ = gmsg.push_u32(u32::from(plan.enabled));
-                            mcu.node.push_log(now / 1000, "info", "graph", gmsg.as_str());
-                            if uart_stream.can_print_text() {
-                                println!("GRAPH {}", gmsg.as_str());
-                            }
-                        }
-
-                        // 4b. Wait for Hardware `PPA SRM 0.5x` (2x-stride decimation, ~10.5 ms),
-                        //     then:
-                        //     (1) Kick Hardware `PPA 1x` `badge` blit (`y=46..78`, disjoint from
-                        //         viewport) overlapped with 2-core aligned `u16` (`sh`) 3D cube
-                        //         wireframe drawing (`r ~ 0.65 ms`).
-                        //     (2) Overlap `4x Hardware PPA 1x` HUD card blits on Core 0 (`l ~ 370 us`)
-                        //         WITH `mcu_obs` + `mcu.update_telemetry` on Core 1 (`m ~ 85 us`).
+                        // 4b. Wait for Hardware `PPA SRM 0.5x` (`1280x720 UYVY -> 640x360 RGB565`)
+                        //     then draw 3D AR cubes / 6-DOF pose triads + HUD tag cards.
                         if ppa_kicked {
                             let tw0 = clock.now_us();
                             if let Err(err) = ppa.wait_done(&clock, 25_000) {
@@ -3172,7 +2291,7 @@ fn main() -> ! {
                                 isp_cpu_us = isp_cpu_us.saturating_add(tail_w);
                                 if !ppa_logged {
                                     println!(
-                                        "1280x720 INLINE HW-ISP (UYVY) + 2X-STRIDE PPA 0.5x || EIDOS+IPPE+MCU OVERLAP [PASS]: ppa={}us (incl_ae={}us ppa_tail={}us) det={}us ippe={}us isp_int={:#x}",
+                                        "1280x720 INLINE HW-ISP (UYVY) + 2X-STRIDE PPA 0.5x || EIDOS+IPPE [PASS]: ppa={}us (incl_ae={}us ppa_tail={}us) det={}us ippe={}us isp_int={:#x}",
                                         ppa_us,
                                         isp_cpu_us,
                                         tail_w,
@@ -3186,66 +2305,6 @@ fn main() -> ! {
                         }
                         let isp_fused_us = ppa_us;
 
-                        let sys_metrics = SystemMetrics {
-                            at_ms: now / 1000,
-                            uptime_s: (now.saturating_sub(boot_us) / 1_000_000) as u32,
-                            core_permille: [
-                                core_load.core_permille(0).unwrap_or(0),
-                                core_load.core_permille(1).unwrap_or(0),
-                            ],
-                            core_count: 2,
-                            sram_total_bytes: L2_HEAP_BYTES as u32,
-                            sram_used_bytes: L2_HEAP_BYTES.saturating_sub(l2_free) as u32,
-                            psram_total_bytes: PSRAM_TOTAL_KB * 1024,
-                            psram_used_bytes: ps_total_used as u32,
-                            temp_c_x10: (soc_temp_c_x10 != DeviceStats::TEMP_NA)
-                                .then_some(soc_temp_c_x10),
-                            orion_peers_ready: 1,
-                            orion_revision: 1,
-                        };
-                        if frame_idx <= 2 || (frame_idx & 3) == 1 {
-                            cached_pipe_lat = PipelineLatency {
-                                fps_x10: fps_meter.fps_x10(),
-                                det_avg_us: det_hist.avg_us(),
-                                det_p50_us: det_hist.p50_us(),
-                                det_p90_us: det_hist.p90_us(),
-                                det_p99_us: det_hist.p99_us(),
-                                det_max_us: det_hist.max_us(),
-                                loop_avg_us: lat_hist.avg_us(),
-                                isp_us: ppa_us,
-                                ticks_processed: frame_idx,
-                                ticks_failed: drop_count,
-                            };
-                            cached_loop_lat = LoopLatency {
-                                avg_us: lat_hist.avg_us(),
-                                p50_us: lat_hist.p50_us(),
-                                p90_us: lat_hist.p90_us(),
-                                p99_us: lat_hist.p99_us(),
-                                max_us: lat_hist.max_us(),
-                            };
-                        } else {
-                            cached_pipe_lat.ticks_processed = frame_idx;
-                            cached_pipe_lat.ticks_failed = drop_count;
-                            cached_pipe_lat.isp_us = ppa_us;
-                        }
-                        let pipe_lat = cached_pipe_lat;
-                        let loop_lat = cached_loop_lat;
-                        let active_fault = if csi_consec_errs >= 2 {
-                            Some((CameraFault::CsiTimeout, "MIPI-CSI/HW-ISP capture timed out"))
-                        } else if frame_health != FrameHealthVerdict::Healthy {
-                            let msg = match frame_health {
-                                FrameHealthVerdict::BlankZero => "Blank zero UYVY capture buffer",
-                                FrameHealthVerdict::GreenStall => "Green UYVY stall (ISP FIFO)",
-                                FrameHealthVerdict::FlatConstant => "Flat constant UYVY capture buffer",
-                                FrameHealthVerdict::VerticalBarsStatic => "Static vertical bars buffer",
-                                FrameHealthVerdict::Healthy => "",
-                            };
-                            Some((CameraFault::BlankFrame, msg))
-                        } else {
-                            None
-                        };
-
-                        let mcu_upd_us: u32;
                         {
                             let fb_phys = dpi.framebuffer_mut().as_ptr() as u32;
                             let back = unsafe { psram_fb_uncached_mut(dpi.framebuffer_mut()) };
@@ -3308,7 +2367,43 @@ fn main() -> ! {
                                 );
                                 card1_rect_kicked = Some(ri);
                             }
-                            if draw_ar_cubes {
+                            if has_px {
+                                // Render live `80x60` OV5647 dynamic graph output scaled 8x6
+                                // directly into the `640x360` camera rect on the 10.1" display.
+                                for sy in 0..STREAM_H {
+                                    let srow = &stream_buf[sy * STREAM_W..(sy + 1) * STREAM_W];
+                                    let mut line = [0u8; W_VP_CAM * 2];
+                                    for (sx, &g) in srow.iter().enumerate() {
+                                        let g16 = u16::from(g);
+                                        let px = ((g16 & 0xF8) << 8) | ((g16 & 0xFC) << 3) | (g16 >> 3);
+                                        let lo = px as u8;
+                                        let hi = (px >> 8) as u8;
+                                        let base = sx * 16;
+                                        for k in 0..8 {
+                                            line[base + k * 2] = lo;
+                                            line[base + k * 2 + 1] = hi;
+                                        }
+                                    }
+                                    for ry in 0..6 {
+                                        let dst_y = vy_cam + sy * 6 + ry;
+                                        let off = dst_y * LCD_STRIDE + vx * 2;
+                                        fb_top[off..off + W_VP_CAM * 2].copy_from_slice(&line);
+                                    }
+                                }
+                                if has_tag && !out_ref.validated.kept.items.is_empty() {
+                                    draw_viewport_tag_overlays_clipped(
+                                        fb_top,
+                                        &BOARD_CAPS,
+                                        W_CAM,
+                                        H_CAM,
+                                        out_ref,
+                                        &[],
+                                        CAM_Y_OFF,
+                                        H_VP_CAM,
+                                        None,
+                                    );
+                                }
+                            } else if draw_ar_cubes {
                                 if det_n > mcu_sel_n {
                                     draw_viewport_tag_overlays_clipped(
                                         fb_top,
@@ -3370,50 +2465,6 @@ fn main() -> ! {
                                     CAM_Y_OFF,
                                     H_VP_CAM,
                                 );
-                            } else if draw_tag_2d_only {
-                                draw_viewport_tag_overlays_clipped(
-                                    fb_top,
-                                    &BOARD_CAPS,
-                                    W_CAM,
-                                    H_CAM,
-                                    out_ref,
-                                    &[],
-                                    CAM_Y_OFF,
-                                    H_VP_CAM,
-                                    None,
-                                );
-                            } else if pipeline_enabled
-                                && active_plan.enabled
-                                && active_plan.workload == VisionWorkload::SobelEdges
-                            {
-                                let _ = draw_sobel_edges_in_viewport(
-                                    &dual_exec,
-                                    fb_top,
-                                    &BOARD_CAPS,
-                                    &graph_out_u32,
-                                    GRAPH_W,
-                                    GRAPH_H,
-                                    active_plan.edge_thresh,
-                                    CAM_Y_OFF,
-                                    H_VP_CAM,
-                                );
-                            } else if pipeline_enabled
-                                && active_plan.enabled
-                                && active_plan.workload == VisionWorkload::ColorBlobs
-                            {
-                                // Blobs were already extracted on Core 0 + Core 1 in parallel with
-                                // Hardware PPA SRM 0.5x DMA; just paint bounding boxes (< 0.1 ms)!
-                                if active_plan.overlay_hud && active_blob_count > 0 {
-                                    let _ = draw_blob_overlays_clipped(
-                                        fb_top,
-                                        &BOARD_CAPS,
-                                        &active_blobs[..active_blob_count],
-                                        GRAPH_W,
-                                        GRAPH_H,
-                                        CAM_Y_OFF,
-                                        H_VP_CAM,
-                                    );
-                                }
                             }
                             if redraw_tab {
                                 draw_tab_bar_rgb565(
@@ -3468,222 +2519,54 @@ fn main() -> ! {
                             }
                             ovl_dr_us = clock.now_us().saturating_sub(t_dr0) as u32;
 
-                            // Overlap Core 0 (`4x Hardware PPA 1x` HUD card blits + deferred Card 1
-                            // widget PPA stamp if `badge` ran above) WITH Core 1 (`mcu_obs` +
-                            // `mcu.update_telemetry` + `live_tick`)!
+                            // Blit staged L2MEM HUD tag cards via Hardware PPA 1x (fallback CPU).
                             let t_bl0 = clock.now_us();
-                            let obs = &mut *mcu_obs;
-                            let raw_sols_ref = &mcu_raw_sols[..mcu_sel_n];
-                            let mut bl_c0_us = 0u32;
-                            let mut mcu_c1_us = 0u32;
-                            let mcu_ref = &mut mcu;
-                            let eth_ref = &mut eth_net;
-                            let ppa_ref = &mut ppa;
-                            let clock_ref = &clock;
-                            // Never defer a Card 1 widget PPA 1x blit into `l` on `badge` frames:
-                            // deferring adds ~750 us onto the post-PPA critical path (`l: 350 ->
-                            // 1100 us`), risking a 63.6 Hz SOF miss. Waiting 1-3 frames for the
-                            // next non-badge frame hides 100% of the PPA 1x blit inside `r`!
                             let deferred_card1_rect =
                                 if !use_ppa_srm && card1_rect_kicked.is_none() {
                                     active_card1_rect
                                 } else {
                                     None
                                 };
-                            let mut card1_blitted_in_join = false;
-                            dual_exec.join(
-                                || {
-                                    let t0 = clock_ref.now_us();
-                                    if let Some(ri) = deferred_card1_rect
-                                        && use_ppa_srm
-                                    {
-                                        let (rx, ry_rel, rw, rh) = CARD1_WIDGET_RECTS[ri];
-                                        ppa_ref.start_blit1x_rgb565_psram_rect(
-                                            card1_buf_phys,
-                                            LCD_WIDTH as u32,
-                                            CARD1_BUF_H as u32,
-                                            rx,
-                                            ry_rel,
-                                            rw,
-                                            rh,
+                            if hud_staged {
+                                let mut all_ok = use_ppa_srm;
+                                if all_ok {
+                                    for ci in 0..ppa_card_count {
+                                        let (cx, cy) = ppa_card_coords[ci];
+                                        ppa.start_blit1x_rgb565(
+                                            cards_l2[ci],
+                                            CARD_W as u32,
+                                            CARD_H as u32,
                                             fb_phys,
                                             LCD_WIDTH as u32,
                                             LCD_HEIGHT as u32,
-                                            rx,
-                                            CARD1_BUF_Y as u32 + ry_rel,
+                                            cx as u32,
+                                            cy as u32,
                                         );
-                                        if ppa_ref.wait_done(clock_ref, 5_000).is_ok() {
-                                            card1_blitted_in_join = true;
+                                        if ppa.wait_done(&clock, 5_000).is_err() {
+                                            all_ok = false;
+                                            break;
                                         }
                                     }
-                                    if hud_staged {
-                                        let mut all_ok = use_ppa_srm;
-                                        if all_ok {
-                                            for ci in 0..ppa_card_count {
-                                                let (cx, cy) = ppa_card_coords[ci];
-                                                ppa_ref.start_blit1x_rgb565(
-                                                    cards_l2[ci],
-                                                    CARD_W as u32,
-                                                    CARD_H as u32,
-                                                    fb_phys,
-                                                    LCD_WIDTH as u32,
-                                                    LCD_HEIGHT as u32,
-                                                    cx as u32,
-                                                    cy as u32,
-                                                );
-                                                if ppa_ref.wait_done(clock_ref, 5_000).is_err() {
-                                                    all_ok = false;
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        if !all_ok {
-                                            for ci in 0..ppa_card_count {
-                                                let (cx, cy) = ppa_card_coords[ci];
-                                                blit_rgb565_rect_u32(
-                                                    fb_top,
-                                                    LCD_STRIDE,
-                                                    LCD_WIDTH,
-                                                    CARD1_SPLIT_Y,
-                                                    cx,
-                                                    cy,
-                                                    cards_l2[ci],
-                                                    CARD_W,
-                                                    CARD_H,
-                                                );
-                                            }
-                                        }
+                                }
+                                if !all_ok {
+                                    for ci in 0..ppa_card_count {
+                                        let (cx, cy) = ppa_card_coords[ci];
+                                        blit_rgb565_rect_u32(
+                                            fb_top,
+                                            LCD_STRIDE,
+                                            LCD_WIDTH,
+                                            CARD1_SPLIT_Y,
+                                            cx,
+                                            cy,
+                                            cards_l2[ci],
+                                            CARD_W,
+                                            CARD_H,
+                                        );
                                     }
-                                    bl_c0_us = clock_ref.now_us().saturating_sub(t0) as u32;
-                                },
-                                || {
-                                    let t0 = clock_ref.now_us();
-                                    let obs_n = if active_plan.enabled
-                                        && active_plan.workload == VisionWorkload::ColorBlobs
-                                    {
-                                        let bn = active_blob_count.min(MAX_DETECTIONS);
-                                        for (i, b) in active_blobs[..bn].iter().enumerate() {
-                                            let x0 = (i32::from(b.x0) * (W_CAM as i32) * 10)
-                                                / (GRAPH_W as i32);
-                                            let x1 = ((i32::from(b.x1) + 1) * (W_CAM as i32) * 10)
-                                                / (GRAPH_W as i32);
-                                            let y0 = (i32::from(b.y0) * (H_CAM as i32) * 10)
-                                                / (GRAPH_H as i32);
-                                            let y1 = ((i32::from(b.y1) + 1) * (H_CAM as i32) * 10)
-                                                / (GRAPH_H as i32);
-                                            obs[i] = TagObservation {
-                                                id: (i as u32) + 1,
-                                                hamming: 0,
-                                                rotation: 0,
-                                                corners_x10: [(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
-                                                translation_mm: None,
-                                                quat_x1000: None,
-                                            };
-                                        }
-                                        bn
-                                    } else {
-                                        let n = out_ref
-                                            .validated
-                                            .kept
-                                            .items
-                                            .len()
-                                            .min(out_ref.refined.items.len())
-                                            .min(MAX_DETECTIONS);
-                                        for i in 0..n {
-                                            let d = &out_ref.validated.kept.items[i];
-                                            let r = &out_ref.refined.items[i];
-                                            let mut corners_x10 = [(0i32, 0i32); 4];
-                                            for ci in 0..4 {
-                                                corners_x10[ci] = (
-                                                    (r.corners[ci].x * 10.0) as i32,
-                                                    (r.corners[ci].y * 10.0) as i32,
-                                                );
-                                            }
-                                            let mut translation_mm = None;
-                                            let mut quat_x1000 = None;
-                                            for cube in cubes_slice.iter().flatten() {
-                                                if u32::from(cube.tag_id) == d.id {
-                                                    let t = cube.translation_m;
-                                                    let q = cube.rotation_xyzw;
-                                                    translation_mm = Some((
-                                                        (t[0] * 1000.0) as i32,
-                                                        (t[1] * 1000.0) as i32,
-                                                        (t[2] * 1000.0) as i32,
-                                                    ));
-                                                    quat_x1000 = Some((
-                                                        (q[3] * 1000.0).clamp(-1000.0, 1000.0) as i16,
-                                                        (q[0] * 1000.0).clamp(-1000.0, 1000.0) as i16,
-                                                        (q[1] * 1000.0).clamp(-1000.0, 1000.0) as i16,
-                                                        (q[2] * 1000.0).clamp(-1000.0, 1000.0) as i16,
-                                                    ));
-                                                    break;
-                                                }
-                                            }
-                                            if translation_mm.is_none() {
-                                                for si in 0..mcu_sel_n {
-                                                    if sel_slice[si] == i
-                                                        && let Some(sol) = &raw_sols_ref[si]
-                                                    {
-                                                        let pose = sol.best_tag_pose();
-                                                        let t = pose.translation;
-                                                        let q = pose.rotation;
-                                                        translation_mm = Some((
-                                                            (t[0] * 1000.0) as i32,
-                                                            (t[1] * 1000.0) as i32,
-                                                            (t[2] * 1000.0) as i32,
-                                                        ));
-                                                        quat_x1000 = Some((
-                                                            (q[3] * 1000.0).clamp(-1000.0, 1000.0)
-                                                                as i16,
-                                                            (q[0] * 1000.0).clamp(-1000.0, 1000.0)
-                                                                as i16,
-                                                            (q[1] * 1000.0).clamp(-1000.0, 1000.0)
-                                                                as i16,
-                                                            (q[2] * 1000.0).clamp(-1000.0, 1000.0)
-                                                                as i16,
-                                                        ));
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                            obs[i] = TagObservation {
-                                                id: d.id,
-                                                hamming: d.hamming_distance,
-                                                rotation: d.rotation,
-                                                corners_x10,
-                                                translation_mm,
-                                                quat_x1000,
-                                            };
-                                        }
-                                        n
-                                    };
-                                    mcu_ref.update_telemetry(
-                                        sys_metrics,
-                                        now.saturating_mul(1000),
-                                        pipe_lat,
-                                        loop_lat,
-                                        &obs[..obs_n],
-                                        active_fault,
-                                        ae_enabled,
-                                        ae_dec.exposure_us,
-                                        ae_dec.gain_q8,
-                                    );
-                                    if live_tick_now {
-                                        mcu_ref.maybe_push_live_tick();
-                                        if let Some(eth) = eth_ref.as_mut() {
-                                            eth.maybe_push_live_tick(mcu_ref);
-                                        }
-                                    }
-                                    if det_us <= 12_000 && !live_tick_now && !focal_sampled {
-                                        let _ = mcu_ref.pump_static_assets();
-                                    }
-                                    mcu_c1_us = clock_ref.now_us().saturating_sub(t0) as u32;
-                                },
-                            );
+                                }
+                            }
                             if let Some(ri) = deferred_card1_rect {
-                                if card1_blitted_in_join {
-                                    card1_rect_masks[ri] &= !fb_cur_bit;
-                                } else if !use_ppa_srm {
+                                if !use_ppa_srm {
                                     let card1_cached = &bench_buf[..CARD1_BUF_BYTES];
                                     blit_rgb565_rect_u32(
                                         fb_bot,
@@ -3702,8 +2585,6 @@ fn main() -> ! {
                                 }
                             }
                             ovl_bl_us = clock.now_us().saturating_sub(t_bl0) as u32;
-                            mcu_upd_us = mcu_c1_us;
-                            let _ = bl_c0_us;
 
                             if csi_consec_errs >= 2 || frame_health != FrameHealthVerdict::Healthy {
                                 let title = if csi_consec_errs >= 2 {
@@ -3791,11 +2672,9 @@ fn main() -> ! {
                                 drop_count = drop_count.saturating_add(1);
                                 csi_consec_errs = csi_consec_errs.saturating_add(1);
                                 let isp_err_int = csi.take_isp_int_raw();
-                                if uart_stream.can_print_text()
-                                    && (csi_consec_errs <= 3 || csi_consec_errs.is_multiple_of(10))
-                                {
+                                if csi_consec_errs <= 3 || csi_consec_errs.is_multiple_of(10) {
                                     println!(
-                                        "FAULT csi_timeout={}us consec={} drp={} isp_int={:#x} diag={:x?}",
+                                        "CAM_TIMEOUT wait={}us consec={} drp={} isp_int={:#x} diag={:x?}",
                                         clock.now_us().saturating_sub(t_csi0),
                                         csi_consec_errs,
                                         drop_count,
@@ -3824,81 +2703,54 @@ fn main() -> ! {
                         }
                         last_csi_us = clock.now_us().saturating_sub(t_csi0) as u32;
 
+                        // On-demand `SNAP` / `STREAM ON` live OV5647 frame emit (zero cost when idle).
+                        let now_stream = clock.now_us();
+                        if proto.should_emit_frame(now_stream) {
+                            if !has_px {
+                                downsample_uyvy_to_80x60(
+                                    csi_bufs[ready_idx],
+                                    W_CAM,
+                                    H_CAM,
+                                    &mut stream_buf,
+                                );
+                            }
+                            emit_frame_r8_b64(&stream_buf, |s| print!("{s}"));
+                        }
+
                         ready_idx = next_ready_idx;
                         if !rearmed_early {
                             csi.arm_capture(csi_bufs[1 - ready_idx]);
                         }
 
-                        // 7. Compact (<92 char, never clipped by `FixedStr<96>`) per-stage
-                        //    `LOOP_SPIKE` telemetry whenever `loop_us > 16_250` (pushed to
-                        //    `mcu.node` `/v1/logs` + printed to UART0 standalone) + 60f `dash:`.
-                        let loop_us = clock.now_us().saturating_sub(now) as u32;
-                        if frame_idx > 2 && loop_us > 16_250 {
-                            let mut sb = StrBuf::<96>::new();
-                            let _ = sb.push_str("f=");
-                            let _ = sb.push_u32(frame_idx);
-                            let _ = sb.push_str(" t=");
-                            let _ = sb.push_u32(loop_us);
-                            let _ = sb.push_str(" d=");
-                            let _ = sb.push_u32(det_us);
-                            let _ = sb.push_str(" i=");
-                            let _ = sb.push_u32(ovl_ip_us);
-                            let _ = sb.push_str(" j=");
-                            let _ = sb.push_u32(jpeg_us);
-                            let _ = sb.push_str(" b=");
-                            let _ = sb.push_u32(btc4_us);
-                            let _ = sb.push_str(" r=");
-                            let _ = sb.push_u32(cubes_dr_us);
-                            let _ = sb.push_str(" l=");
-                            let _ = sb.push_u32(ovl_bl_us);
-                            let _ = sb.push_str(" m=");
-                            let _ = sb.push_u32(mcu_upd_us);
-                            let _ = sb.push_str(" p=");
-                            let _ = sb.push_u32(ppa_us);
-                            let _ = sb.push_str(" c=");
-                            let _ = sb.push_u32(last_csi_us);
-                            let _ = sb.push_str(" h=");
-                            let _ = sb.push_u32(hmcu_us);
-                            if eth_link_polled {
-                                let _ = sb.push_str("L");
-                            }
-                            mcu.node.push_log(now / 1000, "warn", "loop_spike", sb.as_str());
-                            if uart_stream.can_print_text() {
-                                println!(
-                                    "LOOP_SPIKE {} (hm={} mu={} com={} bl={} rc1={} fs={})",
-                                    sb.as_str(),
-                                    hmcu_us,
-                                    mcu_upd_us,
-                                    commit_us,
-                                    ovl_bl_us,
-                                    u8::from(redraw_card1),
-                                    u8::from(is_full_search),
-                                );
-                            }
+                        // Honor optional `SET fps_cap=<1..120>`.
+                        let loop_elapsed_us = clock.now_us().saturating_sub(now) as u32;
+                        let pace_us = proto.pacing_delay_us(loop_elapsed_us);
+                        if pace_us > 0 {
+                            delay.delay_us(pace_us);
                         }
-                        if det_us > 25_000 && uart_stream.can_print_text() {
-                            println!(
-                                "SPIKE f={} det={} ovl={}({}+{}+{}) jpeg={} csi={} btc4={} hmcu={} eth={} | relock={} rois={} rec={} lpx={} slice={} cands={} tags={}",
-                                frame_idx,
-                                det_us,
-                                overlay_us,
-                                ovl_ip_us,
-                                ovl_dr_us,
-                                ovl_bl_us,
-                                jpeg_us,
-                                last_csi_us,
-                                btc4_us,
-                                hmcu_us,
-                                eth_us,
-                                rep_relock,
-                                rep_rois,
-                                rep_rec_rois,
-                                rep_lpx,
-                                rep_slice,
-                                rep_cands,
-                                det_n,
-                            );
-                        }
+
+                        // 7. 1 Hz standardized Atlas `[MCU]` telemetry + periodic `ARCH_PROF`.
+                        let now_end = clock.now_us();
+                        let _ = (
+                            cubes_dr_us,
+                            isp_fused_us,
+                            rep_relock,
+                            rep_rois,
+                            rep_rec_rois,
+                            rep_lpx,
+                            rep_cands,
+                            rep_slice,
+                            last_vsync_us,
+                            last_qwords,
+                            vsync_timeouts,
+                            sticky_underrun_count,
+                            full_search_window,
+                            last_auto_fx_px,
+                            last_auto_fx_n,
+                            ip_cards_us,
+                            ip_badge_us,
+                            &det_ids,
+                        );
                         if frame_idx == 200 {
                             prof_heap_f200 = esp_alloc::HEAP.used();
                         } else if (201..=300).contains(&frame_idx) {
@@ -3937,149 +2789,57 @@ fn main() -> ! {
                                 };
                                 let c0_pm = core_load.core_permille(0).unwrap_or(0);
                                 let c1_pm = core_load.core_permille(1).unwrap_or(0);
-                                let l2_f = esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-                                if uart_stream.can_print_text() {
-                                    println!(
-                                        "ARCH_PROF f200..300: det={}us ppa={}us inv={}us com={}us(n={}) ip={}us(s={}+p={}) c1_draw={}us(n={}) c1_wb={}us | c0={}.{}% c1={}.{}% l2_free={}B heap_f200={}B heap_f300={}B heap_delta={}B",
-                                        d_avg,
-                                        p_avg,
-                                        inv_avg,
-                                        com_avg,
-                                        prof_com_cnt,
-                                        ip_avg,
-                                        ips_avg,
-                                        ipp_avg,
-                                        c1_avg,
-                                        prof_c1_cnt,
-                                        prof_c1_wb_last,
-                                        c0_pm / 10,
-                                        c0_pm % 10,
-                                        c1_pm / 10,
-                                        c1_pm % 10,
-                                        l2_f,
-                                        prof_heap_f200,
-                                        heap_f300,
-                                        heap_delta,
-                                    );
-                                }
-                                let mut ab = StrBuf::<96>::new();
-                                let _ = ab.push_str("d=");
-                                let _ = ab.push_u32(d_avg);
-                                let _ = ab.push_str(" p=");
-                                let _ = ab.push_u32(p_avg);
-                                let _ = ab.push_str(" inv=");
-                                let _ = ab.push_u32(inv_avg);
-                                let _ = ab.push_str(" com=");
-                                let _ = ab.push_u32(com_avg);
-                                let _ = ab.push_str(" ip=");
-                                let _ = ab.push_u32(ip_avg);
-                                let _ = ab.push_str(" c1=");
-                                let _ = ab.push_u32(c1_avg);
-                                let _ = ab.push_str("+");
-                                let _ = ab.push_u32(prof_c1_wb_last);
-                                let _ = ab.push_str(" l2f=");
-                                let _ = ab.push_u32((l2_f >> 10) as u32);
-                                let _ = ab.push_str("K hd=");
-                                if heap_delta < 0 {
-                                    let _ = ab.push_str("-");
-                                    let _ = ab.push_u32((-heap_delta) as u32);
-                                } else {
-                                    let _ = ab.push_u32(heap_delta as u32);
-                                }
-                                mcu.node.push_log(now / 1000, "info", "arch_prof", ab.as_str());
-                            }
-                        }
-                        if frame_idx == 350 {
-                            let mut pb = StrBuf::<96>::new();
-                            let _ = pb.push_str("n=");
-                            let _ = pb.push_u32(det_n as u32);
-                            let _ = pb.push_str(" d=");
-                            let _ = pb.push_u32(det_us);
-                            let _ = pb.push_str(" i=");
-                            let _ = pb.push_u32(ovl_ip_us);
-                            let _ = pb.push_str(" p=");
-                            let _ = pb.push_u32(ppa_us);
-                            let _ = pb.push_str(" r=");
-                            let _ = pb.push_u32(cubes_dr_us);
-                            let _ = pb.push_str(" c1=");
-                            let _ = pb.push_u32(card1_pre_us);
-                            let _ = pb.push_str(" l=");
-                            let _ = pb.push_u32(ovl_bl_us);
-                            let _ = pb.push_str(" m=");
-                            let _ = pb.push_u32(mcu_upd_us);
-                            let _ = pb.push_str(" com=");
-                            let _ = pb.push_u32(commit_us);
-                            let _ = pb.push_str(" c=");
-                            let _ = pb.push_u32(last_csi_us);
-                            let _ = pb.push_str(" ur=");
-                            let _ = pb.push_u32(sticky_underrun_count);
-                            mcu.node.push_log(now / 1000, "info", "stage_prof", pb.as_str());
-                        }
-                        if frame_idx >= 360 && frame_idx.is_multiple_of(60) {
-                            let fs_cnt = full_search_window;
-                            full_search_window = 0;
-                            if uart_stream.can_print_text() {
-                                let diag = csi.diag();
-                                let fps_x10 = fps_meter.fps_x10();
-                                let c0_pm = core_load.core_permille(0).unwrap_or(0);
-                                let c1_pm = core_load.core_permille(1).unwrap_or(0);
+                                let l2_f =
+                                    esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
                                 println!(
-                                    "dash: f={} fps={}.{} avg={} p50={} p90={} p99={} max={} | wait={} ppa={} det={} ovl={}({}[{}+{}+{}+{}]+{}+{}) hmcu={} eth={} jpeg={} btc4={} com={} vs={} fs={} | relock={} rois={} rec={} lpx={} sl={} cq={} | ur={} vt={} drp={} err=({:#x},{:#x}) die={}.{}C c0={}% c1={}% l2={}K | ae={}us/{}x/b{} y={} | t={} cubes={}/{} auto_fx={}({}) {:?}",
-                                    frame_idx,
-                                    fps_x10 / 10,
-                                    fps_x10 % 10,
-                                    lat_hist.avg_us(),
-                                    lat_hist.p50_us(),
-                                    lat_hist.p90_us(),
-                                    lat_hist.p99_us(),
-                                    lat_hist.max_us(),
-                                    last_csi_us,
-                                    isp_fused_us,
-                                    det_us,
-                                    overlay_us,
-                                    ovl_ip_us,
-                                    ip_solve_us,
-                                    ip_proj_us,
-                                    ip_cards_us,
-                                    ip_badge_us,
-                                    ovl_dr_us,
-                                    ovl_bl_us,
-                                    hmcu_us,
-                                    eth_us,
-                                    jpeg_us,
-                                    btc4_us,
-                                    commit_us,
-                                    last_vsync_us,
-                                    fs_cnt,
-                                    rep_relock,
-                                    rep_rois,
-                                    rep_rec_rois,
-                                    rep_lpx,
-                                    rep_slice,
-                                    rep_cands,
-                                    sticky_underrun_count,
-                                    vsync_timeouts,
-                                    drop_count,
-                                    diag.int_st_phy_fatal,
-                                    diag.int_st_pkt_fatal,
-                                    soc_temp_c_x10 / 10,
-                                    soc_temp_c_x10.unsigned_abs() % 10,
+                                    "ARCH_PROF f200..300: det={}us ppa={}us inv={}us com={}us(n={}) ip={}us(s={}+p={}) c1_draw={}us(n={}) c1_wb={}us | c0={}.{}% c1={}.{}% l2_free={}B heap_f200={}B heap_f300={}B heap_delta={}B",
+                                    d_avg,
+                                    p_avg,
+                                    inv_avg,
+                                    com_avg,
+                                    prof_com_cnt,
+                                    ip_avg,
+                                    ips_avg,
+                                    ipp_avg,
+                                    c1_avg,
+                                    prof_c1_cnt,
+                                    prof_c1_wb_last,
                                     c0_pm / 10,
+                                    c0_pm % 10,
                                     c1_pm / 10,
-                                    l2_used_kb,
-                                    ae_dec.exposure_us,
-                                    (u32::from(ae_dec.gain_q8) + 128) >> 8,
-                                    ae_dec.disp_boost_q8,
-                                    mean_luma,
-                                    det_n,
-                                    last_cubes_n,
-                                    det_n,
-                                    last_auto_fx_px,
-                                    last_auto_fx_n,
-                                    &det_ids[..det_n.min(4)],
+                                    c1_pm % 10,
+                                    l2_f,
+                                    prof_heap_f200,
+                                    heap_f300,
+                                    heap_delta,
                                 );
-                                let _ = last_qwords;
                             }
+                        }
+                        if now_end.saturating_sub(last_mcu_log_us) >= 1_000_000 {
+                            last_mcu_log_us = now_end;
+                            mcu_seq = mcu_seq.wrapping_add(1);
+                            let tel = AtlasTelemetry {
+                                board: "esp32-p4",
+                                chip: "esp32p4",
+                                seq: mcu_seq,
+                                fps_x10: fps_meter.fps_x10(),
+                                avg_us: lat_hist.avg_us(),
+                                p50_us: lat_hist.p50_us(),
+                                p90_us: lat_hist.p90_us(),
+                                p99_us: lat_hist.p99_us(),
+                                max_us: lat_hist.max_us(),
+                                tags: det_n,
+                                heap_used_kb: esp_alloc::HEAP.used() / 1024,
+                                heap_free_kb: esp_alloc::HEAP.free() / 1024,
+                                sram_free_kb: Some(l2_free / 1024),
+                                psram_free_kb: Some(ps_heap_free / 1024),
+                                temp_c_x10: (soc_temp_c_x10 != DeviceStats::TEMP_NA)
+                                    .then_some(soc_temp_c_x10),
+                                imu_roll_pitch_x10: None,
+                                uptime_s: (now_end.saturating_sub(boot_us) / 1_000_000) as u32,
+                                cam: Some("ov5647"),
+                            };
+                            println!("{tel}");
                         }
                     }
                 }
@@ -4100,15 +2860,48 @@ fn main() -> ! {
     let mut live_runner = LiveTagRunner::new(&DICT_APRILTAG_16H5, W_480P, H_480P, 14, [0, 7], true);
     let mut scene_buf = bench_buf;
     let mut frame_idx = 0u32;
+    let mut mcu_seq = 0u32;
     let mut prev_t0 = clock.now_us();
+    let mut last_mcu_log_us = prev_t0;
     let mut last_draw_us = 0u32;
     let mut fallback_cached = CachedCard1::empty(BOARD_CAPS.target_budget_us * 2);
+    let mut proto = NodeProto::new("esp32-p4", "virtual", 1, 2);
+    let mut stream_buf = Box::new([0u8; STREAM_BYTES]);
+
+    println!(
+        "[MCU-BOOT] board=esp32-p4 chip=esp32p4 fw=full-v3 cam=synthetic res={}x{} heap_used={}KiB heap_free={}KiB",
+        W_480P,
+        H_480P,
+        esp_alloc::HEAP.used() / 1024,
+        esp_alloc::HEAP.free() / 1024,
+    );
 
     loop {
         let now = clock.now_us();
         let period_us = now.saturating_sub(prev_t0) as u32;
         prev_t0 = now;
         frame_idx = frame_idx.wrapping_add(1);
+
+        let mut actions = NodeActions::default();
+        {
+            let uart = unsafe { &*UART0::ptr() };
+            for _ in 0..128 {
+                if uart.status().read().rxfifo_cnt().bits() == 0 {
+                    break;
+                }
+                let byte = uart.fifo().read().rxfifo_rd_byte().bits();
+                proto.push_rx_byte(byte, &mut actions);
+            }
+        }
+        if actions.family_changed {
+            live_runner.set_dictionary(proto.cfg.family.dictionary(), false, 4);
+        }
+        if actions.emit_graph {
+            println!("{}", proto.graph_json());
+        }
+        if actions.emit_cfg {
+            println!("{}", proto.cfg);
+        }
 
         let (buf_back, step_rep) = live_runner.step(&clock, &dual_exec, scene_buf, &mut tag_out);
         scene_buf = buf_back;
@@ -4204,35 +2997,35 @@ fn main() -> ! {
         last_draw_us = clock.now_us().saturating_sub(t_draw0) as u32;
         let _ = wait_fresh_vsync_bounded(&clock, 50_000);
 
-        if frame_idx.is_multiple_of(60) {
-            let fps_x10 = fps_meter.fps_x10();
-            let c0_pm = core_load.core_permille(0).unwrap_or(0);
-            let c1_pm = core_load.core_permille(1).unwrap_or(0);
-            println!(
-                "dash[synth]: f={} fps={}.{} avg={}us p50={}us p90={}us p99={}us max={}us | c0={}.{}% c1={}.{}% die={}.{}C l2={}/{}K ps={}K | rnd={}us det={}us hud={}us | 16h5 n={} ids={:?}",
-                frame_idx,
-                fps_x10 / 10,
-                fps_x10 % 10,
-                lat_hist.avg_us(),
-                lat_hist.p50_us(),
-                lat_hist.p90_us(),
-                lat_hist.p99_us(),
-                lat_hist.max_us(),
-                c0_pm / 10,
-                c0_pm % 10,
-                c1_pm / 10,
-                c1_pm % 10,
-                soc_temp_c_x10 / 10,
-                soc_temp_c_x10.unsigned_abs() % 10,
-                l2_used_kb,
-                BOARD_CAPS.sram_total_kb,
-                psram_used_kb,
-                step_rep.render_us,
-                step_rep.detect_us,
-                last_draw_us,
-                step_rep.detected_count,
-                &step_rep.detected_ids[..step_rep.detected_count.min(4)],
-            );
+        let now_end = clock.now_us();
+        if proto.should_emit_frame(now_end) {
+            downsample_r8_to_80x60(&scene_buf[..BYTES_480P], W_480P, H_480P, &mut stream_buf);
+            emit_frame_r8_b64(&stream_buf, |s| print!("{s}"));
+        }
+        if now_end.saturating_sub(last_mcu_log_us) >= 1_000_000 {
+            last_mcu_log_us = now_end;
+            mcu_seq = mcu_seq.wrapping_add(1);
+            let tel = AtlasTelemetry {
+                board: "esp32-p4",
+                chip: "esp32p4",
+                seq: mcu_seq,
+                fps_x10: fps_meter.fps_x10(),
+                avg_us: lat_hist.avg_us(),
+                p50_us: lat_hist.p50_us(),
+                p90_us: lat_hist.p90_us(),
+                p99_us: lat_hist.p99_us(),
+                max_us: lat_hist.max_us(),
+                tags: step_rep.detected_count,
+                heap_used_kb: esp_alloc::HEAP.used() / 1024,
+                heap_free_kb: esp_alloc::HEAP.free() / 1024,
+                sram_free_kb: Some(l2_free / 1024),
+                psram_free_kb: Some(ps_heap_free / 1024),
+                temp_c_x10: (soc_temp_c_x10 != DeviceStats::TEMP_NA).then_some(soc_temp_c_x10),
+                imu_roll_pitch_x10: None,
+                uptime_s: (now_end.saturating_sub(boot_us) / 1_000_000) as u32,
+                cam: Some("synthetic"),
+            };
+            println!("{tel}");
         }
     }
 }

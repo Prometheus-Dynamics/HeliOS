@@ -119,41 +119,6 @@ impl core::fmt::Display for BenchRow {
     }
 }
 
-/// Converts Eidos [`TrackedTagOutput`] detections into `helios-mcu` [`TagObservation`] records.
-#[cfg(feature = "helios-obs")]
-pub fn fill_tag_observations(
-    tag_out: &TrackedTagOutput,
-    dst: &mut [helios_mcu::engine::TagObservation],
-) -> usize {
-    let n = tag_out
-        .validated
-        .kept
-        .items
-        .len()
-        .min(tag_out.refined.items.len())
-        .min(dst.len());
-    for i in 0..n {
-        let d = &tag_out.validated.kept.items[i];
-        let r = &tag_out.refined.items[i];
-        let mut corners_x10 = [(0i32, 0i32); 4];
-        for ci in 0..4 {
-            corners_x10[ci] = (
-                (r.corners[ci].x * 10.0) as i32,
-                (r.corners[ci].y * 10.0) as i32,
-            );
-        }
-        dst[i] = helios_mcu::engine::TagObservation {
-            id: d.id,
-            hamming: d.hamming_distance,
-            rotation: d.rotation,
-            corners_x10,
-            translation_mm: None,
-            quat_x1000: None,
-        };
-    }
-    n
-}
-
 /// Fast `u32`-word-aligned fill for `R8` buffers (4x fewer bus writes to external PSRAM).
 #[inline]
 fn fill_u8_fast(dst: &mut [u8], val: u8) {
@@ -519,14 +484,14 @@ pub struct LiveStepReport {
 /// `320x240` QVGA on C5/C3) only rewrite previous tag bounding boxes (~6-12x less memory traffic
 /// than a full-frame clear).
 pub struct LiveTagRunner {
-    lookup: DictionaryLookupTable,
+    lookup: Option<DictionaryLookupTable>,
     marker_size: usize,
     width: usize,
     height: usize,
     cell_px: usize,
     ids: [u32; 2],
     two_tags: bool,
-    tracker: TrackedTagDetector,
+    tracker: Option<alloc::boxed::Box<TrackedTagDetector>>,
     step: u32,
     bg_initialized: bool,
     prev_boxes: [(usize, usize, usize, usize); 2],
@@ -543,14 +508,14 @@ impl LiveTagRunner {
         two_tags: bool,
     ) -> Self {
         Self {
-            lookup: dict.compact_lookup_table(),
+            lookup: Some(dict.compact_lookup_table()),
             marker_size: dict.marker_size as usize,
             width,
             height,
             cell_px,
             ids,
             two_tags,
-            tracker: TrackedTagDetector::new_fast(dict),
+            tracker: Some(alloc::boxed::Box::new(TrackedTagDetector::new_fast(dict))),
             step: 0,
             bg_initialized: false,
             prev_boxes: [(0, 0, 0, 0); 2],
@@ -575,14 +540,14 @@ impl LiveTagRunner {
             tracker = tracker.with_discovery_slices(discovery_slices);
         }
         Self {
-            lookup: dict.compact_lookup_table(),
+            lookup: Some(dict.compact_lookup_table()),
             marker_size: dict.marker_size as usize,
             width,
             height,
             cell_px,
             ids,
             two_tags,
-            tracker,
+            tracker: Some(alloc::boxed::Box::new(tracker)),
             step: 0,
             bg_initialized: false,
             prev_boxes: [(0, 0, 0, 0); 2],
@@ -593,8 +558,10 @@ impl LiveTagRunner {
     /// Enables incremental band-sliced discovery (`slices >= 2`) to eliminate monolithic
     /// full-search latency spikes (`P50 ~= MAX`).
     pub fn with_discovery_slices(mut self, slices: u8) -> Self {
-        if slices >= 2 {
-            self.tracker = self.tracker.with_discovery_slices(slices);
+        if slices >= 2
+            && let Some(t) = self.tracker.take()
+        {
+            self.tracker = Some(alloc::boxed::Box::new((*t).with_discovery_slices(slices)));
         }
         self
     }
@@ -604,6 +571,43 @@ impl LiveTagRunner {
     pub fn invalidate_bg(&mut self) {
         self.bg_initialized = false;
         self.prev_count = 0;
+    }
+
+    /// Hot-swaps the active fiducial dictionary at runtime (`SET family=16h5|25h9|36h11|aruco4x4`),
+    /// explicitly freeing the old tracker & lookup table BEFORE allocating the new ones so
+    /// zero-PSRAM boards (`ESP32-C3`/`ESP32-C5`) never spike heap during a `36h11` swap.
+    pub fn set_dictionary(
+        &mut self,
+        dict: &'static ArucoDictionary,
+        coarse: bool,
+        discovery_slices: u8,
+    ) {
+        // Free old tracker & lookup table BEFORE allocating the new dictionary tables!
+        self.tracker = None;
+        self.lookup = None;
+
+        let old_side = (self.marker_size + 2) * self.cell_px;
+        let new_ms = dict.marker_size as usize;
+        let new_cells = new_ms + 2;
+        self.lookup = Some(dict.compact_lookup_table());
+        self.marker_size = new_ms;
+        self.cell_px = (old_side / new_cells).max(3);
+        let n_codes = (dict.marker_count as u32).max(2);
+        self.ids[0] %= n_codes;
+        self.ids[1] %= n_codes;
+        if self.ids[0] == self.ids[1] {
+            self.ids[1] = (self.ids[0] + 1) % n_codes;
+        }
+        let mut tracker = if coarse {
+            TrackedTagDetector::new_fast_coarse(dict)
+        } else {
+            TrackedTagDetector::new_fast(dict)
+        };
+        if discovery_slices >= 2 {
+            tracker = tracker.with_discovery_slices(discovery_slices);
+        }
+        self.tracker = Some(alloc::boxed::Box::new(tracker));
+        self.invalidate_bg();
     }
 
     pub const fn width(&self) -> usize {
@@ -688,7 +692,7 @@ impl LiveTagRunner {
             slice,
             self.width,
             self.height,
-            &self.lookup,
+            self.lookup.as_ref().expect("lookup initialized"),
             self.marker_size,
             active,
         );
@@ -731,6 +735,8 @@ impl LiveTagRunner {
             .expect("live R8 frame");
             let rep = self
                 .tracker
+                .as_mut()
+                .expect("tracker initialized")
                 .apply_frame_into_with_executor(&frame, out, exec)
                 .expect("live TrackedTagDetector");
             let t2 = clock.now_us();

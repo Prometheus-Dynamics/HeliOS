@@ -13,15 +13,15 @@ test = false
 bench = false
 
 [dependencies]
-eidos-aruco = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/aruco", default-features = false }
-eidos-calibration = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/calibration", default-features = false }
-eidos-core = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/core", default-features = false }
-eidos-depth = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/depth", default-features = false }
-eidos-detectors = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/detectors", default-features = false }
-eidos-features = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/features", default-features = false }
-eidos-frame = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/frame", default-features = false }
-eidos-motion = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/motion", default-features = false }
-eidos-reconstruction = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/reconstruction", default-features = false }
+eidos-aruco = { workspace = true }
+eidos-calibration = { workspace = true }
+eidos-core = { workspace = true }
+eidos-depth = { workspace = true }
+eidos-detectors = { workspace = true }
+eidos-features = { workspace = true }
+eidos-frame = { workspace = true }
+eidos-motion = { workspace = true }
+eidos-reconstruction = { workspace = true }
 esp32p4 = "0.3.0"
 esp-alloc = { version = "0.11.0", features = ["esp32p4"] }
 esp-backtrace = { version = "0.20.0", features = ["esp32p4", "panic-handler", "println"] }
@@ -29,4 +29,4 @@ esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32p4"] }
 esp-hal = { version = "1.2.3", features = ["esp32p4", "unstable"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["esp32p4", "uart", "colors"] }
 lab-demo-common = { path = "../demo-common", features = ["esp-clock"] }
-styx-format = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/format", default-features = false }
+styx-format = { workspace = true }

@@ -13,20 +13,18 @@ test = false
 bench = false
 
 [dependencies]
-daedalus-cpu = { path = "/mnt/nvme-wd/agy/wt/daedalus/backends/cpu", default-features = false, features = ["chip"] }
-eidos-aruco = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/aruco", default-features = false }
-eidos-core = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/core", default-features = false }
-eidos-detectors = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/detectors", default-features = false }
+daedalus-cpu = { workspace = true, features = ["chip"] }
+eidos-aruco = { workspace = true }
+eidos-core = { workspace = true }
+eidos-detectors = { workspace = true }
 embedded-hal = "1.0.0"
 esp-alloc = { version = "0.11.0", features = ["esp32c5"] }
 esp-backtrace = { version = "0.20.0", features = ["esp32c5", "panic-handler", "println"] }
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32c5"] }
 esp-hal = { version = "1.2.3", features = ["esp32c5", "unstable"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["esp32c5", "jtag-serial", "colors", "critical-section"] }
-helios-mcu = { path = "/mnt/nvme-wd/agy/wt/helios/backend/src/helios/mcu", default-features = false, features = ["bundled-ui-core"] }
-lab-demo-common = { path = "../demo-common", features = ["esp-clock", "esp-spi-dma", "esp-spi-dma-psram", "esp-ws2812", "st7789-tuning", "helios-obs"] }
-lemnos-contract-display = { path = "/mnt/nvme-wd/agy/wt/lemnos/contracts/display", default-features = false }
-lemnos-driver-st7789 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/st7789", default-features = false }
-lemnos-driver-ws2812 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/ws2812", default-features = false }
-lemnos-hal = { path = "/mnt/nvme-wd/agy/wt/lemnos/engine/hal", default-features = false }
-styx-simd = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/simd", default-features = false }
+lab-demo-common = { path = "../demo-common", features = ["esp-clock", "esp-spi-dma", "esp-spi-dma-psram", "esp-ws2812", "st7789-tuning"] }
+lemnos-contract-display = { workspace = true }
+lemnos-driver-st7789 = { workspace = true }
+lemnos-driver-ws2812 = { workspace = true }
+lemnos-hal = { workspace = true }

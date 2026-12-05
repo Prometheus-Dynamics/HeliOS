@@ -1,31 +1,30 @@
 //! Thin hardware BSP for Waveshare ESP32-S3-LCD-1.47B (SKU 31501) driving the unified
-//! `lab-demo-common` Device Stats & Eidos Stretch-Ladder dashboard + **100% On-Chip USB-OTG
-//! Composite (`CDC-NCM` Ethernet + `CDC-ACM` Serial) `helios-mcu` Web Server (`bundled-ui-full`)**:
+//! `lab-demo-common` Device Stats & Eidos Stretch-Ladder dashboard:
 //!
-//! - **Core 0 (`PRO_CPU`, bare-metal):** 172x320 ST7789T SPI2 @ 40 MHz, QMI8658 6-axis IMU +
-//!   `ComplementaryFixed` orientation, WS2812B-0807 RMT indicator (`GPIO38`), and Eidos
-//!   `SequentialExecutor` (`160x120` moving-fiducial tracking or live `BTC4` camera RX).
-//! - **Core 1 (`APP_CPU`, `esp-rtos::start_on_second_core_only`):** `USB_FS` (`GPIO20` D+,
-//!   `GPIO19` D-) composite `CDC-NCM` + `CDC-ACM`, deterministic `lemnos-contract-net-link`
-//!   `10.42.<octet>.1/30` IPv4 identity, zero-`sudo` `#![no_std]` DHCPv4 server (UDP `67->68`,
-//!   no Router/DNS options), 4 concurrent TCP `:80` `helios-mcu` HTTP/WS/MJPEG workers serving
-//!   `bundled-ui-full` + Styx `#![no_std]` `r8_to_jpeg`, and zero-button ROM download recovery
-//!   (`1200`-baud line coding, `b"BOOT!"` over CDC-ACM, or 2 s `GPIO0` hold).
+//! - **Display:** 172x320 ST7789T SPI2 @ 40 MHz (`lemnos-driver-st7789` dirty-row
+//!   `blit_window_strided` from a 110,080 B RGB565-BE PSRAM framebuffer).
+//! - **Compute & Memory:** Dual-core Xtensa LX7 @ 240 MHz (`src/dual_core.rs` `BandExecutor`),
+//!   192 KiB internal SRAM heap + 8 MB OPI PSRAM (4 MiB external heap + static 1080p bench,
+//!   160x120 live scene, and 172x320 RGB565-BE framebuffer).
+//! - **Sensors & Indicator:** `lemnos-driver-qmi8658` (`read_fixed` integer 6-axis + die temp),
+//!   `lemnos-driver-orientation` (`ComplementaryFixed` zero-float roll/pitch), and
+//!   `lemnos-driver-indicator` + `lemnos-driver-ws2812` over RMT `GPIO38`.
+//! - **Vision & Telemetry:** `lab_demo_common::{dashboard, vision}` + Daedalus `FpsMeter`,
+//!   `RollingLogLinearHist<16>`, `CoreLoadTracker<2>`, and `SampleRing<u32, 48>`.
 
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
+mod dual_core;
 mod pins;
-mod usb_net;
 
 use daedalus_cpu::chip::{
     CoreLoadTracker, DeviceStats, FpsMeter, RollingLogLinearHist, SampleRing,
 };
 use eidos_aruco::dictionaries::{DICT_4X4_50, DICT_APRILTAG_16H5};
-use eidos_core::InlineExecutor;
-use eidos_detectors::aruco::{TrackedTagDetector, TrackedTagOutput};
+use eidos_detectors::aruco::TrackedTagOutput;
 use embedded_hal::delay::DelayNs;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use esp_alloc::{HeapRegion, MemoryCapability};
@@ -36,6 +35,7 @@ use esp_hal::{
     delay::Delay,
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     i2c::master::{Config as I2cConfig, I2c},
+    peripherals::{LPWR, USB_DEVICE},
     psram::{Psram, PsramConfig},
     rmt::{Channel, PulseCode, Rmt, Tx, TxChannelConfig, TxChannelCreator},
     spi::{
@@ -44,17 +44,18 @@ use esp_hal::{
     },
     time::{Instant, Rate},
 };
-use helios_mcu::{
-    engine::{LoopLatency, PipelineLatency, TagObservation},
-    node::SystemMetrics,
-};
+use esp_println::println;
 use lab_demo_common::{
-    Clock,
+    AtlasTelemetry, Clock,
     dashboard::{
         BoardCaps, DashboardSnapshot, PixelOrder, StageBar, draw_chrome, draw_r8_live_frame,
     },
+    node_proto::{
+        NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60,
+        emit_frame_r8_b64, execute_graph_r8,
+    },
     vision::{
-        BenchRow, BenchSuiteSpec, LiveTagRunner, decode_and_detect_btc4, run_bench_suite,
+        BenchRow, BenchSuiteSpec, LiveStepReport, LiveTagRunner, run_bench_suite,
         run_bench_suite_coarse,
     },
 };
@@ -69,17 +70,16 @@ use lemnos_driver_ws2812::{Rgbw, StripConfig, Wire, encode_pulses};
 use lemnos_hal::{CommandBus, SpiCommandBus};
 
 use crate::{
+    dual_core::DualCoreExecutor,
     pins::{
         IMU_I2C_FREQ_KHZ, LCD_HEIGHT, LCD_SPI_FREQ_MHZ, LCD_WIDTH, LCD_X_OFFSET, LCD_Y_OFFSET,
     },
-    usb_net::{log_fmt, log_line},
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// Internal SRAM heap (`128 KiB` primary + `64 KiB` bootloader-reclaimed `dram2_seg` = `192 KiB`,
-/// leaving generous DRAM headroom for `.rwtext.hot` IRAM + Core 1's 16 KiB stack + `embassy-usb`!).
-const SRAM_HEAP_BYTES: usize = (128 + 64) * 1024;
+/// Internal SRAM heap size (192 KiB, leaving comfortable room for Core 0 + 16 KiB Core 1 stacks).
+const SRAM_HEAP_BYTES: usize = 192 * 1024;
 /// External 8 MB OPI PSRAM heap region (4 MiB).
 const PSRAM_HEAP_BYTES: usize = 4 * 1024 * 1024;
 const PSRAM_TOTAL_KB: u32 = 8192;
@@ -91,21 +91,19 @@ const FB_BYTES: usize = FB_STRIDE * (LCD_HEIGHT as usize);
 /// Startup Eidos Stretch-Ladder max resolution (`1920 * 1080 = 2,073,600 B`, 64-byte multiple).
 const BENCH_1080P_BYTES: usize = 1920 * 1080;
 
-/// Live moving-fiducial detection resolution: true `1280x720` (720p HD) carved from the idle
-/// `2,073,600 B` `bench_buf` in 8 MB Octal PSRAM (zero extra PSRAM!), downscaled 8:1 into the
-/// full-width `160x90` 16:9 Compact viewport.
-const LIVE_W: usize = 1280;
-const LIVE_H: usize = 720;
-const LIVE_CELL_PX: usize = 24;
+/// Live moving-fiducial detection resolution (`160 * 120 = 19,200 B`, 64-byte multiple).
+const LIVE_W: usize = 160;
+const LIVE_H: usize = 120;
+const LIVE_SCENE_BYTES: usize = LIVE_W * LIVE_H;
 
-/// Total static buffers carved out of OPI PSRAM (`2,183,680 B` ~= 2,132 KiB; + 4 MiB heap =
-/// `6,377,984 B` ~= 6.08 MiB < 8 MiB OPI PSRAM).
-const PSRAM_STATIC_BYTES: usize = FB_BYTES + BENCH_1080P_BYTES;
+/// Total static buffers carved out of OPI PSRAM (`2,202,880 B` ~= 2,151 KiB; + 4 MiB heap =
+/// `6,397,184 B` ~= 6.10 MiB < 8 MiB OPI PSRAM).
+const PSRAM_STATIC_BYTES: usize = FB_BYTES + BENCH_1080P_BYTES + LIVE_SCENE_BYTES;
 
 const BOARD_CAPS: BoardCaps = BoardCaps {
     board_name: "ESP32-S3 1.47B",
-    chip_label: "240M NCM 8M PS",
-    stream_label: "DET 1280X720 720P",
+    chip_label: "240M 2C 8M PS",
+    stream_label: "DET 160X120 R8",
     width: LCD_WIDTH as usize,
     height: LCD_HEIGHT as usize,
     order: PixelOrder::BigEndian,
@@ -151,6 +149,7 @@ impl<'d> Ws2812Rmt<'d> {
     fn new(tx: Channel<'d, Blocking, Tx>) -> Self {
         Self {
             tx: Some(tx),
+            // Brightness scaling is already applied by `lemnos-driver-indicator::pattern`.
             cfg: StripConfig::new(1, Wire::Rgb),
             last: None,
         }
@@ -160,6 +159,7 @@ impl<'d> Ws2812Rmt<'d> {
         if self.last == Some(color) {
             return;
         }
+        // 40 MHz RMT tick (80 MHz source / divider 2) -> 25 ns/tick.
         let t0 = PulseCode::new(Level::High, 14, Level::Low, 34); // 350 ns H, 850 ns L
         let t1 = PulseCode::new(Level::High, 30, Level::Low, 18); // 750 ns H, 450 ns L
         let mut raw = [0u32; 25];
@@ -217,7 +217,7 @@ fn apply_waveshare_glass_tuning<B: CommandBus>(display: &mut St7789<B>) -> Lemno
 }
 
 fn log_bench_row(row: &BenchRow) {
-    log_fmt(format_args!(
+    println!(
         "BENCH [{}] {} ({}x{}): full={}us ({}.{}F) | trk avg={}us ({}.{}F) p50={}us p90={}us p99={}us max={}us | err={}.{:02}px heap={}B",
         if row.ok { "PASS" } else { "FAIL" },
         row.label,
@@ -236,67 +236,41 @@ fn log_bench_row(row: &BenchRow) {
         row.err_x100 / 100,
         row.err_x100 % 100,
         row.heap_bytes,
-    ));
-}
-
-fn collect_tag_observations(out: &TrackedTagOutput, dst: &mut [TagObservation; 16]) -> usize {
-    let n = out
-        .validated
-        .kept
-        .items
-        .len()
-        .min(out.refined.items.len())
-        .min(dst.len());
-    for i in 0..n {
-        let d = &out.validated.kept.items[i];
-        let r = &out.refined.items[i];
-        let mut corners_x10 = [(0i32, 0i32); 4];
-        for ci in 0..4 {
-            corners_x10[ci] = ((r.corners[ci].x * 10.0) as i32, (r.corners[ci].y * 10.0) as i32);
-        }
-        dst[i] = TagObservation {
-            id: d.id,
-            hamming: d.hamming_distance,
-            rotation: d.rotation,
-            corners_x10,
-            translation_mm: None,
-            quat_x1000: None,
-        };
-    }
-    n
+    );
 }
 
 #[esp_hal::main]
 fn main() -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
-    usb_net::clear_download_boot_flag();
+    // Clear ROM download-mode flag if we bounced from composite USB (`303a:4001`) via `BOOT!`.
+    LPWR::regs()
+        .option1()
+        .modify(|_, w| w.force_download_boot().clear_bit());
 
-    // 128 KiB primary SRAM heap + 64 KiB bootloader-reclaimed `dram2_seg` (`192 KiB` internal SRAM);
-    // 4 MiB external OPI PSRAM heap added after Psram::new.
-    esp_alloc::heap_allocator!(size: 128 * 1024);
-    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 64 * 1024);
+    // 192 KiB fast internal SRAM heap; 4 MiB external OPI PSRAM heap added after Psram::new.
+    esp_alloc::heap_allocator!(size: 192 * 1024);
 
     let clock = EspClock;
     let boot_us = clock.now_us();
     let mut delay = Delay::new();
 
-    log_line("================================================================");
-    log_fmt(format_args!(
-        "esp32-s3-lcd-1.47b USB-NCM + HELIOS-MCU: {}x{} @ {} MHz SPI | 240MHz + 8MB OPI PSRAM",
+    println!("================================================================");
+    println!(
+        "esp32-s3-lcd-1.47b UNIFIED DASHBOARD: {}x{} @ {} MHz SPI | 2C 240MHz + 8MB OPI PSRAM",
         LCD_WIDTH, LCD_HEIGHT, LCD_SPI_FREQ_MHZ
-    ));
-    log_line("================================================================");
+    );
+    println!("================================================================");
 
     // 1. Map 8 MB Octal PSRAM BEFORE booting Core 1 so DCache/MMU setup runs single-core.
     let psram = Psram::new(peripherals.PSRAM, PsramConfig::default());
     let (psram_ptr, psram_len) = psram.raw_parts();
-    log_fmt(format_args!(
+    println!(
         "OPI PSRAM mapped: ptr={:p} size={} B ({} MB)",
         psram_ptr,
         psram_len,
         psram_len / (1024 * 1024)
-    ));
+    );
     let min_needed = PSRAM_STATIC_BYTES + PSRAM_HEAP_BYTES;
     assert!(
         psram_len >= min_needed,
@@ -311,6 +285,7 @@ fn main() -> ! {
         unsafe { core::slice::from_raw_parts_mut(psram_ptr, psram_len) };
     let (fb, rest) = psram_buf.split_at_mut(FB_BYTES);
     let (bench_buf, rest) = rest.split_at_mut(BENCH_1080P_BYTES);
+    let (mut live_scene_buf, rest) = rest.split_at_mut(LIVE_SCENE_BYTES);
     let (psram_heap, _) = rest.split_at_mut(PSRAM_HEAP_BYTES);
 
     // SAFETY: `psram_heap` is a disjoint `'static` slice in mapped external PSRAM.
@@ -322,23 +297,12 @@ fn main() -> ! {
         ));
     }
 
-    // 2. Launch dedicated Core 1 (`APP_CPU`) USB-OTG Composite CDC-NCM + CDC-ACM + DHCPv4 + HTTP :80.
-    // Core 0 stays 100% bare-metal and NEVER invokes any `esp-rtos` / `embassy` API.
-    let net_info = usb_net::start_usb_net_on_core1(
-        peripherals.CPU_CTRL,
-        peripherals.FROM_CPU_INTR1,
-        peripherals.TIMG0,
-        peripherals.USB_FS,
-        peripherals.GPIO20,
-        peripherals.GPIO19,
-        LIVE_W as u16,
-        LIVE_H as u16,
+    // 2. Boot Core 1 (APP_CPU) dual-core `BandExecutor` @ 240 MHz.
+    let dual_exec = DualCoreExecutor::start(peripherals.CPU_CTRL);
+    println!(
+        "Heap ready: 192 KiB SRAM + 4 MiB OPI PSRAM (free={} B) | DualCoreExecutor ONLINE (2C @ 240 MHz)",
+        esp_alloc::HEAP.free()
     );
-    log_fmt(format_args!(
-        "Heap ready: 128 KiB SRAM + 4 MiB OPI PSRAM (free={} B) | Core 1 USB-NCM ONLINE ({})",
-        esp_alloc::HEAP.free(),
-        net_info.ip_label
-    ));
 
     // 3. WS2812B-0807 onboard acrylic RGB LED on GPIO38 via RMT (40 MHz = 25 ns/tick).
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).expect("RMT 80 MHz init failed");
@@ -392,17 +356,32 @@ fn main() -> ! {
             sensor_temp_c_x10 = fixed.temp_c_x10;
             let att = imu_filter.update(fixed.accel_mg, fixed.gyro_mdps, 0);
             imu_roll_pitch_x10 = Some((att.roll_deg_x10, att.pitch_deg_x10));
-            log_fmt(format_args!(
-                "Lemnos QMI8658 ready @ 0x{:02x}: WHO_AM_I=0x{:02x} REV=0x{:02x} | temp={}.{}C",
+            let ts = if fixed.temp_c_x10 < 0 { "-" } else { "" };
+            let ta = fixed.temp_c_x10.unsigned_abs();
+            let rs = if att.roll_deg_x10 < 0 { "-" } else { "" };
+            let ra = att.roll_deg_x10.unsigned_abs();
+            let ps = if att.pitch_deg_x10 < 0 { "-" } else { "" };
+            let pa = att.pitch_deg_x10.unsigned_abs();
+            println!(
+                "Lemnos QMI8658 ready @ 0x{:02x}: WHO_AM_I=0x{:02x} REV=0x{:02x} | accel_mg={:?} gyro_mdps={:?} temp={}{}.{}C roll={}{}.{} pitch={}{}.{}",
                 dev.config().address,
                 who,
                 rev,
-                fixed.temp_c_x10 / 10,
-                fixed.temp_c_x10.unsigned_abs() % 10,
-            ));
+                fixed.accel_mg,
+                fixed.gyro_mdps,
+                ts,
+                ta / 10,
+                ta % 10,
+                rs,
+                ra / 10,
+                ra % 10,
+                ps,
+                pa / 10,
+                pa % 10,
+            );
         }
     } else {
-        log_line("WARNING: QMI8658 not detected on I2C0 (GPIO47/48)");
+        println!("WARNING: QMI8658 not detected on I2C0 (GPIO47/48)");
     }
 
     // 5. Backlight on GPIO46 (keep off until initial dashboard chrome is blitted) + ST7789T SPI2.
@@ -442,14 +421,12 @@ fn main() -> ! {
     apply_waveshare_glass_tuning(&mut display).expect("Waveshare ST7789T glass tuning failed");
 
     let info = display.info().expect("Display::info failed");
-    log_fmt(format_args!(
+    println!(
         "Lemnos ST7789T ready ({}x{}, {:?})",
         info.width, info.height, info.format
-    ));
+    );
 
-    // 6. Startup Eidos Stretch-Ladder benchmarks on Core 0 (`InlineExecutor`) while Core 1
-    //    is already serving USB CDC-NCM + DHCPv4 + HTTP :80!
-    let seq_exec = InlineExecutor;
+    // 6. Startup Eidos Stretch-Ladder benchmarks across Core 0 + Core 1 @ 240 MHz.
     let bench_specs: [(BenchSuiteSpec, bool); 4] = [
         (
             BenchSuiteSpec {
@@ -500,9 +477,9 @@ fn main() -> ! {
     let mut bbuf = bench_buf;
     for ((spec, coarse), row_slot) in bench_specs.into_iter().zip(bench_rows.iter_mut()) {
         let (recovered, row) = if coarse {
-            run_bench_suite_coarse(&clock, &seq_exec, spec, bbuf, || esp_alloc::HEAP.used())
+            run_bench_suite_coarse(&clock, &dual_exec, spec, bbuf, || esp_alloc::HEAP.used())
         } else {
-            run_bench_suite(&clock, &seq_exec, spec, bbuf, || esp_alloc::HEAP.used())
+            run_bench_suite(&clock, &dual_exec, spec, bbuf, || esp_alloc::HEAP.used())
         };
         bbuf = recovered;
         log_bench_row(&row);
@@ -515,269 +492,87 @@ fn main() -> ! {
         .blit_window_strided(Window::full(LCD_WIDTH, LCD_HEIGHT), fb, FB_STRIDE)
         .expect("initial ST7789 full blit failed");
     backlight.set_high();
-    log_line("Dashboard chrome painted & Backlight ON (GPIO46). Entering live loop.");
+    println!("Dashboard chrome painted & Backlight ON (GPIO46). Entering live 160x120 16H5 loop.");
 
-    // 8. Live 1280x720 (720p) moving-tag runner + live USB CDC-ACM BTC4 camera RX.
-    let (rx_payload, rx_rest) = bbuf.split_at_mut(76_800);
-    let (rx_r8_slice, rx_rest) = rx_rest.split_at_mut(307_200);
-    let mut rx_r8 = rx_r8_slice;
-    let mut live_scene_buf = &mut rx_rest[..LIVE_W * LIVE_H];
+    // 8. Live moving-tag runner + USB-serial vision node + Daedalus telemetry meters.
+    // Reuse the idle 2.07 MB 1080p `bbuf` in PSRAM (zero extra RAM) for the `160x120` CV output.
+    let rx_r8 = &mut bbuf[..LIVE_W * LIVE_H];
 
-    let mut runner = LiveTagRunner::new_coarse(
-        &DICT_APRILTAG_16H5,
-        LIVE_W,
-        LIVE_H,
-        LIVE_CELL_PX,
-        [0, 7],
-        true,
-        8,
-    );
+    let mut runner = LiveTagRunner::new(&DICT_APRILTAG_16H5, LIVE_W, LIVE_H, 5, [0, 7], true);
     let mut tag_out = TrackedTagOutput::default();
-    for _ in 0..8 {
-        let (back, _) = runner.step(&clock, &seq_exec, live_scene_buf, &mut tag_out);
-        live_scene_buf = back;
-    }
-    let mut live_rx_tracker = TrackedTagDetector::new_fast(&DICT_APRILTAG_16H5);
-    let mut live_rx_hist = RollingLogLinearHist::<16>::with_base_shift(30, 4);
-    let mut last_live_rx_us: u64 = 0;
 
     let mut fps_meter = FpsMeter::with_ema_shift(2);
     let mut lat_hist = RollingLogLinearHist::<16>::with_base_shift(30, 4);
-    let mut det_hist = RollingLogLinearHist::<16>::with_base_shift(30, 4);
     let mut core_load = CoreLoadTracker::<2>::with_ema_shift(2);
     let mut spark_ring = SampleRing::<u32, 48>::new();
     let mut spark_buf = [0u32; 48];
-    let mut obs_buf = [TagObservation::default(); 16];
+
+    // Clear Core 1 accumulator from startup benchmarks before entering the live loop.
+    let _ = dual_exec.take_core1_busy_us();
 
     let mut frame_idx: u32 = 0;
+    let mut seq: u32 = 0;
     let mut prev_frame_us = clock.now_us();
+    let mut last_log_us = prev_frame_us;
     let mut last_imu_us = prev_frame_us;
     let mut last_draw_us: u32 = 0;
     let mut last_blt_us: u32 = 0;
-    let mut boot_down_since_us: Option<u64> = None;
+    let mut prev_boot_pressed = boot_btn.is_low();
+
+    let mut proto = NodeProto::new("esp32-s3-147b", "virtual", 4, 5);
+    let mut raw_small = alloc::boxed::Box::new([0u8; STREAM_BYTES]);
+    let mut stream_buf = alloc::boxed::Box::new([0u8; STREAM_BYTES]);
+    let mut graph_scratch = alloc::boxed::Box::new([0u8; STREAM_BYTES]);
+
+    println!(
+        "[MCU-BOOT] board=esp32-s3-147b chip=esp32s3 fw=full-v3 res={}x{} heap_used={}KiB heap_free={}KiB",
+        LIVE_W,
+        LIVE_H,
+        esp_alloc::HEAP.used() / 1024,
+        esp_alloc::HEAP.free() / 1024,
+    );
 
     loop {
-        // Optional physical `GPIO0` BOOT button: short press resets stats; >= 2 s hold reboots
-        // straight into ROM download mode (alongside 1200-baud and `BOOT!` over CDC-ACM).
-        let now_btn = clock.now_us();
-        if boot_btn.is_low() {
-            match boot_down_since_us {
-                None => {
-                    boot_down_since_us = Some(now_btn);
-                    lat_hist.reset();
-                    det_hist.reset();
-                    imu_filter.reset();
-                    log_line("BOOT pressed: reset histogram & IMU filter (hold 2s for ROM download)");
-                }
-                Some(t0) if now_btn.saturating_sub(t0) >= 2_000_000 => {
-                    usb_net::reboot_to_rom_download();
-                }
-                _ => {}
-            }
-        } else {
-            boot_down_since_us = None;
-        }
-
-        // Check Core 1 CDC-ACM mailbox for live P4 OV5647 `BTC4` camera frames.
-        if let Some((meta, frames_ok, crc_errors)) = usb_net::take_pending_btc4(rx_payload) {
-            let rx_now = clock.now_us();
-            last_live_rx_us = rx_now;
-            let frame_period_us = rx_now.saturating_sub(prev_frame_us).max(1) as u32;
-            prev_frame_us = rx_now;
-            frame_idx = frame_idx.wrapping_add(1);
-
-            let w = usize::from(meta.width);
-            let h = usize::from(meta.height);
-            let (rx_back, rx_rep) = decode_and_detect_btc4(
-                &clock,
-                &seq_exec,
-                &mut live_rx_tracker,
-                &rx_payload[..meta.payload_len],
-                w,
-                h,
-                rx_r8,
-                &mut tag_out,
-            );
-            rx_r8 = rx_back;
-            let _ = live_rx_hist.record(rx_rep.detect_us);
-
-            let elapsed_ms = rx_now.saturating_sub(boot_us) / 1_000;
-            let led_pat = if rx_rep.detected_count > 0 {
-                &LED_LOCKED
-            } else {
-                &LED_SCANNING
-            };
-            let [lr, lg, lb] = sample_rgb(led_pat, None, elapsed_ms, 0);
-            rgb_led.set_color(Rgbw::new(lr, lg, lb, 0));
-
-            let _ = fps_meter.tick_period(frame_period_us);
-            let _ = lat_hist.record(frame_period_us);
-            spark_ring.push(rx_rep.detect_us);
-            let c0_active_us = rx_rep
-                .decode_us
-                .saturating_add(rx_rep.detect_us)
-                .saturating_add(last_draw_us)
-                .saturating_add(last_blt_us);
-            let _ = core_load.record_core(0, c0_active_us, frame_period_us);
-            let _ = core_load.record_core(1, 0, frame_period_us);
-
-            let spark_n = spark_ring.copy_ordered_into(&mut spark_buf);
-            let spark_max_us = spark_ring
-                .min_max()
-                .map_or(BOARD_CAPS.target_budget_us, |(_, hi)| {
-                    hi.max(BOARD_CAPS.target_budget_us)
-                });
-            let sram_free = esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-            let psram_heap_free = esp_alloc::HEAP.free_caps(MemoryCapability::External.into());
-            let sram_used = SRAM_HEAP_BYTES.saturating_sub(sram_free);
-            let psram_total_used =
-                PSRAM_STATIC_BYTES.saturating_add(PSRAM_HEAP_BYTES.saturating_sub(psram_heap_free));
-            let c0_pm = core_load.core_permille(0).unwrap_or(0);
-            let uptime_s = (rx_now.saturating_sub(boot_us) / 1_000_000) as u32;
-
-            // Publish telemetry & live grayscale preview to Core 1 `helios-mcu` HTTP/WS server.
-            let obs_n = collect_tag_observations(&tag_out, &mut obs_buf);
-            let metrics = SystemMetrics {
-                at_ms: elapsed_ms,
-                uptime_s,
-                core_permille: [c0_pm, if usb_net::is_link_up() { 150 } else { 20 }],
-                core_count: 2,
-                sram_total_bytes: SRAM_HEAP_BYTES as u32,
-                sram_used_bytes: sram_used as u32,
-                psram_total_bytes: PSRAM_TOTAL_KB * 1024,
-                psram_used_bytes: psram_total_used as u32,
-                temp_c_x10: (sensor_temp_c_x10 != DeviceStats::TEMP_NA).then_some(sensor_temp_c_x10),
-                orion_peers_ready: u16::from(usb_net::is_link_up()),
-                orion_revision: 1,
-            };
-            let latency = PipelineLatency {
-                fps_x10: fps_meter.fps_x10(),
-                det_avg_us: live_rx_hist.avg_us(),
-                det_p50_us: live_rx_hist.p50_us(),
-                det_p90_us: live_rx_hist.p90_us(),
-                det_p99_us: live_rx_hist.p99_us(),
-                det_max_us: live_rx_hist.max_us(),
-                loop_avg_us: lat_hist.avg_us(),
-                isp_us: rx_rep.decode_us,
-                ticks_processed: frames_ok,
-                ticks_failed: crc_errors,
-            };
-            let loop_latency = LoopLatency {
-                avg_us: lat_hist.avg_us(),
-                p50_us: lat_hist.p50_us(),
-                p90_us: lat_hist.p90_us(),
-                p99_us: lat_hist.p99_us(),
-                max_us: lat_hist.max_us(),
-            };
-            usb_net::publish_telemetry_and_preview(
-                metrics,
-                rx_now.saturating_mul(1_000),
-                latency,
-                loop_latency,
-                &obs_buf[..obs_n],
-                &rx_r8[..w * h],
-                meta.width,
-                meta.height,
-            );
-
-            let stages = [
-                StageBar {
-                    label: "DET",
-                    us: rx_rep.detect_us,
-                },
-                StageBar {
-                    label: "DEC",
-                    us: rx_rep.decode_us.saturating_add(last_draw_us),
-                },
-                StageBar {
-                    label: "BLT",
-                    us: last_blt_us,
-                },
-            ];
-            let ids4 = [
-                rx_rep.detected_ids[0],
-                rx_rep.detected_ids[1],
-                rx_rep.detected_ids[2],
-                rx_rep.detected_ids[3],
-            ];
-            let snap = DashboardSnapshot {
-                fps_x10: fps_meter.fps_x10(),
-                avg_us: live_rx_hist.avg_us(),
-                p50_us: live_rx_hist.p50_us(),
-                p90_us: live_rx_hist.p90_us(),
-                p99_us: live_rx_hist.p99_us(),
-                max_us: live_rx_hist.max_us(),
-                core_permille: [c0_pm, if usb_net::is_link_up() { 150 } else { 20 }],
-                soc_temp_c_x10: DeviceStats::TEMP_NA,
-                sensor_temp_c_x10,
-                sram_used_kb: (sram_used >> 10) as u32,
-                psram_used_kb: (psram_total_used >> 10) as u32,
-                stages: &stages,
-                spark_samples: &spark_buf[..spark_n],
-                spark_max_us,
-                detected_count: rx_rep.detected_count,
-                detected_ids: ids4,
-                is_full_search: rx_rep.is_full_search,
-                uptime_s,
-                frame_count: frames_ok,
-                drop_count: crc_errors,
-                imu_roll_pitch_x10,
-                rtc_hms: None,
-                extra_line: Some(net_info.live_ip_label),
-                redraw_telemetry: true,
-            };
-
-            let t_draw0 = clock.now_us();
-            let (dirty_y0, dirty_y1) =
-                draw_r8_live_frame(fb, &BOARD_CAPS, &rx_r8[..w * h], w, h, &tag_out, &snap);
-            last_draw_us = clock.now_us().saturating_sub(t_draw0) as u32;
-
-            let t_blt0 = clock.now_us();
-            let dirty_h = dirty_y1.saturating_sub(dirty_y0);
-            if dirty_h > 0 {
-                display
-                    .blit_window_strided(
-                        Window::new(0, dirty_y0 as u16, LCD_WIDTH, dirty_h as u16),
-                        fb,
-                        FB_STRIDE,
-                    )
-                    .expect("ST7789 live RX blit failed");
-            }
-            last_blt_us = clock.now_us().saturating_sub(t_blt0) as u32;
-
-            if frame_idx.is_multiple_of(15) {
-                log_fmt(format_args!(
-                    "[LIVE-RX] seq={} {}x{} ok={} err={} | dec={}us det={}us | AVG={}us P50={}us P90={}us P99={}us MAX={}us | tags={} {:?} | ncm={} dhcp={} http={}",
-                    meta.seq,
-                    meta.width,
-                    meta.height,
-                    frames_ok,
-                    crc_errors,
-                    rx_rep.decode_us,
-                    rx_rep.detect_us,
-                    live_rx_hist.avg_us(),
-                    live_rx_hist.p50_us(),
-                    live_rx_hist.p90_us(),
-                    live_rx_hist.p99_us(),
-                    live_rx_hist.max_us(),
-                    rx_rep.detected_count,
-                    &rx_rep.detected_ids[..rx_rep.detected_count.min(6)],
-                    u8::from(usb_net::is_link_up()),
-                    usb_net::dhcp_leases(),
-                    usb_net::http_requests(),
-                ));
-            }
-            continue;
-        }
-
-        if last_live_rx_us != 0 && clock.now_us().saturating_sub(last_live_rx_us) < 12_000_000 {
-            continue;
-        }
-
         let now = clock.now_us();
         let frame_period_us = now.saturating_sub(prev_frame_us).max(1) as u32;
         prev_frame_us = now;
         frame_idx = frame_idx.wrapping_add(1);
+
+        // Non-blocking USB-Serial-JTAG command drain (`GET CFG`, `SET ...`, `SNAP`, `STREAM ON/OFF`).
+        let mut actions = NodeActions::default();
+        {
+            let usb = USB_DEVICE::regs();
+            for _ in 0..128 {
+                if usb.ep1_conf().read().serial_out_ep_data_avail().bit_is_clear() {
+                    break;
+                }
+                let byte = usb.ep1().read().rdwr_byte().bits();
+                proto.push_rx_byte(byte, &mut actions);
+            }
+        }
+        if actions.family_changed {
+            runner.set_dictionary(proto.cfg.family.dictionary(), false, 4);
+        }
+        if actions.mode_changed {
+            tag_out.validated.kept.items.clear();
+            tag_out.refined.items.clear();
+            runner.invalidate_bg();
+        }
+        if actions.emit_graph {
+            println!("{}", proto.graph_json());
+        }
+        if actions.emit_cfg {
+            println!("{}", proto.cfg);
+        }
+
+        // Optional BOOT button resets rolling latency histogram & IMU complementary filter.
+        let boot_pressed = boot_btn.is_low();
+        if boot_pressed && !prev_boot_pressed {
+            lat_hist.reset();
+            imu_filter.reset();
+            println!("BOOT pressed: reset RollingLogLinearHist & ComplementaryFixed.");
+        }
+        prev_boot_pressed = boot_pressed;
 
         // Live zero-float QMI8658 fixed-point read + ComplementaryFixed roll/pitch fusion.
         if let Some(ref mut dev) = imu {
@@ -790,24 +585,80 @@ fn main() -> ! {
             }
         }
 
-        // Step live 160x120 AprilTag 16h5 scene + Core 0 SequentialExecutor TrackedTagDetector.
-        let (recovered_scene, step_rep) =
-            runner.step(&clock, &seq_exec, live_scene_buf, &mut tag_out);
-        live_scene_buf = recovered_scene;
-
-        let elapsed_ms = now.saturating_sub(boot_us) / 1_000;
-        let led_pat = if step_rep.detected_count > 0 {
-            &LED_LOCKED
+        // Step live 160x120 AprilTag scene + dynamic `[GraphStage; 8]` pipeline.
+        let live_n = LIVE_W * LIVE_H;
+        let _ = &rx_r8;
+        let has_px = proto.graph.has_pixel_ops();
+        let has_tag = proto.graph.has_apriltag();
+        let step_rep = if has_tag {
+            let (recovered_scene, mut s) =
+                runner.step(&clock, &dual_exec, live_scene_buf, &mut tag_out);
+            live_scene_buf = recovered_scene;
+            if has_px {
+                let t_cv0 = clock.now_us();
+                downsample_r8_to_80x60(&live_scene_buf[..live_n], LIVE_W, LIVE_H, &mut raw_small);
+                let _ = execute_graph_r8(
+                    &proto.graph,
+                    &*raw_small,
+                    &mut *stream_buf,
+                    &mut *graph_scratch,
+                    STREAM_W,
+                    STREAM_H,
+                );
+                s.detect_us = s
+                    .detect_us
+                    .saturating_add(clock.now_us().saturating_sub(t_cv0) as u32);
+            }
+            s
         } else {
-            &LED_SCANNING
+            tag_out.validated.kept.items.clear();
+            tag_out.refined.items.clear();
+            let render_us = runner.step_scene_only(&clock, live_scene_buf);
+            let t_cv0 = clock.now_us();
+            let features = if has_px {
+                downsample_r8_to_80x60(&live_scene_buf[..live_n], LIVE_W, LIVE_H, &mut raw_small);
+                execute_graph_r8(
+                    &proto.graph,
+                    &*raw_small,
+                    &mut *stream_buf,
+                    &mut *graph_scratch,
+                    STREAM_W,
+                    STREAM_H,
+                )
+                .features
+            } else {
+                0
+            };
+            let detect_us = clock.now_us().saturating_sub(t_cv0) as u32;
+            LiveStepReport {
+                render_us,
+                detect_us,
+                is_full_search: false,
+                detected_count: features,
+                detected_ids: [0; 4],
+            }
         };
-        let [lr, lg, lb] = sample_rgb(led_pat, None, elapsed_ms, 0);
-        rgb_led.set_color(Rgbw::new(lr, lg, lb, 0));
 
+        // Drive WS2812 via user `SET led=r,g,b` override OR `lemnos-driver-indicator`.
+        if proto.cfg.led_override {
+            let [lr, lg, lb] = proto.cfg.led;
+            rgb_led.set_color(Rgbw::new(lr, lg, lb, 0));
+        } else {
+            let elapsed_ms = now.saturating_sub(boot_us) / 1_000;
+            let led_pat = if step_rep.detected_count > 0 {
+                &LED_LOCKED
+            } else {
+                &LED_SCANNING
+            };
+            let [lr, lg, lb] = sample_rgb(led_pat, None, elapsed_ms, 0);
+            rgb_led.set_color(Rgbw::new(lr, lg, lb, 0));
+        }
+
+        // Update Daedalus telemetry meters.
+        let c1_busy_us = dual_exec.take_core1_busy_us();
         if frame_idx > 1 {
             let _ = fps_meter.tick_period(frame_period_us);
             let _ = lat_hist.record(frame_period_us);
-            let _ = det_hist.record(step_rep.detect_us);
             spark_ring.push(frame_period_us);
             let c0_active_us = step_rep
                 .render_us
@@ -815,7 +666,7 @@ fn main() -> ! {
                 .saturating_add(last_draw_us)
                 .saturating_add(last_blt_us);
             let _ = core_load.record_core(0, c0_active_us, frame_period_us);
-            let _ = core_load.record_core(1, 0, frame_period_us);
+            let _ = core_load.record_core(1, c1_busy_us, frame_period_us);
         }
 
         let redraw_telemetry = frame_idx <= 2 || frame_idx.is_multiple_of(4);
@@ -836,55 +687,6 @@ fn main() -> ! {
         let psram_heap_used = PSRAM_HEAP_BYTES.saturating_sub(psram_heap_free);
         let psram_total_used = PSRAM_STATIC_BYTES.saturating_add(psram_heap_used);
 
-        let c0_pm = core_load.core_permille(0).unwrap_or(0);
-        let c1_pm = if usb_net::is_link_up() { 120 } else { 20 };
-        let uptime_s = (now.saturating_sub(boot_us) / 1_000_000) as u32;
-
-        // Publish live telemetry, tags, and 160x120 preview frame to Core 1 `helios-mcu`.
-        let obs_n = collect_tag_observations(&tag_out, &mut obs_buf);
-        let metrics = SystemMetrics {
-            at_ms: elapsed_ms,
-            uptime_s,
-            core_permille: [c0_pm, c1_pm],
-            core_count: 2,
-            sram_total_bytes: SRAM_HEAP_BYTES as u32,
-            sram_used_bytes: sram_used as u32,
-            psram_total_bytes: PSRAM_TOTAL_KB * 1024,
-            psram_used_bytes: psram_total_used as u32,
-            temp_c_x10: (sensor_temp_c_x10 != DeviceStats::TEMP_NA).then_some(sensor_temp_c_x10),
-            orion_peers_ready: u16::from(usb_net::is_link_up()),
-            orion_revision: 1,
-        };
-        let latency = PipelineLatency {
-            fps_x10: fps_meter.fps_x10(),
-            det_avg_us: det_hist.avg_us(),
-            det_p50_us: det_hist.p50_us(),
-            det_p90_us: det_hist.p90_us(),
-            det_p99_us: det_hist.p99_us(),
-            det_max_us: det_hist.max_us(),
-            loop_avg_us: lat_hist.avg_us(),
-            isp_us: step_rep.render_us,
-            ticks_processed: frame_idx,
-            ticks_failed: 0,
-        };
-        let loop_latency = LoopLatency {
-            avg_us: lat_hist.avg_us(),
-            p50_us: lat_hist.p50_us(),
-            p90_us: lat_hist.p90_us(),
-            p99_us: lat_hist.p99_us(),
-            max_us: lat_hist.max_us(),
-        };
-        usb_net::publish_telemetry_and_preview(
-            metrics,
-            now.saturating_mul(1_000),
-            latency,
-            loop_latency,
-            &obs_buf[..obs_n],
-            live_scene_buf,
-            LIVE_W as u16,
-            LIVE_H as u16,
-        );
-
         let stages = [
             StageBar {
                 label: "DET",
@@ -900,6 +702,8 @@ fn main() -> ! {
             },
         ];
 
+        let c0_pm = core_load.core_permille(0).unwrap_or(0);
+        let c1_pm = core_load.core_permille(1).unwrap_or(0);
         let snap = DashboardSnapshot {
             fps_x10: fps_meter.fps_x10(),
             avg_us: lat_hist.avg_us(),
@@ -908,6 +712,7 @@ fn main() -> ! {
             p99_us: lat_hist.p99_us(),
             max_us: lat_hist.max_us(),
             core_permille: [c0_pm, c1_pm],
+            // ESP32-S3 lacks `soc_has_tsens` in `esp-hal` 1.2.3; QMI8658 supplies `sensor_temp_c_x10`.
             soc_temp_c_x10: DeviceStats::TEMP_NA,
             sensor_temp_c_x10,
             sram_used_kb: (sram_used >> 10) as u32,
@@ -918,27 +723,34 @@ fn main() -> ! {
             detected_count: step_rep.detected_count,
             detected_ids: step_rep.detected_ids,
             is_full_search: step_rep.is_full_search,
-            uptime_s,
+            uptime_s: (now.saturating_sub(boot_us) / 1_000_000) as u32,
             frame_count: frame_idx,
             drop_count: 0,
             imu_roll_pitch_x10,
             rtc_hms: None,
-            extra_line: Some(net_info.ip_label),
+            extra_line: Some(proto.graph.hud_label()),
             redraw_telemetry,
         };
 
+        // Render live R8 viewport + overlays (+ Card 1 when dirty) into PSRAM FB.
+        let (view_slice, view_w, view_h): (&[u8], usize, usize) = if has_px {
+            (&*stream_buf, STREAM_W, STREAM_H)
+        } else {
+            (&live_scene_buf[..live_n], LIVE_W, LIVE_H)
+        };
         let t_draw0 = clock.now_us();
         let (dirty_y0, dirty_y1) = draw_r8_live_frame(
             fb,
             &BOARD_CAPS,
-            live_scene_buf,
-            LIVE_W,
-            LIVE_H,
+            view_slice,
+            view_w,
+            view_h,
             &tag_out,
             &snap,
         );
         last_draw_us = clock.now_us().saturating_sub(t_draw0) as u32;
 
+        // Push ONLY the modified rows `(dirty_y0..dirty_y1)` to ST7789 over SPI2.
         let t_blt0 = clock.now_us();
         let dirty_h = dirty_y1.saturating_sub(dirty_y0);
         if dirty_h > 0 {
@@ -952,37 +764,61 @@ fn main() -> ! {
         }
         last_blt_us = clock.now_us().saturating_sub(t_blt0) as u32;
 
-        if frame_idx.is_multiple_of(30) {
-            let (roll_x10, pitch_x10) = imu_roll_pitch_x10.unwrap_or((0, 0));
-            log_fmt(format_args!(
-                "dash: f={} fps={}.{} avg={}us p50={}us p90={}us p99={}us max={}us | sr={}/{}K ps={}/{}K | imu_t={}.{}C r={}.{} p={}.{} | det={}us blt={}us | tags={} {:?} | {} ncm={} dhcp={} http={}",
-                frame_idx,
-                snap.fps_x10 / 10,
-                snap.fps_x10 % 10,
-                snap.avg_us,
-                snap.p50_us,
-                snap.p90_us,
-                snap.p99_us,
-                snap.max_us,
-                snap.sram_used_kb,
-                BOARD_CAPS.sram_total_kb,
-                snap.psram_used_kb,
-                BOARD_CAPS.psram_total_kb,
-                sensor_temp_c_x10 / 10,
-                sensor_temp_c_x10.unsigned_abs() % 10,
-                roll_x10 / 10,
-                roll_x10.unsigned_abs() % 10,
-                pitch_x10 / 10,
-                pitch_x10.unsigned_abs() % 10,
-                step_rep.detect_us,
-                last_blt_us,
-                step_rep.detected_count,
-                &step_rep.detected_ids[..step_rep.detected_count.min(4)],
-                net_info.ip_label,
-                u8::from(usb_net::is_link_up()),
-                usb_net::dhcp_leases(),
-                usb_net::http_requests(),
-            ));
+        // On-demand `SNAP` / `STREAM ON` USB-serial frame emit (zero cost when idle).
+        let now_stream = clock.now_us();
+        if proto.should_emit_frame(now_stream) {
+            if !has_px {
+                downsample_r8_to_80x60(&live_scene_buf[..live_n], LIVE_W, LIVE_H, &mut stream_buf);
+            }
+            let usb = USB_DEVICE::regs();
+            emit_frame_r8_b64(&stream_buf, |s| {
+                let t0 = clock.now_us();
+                while usb.ep1_conf().read().serial_in_ep_data_free().bit_is_clear() {
+                    if clock.now_us().saturating_sub(t0) >= 20_000 {
+                        return;
+                    }
+                }
+                for &b in s.as_bytes() {
+                    usb.ep1().write(|w| unsafe { w.rdwr_byte().bits(b) });
+                }
+                usb.ep1_conf().write(|w| w.wr_done().set_bit());
+            });
+            let t0 = clock.now_us();
+            while usb.ep1_conf().read().serial_in_ep_data_free().bit_is_clear()
+                && clock.now_us().saturating_sub(t0) < 20_000
+            {}
+        }
+        let elapsed_us = clock.now_us().saturating_sub(now) as u32;
+        let pace_us = proto.pacing_delay_us(elapsed_us);
+        if pace_us > 0 {
+            delay.delay_us(pace_us);
+        }
+
+        if now.saturating_sub(last_log_us) >= 1_000_000 {
+            last_log_us = now;
+            seq = seq.wrapping_add(1);
+            let tel = AtlasTelemetry {
+                board: "esp32-s3-147b",
+                chip: "esp32s3",
+                seq,
+                fps_x10: snap.fps_x10,
+                avg_us: snap.avg_us,
+                p50_us: snap.p50_us,
+                p90_us: snap.p90_us,
+                p99_us: snap.p99_us,
+                max_us: snap.max_us,
+                tags: step_rep.detected_count,
+                heap_used_kb: esp_alloc::HEAP.used() / 1024,
+                heap_free_kb: esp_alloc::HEAP.free() / 1024,
+                sram_free_kb: Some(sram_free / 1024),
+                psram_free_kb: Some(psram_heap_free / 1024),
+                temp_c_x10: (sensor_temp_c_x10 != DeviceStats::TEMP_NA)
+                    .then_some(sensor_temp_c_x10),
+                imu_roll_pitch_x10,
+                uptime_s: snap.uptime_s,
+                cam: None,
+            };
+            println!("{tel}");
         }
     }
 }

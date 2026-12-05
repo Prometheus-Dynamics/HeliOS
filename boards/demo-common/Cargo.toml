@@ -28,20 +28,18 @@ esp-spi-dma = ["dep:esp-hal"]
 esp-spi-dma-psram = ["esp-spi-dma"]
 esp-ws2812 = ["dep:esp-hal", "dep:lemnos-driver-ws2812"]
 st7789-tuning = ["dep:lemnos-contract-display", "dep:lemnos-driver-st7789", "dep:lemnos-hal"]
-helios-obs = ["dep:helios-mcu"]
 
 [dependencies]
-daedalus-cpu = { path = "/mnt/nvme-wd/agy/wt/daedalus/backends/cpu", default-features = false, features = ["chip"] }
-eidos-aruco = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/aruco", default-features = false }
-eidos-core = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/core", default-features = false }
-eidos-detectors = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/detectors", default-features = false }
-eidos-frame = { path = "/mnt/nvme-wd/agy/wt/eidos/crates/frame", default-features = false }
+daedalus-cpu = { workspace = true, features = ["chip"] }
+eidos-aruco = { workspace = true }
+eidos-core = { workspace = true }
+eidos-detectors = { workspace = true }
+eidos-frame = { workspace = true }
 esp-hal = { version = "1.2.3", optional = true }
-helios-mcu = { path = "/mnt/nvme-wd/agy/wt/helios/backend/src/helios/mcu", default-features = false, optional = true }
-lemnos-contract-display = { path = "/mnt/nvme-wd/agy/wt/lemnos/contracts/display", default-features = false, optional = true }
-lemnos-driver-st7789 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/st7789", default-features = false, optional = true }
-lemnos-driver-ws2812 = { path = "/mnt/nvme-wd/agy/wt/lemnos/drivers/ws2812", default-features = false, optional = true }
-lemnos-hal = { path = "/mnt/nvme-wd/agy/wt/lemnos/engine/hal", default-features = false, optional = true }
-styx-format = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/format", default-features = false }
-styx-frame = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/frame", default-features = false, optional = true }
-styx-simd = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/simd", default-features = false }
+lemnos-contract-display = { workspace = true, optional = true }
+lemnos-driver-st7789 = { workspace = true, optional = true }
+lemnos-driver-ws2812 = { workspace = true, optional = true }
+lemnos-hal = { workspace = true, optional = true }
+styx-format = { workspace = true }
+styx-frame = { workspace = true, optional = true }
+styx-simd = { workspace = true }

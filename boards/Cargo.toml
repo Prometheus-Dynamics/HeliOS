@@ -16,11 +16,33 @@ license = "MIT OR Apache-2.0"
 publish = false
 rust-version = "1.95"
 
-[patch."https://github.com/Prometheus-Dynamics/Styx.git"]
-styx-format = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/format" }
-styx-frame = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/frame" }
-styx-math = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/math" }
-styx-simd = { path = "/mnt/nvme-wd/agy/wt/styx/crates/core/simd" }
+# The stack's crates, each pinned to its repo's `next`. One place: a re-pin changes the rev here.
+# Styx is at the rev Eidos at this pin names (765fe56a, not `next`'s c16a45d3), so the build holds one Styx:
+# its types cross into Eidos. It moves to `next` with Eidos's own Styx pin.
+[workspace.dependencies]
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5dbef890987f892b7751db7c67d7b978f7286e2f", default-features = false }
+eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
+eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
+eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
+eidos-depth = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
+eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
+eidos-features = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
+eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
+eidos-motion = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
+eidos-reconstruction = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
+lemnos-contract-display = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "822f86093e9b9da7948960f8b314c765be032ec8", default-features = false }
+lemnos-driver-gt911 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "822f86093e9b9da7948960f8b314c765be032ec8", default-features = false }
+lemnos-driver-indicator = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "822f86093e9b9da7948960f8b314c765be032ec8", default-features = false }
+lemnos-driver-orientation = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "822f86093e9b9da7948960f8b314c765be032ec8", default-features = false }
+lemnos-driver-ov5647 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "822f86093e9b9da7948960f8b314c765be032ec8", default-features = false }
+lemnos-driver-pcf85063 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "822f86093e9b9da7948960f8b314c765be032ec8", default-features = false }
+lemnos-driver-qmi8658 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "822f86093e9b9da7948960f8b314c765be032ec8", default-features = false }
+lemnos-driver-st7789 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "822f86093e9b9da7948960f8b314c765be032ec8", default-features = false }
+lemnos-driver-ws2812 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "822f86093e9b9da7948960f8b314c765be032ec8", default-features = false }
+lemnos-hal = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "822f86093e9b9da7948960f8b314c765be032ec8", default-features = false }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "765fe56a8885f52fb35e24ae7302906600eb2357", default-features = false }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "765fe56a8885f52fb35e24ae7302906600eb2357", default-features = false }
+styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "765fe56a8885f52fb35e24ae7302906600eb2357", default-features = false }
 
 [profile.dev]
 # Rust debug builds on bare-metal MCUs can exceed flash/RAM or run too slowly;
