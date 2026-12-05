@@ -112,7 +112,7 @@ digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f9323
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:88cbd53f33a46087432220a3f63d9c25ace88a7ca387c2ba0135dbbf0eeacfc6"
+digest = "sha256:2f1c82b158f1c99714d71b1c822a33daa0218370b3786d1d16e1bd9627450c71"
 
 [source."helios-api.root"]
 kind = "image"
@@ -150,6 +150,27 @@ kind = "git"
 url = "https://gitlab.com/buildroot.org/buildroot.git"
 ref = "2026.08"
 commit = "d5180309b1b66ef3b8eaccca70ad69be8e0729a1"
+
+[source."helios-ui.atlas"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
+ref = "e86cb5884fbed1bd45a5f4d157fda86df794abc7"
+commit = "e86cb5884fbed1bd45a5f4d157fda86df794abc7"
+
+[source."helios-ui.make"]
+kind = "tree"
+path = "../../components/helios-ui/make"
+digest = "sha256:db9d4930a59703efd0e83be4333d698790ee00a2c08587e29f0ed611ccbc5daf"
+
+[source."helios-ui.prefetch"]
+kind = "fixed"
+inputs = "sha256:5805fa51d29ac7bcbb2532ebb94828776d7f82e33e58d469066b50cff211459d"
+digest = "sha256:d065030e9f136e313f99718f79857dad27947a61428e031978f04d37682089ca"
+
+[source."helios-ui.root"]
+kind = "dockerfile"
+path = "../../components/helios-ui/docker/Dockerfile"
+digest = "sha256:10597004fafb0849c01793216ae17e54ea4e3e4f6de82b01fedfb3b534869dc6"
 
 [source."lemnos-ctl.root"]
 kind = "image"
@@ -326,8 +347,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."orion-recovery.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "eff90c72718fb2ec9bbedbb093959c7177844b95"
-commit = "eff90c72718fb2ec9bbedbb093959c7177844b95"
+ref = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d"
+commit = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d"
 
 [source."orion-recovery.toolchain.cargo"]
 kind = "download"
@@ -362,8 +383,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "eff90c72718fb2ec9bbedbb093959c7177844b95"
-commit = "eff90c72718fb2ec9bbedbb093959c7177844b95"
+ref = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d"
+commit = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d"
 
 [source."orion.toolchain.cargo"]
 kind = "download"

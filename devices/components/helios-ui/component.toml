@@ -1,0 +1,40 @@
+# Atlas's web UI, the one UI a board serves: built by Gaia from the Atlas commit below (`bun run build:web` in
+# apps/desktop, make/Makefile) and installed whole into /usr/share/helios-ui, where helios-api serves it.
+# To move to another Atlas commit: change `ref`, then scripts/check-devices.sh --write-locks (it runs the prefetch).
+version = 1
+name = "helios-ui"
+description = "Atlas's web UI, built from a pinned Atlas commit, in /usr/share/helios-ui for helios-api"
+
+[sources.make]
+path = "make"
+
+[sources.atlas]
+git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
+ref = "e86cb5884fbed1bd45a5f4d157fda86df794abc7"  # Atlas next (coordinator, 2026-12-04)
+subdir = "apps/desktop"
+
+[sources.root]
+image = { dockerfile = "docker/Dockerfile", context = "docker" }
+platform = "host"
+
+[prefetch]
+builder = "make"
+source = "make"
+network = true
+outputs = ["node_modules"]
+
+[prefetch.settings]
+targets = "fetch"
+
+[build]
+builder = "make"
+source = "make"
+outputs = ["share/helios-ui"]
+
+[build.settings]
+targets = "build"
+
+[[install]]
+from = "share/helios-ui"
+to = "/usr/share/helios-ui"
+mode = "0755"

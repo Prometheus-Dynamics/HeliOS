@@ -26,7 +26,7 @@ daedalusd = "components/daedalusd/component.toml"
 daedalus-ctl = "components/daedalus-ctl/component.toml"
 eidos-plugin = "components/eidos-plugin/component.toml"
 helios-api = "components/helios-api/component.toml"
-helios-ui = "components/helios-ui/component.toml"
+helios-ui = "../../components/helios-ui/component.toml"
 
 [[images]]
 name = "raze-base"

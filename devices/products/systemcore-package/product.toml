@@ -50,7 +50,7 @@ recipe = "ipk-bin"
 name = "systemcore-helios-ui"
 board = "../../boards/systemcore/board.toml"
 components = ["systemcore-helios-ui"]
-recipe = "ipk"
+recipe = "ipk-bin"
 
 [[images]]
 name = "systemcore-config"

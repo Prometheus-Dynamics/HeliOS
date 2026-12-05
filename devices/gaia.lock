@@ -1,6 +1,8 @@
 # The Gaia `next` commit the descriptions in devices/ are checked with, read by
 # scripts/check-devices.sh. This is HeliOS's pin, written by hand. It is not Gaia's
 # lock: each product's own gaia.lock is written by `gaia lock`.
+# Moved to 6917e8a6 (2026-12-04, round 3): Gaia next where an install that names a directory places it whole,
+# which the web UI component (components/helios-ui) uses. Before: 2c7e5eb5.
 # Moved to 2c7e5eb5 (2026-12-04, round 3): Gaia next with the firmware recipes the waveshare-lab product uses
 # (esp-flash-ota-prebuilt, firmware-fleet with the flash manifest, clip-bundle), so the product needs no recipes
 # of its own. Before: 2c9ff1c8.
@@ -129,4 +131,4 @@
 # disk), config-dir #151, slot-disk-blobs #152 (the first flash carries the bootloader areas).
 version = 1
 url = "https://github.com/Prometheus-Dynamics/Gaia-Image-Builder.git"
-commit = "2c7e5eb51d94598888cfa20e40b1a1dad68edbcb"
+commit = "6917e8a6a57ca52ff35b0b7fdde1cde02c049798"

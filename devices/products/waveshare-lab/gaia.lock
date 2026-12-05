@@ -9,7 +9,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-c3-lcd-147.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:b606e055d3c25f2c7e71235a432ecf2be6ff97f611d11e373310984dfc47bbf3"
+digest = "sha256:378214605d172807528039b002f8fa81e7139c8cf4e8416cb419c45bb6028825"
 
 [source."esp32-c3-lcd-147.toolchain.cargo"]
 kind = "download"
@@ -39,7 +39,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-c5-lcd-147.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:b606e055d3c25f2c7e71235a432ecf2be6ff97f611d11e373310984dfc47bbf3"
+digest = "sha256:378214605d172807528039b002f8fa81e7139c8cf4e8416cb419c45bb6028825"
 
 [source."esp32-c5-lcd-147.toolchain.cargo"]
 kind = "download"
@@ -69,7 +69,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-p4-wifi6-poe-eth.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:b606e055d3c25f2c7e71235a432ecf2be6ff97f611d11e373310984dfc47bbf3"
+digest = "sha256:378214605d172807528039b002f8fa81e7139c8cf4e8416cb419c45bb6028825"
 
 [source."esp32-p4-wifi6-poe-eth.toolchain.cargo"]
 kind = "download"

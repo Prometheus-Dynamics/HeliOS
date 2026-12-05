@@ -33,7 +33,7 @@ built it.
 - [x] Live camera view (`GET /stream`)
 - [x] Per-node timing, the plan and the node catalog for the pipeline view (`board.pipeline.heatmap`, `board.pipeline.catalog`)
 - [x] The web UI's files in the `helios-raze` image and the SystemCore package
-- [ ] The web UI built by Gaia from a pinned Atlas commit, in place of the copied files
+- [x] The web UI built by Gaia from a pinned Atlas commit (`devices/components/helios-ui`), in the `helios-raze` image and the SystemCore package
 
 ## Wave 4: MCU firmware
 - [x] Firmware for the five Waveshare ESP32 boards (`full-v3`: vision node, pipeline graph over USB serial), dependencies as git pins
@@ -51,5 +51,5 @@ built it.
 - [x] One local check, by lane (`scripts/check.sh`)
 - [ ] `devices/` is HeliOS's alone: Atlas reads it at a pinned HeliOS commit
 - [ ] `helios-api` in `devices/` built from this checkout's own commit, not a pinned earlier one
-- [x] `devices/gaia.lock` at Gaia `next` with the firmware recipes (`2c7e5eb5`)
+- [x] `devices/gaia.lock` at Gaia `next` with the firmware recipes and the directory install (`6917e8a6`)
 - [ ] A fresh `helios-raze` image on a Raze, with the board check

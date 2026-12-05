@@ -1954,11 +1954,11 @@ ensure_bin() {
   fi
   command -v cargo >/dev/null || die "cargo is needed to build Gaia (install Rust with rustup)"
   echo "gaia: building gaia at $gaia_commit (slow the first time)" >&2
-  (cd "$dir/src" && CARGO_TARGET_DIR="$dir/target" cargo build --release -p gaia --bin gaia) >&2 \
+  # One build folder for every pin, kept: a pin move builds what changed, not Gaia's dependencies again.
+  (cd "$dir/src" && CARGO_TARGET_DIR="$cache/target" cargo build --release -p gaia --bin gaia) >&2 \
     || die "building gaia at $gaia_commit failed"
   mkdir -p "$dir/bin"
-  cp "$dir/target/release/gaia" "$dir/bin/gaia"
-  rm -rf "$dir/target"
+  cp "$cache/target/release/gaia" "$dir/bin/gaia"
   echo "$gaia_commit" > "$dir/bin/.built-from"
 }
 
