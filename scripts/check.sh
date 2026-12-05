@@ -14,7 +14,10 @@
 #                                    and the core's host tests (`helios-mcu`)
 #                                    (or the one named), after the board API's tables are compared with
 #                                    api/board.toml; needs the RISC-V
-#                                    targets and, for the S3 boards, the `esp` toolchain
+#                                    targets and, for the S3 boards, the `esp` toolchain. Then the release builds'
+#                                    size and budget check: Gaia's build of helios-mcu (or the named board's image),
+#                                    its size, pack and fleet steps with product.toml's budgets (needs the Gaia the
+#                                    devices lane builds)
 #
 # Builds go to $CARGO_TARGET_DIR when set (a shared build runner sets it), else to target/ of this
 # repository; never into boards/ or crates/, whose trees products lock. Everything runs at the lowest CPU and disk
@@ -28,6 +31,9 @@ die() { echo "check: $*" >&2; exit 1; }
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$repo/target}
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6}
 run() { echo "check: $*" >&2; nice -n 19 ionice -c 3 "$@"; }
+# CHECK_VERSION, helios_cache_root, slot_settings_args; the pinned Gaia (the boards lane's budget check).
+source "$repo/scripts/version-rule.sh"
+source "$repo/scripts/gaia-pin.sh"
 
 # The workspace is crates/ (its Cargo.toml says why).
 # The board API's generated tables (crates/helios-api/src/api.rs, boards/helios-mcu/src/api.rs) match
@@ -117,6 +123,37 @@ lane_boards() {
     ( cd "$repo/boards" && run "${cmd[@]}" check --locked --release -p "$crate" --target "$target" "${extra[@]}" )
   done
   [[ $found == 1 ]] || die "no firmware crate named '$only' (see BOARDS in scripts/check.sh)"
+  mcu_budgets "$only"
+}
+
+# The release builds' size and budget check, before anyone builds an image: Gaia's own build of helios-mcu at the pin,
+# so it is the same rule (Gaia's size, pack and fleet steps) with the same numbers (the product's product.toml), on the
+# same release builds a real build makes. Gaia reads boards/ as it is, so an uncommitted change is what it measures;
+# a firmware already built from these bytes is taken from the store. The whole product (every image's ELF and image
+# budgets, then the fleet's totals), or with a crate named only that board's image, up to its manifest (its size and
+# pack steps). The version is the checks' test value. GAIA_GIT_LOCAL ("URL=PATH ...") gives Gaia's --git-local, for a
+# pinned source fetched from a clone on this machine.
+mcu_budgets() {
+  local only=${1:-} product=$repo/devices/products/helios-mcu/product.toml recipes setting token
+  local args=() local_src
+  if [[ -n $only && $only != helios-mcu ]] && ! grep -q "^name = \"helios-$only\"$" "$product"; then
+    echo "check: $only is in no image of helios-mcu: no budgets to check" >&2
+    return 0
+  fi
+  gaia_pinned "$repo" || die "the boards lane's budget check needs Gaia at the pin: run the devices lane first (above)"
+  recipes=$(gaia_recipes "$product") || die "no recipes for helios-mcu (above)"
+  setting=$(slot_settings_args "$product" "$CHECK_VERSION") || die "helios-mcu's version settings could not be read (above)"
+  while IFS= read -r token; do
+    [[ -n $token ]] && args+=("$token")
+  done <<<"$setting"
+  for local_src in ${GAIA_GIT_LOCAL:-}; do
+    args+=(--git-local "$local_src")
+  done
+  [[ -z $only || $only == helios-mcu ]] || args+=(--until "helios-$only::manifest")
+  export GAIA_STORE=${GAIA_STORE:-$(helios_cache_root)/gaia-store}
+  mkdir -p "$GAIA_STORE"
+  run "$GAIA" build "$product" --recipes "$recipes" --tool "python=$(command -v python3)" --jobs "$CARGO_BUILD_JOBS" \
+    "${args[@]}" || die "helios-mcu's release builds are over a budget of devices/products/helios-mcu/product.toml, or did not build (Gaia's words are above)"
 }
 
 lanes=("$@")

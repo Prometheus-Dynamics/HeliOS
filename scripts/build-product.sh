@@ -106,18 +106,11 @@ PY
   echo "build-product: medium $medium (every image's board says so)"
 fi
 
-lock=$repo/devices/gaia.lock
-commit=$(sed -n 's/^commit = "\(.*\)"$/\1/p' "$lock")
-[[ $commit =~ ^[0-9a-f]{40}$ ]] || die "$lock has no full commit"
-cache=${ATLAS_GAIA_CACHE:-$(helios_cache_root)/gaia}
-dir=$cache/$commit
-gaia=${GAIA_BIN:-$dir/bin/gaia}
-[[ -x $gaia ]] || die "no gaia binary at $gaia: run scripts/check-devices.sh first (it builds Gaia at the pin), or set GAIA_BIN"
-gaia_line=$("$gaia" --version 2>&1 | head -1 || true)
-[[ $gaia_line == *"($commit)"* ]] || die "$gaia prints '$gaia_line', not the commit devices/gaia.lock names ($commit)"
-recipes=$dir/src/recipes
-[[ -d $(dirname "$product")/recipes ]] && recipes=$(dirname "$product")/recipes
-[[ -d $recipes ]] || die "no recipes at $recipes: run scripts/check-devices.sh first (it fetches Gaia's checkout)"
+# The pinned Gaia and the product's recipes: scripts/gaia-pin.sh, shared with the boards lane's budget check.
+source "$repo/scripts/gaia-pin.sh"
+gaia_pinned "$repo" || die "no Gaia at the pin (above)"
+gaia=$GAIA gaia_line=$GAIA_LINE
+recipes=$(gaia_recipes "$product") || die "no recipes for $pname (above)"
 
 export GAIA_STORE=${GAIA_STORE:-$(helios_cache_root)/gaia-store}
 mkdir -p "$GAIA_STORE"
