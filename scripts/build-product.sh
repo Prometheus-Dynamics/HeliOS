@@ -318,6 +318,9 @@ PY
     [[ -e $path ]] || continue
     n=$((n + 1))
     if [[ $n -eq 1 ]]; then dest=$out/$o; else dest=$out/$o.$n; fi
+    # A copy left by an earlier build goes first: `cp -a` of a tree onto a directory that exists would put the tree
+    # inside it, beside the old files, instead of in its place.
+    rm -rf -- "$dest"
     cp -a --reflink=auto "$path" "$dest"
   done < <(grep -oE "$GAIA_STORE/[^ ]+" <<<"$shown" | sort -u)
   [[ $n -gt 0 ]] || die "gaia show $o names no store object under $GAIA_STORE: nothing to copy"
@@ -343,6 +346,8 @@ for o in $outputs; do
   line=$(grep -m1 "equal to the build's own slot file" <<<"$said") \
     || { echo "$said" >&2; die "FAILED products/$pname: the read-back of $o did not compare the slot (above)"; }
   echo "build-product: $o: the slot read back is $line"
+  # The first-flash record the Flash page reads (a `.flash` carries one): its board, size and signature.
+  if record=$(grep -m1 "^the Flash page reads it" <<<"$said"); then echo "build-product: $o: $record"; fi
 done
 
 if [[ -n $out ]]; then
