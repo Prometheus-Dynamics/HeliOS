@@ -14,8 +14,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-helios-api.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/HeliOS.git"
-ref = "e668c2d8f3888d0e9bc4f446cc0846fff134e2f7"
-commit = "e668c2d8f3888d0e9bc4f446cc0846fff134e2f7"
+ref = "987c5ef7e9c2c516aa901e7c4b38a0c605cb4b92"
+commit = "987c5ef7e9c2c516aa901e7c4b38a0c605cb4b92"
 
 [source."systemcore-helios-api.toolchain.cargo"]
 kind = "download"
@@ -40,7 +40,7 @@ digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc
 [source."systemcore-helios-ui.files"]
 kind = "tree"
 path = "components/systemcore-helios-ui/files"
-digest = "sha256:9da399dd20acfb8d8cd3d3e1dad045fa728dbd9668ce6b77dcf52578a19846c0"
+digest = "sha256:d847d90fe0d89b8062ab5c417f760f04430b359a0cbae6b25f30603d4845efc4"
 
 [source."systemcore-lemnos-orion.root"]
 kind = "image"
