@@ -892,7 +892,7 @@ pub const SHAPES: &[Shape] = &[
             },
             Field {
                 name: "imu",
-                ty: "json",
+                ty: "imu",
             },
             Field {
                 name: "scalars",
@@ -1103,6 +1103,39 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "said",
                 ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "imu",
+        fields: &[
+            Field {
+                name: "quat",
+                ty: "?[f64]",
+            },
+            Field {
+                name: "accel",
+                ty: "?[f64]",
+            },
+            Field {
+                name: "gyro",
+                ty: "?[f64]",
+            },
+            Field {
+                name: "mag",
+                ty: "?[f64]",
+            },
+            Field {
+                name: "euler",
+                ty: "?[f64]",
+            },
+            Field {
+                name: "euler_fused",
+                ty: "bool",
+            },
+            Field {
+                name: "rate_hz",
+                ty: "?f64",
             },
         ],
     },

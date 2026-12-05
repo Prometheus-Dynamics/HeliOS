@@ -29,6 +29,7 @@ use crate::pipeline_bridge::PipelineBridge;
 
 const FEED_KEPT: usize = 512;
 const POLL_WAIT: Duration = Duration::from_secs(20);
+/// `board_fast` goes out with every new sample of the board's Lemnos values (the IMU's rate), and at least this often.
 const FAST_TICK: Duration = Duration::from_millis(33);
 const FULL_TICK: Duration = Duration::from_secs(1);
 const PEER_SCAN_TICK: Duration = Duration::from_secs(5);
@@ -991,6 +992,9 @@ fn json_str_list(val: Option<&Value>) -> Vec<String> {
 }
 
 struct SessionState {
+    /// The newest sample time seen on the Lemnos value topics, and the rate they arrive at (an average).
+    values_newest_ns: u128,
+    values_rate_hz: Option<f64>,
     board_id: String,
     node_name: String,
     is_local: bool,
@@ -1216,7 +1220,7 @@ fn run_orion_worker(
                 }
                 last_full = Instant::now();
                 last_fast = Instant::now();
-            } else if last_fast.elapsed() >= FAST_TICK {
+            } else if new_values_sample(&mut state) || last_fast.elapsed() >= FAST_TICK {
                 publish_fast(&bridge, &mut state);
                 last_fast = Instant::now();
             }
@@ -1424,6 +1428,8 @@ fn init_session(
     let log_sub = orion.subscribe("orion.log").ok();
 
     Ok(SessionState {
+        values_newest_ns: 0,
+        values_rate_hz: None,
         board_id,
         node_name: node.name,
         is_local,
@@ -1960,6 +1966,39 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
     Ok(())
 }
 
+/// Whether a Lemnos value topic (`lemnos.<device>.values`, the IMU's among them) has a sample newer than the last
+/// one seen; it also keeps the rate the samples arrive at.
+fn new_values_sample(state: &mut SessionState) -> bool {
+    let mut newest = state.values_newest_ns;
+    for (name, sub) in &mut state.topics {
+        if !name.starts_with("lemnos.") || !name.ends_with(".values") {
+            continue;
+        }
+        let fields = sub.with_declaration(|decl| {
+            decl.and_then(|bytes| Declare::decode(bytes).ok())
+                .map_or(0, |d| d.fields.iter().flatten().count())
+        });
+        for idx in 0..fields {
+            if let Some(sample) = sub.latest(FieldId(idx as u16)) {
+                newest = newest.max(u128::from(sample.time.as_nanos()));
+            }
+        }
+    }
+    if newest <= state.values_newest_ns {
+        return false;
+    }
+    if state.values_newest_ns > 0 {
+        let hz = 1e9 / (newest - state.values_newest_ns) as f64;
+        state.values_rate_hz = Some(
+            state
+                .values_rate_hz
+                .map_or(hz, |avg| avg + (hz - avg) / 8.0),
+        );
+    }
+    state.values_newest_ns = newest;
+    true
+}
+
 fn publish_fast(bridge: &Bridge, state: &mut SessionState) {
     let mut quat: Option<[f64; 4]> = None;
     let mut accel: Option<[f64; 3]> = None;
@@ -2084,6 +2123,7 @@ fn publish_fast(bridge: &Bridge, state: &mut SessionState) {
                 "mag": mag,
                 "euler": euler_deg,
                 "euler_fused": euler_fused,
+                "rate_hz": state.values_rate_hz.map(|hz| (hz * 10.0).round() / 10.0),
             },
             "scalars": Value::Object(scalars),
             "pipeline": pipeline,
