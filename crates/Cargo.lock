@@ -781,7 +781,9 @@ dependencies = [
  "daedalus-graph",
  "daedalus-types",
  "orion",
+ "orion-msg-records",
  "orion-msg-topics",
+ "orion-test-board",
  "orion-wire",
  "serde",
  "serde_json",
@@ -1128,6 +1130,7 @@ dependencies = [
  "orion-msg-peers",
  "orion-msg-session",
  "orion-msg-topics",
+ "orion-msg-workloads",
  "orion-provider",
  "orion-records",
  "orion-topics",
@@ -1863,6 +1866,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "orion-scratch"
+version = "1.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=d617363f3ab1d697221a41cb1aeb718171567430#d617363f3ab1d697221a41cb1aeb718171567430"
+
+[[package]]
 name = "orion-self-status"
 version = "1.0.1-dev"
 source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=d617363f3ab1d697221a41cb1aeb718171567430#d617363f3ab1d697221a41cb1aeb718171567430"
@@ -2006,6 +2014,19 @@ dependencies = [
  "tokio",
  "tracing",
  "x25519-dalek",
+]
+
+[[package]]
+name = "orion-test-board"
+version = "1.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=d617363f3ab1d697221a41cb1aeb718171567430#d617363f3ab1d697221a41cb1aeb718171567430"
+dependencies = [
+ "orion",
+ "orion-comm-app",
+ "orion-config",
+ "orion-node-app",
+ "orion-scratch",
+ "tokio",
 ]
 
 [[package]]

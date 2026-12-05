@@ -75,6 +75,26 @@ impl Feed {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).last
     }
 
+    /// The newest number and the updates after `after`, oldest first, without waiting; `None` if some of
+    /// them are no longer kept.
+    fn since(&self, after: u64) -> (u64, Option<Vec<Update>>) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let oldest = state
+            .kept
+            .front()
+            .map_or(state.last + 1, |(number, _)| *number);
+        if after > state.last || after + 1 < oldest {
+            return (state.last, None);
+        }
+        let updates = state
+            .kept
+            .iter()
+            .filter(|(n, _)| *n > after)
+            .map(|(_, u)| u.clone())
+            .collect();
+        (state.last, Some(updates))
+    }
+
     fn after(&self, after: u64, shutdown: &AtomicBool) -> Value {
         let deadline = Instant::now() + POLL_WAIT;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -157,12 +177,7 @@ enum WorkerCmd {
         reply: mpsc::Sender<Result<Value, String>>,
     },
     Nt4Set {
-        server: Option<String>,
-        name: Option<String>,
-        period_ms: Option<u32>,
-        max_payload: Option<u32>,
-        publish: Vec<String>,
-        accept: Vec<String>,
+        request: Nt4Request,
         reply: mpsc::Sender<Result<Value, String>>,
     },
     Nt4Reset {
@@ -276,6 +291,7 @@ impl Bridge {
             _ => Address::default(),
         };
 
+        let api_addr = primary_addr.clone();
         let worker_bridge = Arc::clone(&bridge);
         let worker_sd = Arc::clone(&shutdown);
         let _ = thread::Builder::new()
@@ -290,6 +306,12 @@ impl Bridge {
                     worker_sd,
                 );
             });
+
+        crate::orion_api::spawn(
+            Arc::clone(&bridge) as Arc<dyn crate::orion_api::Served>,
+            api_addr,
+            Arc::clone(&shutdown),
+        );
 
         // Optional static peer URLs (comma-separated, e.g. `orion+tcp://172.31.209.217:9200`).
         if let Ok(peers_env) = env::var("HELIOS_PEERS") {
@@ -409,6 +431,23 @@ impl Bridge {
             .clone()
     }
 
+    /// The updates after `after` and the newest number; after a gap, the last data of every topic instead.
+    fn updates_since(&self, after: u64) -> (u64, Vec<Update>) {
+        let (last, updates) = self.feed.since(after);
+        let updates = updates.unwrap_or_else(|| {
+            self.topics
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .map(|(topic, data)| Update {
+                    topic: topic.clone(),
+                    data: data.clone(),
+                })
+                .collect()
+        });
+        (last, updates)
+    }
+
     pub fn log_line(&self, line: &str) {
         let mut logs = self.app_logs.lock().unwrap_or_else(|e| e.into_inner());
         logs.push_back(format!("[{}] {line}", now_ms()));
@@ -457,13 +496,17 @@ impl Bridge {
     }
 
     pub fn handle_call(&self, name: &str, args: Value) -> Value {
-        match self.dispatch_call(name, args) {
+        match self.call(name, args) {
             Ok(ok) => json!({ "ok": ok, "last": self.feed.last() }),
-            Err(err) => {
-                self.log_line(&format!("CALL_ERR {name}: {err}"));
-                json!({ "error": err })
-            }
+            Err(err) => json!({ "error": err }),
         }
+    }
+
+    /// Runs call `name` of the board API, as `POST /call` and the Orion actions do; a failure is logged.
+    pub fn call(&self, name: &str, args: Value) -> Result<Value, String> {
+        self.dispatch_call(name, args).inspect_err(|err| {
+            self.log_line(&format!("CALL_ERR {name}: {err}"));
+        })
     }
 
     fn dispatch_call(&self, name: &str, args: Value) -> Result<Value, String> {
@@ -551,25 +594,10 @@ impl Bridge {
                     .map_err(|_| "timed out reading NT4 configuration".to_owned())?
             }
             "board.nt4.set" => {
-                let Nt4Request {
-                    server,
-                    name,
-                    period_ms,
-                    max_payload,
-                    publish,
-                    accept,
-                } = Nt4Request::from_args(&args)?;
+                let request = Nt4Request::from_args(&args)?;
                 let (tx, rx) = mpsc::channel();
                 self.sender_for(target_id)
-                    .send(WorkerCmd::Nt4Set {
-                        server,
-                        name,
-                        period_ms,
-                        max_payload,
-                        publish,
-                        accept,
-                        reply: tx,
-                    })
+                    .send(WorkerCmd::Nt4Set { request, reply: tx })
                     .map_err(|_| "Orion bridge worker is not running".to_owned())?;
                 rx.recv_timeout(Duration::from_secs(6))
                     .map_err(|_| "timed out updating NT4 configuration".to_owned())?
@@ -991,8 +1019,9 @@ fn software_restart(dir: &Path) -> Result<Value, String> {
     Ok(Value::Null)
 }
 
-/// What `board.nt4.set` asks Orion for; a field left out is left as it is.
-#[derive(Debug, Default, PartialEq, Eq)]
+/// What `board.nt4.set` asks for; a field left out is left as it is ([`Nt4Request::over`]), and `off`
+/// switches client mode off.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Nt4Request {
     server: Option<String>,
     name: Option<String>,
@@ -1000,6 +1029,7 @@ struct Nt4Request {
     max_payload: Option<u32>,
     publish: Vec<String>,
     accept: Vec<String>,
+    off: bool,
 }
 
 impl Nt4Request {
@@ -1021,6 +1051,13 @@ impl Nt4Request {
                     .map_err(|_| format!("`{key}` {n} is too large")),
             }
         };
+        let off = args.get("off").and_then(Value::as_bool) == Some(true);
+        let team_given = args.get("team").and_then(Value::as_u64).unwrap_or(0) != 0;
+        if off && (text("server").is_some() || team_given) {
+            return Err(
+                "`off` switches client mode off: it does not go with a server or team".into(),
+            );
+        }
         let mut server = text("server");
         if server.is_none() {
             match args.get("team").and_then(Value::as_u64).unwrap_or(0) {
@@ -1038,14 +1075,45 @@ impl Nt4Request {
             max_payload: number("max_payload")?,
             publish: json_str_list(args.get("publish")),
             accept: json_str_list(args.get("accept")),
+            off,
         };
         if request == Self::default() {
             return Err(
-                "nothing to change: give a server or team, a name, a period, a payload size or rules"
+                "nothing to change: give a server or team, a name, a period, a payload size, rules or off"
                     .into(),
             );
         }
         Ok(request)
+    }
+
+    /// The whole configuration to set: Orion takes one (a server or name left out is client mode off
+    /// or the default name, a period or payload left out the default, empty rules none), so what this
+    /// leaves out is taken from `now`. Server and name are client mode's: in server mode `server` is
+    /// the listen address, not one to keep.
+    fn over(&self, now: &Nt4ConfigNow) -> Nt4Request {
+        let client = now.mode == "client";
+        let kept = |value: &str| (client && !value.is_empty()).then(|| value.to_owned());
+        let kept_number = |n: u32| (n != 0).then_some(n);
+        let kept_rules = |given: &[String], now: &[String]| {
+            if given.is_empty() {
+                now.to_vec()
+            } else {
+                given.to_vec()
+            }
+        };
+        Nt4Request {
+            server: if self.off {
+                None
+            } else {
+                self.server.clone().or_else(|| kept(&now.server))
+            },
+            name: self.name.clone().or_else(|| kept(&now.name)),
+            period_ms: self.period_ms.or_else(|| kept_number(now.period_ms)),
+            max_payload: self.max_payload.or_else(|| kept_number(now.max_payload)),
+            publish: kept_rules(&self.publish, &now.publish),
+            accept: kept_rules(&self.accept, &now.accept),
+            off: self.off,
+        }
     }
 }
 
@@ -1243,25 +1311,8 @@ fn run_orion_worker(
                         let res = handle_nt4_get(&orion);
                         let _ = reply.send(res);
                     }
-                    WorkerCmd::Nt4Set {
-                        server,
-                        name,
-                        period_ms,
-                        max_payload,
-                        publish,
-                        accept,
-                        reply,
-                    } => {
-                        let res = handle_nt4_set(
-                            &orion,
-                            server.as_deref(),
-                            name.as_deref(),
-                            period_ms,
-                            max_payload,
-                            &publish,
-                            &accept,
-                        );
-                        let _ = reply.send(res);
+                    WorkerCmd::Nt4Set { request, reply } => {
+                        let _ = reply.send(handle_nt4_set(&orion, &request));
                     }
                     WorkerCmd::Nt4Reset { reply } => {
                         let res = handle_nt4_reset(&orion);
@@ -1588,22 +1639,19 @@ fn handle_nt4_get(orion: &Orion) -> Result<Value, String> {
     }
 }
 
-fn handle_nt4_set(
-    orion: &Orion,
-    server: Option<&str>,
-    name: Option<&str>,
-    period_ms: Option<u32>,
-    max_payload: Option<u32>,
-    publish: &[String],
-    accept: &[String],
-) -> Result<Value, String> {
-    let pub_refs: Vec<&str> = publish.iter().map(String::as_str).collect();
-    let acc_refs: Vec<&str> = accept.iter().map(String::as_str).collect();
+/// Sets what `request` asks over the board's configuration now, read in the same turn on the connection.
+fn handle_nt4_set(orion: &Orion, request: &Nt4Request) -> Result<Value, String> {
+    let now = orion
+        .nt4_config()
+        .map_err(|e| format!("the board did not say its NT4 settings: {e}"))?;
+    let whole = request.over(&now);
+    let pub_refs: Vec<&str> = whole.publish.iter().map(String::as_str).collect();
+    let acc_refs: Vec<&str> = whole.accept.iter().map(String::as_str).collect();
     let update = Nt4ConfigUpdate {
-        server,
-        name,
-        period_ms,
-        max_payload,
+        server: whole.server.as_deref(),
+        name: whole.name.as_deref(),
+        period_ms: whole.period_ms,
+        max_payload: whole.max_payload,
         publish: &pub_refs,
         accept: &acc_refs,
     };
@@ -2965,6 +3013,24 @@ pub fn now_ms() -> u64 {
 
 /// The API description's entry for a call, once its required arguments are there: an unknown name, or a
 /// required argument that is missing or null, is refused before anything runs.
+impl crate::orion_api::Served for Bridge {
+    fn board_id(&self) -> Option<String> {
+        self.local_board_id()
+    }
+
+    fn call(&self, name: &str, args: Value) -> Result<Value, String> {
+        Bridge::call(self, name, args)
+    }
+
+    fn updates_since(&self, after: u64) -> (u64, Vec<Update>) {
+        Bridge::updates_since(self, after)
+    }
+
+    fn log_line(&self, line: &str) {
+        Bridge::log_line(self, line);
+    }
+}
+
 fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
     let call = api::call(name).ok_or_else(|| format!("`{name}` is not a call of the board API"))?;
     match call
@@ -3013,6 +3079,68 @@ mod tests {
         assert!(refused(json!({ "team": 25600 })).contains("not a team number"));
         assert!(refused(json!({ "period_ms": 1u64 << 40 })).contains("too large"));
         assert!(refused(json!({ "server": "", "publish": [] })).starts_with("nothing to change"));
+        assert!(refused(json!({ "off": true, "team": 254 })).contains("does not go with"));
+        assert!(refused(json!({ "off": true, "server": "10.0.0.2" })).contains("does not go with"));
+    }
+
+    fn nt4_now(mode: &str, server: &str) -> Nt4ConfigNow {
+        Nt4ConfigNow {
+            mode: mode.into(),
+            server: server.into(),
+            name: if mode == "client" {
+                "raze".into()
+            } else {
+                String::new()
+            },
+            period_ms: 10,
+            max_payload: 4096,
+            connected: true,
+            overridden: true,
+            publish: vec!["a:b=double@c".into()],
+            accept: vec!["d:e=double@f".into()],
+            sent: 0,
+            taken: 0,
+            expired: 0,
+            refused: 0,
+        }
+    }
+
+    #[test]
+    fn an_nt4_set_keeps_what_it_leaves_out_and_off_turns_the_client_off() {
+        let client = nt4_now("client", "10.63.90.2:5810");
+        let period = Nt4Request::from_args(&json!({ "period_ms": 5 })).unwrap();
+        assert_eq!(
+            period.over(&client),
+            Nt4Request {
+                server: Some("10.63.90.2:5810".into()),
+                name: Some("raze".into()),
+                period_ms: Some(5),
+                max_payload: Some(4096),
+                publish: vec!["a:b=double@c".into()],
+                accept: vec!["d:e=double@f".into()],
+                off: false,
+            }
+        );
+        let rules = Nt4Request::from_args(&json!({ "publish": ["x:y=double@z"] })).unwrap();
+        let over = rules.over(&client);
+        assert_eq!(over.publish, ["x:y=double@z"]);
+        assert_eq!(
+            over.accept,
+            ["d:e=double@f"],
+            "accept rules left out are kept"
+        );
+
+        // In server mode `server` is the listen address: never kept as a client's server.
+        let server = nt4_now("server", "0.0.0.0:5810");
+        let over = period.over(&server);
+        assert_eq!((over.server, over.name), (None, None));
+        assert_eq!(over.max_payload, Some(4096));
+
+        let off = Nt4Request::from_args(&json!({ "off": true })).unwrap();
+        let over = off.over(&client);
+        assert_eq!(over.server, None, "off stops client mode");
+        assert_eq!(over.period_ms, Some(10));
+        assert_eq!(over.publish, ["a:b=double@c"]);
     }
 
     #[test]

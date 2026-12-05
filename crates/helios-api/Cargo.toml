@@ -15,7 +15,12 @@ daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git",
 daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", default-features = false, features = ["alloc"] }
 daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1" }
 orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d617363f3ab1d697221a41cb1aeb718171567430", features = ["provider", "topics", "records", "actions", "files"] }
+orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d617363f3ab1d697221a41cb1aeb718171567430" }
 orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d617363f3ab1d697221a41cb1aeb718171567430" }
 orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d617363f3ab1d697221a41cb1aeb718171567430" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# The Orion side's test runs a whole board in the test's process (Linux).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d617363f3ab1d697221a41cb1aeb718171567430" }

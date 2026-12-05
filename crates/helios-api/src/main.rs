@@ -2,6 +2,7 @@ mod api;
 mod calibration;
 mod describe;
 mod journal;
+mod orion_api;
 mod orion_bridge;
 mod pipeline_bridge;
 mod settings_store;

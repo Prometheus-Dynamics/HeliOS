@@ -528,7 +528,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.nt4.set",
         module: Module::Nt4,
-        summary: "Changes the NetworkTables 4 link; an argument left out (empty or 0) is left as it is, `team` (1 to 25599) gives the server when `server` is left out, and a set that changes nothing is refused",
+        summary: "Changes the NetworkTables 4 link; an argument left out (empty or 0) is left as it is, `team` (1 to 25599) gives the server when `server` is left out, `off` switches client mode off (not with a server or team), and a set that changes nothing is refused",
         args: &[
             Arg {
                 name: "server",
@@ -564,6 +564,11 @@ pub const CALLS: &[Call] = &[
                 name: "accept",
                 ty: "[string]",
                 default: Some("[]"),
+            },
+            Arg {
+                name: "off",
+                ty: "bool",
+                default: Some("false"),
             },
             Arg {
                 name: "id",
