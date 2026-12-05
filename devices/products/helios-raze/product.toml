@@ -7,6 +7,7 @@
 #   daedalus-ctl       Daedalus CLI client
 #   eidos-plugin       Eidos native Daedalus plugin (libeidos_daedalus_plugin.so, 207 ops, NEON)
 #   helios-api         HeliOS HTTP static SPA + status shell listening on :5800
+# (styx-orion-bridge, which mirrors the cameras onto Orion, is raze-base's, inherited.)
 #
 # Extends raze-base via Gaia product extends: the board, OS, slot-disk recipe, kernel, Lemnos,
 # Orion, and bench signing key settings are inherited unchanged. The image keeps raze-base's name
@@ -19,7 +20,6 @@ description = "HeliOS Raze baseline OS: raze-base with Styx, Daedalus, Eidos plu
 
 [components]
 styx-service = "components/styx-service/component.toml"
-styx-orion-bridge = "components/styx-orion-bridge/component.toml"
 styx-record = "components/styx-record/component.toml"
 styx-source-plugin = "components/styx-source-plugin/component.toml"
 daedalusd = "components/daedalusd/component.toml"
@@ -32,7 +32,6 @@ helios-ui = "../../components/helios-ui/component.toml"
 name = "raze-base"
 components = [
   "styx-service",
-  "styx-orion-bridge",
   "styx-record",
   "styx-source-plugin",
   "daedalusd",

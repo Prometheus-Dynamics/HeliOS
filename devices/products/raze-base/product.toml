@@ -47,11 +47,13 @@ orion-recovery = "../../components/orion-recovery/component.toml"
 # clean base an app extends (Gaia docs/extends.md, IMPORT.md), and nothing that extends it can take a component out, so
 # the bench adds them in products/raze-bench, which extends this one.
 raze-orion-ssh = "../../components/raze-orion-ssh/component.toml"
+# Every Raze image shows its cameras on Orion the same way: Styx's bridge, which runs only when a Styx service does.
+styx-orion-bridge = "../../components/styx-orion-bridge/component.toml"
 
 [[images]]
 name = "raze-base"
 board = "../../boards/raze/board.toml"
-components = ["lemnos", "lemnos-module", "lemnosd", "lemnos-restart", "lemnos-ctl", "lemnos-orion", "raze-lemnos-board", "raze-base-files", "lemnos0-addressing", "wired-ethernet", "orion", "orion-node-name", "raze-orion-ssh"]
+components = ["lemnos", "lemnos-module", "lemnosd", "lemnos-restart", "lemnos-ctl", "lemnos-orion", "raze-lemnos-board", "raze-base-files", "lemnos0-addressing", "wired-ethernet", "orion", "orion-node-name", "raze-orion-ssh", "styx-orion-bridge"]
 initramfs = ["lemnos-slot-init"]
 os = { provider = "buildroot", source = "buildroot", fragments = ["os/raze.fragment"] }
 recipe = "slot-disk"

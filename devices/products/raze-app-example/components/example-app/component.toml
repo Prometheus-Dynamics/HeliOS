@@ -22,11 +22,11 @@ enable = true
 
 [[groups]]
 name = "example-app"
-gid = 905
+gid = 908
 
 [[users]]
 name = "example-app"
-uid = 905
+uid = 908
 group = "example-app"
 groups = ["appdata"]
 home = "/data/app"

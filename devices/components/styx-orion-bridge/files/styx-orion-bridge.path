@@ -1,0 +1,11 @@
+# Starts styx-orion-bridge.service once a Styx service's control socket exists, so an image with no Styx service
+# never runs the bridge.
+[Unit]
+Description=Styx Orion control bridge, when a Styx service runs
+
+[Path]
+PathExists=/run/styx/control.sock
+Unit=styx-orion-bridge.service
+
+[Install]
+WantedBy=multi-user.target

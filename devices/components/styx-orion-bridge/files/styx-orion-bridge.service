@@ -1,9 +1,9 @@
-# Styx Orion control bridge unit for helios-raze.
-# Mirrors styx-service cameras, modes, 3A/ISP controls, and recording actions onto Orion.
+# Styx's Orion control bridge: mirrors the Styx service's cameras, modes, 3A/ISP controls and recording onto Orion.
+# Started by styx-orion-bridge.path when the Styx service's control socket appears; not enabled on its own.
 [Unit]
 Description=Styx Orion control bridge
 After=styx-service.service orion-comm.service
-Wants=styx-service.service orion-comm.service
+Wants=orion-comm.service
 StartLimitIntervalSec=0
 
 [Service]
@@ -29,6 +29,3 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 CapabilityBoundingSet=
 AmbientCapabilities=
-
-[Install]
-WantedBy=multi-user.target

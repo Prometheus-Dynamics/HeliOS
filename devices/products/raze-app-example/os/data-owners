@@ -11,4 +11,5 @@ orion        901 orion        901  orion-node runs as it and owns /data/orion/no
 orion-comm   902 orion-comm   902  the comm core runs as it and owns /data/orion (components/orion); Orion's sysusers fixes 902 (C52); not on 993
 lemnos-orion 903 lemnos-orion 903  lemnos-orion's bridge (components/lemnos); not on 993; Atlas's choice, 902 being Orion's orion-comm
 -              - appdata      904  the application's data, /data/app and /data/calibrations, root:appdata 2770 (components/raze-base-files); node logic writes there as a supplementary group; Atlas's choice, the next id after 903; no user or group has 904 in 993's root (its /etc/passwd and /etc/group, in the saved copy of 993's root) or in this image's own (the build at 3fa8a403), read 2026-11-23; this line reserves it
-example-app  905 example-app  905  the example app runs as it and writes /data/app (components/example-app, this product's); the next id after 904
+styx         905 styx         905  styx-orion-bridge and the Styx service run as it; the bridge (components/styx-orion-bridge, raze-base) owns the account
+example-app  908 example-app  908  the example app runs as it and writes /data/app (components/example-app, this product's); the next id after the helios-raze accounts (905 to 907), styx (905) being raze-base's

@@ -4,7 +4,7 @@ version = 1
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:2f1c82b158f1c99714d71b1c822a33daa0218370b3786d1d16e1bd9627450c71"
+digest = "sha256:38368be422eb39d01dbd87a413e739143d728f7e1a01f96358e79414b8478c7c"
 
 [source."lemnos-ctl.root"]
 kind = "image"
@@ -373,3 +373,34 @@ kind = "git"
 url = "https://github.com/raspberrypi/utils.git"
 ref = "eac8944a8f30a8365ea57e4d20d268baadd0eb67"
 commit = "eac8944a8f30a8365ea57e4d20d268baadd0eb67"
+
+[source."styx-orion-bridge.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."styx-orion-bridge.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Styx.git"
+ref = "b62968881ed32a3474ae21a7cb5e9371cbf9d4db"
+commit = "b62968881ed32a3474ae21a7cb5e9371cbf9d4db"
+
+[source."styx-orion-bridge.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."styx-orion-bridge.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."styx-orion-bridge.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."styx-orion-bridge.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"

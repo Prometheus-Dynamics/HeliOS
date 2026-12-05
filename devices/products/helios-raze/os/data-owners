@@ -5,6 +5,6 @@ orion        901 orion        901  orion-node runs as it and owns /data/orion/no
 orion-comm   902 orion-comm   902  the comm core runs as it and owns /data/orion (components/orion); Orion's sysusers fixes 902
 lemnos-orion 903 lemnos-orion 903  lemnos-orion's bridge (components/lemnos); Atlas's choice, 902 being Orion's orion-comm
 -              - appdata      904  the application's data, /data/app and /data/calibrations, root:appdata 2770 (components/raze-base-files)
-styx         905 styx         905  styx-service runs as it and serves /run/styx sockets (components/styx-service)
+styx         905 styx         905  styx-service and styx-orion-bridge run as it; styx-service serves /run/styx sockets; the account is raze-base's (components/styx-orion-bridge)
 daedalusd    906 daedalusd    906  daedalusd runs as it and serves /run/daedalusd sockets (components/daedalusd)
 helios       907 helios       907  helios-api runs as it and writes app state under /data/app (components/helios-api)

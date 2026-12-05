@@ -2,7 +2,7 @@
 # OV9782 and generic tuning tables from Styx, default native-camera config, and hardened systemd unit.
 version = 1
 name = "styx-service"
-description = "Styx camera service (styx-service with preview feature), tuning tables, config, unit, and user"
+description = "Styx camera service (styx-service with preview feature), tuning tables, config and unit (it runs as the styx user of raze-base's styx-orion-bridge)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
@@ -49,17 +49,6 @@ mode = "0644"
 from = { file = "files/styx-service.service" }
 to = "/usr/lib/systemd/system/styx-service.service"
 mode = "0644"
-
-[[groups]]
-name = "styx"
-gid = 905
-
-[[users]]
-name = "styx"
-uid = 905
-group = "styx"
-groups = ["lemnos", "orion"]
-home = "/"
 
 [[services]]
 unit = "styx-service.service"
