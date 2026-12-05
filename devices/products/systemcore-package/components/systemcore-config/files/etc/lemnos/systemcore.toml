@@ -103,3 +103,11 @@ owner = "host"
 id = "files"
 driver = "named-files"
 owner = "host"
+
+# The gyro and accelerometer behind iodaemon, read from its NT4 topic on the loopback (lemnosd e5892236 or later;
+# the 50-iodaemon-nt4.conf drop-in gives lemnosd AF_INET for it).
+[[devices]]
+id = "imu"
+driver = "nt4-imu"
+owner = "host"
+config = { server = "127.0.0.1:6810", topic = "/imu/data", accel_unit = "g", gyro_unit = "deg/s" }
