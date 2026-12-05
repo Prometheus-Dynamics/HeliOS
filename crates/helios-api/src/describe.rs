@@ -225,6 +225,27 @@ fn parse_record(line: &str) -> Option<(String, BTreeMap<String, String>)> {
 
 /// Detects JPEG/PNG/WebP image payloads and unwraps Styx `SPV1` preview envelopes.
 pub fn extract_image_payload(bytes: &[u8]) -> Option<(&'static str, &[u8])> {
+    if bytes.starts_with(b"SPV1") {
+        return extract_image_payload(spv1_image(bytes)?);
+    }
+    plain_image(bytes)
+}
+
+/// The image of a Styx preview sample (`SPV1`, little-endian): the header's length is at bytes
+/// 6..8 (56 for version 1, 64 for version 2, which adds the wall clock capture time; a newer
+/// version may be longer) and the image's length at 52..56; the image follows the header.
+fn spv1_image(bytes: &[u8]) -> Option<&[u8]> {
+    const V1_LEN: usize = 56;
+    let head = bytes.get(..V1_LEN)?;
+    let len = usize::from(u16::from_le_bytes([head[6], head[7]]));
+    let image_len = u32::from_le_bytes([head[52], head[53], head[54], head[55]]) as usize;
+    if len < V1_LEN {
+        return None;
+    }
+    bytes.get(len..len.checked_add(image_len)?)
+}
+
+fn plain_image(bytes: &[u8]) -> Option<(&'static str, &[u8])> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         return Some(("image/jpeg", bytes));
     }
@@ -233,21 +254,6 @@ pub fn extract_image_payload(bytes: &[u8]) -> Option<(&'static str, &[u8])> {
     }
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         return Some(("image/webp", bytes));
-    }
-    if bytes.starts_with(b"SPV1") {
-        let search_end = bytes.len().min(64);
-        for offset in 4..search_end {
-            let tail = &bytes[offset..];
-            if tail.starts_with(&[0xFF, 0xD8, 0xFF]) {
-                return Some(("image/jpeg", tail));
-            }
-            if tail.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
-                return Some(("image/png", tail));
-            }
-            if tail.len() >= 12 && &tail[0..4] == b"RIFF" && &tail[8..12] == b"WEBP" {
-                return Some(("image/webp", tail));
-            }
-        }
     }
     None
 }
@@ -418,12 +424,32 @@ mod tests {
     #[test]
     fn unwraps_spv1_and_encodes_base64() {
         let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
-        let mut spv1 = b"SPV1\x00\x00\x02\x80\x01\x90\x00\x00".to_vec();
-        spv1.extend_from_slice(&jpeg);
-        assert_eq!(
-            extract_image_payload(&spv1),
-            Some(("image/jpeg", jpeg.as_slice()))
-        );
+        // A Styx preview header of `len` bytes, version 1 (56) or 2 (64, its last 8 bytes the
+        // wall clock time, here bytes that look like a JPEG start to catch a reader that scans).
+        let preview = |version: u16, len: u16| {
+            let mut s = vec![0u8; usize::from(len)];
+            s[0..4].copy_from_slice(b"SPV1");
+            s[4..6].copy_from_slice(&version.to_le_bytes());
+            s[6..8].copy_from_slice(&len.to_le_bytes());
+            s[52..56].copy_from_slice(&(jpeg.len() as u32).to_le_bytes());
+            if len >= 64 {
+                s[56..59].copy_from_slice(&[0xFF, 0xD8, 0xFF]);
+            }
+            s.extend_from_slice(&jpeg);
+            s.extend_from_slice(b"trailing");
+            s
+        };
+        for (version, len) in [(1, 56), (2, 64)] {
+            assert_eq!(
+                extract_image_payload(&preview(version, len)),
+                Some(("image/jpeg", jpeg.as_slice())),
+                "version {version}"
+            );
+        }
+        let mut short = preview(2, 64);
+        short.truncate(66);
+        assert_eq!(extract_image_payload(&short), None, "an image past the end");
+        assert_eq!(extract_image_payload(b"SPV1\x02\x00"), None);
         assert_eq!(base64_encode(b""), "");
         assert_eq!(base64_encode(b"f"), "Zg==");
         assert_eq!(base64_encode(b"fo"), "Zm8=");
