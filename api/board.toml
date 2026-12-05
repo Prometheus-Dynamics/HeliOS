@@ -535,15 +535,16 @@ fields = [{ name = "version", type = "string" }, { name = "mode", type = "string
 
 # The UI settings: the defaults with the user's choices over them. `theme` is "system" (follow the system's light or
 # dark), "light" or "dark"; other keys a UI sets are kept as given. `brightness` (percent, 0 to 100; 100 by default)
-# is the board's status LED and screen backlight, dimmed by PWM where the board has it (else on above 0); a locate
-# flashes them at full. A board keeps the choices across a restart (an MCU board in its `nvs` partition).
+# is an MCU board's alone: its status LED and screen backlight, dimmed by PWM where the board has it (else on above
+# 0); a locate flashes them at full. A Linux board has no such setting (nothing on it dims by one) and refuses it.
+# A board keeps the choices across a restart (an MCU board in its `nvs` partition).
 [shape.settings]
 fields = [
   { name = "theme", type = "string" },
   { name = "keep_last", type = "u32" },
   { name = "security", type = "bool" },
   { name = "channel", type = "string" },
-  { name = "brightness", type = "u8" },
+  { name = "brightness", type = "?u8" },
 ]
 
 # `truncated` true when the newest lines alone were kept, to fit an answer.

@@ -291,15 +291,16 @@ impl Bridge {
             "keep_last": 3,
             "security": false,
             "channel": "next",
-            // The board's status LED and backlight, in percent (an MCU board dims them; here it is kept).
-            "brightness": 100,
             // The board's web UI follows the system's light or dark until a user picks one.
             "theme": "system",
         }) {
             Value::Object(map) => map,
             _ => serde_json::Map::new(),
         };
-        let (stored, settings_said) = crate::settings_store::load(&settings_path, defaults);
+        let (mut stored, settings_said) = crate::settings_store::load(&settings_path, defaults);
+        // `brightness` is an MCU board's setting (its LED and backlight): nothing here dims by it, so a choice an
+        // earlier image kept is dropped, and written out with the next change.
+        stored.forget("brightness");
         let settings = Arc::new(Mutex::new(stored));
 
         {
@@ -684,11 +685,8 @@ impl Bridge {
             }
             "settings.set" => {
                 if let Some(obj) = args.as_object() {
-                    if let Some(brightness) = obj.get("brightness")
-                        && !brightness.is_null()
-                        && !brightness.as_u64().is_some_and(|b| b <= 100)
-                    {
-                        return Err("settings.set: `brightness` is a percent, 0 to 100".to_owned());
+                    if obj.contains_key("brightness") {
+                        return Err("settings.set: `brightness` is an MCU board's setting; nothing on this board dims by it".to_owned());
                     }
                     let mut cur = self.settings.lock().unwrap_or_else(|e| e.into_inner());
                     cur.choose(obj);

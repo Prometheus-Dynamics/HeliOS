@@ -43,6 +43,11 @@ impl Settings {
         Value::Object(all)
     }
 
+    /// Drops a stored choice of a setting the program no longer has (`brightness`, which an earlier image kept).
+    pub fn forget(&mut self, key: &str) -> bool {
+        self.chosen.remove(key).is_some()
+    }
+
     /// Takes the user's choices; a `null` value drops the choice, so that setting is the default again.
     pub fn choose(&mut self, changes: &Map<String, Value>) {
         for (key, value) in changes {
@@ -187,6 +192,21 @@ mod tests {
             json!({ "theme": "dark", "keep_last": 3 }),
             "a null drops the choice"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_setting_the_program_dropped_is_forgotten_and_not_written_again() {
+        let dir = scratch("forget");
+        let path = dir.join("settings.json");
+        fs::write(&path, br#"{ "brightness": 40, "keep_last": 5 }"#).expect("write");
+        let (mut back, _) = load(&path, defaults());
+        assert!(back.forget("brightness"));
+        assert!(!back.forget("brightness"));
+        assert_eq!(back.merged(), json!({ "theme": "system", "keep_last": 5 }));
+        store(&path, &back).expect("stored");
+        let on_disk: Value = serde_json::from_slice(&fs::read(&path).expect("read")).expect("json");
+        assert_eq!(on_disk, json!({ "keep_last": 5 }));
         let _ = fs::remove_dir_all(&dir);
     }
 

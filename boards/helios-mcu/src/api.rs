@@ -2168,7 +2168,7 @@ pub const SHAPES: &[Shape] = &[
             },
             Field {
                 name: "brightness",
-                ty: "u8",
+                ty: "?u8",
             },
         ],
     },
