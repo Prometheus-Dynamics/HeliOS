@@ -515,7 +515,7 @@ data = "settings"
 [[topic]]
 name = "board:*"
 module = "board"
-data = "json"
+data = "board"
 
 [[topic]]
 name = "board_fast:*"
@@ -661,11 +661,12 @@ fields = [
   { name = "socket", type = "?string" },
 ]
 
+# What daedalusd holds: `graphs` its stored graphs, `runs` its runs ({run, session, graph, state}), `plugins` its
+# loaded plugins; with daedalusd down, `available` is false, `reason` says why and the lists are empty.
 [shape.pipeline_list]
 fields = [
   { name = "available", type = "bool" },
   { name = "reason", type = "?string" },
-  { name = "host", type = "?json" },
   { name = "plugins", type = "?[json]" },
   { name = "graphs", type = "?[json]" },
   { name = "runs", type = "?[json]" },
@@ -733,6 +734,42 @@ fields = [
   { name = "detections", type = "[json]" },
   { name = "poses", type = "[json]" },
 ]
+
+# The board's entry (`board:<id>`), at least every second. Every board says who it is: `shown` (its name for people),
+# `version` (its software's), and `api` and `modules` as /v1/info gives them. An MCU board adds `board` (its crate) and
+# `chip`; a Linux board adds what it reads of itself: its hardware, health, cameras, LED ring, log, actions and slots.
+[shape.board]
+fields = [
+  { name = "id", type = "string" },
+  { name = "shown", type = "string" },
+  { name = "version", type = "string" },
+  { name = "api", type = "u32" },
+  { name = "modules", type = "[string]" },
+  { name = "board", type = "?string" },
+  { name = "chip", type = "?string" },
+  { name = "reach", type = "?string" },
+  { name = "read_ms", type = "?u64" },
+  { name = "said", type = "?json" },
+  { name = "connection", type = "?json" },
+  { name = "hardware", type = "?[json]" },
+  { name = "health", type = "?board_health" },
+  { name = "cameras", type = "?[json]" },
+  { name = "units", type = "?[string]" },
+  { name = "ring", type = "?json" },
+  { name = "can_locate", type = "?bool" },
+  { name = "logs", type = "?[board_log_line]" },
+  { name = "logs_missed", type = "?u64" },
+  { name = "actions", type = "?[json]" },
+  { name = "slots", type = "?json" },
+]
+
+# `status` is ok, degraded or unknown (nothing to judge by); `issues` are the readings that are not ok.
+[shape.board_health]
+fields = [{ name = "status", type = "string" }, { name = "ok_count", type = "u64" }, { name = "total_count", type = "u64" }, { name = "issues", type = "[json]" }]
+
+# A line of the board's Orion log, newest first: `boot_ms` since the board started, `wall_ms` when it has the time.
+[shape.board_log_line]
+fields = [{ name = "wall_ms", type = "?u64" }, { name = "boot_ms", type = "u64" }, { name = "text", type = "string" }]
 
 [shape.inventory]
 fields = [{ name = "devices", type = "[json]" }, { name = "robots", type = "[json]" }, { name = "activity", type = "[json]" }]

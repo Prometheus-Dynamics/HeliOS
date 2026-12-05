@@ -1,5 +1,9 @@
 mod api;
+#[cfg(test)]
+mod api_check;
 mod calibration;
+#[cfg(all(test, target_os = "linux"))]
+mod conformance;
 mod describe;
 mod journal;
 mod orion_api;

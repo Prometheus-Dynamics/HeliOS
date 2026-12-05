@@ -13,8 +13,9 @@
 //! - The name is made once the board's id is known (the bridge waits for the board's serial fact), and
 //!   if the id changes, the session ends: the old resource's record is removed, so no Lost record is
 //!   left under a name the board no longer has, and the next session offers the new name.
-//! - An output larger than a frame of the session fails its run with a detail that says so, instead of
-//!   being sent: a call whose answer can be large pages it.
+//! - An output larger than a frame of the session fails that run (Orion finishes it as failed, with its
+//!   size and the limit, `Registration::max_output`), and the session goes on: a call whose answer can
+//!   be large pages it.
 //!
 //! `POST /call` stays, for the board's own web UI.
 
@@ -57,9 +58,6 @@ const FIELDS: [Field<'static>; 1] = [Field {
 }];
 /// How long the loop waits for a run before it looks at the updates again.
 const TICK: Duration = Duration::from_millis(30);
-/// What a run's finish frame holds besides its output: the call, the outcome, an empty detail and the
-/// frame's own header, with room to spare.
-const FINISH_HEADROOM: usize = 1024;
 
 /// What the Orion side serves: the bridge, or a test's stand-in.
 pub trait Served: Send + Sync + 'static {
@@ -131,13 +129,8 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
         patience: Patience::Within(Duration::from_secs(3)),
         ..Options::default()
     };
-    let client_frame = options.max_frame;
     let orion = Orion::connect_with(address, "helios-api", options)
         .map_err(|err| format!("connect ({address}): {err}"))?;
-    // The largest output a run may send: what fits in a frame both ends take.
-    let output_max = usize::try_from(client_frame.min(orion.welcomed().max_frame))
-        .unwrap_or(usize::MAX)
-        .saturating_sub(FINISH_HEADROOM);
     let name = resource_name(&board_id);
     let resource: ResourceName = name
         .parse()
@@ -210,26 +203,26 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
                 Ok(args) => {
                     let done = done_tx.clone();
                     // A call may take a while: it runs on its own thread, and the loop goes on.
-                    let served = Arc::clone(served);
+                    let calling = Arc::clone(served);
                     let spawned = thread::Builder::new()
                         .name("helios-orion-call".into())
                         .spawn(move || {
-                            let _ = done.send((call, served.call(&name, args)));
+                            let _ = done.send((call, calling.call(&name, args)));
                         });
                     if let Err(err) = spawned {
                         finish(
                             &mut registration,
                             call,
                             Err(format!("no thread for it: {err}")),
-                            output_max,
+                            served.as_ref(),
                         )?;
                     }
                 }
-                Err(err) => finish(&mut registration, call, Err(err), output_max)?,
+                Err(err) => finish(&mut registration, call, Err(err), served.as_ref())?,
             }
         }
         while let Ok((call, result)) = done_rx.try_recv() {
-            finish(&mut registration, call, result, output_max)?;
+            finish(&mut registration, call, result, served.as_ref())?;
         }
 
         let (last, updates) = served.updates_since(seen);
@@ -270,31 +263,32 @@ fn arguments(raw: &[u8]) -> Result<Value, String> {
     }
 }
 
-/// Ends a run with its call's result. An output larger than `output_max` is not sent: the run fails
-/// and says how large it was, and the session goes on.
+/// Ends a run with its call's result. Only a lost connection ends the session: anything else Orion
+/// says no to (an output larger than a run's may be, which Orion finished as failed in its place,
+/// saying so to the caller) goes in the log, and the session goes on.
 fn finish(
     registration: &mut Registration,
     call: u64,
     result: Result<Value, String>,
-    output_max: usize,
+    served: &dyn Served,
 ) -> Result<(), String> {
-    let result = result.and_then(|value| {
-        let output = serde_json::to_vec(&value).unwrap_or_default();
-        if output.len() > output_max {
-            Err(too_large(output.len(), output_max))
-        } else {
-            Ok(output)
-        }
-    });
     let sent = match result {
-        Ok(output) => registration.finish(call, Outcome::Succeeded, &output, ""),
+        Ok(value) => registration.finish(
+            call,
+            Outcome::Succeeded,
+            &serde_json::to_vec(&value).unwrap_or_default(),
+            "",
+        ),
         Err(err) => registration.finish(call, Outcome::Failed, &[], &err),
     };
-    sent.map_err(|err| format!("session: {err}"))
-}
-
-fn too_large(len: usize, max: usize) -> String {
-    format!("the answer is {len} bytes, more than a run's output may be ({max} bytes)")
+    match sent {
+        Ok(()) => Ok(()),
+        Err(err) if err.is_lost() => Err(format!("session: {err}")),
+        Err(err) => {
+            served.log_line(&format!("orion api: run {call}: {err}"));
+            Ok(())
+        }
+    }
 }
 
 /// Writes the resource's record: its actions and topics, by full name; or, `deleted`, removes it.
@@ -504,7 +498,7 @@ mod tests {
         let big = run(&atlas, "board.pipeline.catalog", b"{}");
         assert_eq!(big.outcome, Outcome::Failed);
         assert!(
-            big.detail.contains("more than a run's output may be"),
+            big.detail.contains("bytes, over the") && big.detail.contains("-byte limit"),
             "{}",
             big.detail
         );

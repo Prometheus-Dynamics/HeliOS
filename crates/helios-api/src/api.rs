@@ -1064,7 +1064,7 @@ pub const TOPICS: &[Topic] = &[
     Topic {
         name: "board:*",
         module: Module::Board,
-        data: "json",
+        data: "board",
     },
     Topic {
         name: "board_fast:*",
@@ -1075,6 +1075,95 @@ pub const TOPICS: &[Topic] = &[
 
 /// Every result shape, by name.
 pub const SHAPES: &[Shape] = &[
+    Shape {
+        name: "board",
+        fields: &[
+            Field {
+                name: "id",
+                ty: "string",
+            },
+            Field {
+                name: "shown",
+                ty: "string",
+            },
+            Field {
+                name: "version",
+                ty: "string",
+            },
+            Field {
+                name: "api",
+                ty: "u32",
+            },
+            Field {
+                name: "modules",
+                ty: "[string]",
+            },
+            Field {
+                name: "board",
+                ty: "?string",
+            },
+            Field {
+                name: "chip",
+                ty: "?string",
+            },
+            Field {
+                name: "reach",
+                ty: "?string",
+            },
+            Field {
+                name: "read_ms",
+                ty: "?u64",
+            },
+            Field {
+                name: "said",
+                ty: "?json",
+            },
+            Field {
+                name: "connection",
+                ty: "?json",
+            },
+            Field {
+                name: "hardware",
+                ty: "?[json]",
+            },
+            Field {
+                name: "health",
+                ty: "?board_health",
+            },
+            Field {
+                name: "cameras",
+                ty: "?[json]",
+            },
+            Field {
+                name: "units",
+                ty: "?[string]",
+            },
+            Field {
+                name: "ring",
+                ty: "?json",
+            },
+            Field {
+                name: "can_locate",
+                ty: "?bool",
+            },
+            Field {
+                name: "logs",
+                ty: "?[board_log_line]",
+            },
+            Field {
+                name: "logs_missed",
+                ty: "?u64",
+            },
+            Field {
+                name: "actions",
+                ty: "?[json]",
+            },
+            Field {
+                name: "slots",
+                ty: "?json",
+            },
+        ],
+    },
     Shape {
         name: "board_fast",
         fields: &[
@@ -1097,6 +1186,44 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "pipeline",
                 ty: "json",
+            },
+        ],
+    },
+    Shape {
+        name: "board_health",
+        fields: &[
+            Field {
+                name: "status",
+                ty: "string",
+            },
+            Field {
+                name: "ok_count",
+                ty: "u64",
+            },
+            Field {
+                name: "total_count",
+                ty: "u64",
+            },
+            Field {
+                name: "issues",
+                ty: "[json]",
+            },
+        ],
+    },
+    Shape {
+        name: "board_log_line",
+        fields: &[
+            Field {
+                name: "wall_ms",
+                ty: "?u64",
+            },
+            Field {
+                name: "boot_ms",
+                ty: "u64",
+            },
+            Field {
+                name: "text",
+                ty: "string",
             },
         ],
     },
@@ -1824,10 +1951,6 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "reason",
                 ty: "?string",
-            },
-            Field {
-                name: "host",
-                ty: "?json",
             },
             Field {
                 name: "plugins",

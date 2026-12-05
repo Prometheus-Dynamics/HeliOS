@@ -6,7 +6,6 @@
 //! transfer/conversion metadata (`plan_explain`), and peeks structured AprilTag detections &
 //! 6-DOF poses non-destructively for Atlas Pipelines, Camera overlay, and 3D Localization.
 
-use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,7 +22,6 @@ use daedalus_graph::{
 };
 use serde_json::{Value, json};
 
-const DEFAULT_DAEDALUS_SOCK: &str = "/run/daedalusd/daedalusd.sock";
 pub(crate) const STYX_CAMERA_DIR: &str = "/run/styx/cameras";
 const DEFAULT_GRAPH_NAME: &str = "apriltag-live";
 
@@ -53,20 +51,23 @@ pub struct PipelineBridge {
 }
 
 impl PipelineBridge {
-    pub fn start(shutdown: Arc<AtomicBool>) -> Arc<Self> {
-        let sock_path = env::var_os("DAEDALUS_SOCK")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(DEFAULT_DAEDALUS_SOCK));
-        let bridge = Arc::new(Self {
-            sock_path,
-            inner: Mutex::new(Inner::default()),
-            cached_live: Mutex::new(None),
-        });
+    /// The bridge to daedalusd at `sock_path`, with its poller of the live tags.
+    pub fn start(sock_path: PathBuf, shutdown: Arc<AtomicBool>) -> Arc<Self> {
+        let bridge = Self::at(sock_path);
         let poller = Arc::clone(&bridge);
         let _ = thread::Builder::new()
             .name("helios-daedalus-poller".into())
             .spawn(move || poller.run_poller(shutdown));
         bridge
+    }
+
+    /// The bridge to daedalusd at `sock_path`, without the poller.
+    pub fn at(sock_path: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            sock_path,
+            inner: Mutex::new(Inner::default()),
+            cached_live: Mutex::new(None),
+        })
     }
 
     fn run_poller(&self, shutdown: Arc<AtomicBool>) {
@@ -297,9 +298,13 @@ impl PipelineBridge {
                 "socket": a.socket,
             })
         });
+        // The host's stored graphs, its runs and its plugins, each as board.toml has it.
+        let part = |key: &str| host_json.get(key).cloned().unwrap_or_else(|| json!([]));
         Ok(json!({
             "available": true,
-            "host": host_json,
+            "graphs": part("graphs"),
+            "runs": part("runs"),
+            "plugins": part("plugins"),
             "active": active_val,
             "camera_socket": discover_styx_socket(),
         }))

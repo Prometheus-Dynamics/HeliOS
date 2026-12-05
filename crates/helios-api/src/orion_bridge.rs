@@ -222,14 +222,68 @@ pub struct Bridge {
     shutdown: Arc<AtomicBool>,
 }
 
+/// Where the bridge finds what it talks to.
+pub struct Places {
+    /// The board's Orion.
+    pub orion: Address,
+    /// daedalusd's socket.
+    pub daedalus_sock: PathBuf,
+    /// Where Styx's camera sockets are.
+    pub styx_dir: PathBuf,
+    /// Where the settings are kept.
+    pub settings: PathBuf,
+    /// Other boards' Orion, to watch from the start.
+    pub peers: Vec<String>,
+}
+
+impl Places {
+    /// The board's own, or what the environment says instead (`HELIOS_ORION_ADDR`, `DAEDALUS_SOCK`,
+    /// `HELIOS_SETTINGS`, `HELIOS_PEERS`).
+    pub fn from_env() -> Self {
+        let orion = match env::var("HELIOS_ORION_ADDR") {
+            Ok(raw) if !raw.trim().is_empty() => raw
+                .trim()
+                .parse::<Address>()
+                .unwrap_or_else(|_| Address::default()),
+            _ => Address::default(),
+        };
+        let daedalus_sock = env::var_os("DAEDALUS_SOCK").map_or_else(
+            || PathBuf::from("/run/daedalusd/daedalusd.sock"),
+            PathBuf::from,
+        );
+        // Optional static peer URLs (comma-separated, e.g. `orion+tcp://172.31.209.217:9200`).
+        let peers = env::var("HELIOS_PEERS")
+            .map(|raw| {
+                raw.split(',')
+                    .map(str::trim)
+                    .filter(|u| !u.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            orion,
+            daedalus_sock,
+            styx_dir: PathBuf::from(crate::pipeline_bridge::STYX_CAMERA_DIR),
+            settings: crate::settings_store::path(),
+            peers,
+        }
+    }
+}
+
 impl Bridge {
     pub fn start(version: &str, shutdown: Arc<AtomicBool>) -> Arc<Self> {
+        Self::start_at(Places::from_env(), version, shutdown)
+    }
+
+    /// Starts the bridge on `places`.
+    pub fn start_at(places: Places, version: &str, shutdown: Arc<AtomicBool>) -> Arc<Self> {
         let feed = Arc::new(Feed::default());
         let topics = Arc::new(Mutex::new(BTreeMap::new()));
         let fleet = Arc::new(Mutex::new(FleetRegistry::default()));
         let app_logs = Arc::new(Mutex::new(VecDeque::new()));
         let orion_logs = Arc::new(Mutex::new(VecDeque::new()));
-        let settings_path = crate::settings_store::path();
+        let settings_path = places.settings;
         let defaults = match json!({
             "keep_last": 3,
             "security": false,
@@ -261,7 +315,7 @@ impl Bridge {
         }
 
         let (local_tx, local_rx) = mpsc::channel();
-        let pipelines = PipelineBridge::start(Arc::clone(&shutdown));
+        let pipelines = PipelineBridge::start(places.daedalus_sock.clone(), Arc::clone(&shutdown));
         let bridge = Arc::new(Self {
             version: version.to_owned(),
             feed: Arc::clone(&feed),
@@ -274,11 +328,8 @@ impl Bridge {
             local_tx: local_tx.clone(),
             pipelines,
             calibration: crate::calibration::CalibrationBridge::new(
-                env::var_os("DAEDALUS_SOCK").map_or_else(
-                    || PathBuf::from("/run/daedalusd/daedalusd.sock"),
-                    PathBuf::from,
-                ),
-                PathBuf::from(crate::pipeline_bridge::STYX_CAMERA_DIR),
+                places.daedalus_sock,
+                places.styx_dir,
             ),
             shutdown: Arc::clone(&shutdown),
         });
@@ -288,13 +339,7 @@ impl Bridge {
             bridge.log_line(&format!("settings: {said}"));
         }
 
-        let primary_addr = match env::var("HELIOS_ORION_ADDR") {
-            Ok(raw) if !raw.trim().is_empty() => raw
-                .trim()
-                .parse::<Address>()
-                .unwrap_or_else(|_| Address::default()),
-            _ => Address::default(),
-        };
+        let primary_addr = places.orion;
 
         let api_addr = primary_addr.clone();
         let worker_bridge = Arc::clone(&bridge);
@@ -318,14 +363,8 @@ impl Bridge {
             Arc::clone(&shutdown),
         );
 
-        // Optional static peer URLs (comma-separated, e.g. `orion+tcp://172.31.209.217:9200`).
-        if let Ok(peers_env) = env::var("HELIOS_PEERS") {
-            for raw in peers_env.split(',') {
-                let u = raw.trim();
-                if !u.is_empty() {
-                    bridge.ensure_peer(u);
-                }
-            }
+        for peer in &places.peers {
+            bridge.ensure_peer(peer);
         }
 
         bridge
@@ -2183,30 +2222,25 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         .collect();
 
     let board_topic = format!("board:{}", state.board_id);
+    let health = json!({
+        "status": health_status,
+        "ok_count": ok_count,
+        "total_count": total_count,
+        "issues": health_issues,
+    });
     bridge.publish(
         &board_topic,
-        json!({
-            "id": state.board_id,
-            "reach": "orion",
-            "read_ms": now_ms(),
-            "said": state.said,
-            "connection": { "live": true },
-            "hardware": hardware,
-            "health": {
-                "status": health_status,
-                "ok_count": ok_count,
-                "total_count": total_count,
-                "issues": health_issues,
+        board_entry(
+            state,
+            BoardParts {
+                hardware,
+                health,
+                cameras,
+                ring: ring_json,
+                logs: log_lines,
+                actions,
             },
-            "cameras": cameras,
-            "units": ["lemnosd", "orion-comm", "styx-service", "styx-orion-bridge", "daedalusd", "helios-api", "kernel"],
-            "ring": ring_json,
-            "can_locate": !ring_json.is_null(),
-            "logs": log_lines,
-            "logs_missed": 0,
-            "actions": actions,
-            "slots": state.slots_cache,
-        }),
+        ),
     );
 
     if let Some(obj) = state.device_json.as_object_mut() {
@@ -2225,6 +2259,46 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
 
     publish_fast(bridge, state);
     Ok(())
+}
+
+/// What a board entry holds besides what the session knows.
+struct BoardParts {
+    hardware: Vec<Value>,
+    health: Value,
+    cameras: Vec<Value>,
+    ring: Value,
+    logs: Vec<Value>,
+    actions: Vec<Value>,
+}
+
+/// The board's entry (`board:<id>`), a `board` of `api/board.toml`: who the board is, as an MCU board says
+/// it too, then what this bridge reads of it.
+fn board_entry(state: &SessionState, parts: BoardParts) -> Value {
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or_default().to_owned();
+    let shown = text(state.device_json.get("name"));
+    let version = text(state.device_json.pointer("/identity/versions/version"));
+    let modules: Vec<&str> = api::Module::ALL.iter().map(|m| m.name()).collect();
+    json!({
+        "id": state.board_id,
+        "shown": shown,
+        "version": version,
+        "api": api::API_VERSION,
+        "modules": modules,
+        "reach": "orion",
+        "read_ms": now_ms(),
+        "said": state.said,
+        "connection": { "live": true },
+        "hardware": parts.hardware,
+        "health": parts.health,
+        "cameras": parts.cameras,
+        "units": ["lemnosd", "orion-comm", "styx-service", "styx-orion-bridge", "daedalusd", "helios-api", "kernel"],
+        "can_locate": !parts.ring.is_null(),
+        "ring": parts.ring,
+        "logs": parts.logs,
+        "logs_missed": 0,
+        "actions": parts.actions,
+        "slots": state.slots_cache,
+    })
 }
 
 /// Whether a Lemnos value topic (`lemnos.<device>.values`, the IMU's among them) has a sample newer than the last
@@ -3159,6 +3233,52 @@ fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The Linux board's entry is a `board` of `api/board.toml`, as an MCU board's is.
+    #[test]
+    fn the_board_entry_is_the_described_board() {
+        let state = SessionState {
+            values_newest_ns: 0,
+            values_rate_hz: None,
+            board_id: "raze:a317bcbee5226d57".into(),
+            serial: "a317bcbee5226d57".into(),
+            node_name: "raze-e5226d57".into(),
+            is_local: true,
+            device_json: json!({
+                "name": "raze-e5226d57",
+                "identity": { "versions": { "version": "2026.1.0-dev.1137" } },
+            }),
+            topics: BTreeMap::new(),
+            descriptions: BTreeMap::new(),
+            history: BTreeMap::new(),
+            styx_cameras: Vec::new(),
+            preview_topics: Vec::new(),
+            slots_resource: None,
+            ring_resource: None,
+            log_sub: None,
+            slots_cache: json!({ "state": "ok", "list": {} }),
+            last_slots_at: None,
+            said: None,
+        };
+        let entry = board_entry(
+            &state,
+            BoardParts {
+                hardware: vec![json!({ "id": "imu" })],
+                health: json!({ "status": "ok", "ok_count": 3, "total_count": 3, "issues": [] }),
+                cameras: vec![json!({ "id": "cam0" })],
+                ring: Value::Null,
+                logs: vec![json!({ "wall_ms": null, "boot_ms": 1200_u128, "text": "up" })],
+                actions: Vec::new(),
+            },
+        );
+        crate::api_check::conforms(&entry, "board").unwrap();
+        assert_eq!(entry["shown"], "raze-e5226d57");
+        assert_eq!(entry["version"], "2026.1.0-dev.1137");
+        assert_eq!(
+            entry["modules"].as_array().unwrap().len(),
+            api::Module::ALL.len()
+        );
+    }
 
     /// The board id is made from the serial fact only: no fact, no id (the session waits for it).
     #[test]
