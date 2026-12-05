@@ -1367,12 +1367,12 @@ dependencies = [
 [[package]]
 name = "lemnos-abi"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 
 [[package]]
 name = "lemnos-contract-accelerometer"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-core",
 ]
@@ -1380,7 +1380,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-camera-receiver"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-core",
 ]
@@ -1388,7 +1388,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-camera-sensor"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-contract-camera-receiver",
  "lemnos-core",
@@ -1397,7 +1397,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-display"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-core",
 ]
@@ -1405,7 +1405,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-gyroscope"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-core",
 ]
@@ -1413,7 +1413,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-imu"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-core",
 ]
@@ -1421,7 +1421,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-magnetometer"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-core",
 ]
@@ -1429,7 +1429,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-orientation"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-core",
 ]
@@ -1437,7 +1437,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-rtc"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-core",
 ]
@@ -1445,7 +1445,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-temp-sensor"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-core",
 ]
@@ -1453,7 +1453,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-touch"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-core",
 ]
@@ -1461,7 +1461,7 @@ dependencies = [
 [[package]]
 name = "lemnos-core"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-abi",
  "lemnos-hal",
@@ -1471,7 +1471,7 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-gt911"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-contract-touch",
  "lemnos-core",
@@ -1481,12 +1481,12 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-indicator"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 
 [[package]]
 name = "lemnos-driver-orientation"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-contract-accelerometer",
  "lemnos-contract-gyroscope",
@@ -1498,7 +1498,7 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-ov5647"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-contract-camera-sensor",
  "lemnos-core",
@@ -1508,7 +1508,7 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-pcf85063"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-contract-rtc",
  "lemnos-core",
@@ -1518,7 +1518,7 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-qmi8658"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-contract-accelerometer",
  "lemnos-contract-gyroscope",
@@ -1531,7 +1531,7 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-st7789"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "lemnos-contract-display",
  "lemnos-core",
@@ -1541,12 +1541,12 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-ws2812"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 
 [[package]]
 name = "lemnos-hal"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "embedded-hal 1.0.0",
  "embedded-hal-async",
@@ -1555,7 +1555,7 @@ dependencies = [
 [[package]]
 name = "lemnos-macros"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=822f86093e9b9da7948960f8b314c765be032ec8#822f86093e9b9da7948960f8b314c765be032ec8"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "proc-macro2",
  "quote",

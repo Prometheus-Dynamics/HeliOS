@@ -365,7 +365,7 @@ fixture `tests/fixtures/good-sd-image` is checked with `--root`:
 `scripts/check-devices.sh --root devices/tests/fixtures/good-sd-image`.
 
 What the check does: it reads the Gaia URL and commit from `gaia.lock`. It needs a gaia binary: `$GAIA_BIN`
-if set, otherwise a build from that commit, cached in `${ATLAS_GAIA_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/atlas/gaia}/<commit>/`
+if set, otherwise a build from that commit, cached in `$ATLAS_GAIA_CACHE/<commit>/` or, by default, `<cache>/gaia/<commit>/` (`<cache>` is the build folder `$CARGO_TARGET_DIR` when one is set, else `~/.cache/atlas`)
 (the first run clones Gaia from GitHub and builds it with cargo). Either binary must print
 `gaia <version> (<commit>)` with the pinned commit. The recipes come from the same checkout. Every family,
 board, component and product file is validated with `gaia validate` (products against the checkout's

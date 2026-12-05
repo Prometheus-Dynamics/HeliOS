@@ -9,18 +9,16 @@
 #                                    and of the host tool `m3-bridge` (or the one named); needs the RISC-V
 #                                    targets and, for the S3 boards, the `esp` toolchain
 #
-# Builds go to $CARGO_TARGET_DIR when set, else to /mnt/nvme-wd/helios/target when that exists, else to
-# cargo's default. Everything runs at the lowest CPU and disk priority (nice 19, idle I/O class) with at
-# most 6 jobs ($CARGO_BUILD_JOBS to change it): the machine is shared.
+# Builds go to $CARGO_TARGET_DIR when set (a shared build runner sets it), else to target/ of this
+# repository; never into boards/, whose tree a product locks. Everything runs at the lowest CPU and disk
+# priority (nice 19, idle I/O class) with at most 6 jobs ($CARGO_BUILD_JOBS to change it).
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo"
 die() { echo "check: $*" >&2; exit 1; }
 
-if [[ -z ${CARGO_TARGET_DIR:-} && -d /mnt/nvme-wd/helios/target ]]; then
-  export CARGO_TARGET_DIR=/mnt/nvme-wd/helios/target
-fi
+export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$repo/target}
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6}
 run() { echo "check: $*" >&2; nice -n 19 ionice -c 3 "$@"; }
 
@@ -46,7 +44,6 @@ BOARDS=(
 
 lane_boards() {
   local only=${1:-} found=0 crate target toolchain
-  local target_dir=${CARGO_TARGET_DIR:+$CARGO_TARGET_DIR/boards}
   for row in "${BOARDS[@]}"; do
     read -r crate target toolchain <<<"$row"
     [[ -z $only || $only == "$crate" ]] || continue
@@ -57,14 +54,12 @@ lane_boards() {
       cmd+=(+esp)
       extra=(-Z build-std=core,alloc --ignore-rust-version)
     fi
-    ( cd "$repo/boards" && CARGO_TARGET_DIR=${target_dir:-$repo/boards/target} \
-        run "${cmd[@]}" check --locked --release -p "$crate" --target "$target" "${extra[@]}" )
+    ( cd "$repo/boards" && run "${cmd[@]}" check --locked --release -p "$crate" --target "$target" "${extra[@]}" )
   done
   # The host tool beside the firmware (its own workspace, a build for this machine).
   if [[ -z $only || $only == m3-bridge ]]; then
     found=1
-    ( cd "$repo/boards/tools/m3-bridge" && CARGO_TARGET_DIR=${target_dir:-$repo/boards/target}/m3-bridge \
-        run cargo check --locked )
+    ( cd "$repo/boards/tools/m3-bridge" && CARGO_TARGET_DIR=$CARGO_TARGET_DIR/m3-bridge run cargo check --locked )
   fi
   [[ $found == 1 ]] || die "no firmware crate named '$only' (see BOARDS in scripts/check.sh)"
 }

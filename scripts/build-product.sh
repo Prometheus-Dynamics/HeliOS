@@ -35,7 +35,7 @@
 #                 against every image's board and refused when one differs or states none. Without it, the board's.
 #
 # GAIA_BIN is the binary, else the one scripts/check-devices.sh built into its cache. GAIA_STORE is the content
-# store, else ${XDG_CACHE_HOME:-$HOME/.cache}/atlas/gaia-store: a full build adds several GiB to it.
+# store, else <cache>/gaia-store: a full build adds several GiB to it.
 # The slot recipes need veritysetup, mkfs.erofs and the disk tools; a Rust component needs bwrap. A missing tool is a
 # failure here, not a stand-in: this is the build, not the plan.
 set -euo pipefail
@@ -109,7 +109,7 @@ fi
 lock=$repo/devices/gaia.lock
 commit=$(sed -n 's/^commit = "\(.*\)"$/\1/p' "$lock")
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "$lock has no full commit"
-cache=${ATLAS_GAIA_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/atlas/gaia}
+cache=${ATLAS_GAIA_CACHE:-$(helios_cache_root)/gaia}
 dir=$cache/$commit
 gaia=${GAIA_BIN:-$dir/bin/gaia}
 [[ -x $gaia ]] || die "no gaia binary at $gaia: run scripts/check-devices.sh first (it builds Gaia at the pin), or set GAIA_BIN"
@@ -119,7 +119,7 @@ recipes=$dir/src/recipes
 [[ -d $(dirname "$product")/recipes ]] && recipes=$(dirname "$product")/recipes
 [[ -d $recipes ]] || die "no recipes at $recipes: run scripts/check-devices.sh first (it fetches Gaia's checkout)"
 
-export GAIA_STORE=${GAIA_STORE:-${XDG_CACHE_HOME:-$HOME/.cache}/atlas/gaia-store}
+export GAIA_STORE=${GAIA_STORE:-$(helios_cache_root)/gaia-store}
 mkdir -p "$GAIA_STORE"
 
 args=("$product" --recipes "$recipes" --tool "python=$(command -v python3)")

@@ -1,0 +1,17 @@
+# Per-target runners for flashing Espressif boards via espflash.
+# Do NOT set a single global [build] target here: this workspace holds
+# boards across riscv32imac (C5/C6), riscv32imc (C3), riscv32imafc (P4),
+# and xtensa-esp32s3-none-elf (S3). Pass --target explicitly or use the
+# commands in boards/README.md.
+
+[target.riscv32imac-unknown-none-elf]
+runner = "espflash flash --monitor"
+
+[target.riscv32imc-unknown-none-elf]
+runner = "espflash flash --monitor"
+
+[target.riscv32imafc-unknown-none-elf]
+runner = "espflash flash --monitor"
+
+[target.xtensa-esp32s3-none-elf]
+runner = "espflash flash --monitor"

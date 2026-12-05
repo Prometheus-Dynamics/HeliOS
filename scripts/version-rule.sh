@@ -15,6 +15,11 @@
 
 CHECK_VERSION="2026.1.0-dev.0+check"
 
+# Where the scripts keep what they build and cache (the pinned Gaia and Lemnos, kept check results, the Gaia
+# store): under the build folder when one is set ($CARGO_TARGET_DIR, as a shared build runner sets it), so
+# nothing big lands on the system disk; else the user's cache.
+helios_cache_root() { echo "${CARGO_TARGET_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/atlas}"; }
+
 slot_id_for() {  # <product> <version> -> the slot id
   local v=${2//+/-}
   printf '%s-%s' "$1" "${v,,}"

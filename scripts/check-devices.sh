@@ -14,12 +14,14 @@
 #                                          print its path (the same, for every board's Lemnos file)
 #
 # The Gaia commit is read from devices/gaia.lock. The gaia binary is $GAIA_BIN when set, else a build
-# from that commit cached under ${ATLAS_GAIA_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/atlas/gaia}/<commit>/.
+# from that commit cached under $ATLAS_GAIA_CACHE or <cache>/gaia/<commit>/.
+# <cache> is the build folder ($CARGO_TARGET_DIR) when one is set, else the user's cache (helios_cache_root in
+# scripts/version-rule.sh). A complete build of the commit in the user's cache is copied, not made again.
 # Either way it must say, in `gaia --version`, that it was built from that commit (`gaia <version>
 # (<commit>)`); a binary that says another commit, says none, or says `-dirty` is refused.
 # Every board's Lemnos file (devices/boards/*/lemnos-board.toml) is checked by `lemnos-ctl validate --no-live --socs`
 # of the products' one Lemnos rev (their gaia.locks), built the same way under
-# ${ATLAS_LEMNOS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/atlas/lemnos}/<commit>/ or given as $LEMNOS_CTL_BIN, and held to
+# $ATLAS_LEMNOS_CACHE or <cache>/lemnos/<commit>/ or given as $LEMNOS_CTL_BIN, and held to
 # that commit by `lemnos-ctl --version` (PR B45). A `.pending.toml` board file is checked too; its refusal is a note.
 # The recipes come from the same Gaia checkout. Every family, board, component and product file is
 # validated (products against the checkout's recipes/, so a bogus recipe name fails), and every
@@ -90,7 +92,7 @@ products_lemnos_rev() {
   if [[ $(grep -c . <<<"$revs") -gt 1 ]]; then tr '\n' ' ' <<<"$revs"; return 1; fi
   printf '%s' "$revs"
 }
-lemnos_cache() { echo "${ATLAS_LEMNOS_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/atlas/lemnos}"; }
+lemnos_cache() { echo "${ATLAS_LEMNOS_CACHE:-$(helios_cache_root)/lemnos}"; }
 # The cached lemnos-ctl of the products' rev, when it is built; returns 1 otherwise.
 lemnos_ctl_path() {
   local rev d
@@ -119,7 +121,7 @@ devices_result_key() {
   local lock commit gaia_bin t path ctl
   lock=$repo/devices/gaia.lock
   commit=$(sed -n 's/^commit = "\(.*\)"$/\1/p' "$lock" 2>/dev/null) || return 1
-  gaia_bin=${ATLAS_GAIA_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/atlas/gaia}/$commit/bin/gaia
+  gaia_bin=${ATLAS_GAIA_CACHE:-$(helios_cache_root)/gaia}/$commit/bin/gaia
   [[ -x $gaia_bin && -d ${gaia_bin%/bin/gaia}/src/recipes ]] || return 1
   {
     echo "devices-result v1"
@@ -151,7 +153,7 @@ devices_result_key() {
 }
 if [[ $mode == check && $root_given -eq 0 && $write_locks -eq 0 && ${ATLAS_DEVICES_RESULT_CACHE:-1} != 0 \
       && -z ${ATLAS_DEVICES_INNER:-} && -z ${GAIA_BIN:-} && -z ${LEMNOS_CTL_BIN:-} && -z ${ATLAS_BUILT_TREES:-} && -z ${ATLAS_BUILT_BOOTLOADERS:-} ]]; then
-  results=${XDG_CACHE_HOME:-$HOME/.cache}/atlas/devices-results
+  results=$(helios_cache_root)/devices-results
   if key=$(devices_result_key) && [[ -n $key ]]; then
     if [[ -f $results/$key ]]; then
       touch "$results/$key" 2>/dev/null || true
@@ -1909,8 +1911,22 @@ gaia_commit=$(sed -n 's/^commit = "\(.*\)"$/\1/p' "$lock")
 [[ -n $gaia_url ]] || die "$lock has no url"
 [[ $gaia_commit =~ ^[0-9a-f]{40}$ ]] || die "$lock: commit must be a full 40-digit hex commit"
 
-cache=${ATLAS_GAIA_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/atlas/gaia}
+cache=${ATLAS_GAIA_CACHE:-$(helios_cache_root)/gaia}
 dir=$cache/$gaia_commit
+
+# Before the cache could sit under the build folder, these builds were kept in the user's cache. A complete one
+# of this commit there is copied here (its checkout, its binary), so a moved cache clones and builds nothing again.
+take_earlier_build() {  # <gaia|lemnos> <commit> <the build's directory here>
+  local old=${XDG_CACHE_HOME:-$HOME/.cache}/atlas/$1/$2 here=$3 part
+  [[ $old != "$here" && -d $old ]] || return 0
+  for part in src bin; do
+    [[ -f $here/$part/.built-from ]] && continue
+    [[ -f $old/$part/.built-from && $(cat "$old/$part/.built-from") == "$2" ]] || continue
+    mkdir -p "$here"; rm -rf "${here:?}/$part.partial"
+    cp -a "$old/$part" "$here/$part.partial" && mv "$here/$part.partial" "$here/$part"
+    echo "check-devices: took the $1 $part of $2 from $old" >&2
+  done
+}
 
 # Clones the locked commit into $dir/src unless that checkout is already there.
 ensure_src() {
@@ -1946,6 +1962,7 @@ ensure_bin() {
   echo "$gaia_commit" > "$dir/bin/.built-from"
 }
 
+take_earlier_build gaia "$gaia_commit" "$dir"
 ensure_src
 if [[ -n ${GAIA_BIN:-} ]]; then
   gaia=$GAIA_BIN
@@ -1986,6 +2003,7 @@ if [[ -n $lemnos_rev ]]; then
   mkdir -p "$(lemnos_cache)"
   exec {lemnos_lock_fd}>"$lemnos_dir.lock"
   flock "$lemnos_lock_fd"
+  take_earlier_build lemnos "$lemnos_rev" "$lemnos_dir"
   if [[ ! ( -f $lemnos_dir/src/.built-from && $(cat "$lemnos_dir/src/.built-from") == "$lemnos_rev" ) ]]; then
     work=$lemnos_dir.partial
     rm -rf "${work:?}"; mkdir -p "$work"

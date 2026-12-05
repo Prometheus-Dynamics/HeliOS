@@ -4,8 +4,8 @@ version = 1
 [source."flasher-lemnos-busybox.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "822f86093e9b9da7948960f8b314c765be032ec8"
-commit = "822f86093e9b9da7948960f8b314c765be032ec8"
+ref = "553b481ccad9dc80d3da047a57df3d5704674313"
+commit = "553b481ccad9dc80d3da047a57df3d5704674313"
 
 [source."flasher-lemnos-orion.root"]
 kind = "image"
@@ -15,8 +15,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."flasher-lemnos-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "822f86093e9b9da7948960f8b314c765be032ec8"
-commit = "822f86093e9b9da7948960f8b314c765be032ec8"
+ref = "553b481ccad9dc80d3da047a57df3d5704674313"
+commit = "553b481ccad9dc80d3da047a57df3d5704674313"
 
 [source."flasher-lemnos-orion.toolchain.cargo"]
 kind = "download"
@@ -46,8 +46,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."flasher-lemnos-restart.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "822f86093e9b9da7948960f8b314c765be032ec8"
-commit = "822f86093e9b9da7948960f8b314c765be032ec8"
+ref = "553b481ccad9dc80d3da047a57df3d5704674313"
+commit = "553b481ccad9dc80d3da047a57df3d5704674313"
 
 [source."flasher-lemnos-restart.toolchain.cargo"]
 kind = "download"
@@ -77,8 +77,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."flasher-lemnosd.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "822f86093e9b9da7948960f8b314c765be032ec8"
-commit = "822f86093e9b9da7948960f8b314c765be032ec8"
+ref = "553b481ccad9dc80d3da047a57df3d5704674313"
+commit = "553b481ccad9dc80d3da047a57df3d5704674313"
 
 [source."flasher-lemnosd.toolchain.cargo"]
 kind = "download"
@@ -144,7 +144,7 @@ commit = "679b9ead7620bbf193620d1ebf56f53c1764d37a"
 
 [source."flasher-rk35xx.os.downloads"]
 kind = "downloads"
-inputs = "sha256:14789991a2a2f85602b061583d1e8936a93fc2c368530351fa2d50d3c26779ae"
+inputs = "sha256:27f2a37ec8aa16299d4f30f5c8b598f9be78c86239ef88373613cda8256dd0cc"
 files = [
   { path = "acl/acl-2.3.2.tar.xz", digest = "sha256:97203a72cae99ab89a067fe2210c1cbf052bc492b479eca7d226d9830883b0bd", hashed = "hash-file", urls = ["https://download.savannah.nongnu.org/releases/acl/acl-2.3.2.tar.xz", "https://sources.buildroot.net/acl/acl-2.3.2.tar.xz", "https://sources.buildroot.net/acl-2.3.2.tar.xz"] },
   { path = "attr/attr-2.5.2.tar.xz", digest = "sha256:f2e97b0ab7ce293681ab701915766190d607a1dba7fae8a718138150b700a70b", hashed = "hash-file", urls = ["http://download.savannah.gnu.org/releases/attr/attr-2.5.2.tar.xz", "https://sources.buildroot.net/attr/attr-2.5.2.tar.xz", "https://sources.buildroot.net/attr-2.5.2.tar.xz"] },
@@ -213,8 +213,8 @@ commit = "5508406582f6f7120dce0c4b3059819a41788db2"
 [source."zero-3e-flasher-board.lemnos"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "822f86093e9b9da7948960f8b314c765be032ec8"
-commit = "822f86093e9b9da7948960f8b314c765be032ec8"
+ref = "553b481ccad9dc80d3da047a57df3d5704674313"
+commit = "553b481ccad9dc80d3da047a57df3d5704674313"
 
 [source."zero-3e-flasher-board.root"]
 kind = "image"

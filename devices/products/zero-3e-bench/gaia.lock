@@ -9,8 +9,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."lemnos-ctl.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "822f86093e9b9da7948960f8b314c765be032ec8"
-commit = "822f86093e9b9da7948960f8b314c765be032ec8"
+ref = "553b481ccad9dc80d3da047a57df3d5704674313"
+commit = "553b481ccad9dc80d3da047a57df3d5704674313"
 
 [source."lemnos-ctl.toolchain.cargo"]
 kind = "download"
@@ -40,8 +40,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."lemnos-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "822f86093e9b9da7948960f8b314c765be032ec8"
-commit = "822f86093e9b9da7948960f8b314c765be032ec8"
+ref = "553b481ccad9dc80d3da047a57df3d5704674313"
+commit = "553b481ccad9dc80d3da047a57df3d5704674313"
 
 [source."lemnos-orion.toolchain.cargo"]
 kind = "download"
@@ -71,8 +71,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."lemnos-slot-init.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "822f86093e9b9da7948960f8b314c765be032ec8"
-commit = "822f86093e9b9da7948960f8b314c765be032ec8"
+ref = "553b481ccad9dc80d3da047a57df3d5704674313"
+commit = "553b481ccad9dc80d3da047a57df3d5704674313"
 
 [source."lemnos-slot-init.toolchain.cargo"]
 kind = "download"
@@ -97,8 +97,8 @@ digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc
 [source."lemnos.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "822f86093e9b9da7948960f8b314c765be032ec8"
-commit = "822f86093e9b9da7948960f8b314c765be032ec8"
+ref = "553b481ccad9dc80d3da047a57df3d5704674313"
+commit = "553b481ccad9dc80d3da047a57df3d5704674313"
 
 [source."lemnosd.root"]
 kind = "image"
@@ -108,8 +108,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."lemnosd.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "822f86093e9b9da7948960f8b314c765be032ec8"
-commit = "822f86093e9b9da7948960f8b314c765be032ec8"
+ref = "553b481ccad9dc80d3da047a57df3d5704674313"
+commit = "553b481ccad9dc80d3da047a57df3d5704674313"
 
 [source."lemnosd.toolchain.cargo"]
 kind = "download"
@@ -199,7 +199,7 @@ commit = "679b9ead7620bbf193620d1ebf56f53c1764d37a"
 
 [source."zero-3e-bench.os.downloads"]
 kind = "downloads"
-inputs = "sha256:bd685cb0abdaf314ffca87efc8ea780a102f66d812edf8ba684a4d26546ee605"
+inputs = "sha256:9946df85dd801424c4c3345c982aa99502ae28029c92b7295b0b42a17750ebaf"
 files = [
   { path = "acl/acl-2.3.2.tar.xz", digest = "sha256:97203a72cae99ab89a067fe2210c1cbf052bc492b479eca7d226d9830883b0bd", hashed = "hash-file", urls = ["https://download.savannah.nongnu.org/releases/acl/acl-2.3.2.tar.xz", "https://sources.buildroot.net/acl/acl-2.3.2.tar.xz", "https://sources.buildroot.net/acl-2.3.2.tar.xz"] },
   { path = "attr/attr-2.5.2.tar.xz", digest = "sha256:f2e97b0ab7ce293681ab701915766190d607a1dba7fae8a718138150b700a70b", hashed = "hash-file", urls = ["http://download.savannah.gnu.org/releases/attr/attr-2.5.2.tar.xz", "https://sources.buildroot.net/attr/attr-2.5.2.tar.xz", "https://sources.buildroot.net/attr-2.5.2.tar.xz"] },
@@ -266,8 +266,8 @@ files = [
 [source."zero-3e-slot-board.lemnos"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "822f86093e9b9da7948960f8b314c765be032ec8"
-commit = "822f86093e9b9da7948960f8b314c765be032ec8"
+ref = "553b481ccad9dc80d3da047a57df3d5704674313"
+commit = "553b481ccad9dc80d3da047a57df3d5704674313"
 
 [source."zero-3e-slot-board.root"]
 kind = "image"
