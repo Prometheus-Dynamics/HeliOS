@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use orion::actions::{ActionCall, Outcome, Target};
-use orion::node::{HostNameNow, Nt4ConfigNow, Nt4ConfigUpdate};
+use orion::node::{Fact, HostNameNow, Nt4ConfigNow, Nt4ConfigUpdate};
 use orion::provider::ResourceState;
 use orion::topics::{Back, FieldId, FieldType, Status, Subscriber};
 use orion::types::ResourceName;
@@ -32,6 +32,11 @@ const POLL_WAIT: Duration = Duration::from_secs(20);
 /// `board_fast` goes out with every new sample of the board's Lemnos values (the IMU's rate), and at least this often.
 const FAST_TICK: Duration = Duration::from_millis(33);
 const FULL_TICK: Duration = Duration::from_secs(1);
+/// How often a session reads the board's facts again, to see whether its serial changed.
+const IDENTITY_TICK: Duration = Duration::from_secs(10);
+/// How often the wait for the serial fact looks again, and how often it says it is still waiting.
+const SERIAL_POLL: Duration = Duration::from_millis(500);
+const SERIAL_SAY: Duration = Duration::from_secs(10);
 const PEER_SCAN_TICK: Duration = Duration::from_secs(5);
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_EDITOR_BYTES: usize = 256 * 1024;
@@ -359,6 +364,27 @@ impl Bridge {
             }
             fleet.devices.insert(board_id.to_owned(), device_json);
             fleet.senders.insert(board_id.to_owned(), tx);
+            fleet.devices.values().cloned().collect()
+        };
+        self.publish(
+            "inventory",
+            json!({
+                "devices": devices,
+                "robots": [],
+                "activity": [],
+            }),
+        );
+    }
+
+    /// Drops a board the bridge knew under an id it no longer has.
+    fn forget_device(&self, board_id: &str) {
+        let devices: Vec<Value> = {
+            let mut fleet = self.fleet.lock().unwrap_or_else(|e| e.into_inner());
+            fleet.devices.remove(board_id);
+            fleet.senders.remove(board_id);
+            if fleet.local_id.as_deref() == Some(board_id) {
+                fleet.local_id = None;
+            }
             fleet.devices.values().cloned().collect()
         };
         self.publish(
@@ -1157,6 +1183,8 @@ struct SessionState {
     values_newest_ns: u128,
     values_rate_hz: Option<f64>,
     board_id: String,
+    /// The serial fact the board id was made from.
+    serial: String,
     node_name: String,
     is_local: bool,
     device_json: Value,
@@ -1204,6 +1232,15 @@ fn run_orion_worker(
         };
 
         bridge.log_line(&format!("connected to Orion ({addr})"));
+        match wait_for_serial(&orion, &bridge, &addr, &cmd_rx, &shutdown) {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(err) => {
+                bridge.log_line(&format!("orion session init failed ({addr}): {err}"));
+                thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+        }
         let mut state = match init_session(&orion, &bridge, &addr, is_primary, self_tx.clone()) {
             Ok(s) => s,
             Err(err) => {
@@ -1212,8 +1249,18 @@ fn run_orion_worker(
                 continue;
             }
         };
+        if let Some(old) = last_board_id.as_deref()
+            && old != state.board_id
+        {
+            bridge.log_line(&format!(
+                "board id changed from {old} to {} ({addr})",
+                state.board_id
+            ));
+            bridge.forget_device(old);
+        }
         last_board_id = Some(state.board_id.clone());
 
+        let mut last_identity = Instant::now();
         let mut last_full = Instant::now() - FULL_TICK;
         let mut last_fast = Instant::now() - FAST_TICK;
         let mut last_peer_scan = Instant::now() - PEER_SCAN_TICK;
@@ -1338,6 +1385,22 @@ fn run_orion_worker(
                 break;
             }
 
+            // The serial is read once the board publishes it; should it change, the session starts again
+            // under the new id, and the old one is dropped.
+            if last_identity.elapsed() >= IDENTITY_TICK {
+                last_identity = Instant::now();
+                if let Ok(node) = orion.node()
+                    && let Some(serial) = board_serial(&node.facts)
+                    && serial != state.serial
+                {
+                    bridge.log_line(&format!(
+                        "the board's serial changed from {} to {serial} ({addr}): starting again",
+                        state.serial
+                    ));
+                    break;
+                }
+            }
+
             // Primary Orion session discovers other Orion boards heard on the robot network!
             if is_primary && last_peer_scan.elapsed() >= PEER_SCAN_TICK {
                 last_peer_scan = Instant::now();
@@ -1439,6 +1502,57 @@ fn drain_cmds_disconnected(rx: &mpsc::Receiver<WorkerCmd>) {
     }
 }
 
+/// The board's serial, as lemnos-orion publishes it (`serial`, or `hardware_serial`).
+fn board_serial(facts: &[Fact]) -> Option<String> {
+    ["serial", "hardware_serial"].iter().find_map(|name| {
+        facts
+            .iter()
+            .find(|f| f.name == *name)
+            .and_then(|f| std::str::from_utf8(&f.value).ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    })
+}
+
+/// Waits, with no limit, until the board publishes its serial: the board id is made from it, and a
+/// name guessed before it comes would be one Atlas cannot find. Calls that come meanwhile are answered
+/// that the board is not ready, and the log says it is waiting. `Ok(false)` on shutdown.
+fn wait_for_serial(
+    orion: &Orion,
+    bridge: &Bridge,
+    addr: &Address,
+    cmd_rx: &mpsc::Receiver<WorkerCmd>,
+    shutdown: &AtomicBool,
+) -> Result<bool, String> {
+    let started = Instant::now();
+    let mut said = None::<Instant>;
+    loop {
+        if shutdown.load(Ordering::Relaxed) {
+            return Ok(false);
+        }
+        let node = orion.node().map_err(|e| e.to_string())?;
+        if board_serial(&node.facts).is_some() {
+            if said.is_some() {
+                bridge.log_line(&format!(
+                    "the board's serial fact came after {} s ({addr})",
+                    started.elapsed().as_secs()
+                ));
+            }
+            return Ok(true);
+        }
+        if said.is_none_or(|at| at.elapsed() >= SERIAL_SAY) {
+            said = Some(Instant::now());
+            bridge.log_line(&format!(
+                "waiting for the board's serial fact (lemnos-orion publishes it) before naming the board ({addr}), {} s so far",
+                started.elapsed().as_secs()
+            ));
+        }
+        drain_cmds_disconnected(cmd_rx);
+        orion.pump(SERIAL_POLL).map_err(|e| e.to_string())?;
+    }
+}
+
 fn init_session(
     orion: &Orion,
     bridge: &Bridge,
@@ -1469,9 +1583,8 @@ fn init_session(
             "raze".to_owned()
         }
     });
-    let serial = fact("serial")
-        .or_else(|| fact("hardware_serial"))
-        .unwrap_or_else(|| node.name.clone());
+    // Never a guess: the session waited for it (`wait_for_serial`).
+    let serial = board_serial(&node.facts).ok_or("the board's serial fact went away")?;
     let board_id = format!("{family}:{serial}");
     let display_name = fact("hostname")
         .or_else(|| fact("product"))
@@ -1575,6 +1688,7 @@ fn init_session(
         values_newest_ns: 0,
         values_rate_hz: None,
         board_id,
+        serial,
         node_name: node.name,
         is_local,
         device_json,
@@ -3045,6 +3159,32 @@ fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The board id is made from the serial fact only: no fact, no id (the session waits for it).
+    #[test]
+    fn the_board_serial_is_a_published_fact_never_the_node_name() {
+        let fact = |name: &str, value: &str| Fact {
+            name: name.to_owned(),
+            ty: 0,
+            value: value.as_bytes().to_vec(),
+        };
+        assert_eq!(board_serial(&[]), None);
+        assert_eq!(
+            board_serial(&[fact("state", "running"), fact("serial", " ")]),
+            None
+        );
+        assert_eq!(
+            board_serial(&[
+                fact("hardware_serial", "h1"),
+                fact("serial", "a317bcbee5226d57\n")
+            ]),
+            Some("a317bcbee5226d57".to_owned())
+        );
+        assert_eq!(
+            board_serial(&[fact("hardware_serial", "h1")]),
+            Some("h1".to_owned())
+        );
+    }
 
     #[test]
     fn a_software_restart_writes_the_ask_or_says_the_board_has_none() {

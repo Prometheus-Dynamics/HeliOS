@@ -10,6 +10,12 @@
 //! - The live data is on topics `<resource>.board_fast`, `.board`, `.settings` and `.jobs`, each with one
 //!   text field `json`: the data the update topic of the same name carries (`GET /updates`).
 //!
+//! - The name is made once the board's id is known (the bridge waits for the board's serial fact), and
+//!   if the id changes, the session ends: the old resource's record is removed, so no Lost record is
+//!   left under a name the board no longer has, and the next session offers the new name.
+//! - An output larger than a frame of the session fails its run with a detail that says so, instead of
+//!   being sent: a call whose answer can be large pages it.
+//!
 //! `POST /call` stays, for the board's own web UI.
 
 use std::sync::Arc;
@@ -51,6 +57,9 @@ const FIELDS: [Field<'static>; 1] = [Field {
 }];
 /// How long the loop waits for a run before it looks at the updates again.
 const TICK: Duration = Duration::from_millis(30);
+/// What a run's finish frame holds besides its output: the call, the outcome, an empty detail and the
+/// frame's own header, with room to spare.
+const FINISH_HEADROOM: usize = 1024;
 
 /// What the Orion side serves: the bridge, or a test's stand-in.
 pub trait Served: Send + Sync + 'static {
@@ -122,8 +131,13 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
         patience: Patience::Within(Duration::from_secs(3)),
         ..Options::default()
     };
+    let client_frame = options.max_frame;
     let orion = Orion::connect_with(address, "helios-api", options)
         .map_err(|err| format!("connect ({address}): {err}"))?;
+    // The largest output a run may send: what fits in a frame both ends take.
+    let output_max = usize::try_from(client_frame.min(orion.welcomed().max_frame))
+        .unwrap_or(usize::MAX)
+        .saturating_sub(FINISH_HEADROOM);
     let name = resource_name(&board_id);
     let resource: ResourceName = name
         .parse()
@@ -161,7 +175,7 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
                 .map_err(|err| format!("declare {full}: {err}"))?,
         );
     }
-    write_record(&orion, &resource, ResourceState::Ready)?;
+    write_record(&orion, &resource, ResourceState::Ready, false)?;
     served.log_line(&format!(
         "orion api: {name}, {} actions, {} topics",
         api::CALLS.len(),
@@ -173,7 +187,16 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
     let mut too_large = [false; TOPICS.len()];
     loop {
         if shutdown.load(Ordering::Relaxed) {
-            let _ = write_record(&orion, &resource, ResourceState::Lost);
+            let _ = write_record(&orion, &resource, ResourceState::Lost, false);
+            return Ok(());
+        }
+        if let Some(now) = served.board_id().filter(|now| *now != board_id) {
+            // The board is someone else now: its old name goes, record and all, and the next session
+            // offers the new one. Ending the session takes the old actions and topics with it.
+            served.log_line(&format!(
+                "orion api: the board id changed from {board_id} to {now}: {name} is removed"
+            ));
+            write_record(&orion, &resource, ResourceState::Lost, true)?;
             return Ok(());
         }
         // A call cannot be stopped, so a cancel is not looked at: the run ends as the call does.
@@ -198,14 +221,15 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
                             &mut registration,
                             call,
                             Err(format!("no thread for it: {err}")),
+                            output_max,
                         )?;
                     }
                 }
-                Err(err) => finish(&mut registration, call, Err(err))?,
+                Err(err) => finish(&mut registration, call, Err(err), output_max)?,
             }
         }
         while let Ok((call, result)) = done_rx.try_recv() {
-            finish(&mut registration, call, result)?;
+            finish(&mut registration, call, result, output_max)?;
         }
 
         let (last, updates) = served.updates_since(seen);
@@ -246,28 +270,39 @@ fn arguments(raw: &[u8]) -> Result<Value, String> {
     }
 }
 
+/// Ends a run with its call's result. An output larger than `output_max` is not sent: the run fails
+/// and says how large it was, and the session goes on.
 fn finish(
     registration: &mut Registration,
     call: u64,
     result: Result<Value, String>,
+    output_max: usize,
 ) -> Result<(), String> {
+    let result = result.and_then(|value| {
+        let output = serde_json::to_vec(&value).unwrap_or_default();
+        if output.len() > output_max {
+            Err(too_large(output.len(), output_max))
+        } else {
+            Ok(output)
+        }
+    });
     let sent = match result {
-        Ok(value) => registration.finish(
-            call,
-            Outcome::Succeeded,
-            &serde_json::to_vec(&value).unwrap_or_default(),
-            "",
-        ),
+        Ok(output) => registration.finish(call, Outcome::Succeeded, &output, ""),
         Err(err) => registration.finish(call, Outcome::Failed, &[], &err),
     };
     sent.map_err(|err| format!("session: {err}"))
 }
 
-/// Writes the resource's record: its actions and topics, by full name.
+fn too_large(len: usize, max: usize) -> String {
+    format!("the answer is {len} bytes, more than a run's output may be ({max} bytes)")
+}
+
+/// Writes the resource's record: its actions and topics, by full name; or, `deleted`, removes it.
 fn write_record(
     orion: &Orion,
     resource: &ResourceName,
     state: ResourceState,
+    deleted: bool,
 ) -> Result<(), String> {
     let name = resource.as_str();
     let actions: Vec<String> = api::CALLS
@@ -303,7 +338,7 @@ fn write_record(
             class: RecordClass::Resource,
             key: name,
             stamp: HlcTimestamp::ZERO,
-            deleted: false,
+            deleted,
             value: Bytes(&value[..len]),
         }])
         .map(|_| ())
@@ -330,13 +365,24 @@ mod tests {
     const BOARD: &str = "raze:T1";
     const RESOURCE: &str = "helios-raze-T1";
 
-    /// A board API with two calls, and updates a test pushes.
-    #[derive(Default)]
+    /// A board API with three calls, a board id a test sets, and updates a test pushes.
     struct Fake {
+        board_id: Mutex<Option<String>>,
         updates: Mutex<Vec<Update>>,
     }
 
     impl Fake {
+        fn new(board_id: Option<&str>) -> Self {
+            Self {
+                board_id: Mutex::new(board_id.map(str::to_owned)),
+                updates: Mutex::default(),
+            }
+        }
+
+        fn set_board_id(&self, board_id: &str) {
+            *self.board_id.lock().unwrap() = Some(board_id.to_owned());
+        }
+
         fn push(&self, topic: &str, data: Value) {
             self.updates.lock().unwrap().push(Update {
                 topic: topic.to_owned(),
@@ -347,12 +393,14 @@ mod tests {
 
     impl Served for Fake {
         fn board_id(&self) -> Option<String> {
-            Some(BOARD.to_owned())
+            self.board_id.lock().unwrap().clone()
         }
 
         fn call(&self, name: &str, args: Value) -> Result<Value, String> {
             match name {
                 "snapshot" => Ok(json!({ "args": args })),
+                // More than a frame: what `board.pipeline.catalog` once answered in one go.
+                "board.pipeline.catalog" => Ok(json!({ "nodes": "x".repeat(100 * 1024) })),
                 _ => Err(format!("{name} failed here")),
             }
         }
@@ -370,10 +418,14 @@ mod tests {
     }
 
     fn run(orion: &Orion, name: &str, args: &[u8]) -> Finished {
+        run_on(orion, RESOURCE, name, args)
+    }
+
+    fn run_on(orion: &Orion, resource: &str, name: &str, args: &[u8]) -> Finished {
         orion
             .run(&ActionCall {
                 name,
-                target: Target::Resource(RESOURCE.parse().unwrap()),
+                target: Target::Resource(resource.parse().unwrap()),
                 args,
                 deadline_ms: 10_000,
                 detached: false,
@@ -400,7 +452,7 @@ mod tests {
     #[test]
     fn calls_are_actions_and_updates_are_topics_of_the_board_resource() {
         let board = TestBoard::start("helios-api-orion");
-        let fake = Arc::new(Fake::default());
+        let fake = Arc::new(Fake::new(Some(BOARD)));
         fake.push("board_fast:raze:T1", json!({ "ts_ms": 1 }));
         fake.push("board_fast:raze:T9", json!({ "ts_ms": 9 }));
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -448,6 +500,17 @@ mod tests {
         assert_eq!(bad.outcome, Outcome::Failed);
         assert!(bad.detail.contains("JSON object"), "{}", bad.detail);
 
+        // An answer larger than a frame fails that run, and the session goes on.
+        let big = run(&atlas, "board.pipeline.catalog", b"{}");
+        assert_eq!(big.outcome, Outcome::Failed);
+        assert!(
+            big.detail.contains("more than a run's output may be"),
+            "{}",
+            big.detail
+        );
+        let after = run(&atlas, "snapshot", b"{}");
+        assert_eq!(after.outcome, Outcome::Succeeded, "{}", after.detail);
+
         let mut fast = atlas.subscribe(&format!("{RESOURCE}.board_fast")).unwrap();
         fake.push("board_fast:raze:T1", json!({ "ts_ms": 2 }));
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -461,6 +524,80 @@ mod tests {
             assert!(Instant::now() < deadline, "board_fast says {latest:?}");
             let _ = fast.wait(Duration::from_millis(100));
         }
+        shutdown.store(true, Ordering::Relaxed);
+    }
+
+    /// The names of the `helios-` resources the board lists, and their states.
+    fn helios_resources(atlas: &Orion) -> Vec<(String, ResourceState)> {
+        let mut found: Vec<_> = atlas
+            .resources("helios-")
+            .unwrap()
+            .into_iter()
+            .filter(|found| found.name.starts_with("helios-"))
+            .map(|found| (found.name, found.state))
+            .collect();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        found
+    }
+
+    fn wait_for(atlas: &Orion, want: &[(&str, ResourceState)]) {
+        let want: Vec<(String, ResourceState)> =
+            want.iter().map(|(n, s)| ((*n).to_owned(), *s)).collect();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let found = helios_resources(atlas);
+            if found == want {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the board lists {found:?}, not {want:?}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// The board's id comes late and then changes: nothing is offered before it, and the old name is
+    /// removed, record and actions, when the new one comes.
+    #[test]
+    fn a_late_board_id_is_waited_for_and_a_changed_one_replaces_the_old_name() {
+        let board = TestBoard::start("helios-api-late-id");
+        let fake = Arc::new(Fake::new(None));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        spawn(
+            Arc::clone(&fake) as Arc<dyn Served>,
+            board.address(),
+            Arc::clone(&shutdown),
+        );
+        let atlas = board.connect("atlas").unwrap();
+
+        thread::sleep(Duration::from_millis(500));
+        assert_eq!(
+            helios_resources(&atlas),
+            [],
+            "offered before the id was known"
+        );
+
+        fake.set_board_id("raze:A");
+        wait_for(&atlas, &[("helios-raze-A", ResourceState::Ready)]);
+        let first = run_on(&atlas, "helios-raze-A", "snapshot", b"{}");
+        assert_eq!(first.outcome, Outcome::Succeeded, "{}", first.detail);
+
+        fake.set_board_id("raze:B");
+        wait_for(&atlas, &[("helios-raze-B", ResourceState::Ready)]);
+        let second = run_on(&atlas, "helios-raze-B", "snapshot", b"{}");
+        assert_eq!(second.outcome, Outcome::Succeeded, "{}", second.detail);
+        let old = atlas.run(&ActionCall {
+            name: "snapshot",
+            target: Target::Resource("helios-raze-A".parse().unwrap()),
+            args: b"{}",
+            deadline_ms: 2_000,
+            detached: false,
+        });
+        let answered = old.is_ok_and(|mut run| {
+            matches!(run.finish(Duration::from_secs(5)), Ok(done) if done.outcome == Outcome::Succeeded)
+        });
+        assert!(!answered, "the old name still answers");
         shutdown.store(true, Ordering::Relaxed);
     }
 }

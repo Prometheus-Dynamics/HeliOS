@@ -122,7 +122,7 @@ impl PipelineBridge {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match name {
             "board.pipeline.list" => self.cmd_list(&mut guard),
-            "board.pipeline.catalog" => self.cmd_catalog(&mut guard),
+            "board.pipeline.catalog" => self.cmd_catalog(&mut guard, args),
             "board.pipeline.activate" => self.cmd_activate(&mut guard, args),
             "board.pipeline.stop" => self.cmd_stop(&mut guard),
             "board.pipeline.deploy" => self.cmd_deploy(&mut guard, args),
@@ -540,35 +540,48 @@ impl PipelineBridge {
         }))
     }
 
-    fn cmd_catalog(&self, inner: &mut Inner) -> Result<Value, String> {
+    /// One page of the nodes a pipeline can use, after node id `after` (none: from the first). A page
+    /// holds whole nodes up to [`CATALOG_PAGE_BYTES`] of JSON; `next` is the id to ask after for the
+    /// next page, null on the last.
+    fn cmd_catalog(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
         let client = match self.ensure_client(inner) {
             Ok(c) => c,
             Err(reason) => return Ok(json!({ "available": false, "reason": reason, "nodes": [] })),
         };
-        let mut all_nodes = Vec::new();
-        let mut after: Option<String> = None;
-        for _ in 0..32 {
+        let mut page = CatalogPage::default();
+        let mut after = args
+            .get("after")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        loop {
             let insp = client
                 .inspect(InspectTarget::Nodes {
                     plugin: None,
                     prefix: None,
                     after: after.clone(),
-                    limit: 256,
+                    limit: 64,
                 })
                 .map_err(|e| format!("inspect nodes failed: {e}"))?;
-            let page = djson::inspection(&insp);
-            if let Some(arr) = page.get("nodes").and_then(Value::as_array) {
-                all_nodes.extend(arr.iter().cloned());
+            let listed = djson::inspection(&insp);
+            let nodes = listed.get("nodes").and_then(Value::as_array);
+            let more = listed
+                .get("next")
+                .and_then(Value::as_str)
+                .filter(|id| !id.is_empty());
+            if page.fill(nodes.map_or(&[][..], Vec::as_slice)) {
+                break;
             }
-            match page.get("next").and_then(Value::as_str) {
-                Some(next_id) if !next_id.is_empty() => after = Some(next_id.to_owned()),
-                _ => break,
+            match more {
+                Some(id) => after = Some(id.to_owned()),
+                None => break,
             }
         }
         Ok(json!({
             "available": true,
-            "count": all_nodes.len(),
-            "nodes": all_nodes,
+            "count": page.nodes.len(),
+            "nodes": page.nodes,
+            "next": page.next,
         }))
     }
 
@@ -592,6 +605,41 @@ impl PipelineBridge {
             "detections": payload.get("detections").cloned().unwrap_or_else(|| json!([])),
             "poses": payload.get("poses").cloned().unwrap_or_else(|| json!([])),
         }))
+    }
+}
+
+/// The most node JSON one catalog page holds: well inside a frame of an Orion session (64 KiB), which
+/// a run's whole output must fit.
+const CATALOG_PAGE_BYTES: usize = 32 * 1024;
+
+/// A catalog page being filled.
+#[derive(Default)]
+struct CatalogPage {
+    nodes: Vec<Value>,
+    bytes: usize,
+    /// The id of the last node taken, once the page is full and more nodes follow.
+    next: Option<String>,
+}
+
+impl CatalogPage {
+    /// Takes nodes in order while they fit; true once the page is full (`next` set). A page always takes
+    /// its first node, however large, so paging goes on.
+    fn fill(&mut self, nodes: &[Value]) -> bool {
+        for node in nodes {
+            let len = serde_json::to_vec(node).map_or(0, |b| b.len()) + 1;
+            if !self.nodes.is_empty() && self.bytes + len > CATALOG_PAGE_BYTES {
+                self.next = self
+                    .nodes
+                    .last()
+                    .and_then(|n| n.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                return true;
+            }
+            self.bytes += len;
+            self.nodes.push(node.clone());
+        }
+        false
     }
 }
 
@@ -809,6 +857,40 @@ pub fn build_apriltag_graph_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Pages hold whole nodes up to the byte budget, and `next` is the last node's id, the cursor the
+    /// next page starts after; together the pages are every node once.
+    #[test]
+    fn catalog_pages_fit_and_cover_every_node() {
+        let nodes: Vec<Value> = (0..300)
+            .map(|i| json!({ "id": format!("n{i:03}"), "description": "d".repeat(400) }))
+            .collect();
+        let mut seen = Vec::new();
+        let mut start = 0;
+        loop {
+            let mut page = CatalogPage::default();
+            let full = page.fill(&nodes[start..]);
+            let text =
+                serde_json::to_vec(&json!({ "nodes": page.nodes, "next": page.next })).unwrap();
+            assert!(
+                text.len() <= CATALOG_PAGE_BYTES + 128,
+                "{} bytes",
+                text.len()
+            );
+            seen.extend(page.nodes.iter().cloned());
+            if !full {
+                assert_eq!(page.next, None);
+                break;
+            }
+            let next = page.next.unwrap();
+            start = nodes.iter().position(|n| n["id"] == next.as_str()).unwrap() + 1;
+        }
+        assert_eq!(seen, nodes);
+
+        let mut huge = CatalogPage::default();
+        assert!(!huge.fill(&[json!({ "id": "big", "description": "x".repeat(40_000) })]));
+        assert_eq!(huge.nodes.len(), 1);
+    }
 
     #[test]
     fn builds_valid_apriltag_graph_doc_json() {

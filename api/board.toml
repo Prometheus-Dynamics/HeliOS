@@ -416,8 +416,10 @@ ok = "pipeline_list"
 [[call]]
 name = "board.pipeline.catalog"
 module = "vision"
-summary = "The nodes a pipeline can use"
-args = []
+summary = "The nodes a pipeline can use, a page at a time: ask again after `next` until it is null"
+args = [
+  { name = "after", type = "string", default = "" },
+]
 ok = "pipeline_catalog"
 
 [[call]]
@@ -672,7 +674,7 @@ fields = [
 ]
 
 [shape.pipeline_catalog]
-fields = [{ name = "available", type = "bool" }, { name = "reason", type = "?string" }, { name = "count", type = "?u64" }, { name = "nodes", type = "[json]" }]
+fields = [{ name = "available", type = "bool" }, { name = "reason", type = "?string" }, { name = "count", type = "?u64" }, { name = "nodes", type = "[json]" }, { name = "next", type = "?string" }]
 
 [shape.pipeline_stopped]
 fields = [{ name = "ok", type = "bool" }, { name = "stopped", type = "?string" }, { name = "run_id", type = "?u64" }]

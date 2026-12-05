@@ -865,8 +865,12 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.pipeline.catalog",
         module: Module::Vision,
-        summary: "The nodes a pipeline can use",
-        args: &[],
+        summary: "The nodes a pipeline can use, a page at a time: ask again after `next` until it is null",
+        args: &[Arg {
+            name: "after",
+            ty: "string",
+            default: Some(""),
+        }],
         ok: "pipeline_catalog",
     },
     Call {
@@ -1671,6 +1675,10 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "nodes",
                 ty: "[json]",
+            },
+            Field {
+                name: "next",
+                ty: "?string",
             },
         ],
     },
