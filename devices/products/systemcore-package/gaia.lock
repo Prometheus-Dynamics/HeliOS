@@ -40,7 +40,7 @@ digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc
 [source."systemcore-helios-ui.files"]
 kind = "tree"
 path = "components/systemcore-helios-ui/files"
-digest = "sha256:d847d90fe0d89b8062ab5c417f760f04430b359a0cbae6b25f30603d4845efc4"
+digest = "sha256:d494b7ca5c538ce4841873fcd7979f746dca0240a4e8ce842c889d9be1f827e0"
 
 [source."systemcore-lemnos-orion.root"]
 kind = "image"

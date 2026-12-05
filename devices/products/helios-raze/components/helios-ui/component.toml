@@ -1,4 +1,4 @@
-# On-board Atlas Web Mode UI (Pass 12 b6dba9a4) served by helios-api on :5800.
+# On-board Atlas Web Mode UI (Pass 13 e4a8c25e) served by helios-api on :5800.
 version = 1
 name = "helios-ui"
 description = "Atlas Web Mode SPA assets installed into /usr/share/helios-ui for helios-api :5800"
@@ -109,18 +109,18 @@ to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-ext-600-normal-DOrvGEcy.wo
 mode = "0644"
 
 [[install]]
-from = { file = "files/assets/index-BKSTRs1v.css" }
-to = "/usr/share/helios-ui/assets/index-BKSTRs1v.css"
+from = { file = "files/assets/index-B-6OmGMQ.js" }
+to = "/usr/share/helios-ui/assets/index-B-6OmGMQ.js"
 mode = "0644"
 
 [[install]]
-from = { file = "files/assets/index-DHlMw9_p.js" }
-to = "/usr/share/helios-ui/assets/index-DHlMw9_p.js"
+from = { file = "files/assets/index-Cnj8FSzP.css" }
+to = "/usr/share/helios-ui/assets/index-Cnj8FSzP.css"
 mode = "0644"
 
 [[install]]
-from = { file = "files/assets/studioScene-DxHBYYz-.js" }
-to = "/usr/share/helios-ui/assets/studioScene-DxHBYYz-.js"
+from = { file = "files/assets/studioScene-w6z-nZgA.js" }
+to = "/usr/share/helios-ui/assets/studioScene-w6z-nZgA.js"
 mode = "0644"
 
 [[install]]
@@ -137,3 +137,4 @@ mode = "0644"
 from = { file = "files/models/raze-case.glb" }
 to = "/usr/share/helios-ui/models/raze-case.glb"
 mode = "0644"
+
