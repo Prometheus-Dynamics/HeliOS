@@ -16,6 +16,7 @@
 # file bytes. The Xtensa linker scripts add two such sections that hold no data of ours, the stack and a placeholder
 # for the flash-mapped code (.rotext_dummy), so the two S3 images leave them out (`ram_exclude`); .rwdata_dummy stays
 # in, since its bytes are the code loaded into RAM. The fleet totals are the sums of the per-board budgets.
+# Re-measured since: the P4's .rodata at HeliOS b2cdc90a (95,040 B, with the Orion device's call table and topics).
 #
 # The firmware depends on Eidos, a private repository: a real build gives Gaia a clone of it,
 #   scripts/build-product.sh helios-mcu --jobs 6 --git-local https://github.com/Prometheus-Dynamics/Eidos.git=<clone>
@@ -146,7 +147,7 @@ skip_padding = true
 max_bytes = 905216
 max_flash_bytes = 831488
 max_ram_bytes = 360448
-section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=4K,.text=624K,.rodata=92K,.data=12K,.bss=276K"
+section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=4K,.text=624K,.rodata=104K,.data=12K,.bss=276K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,__addsf3,__subsf3,__mulsf3,__divsf3,malloc,printf,std::"
 
 # The fleet: every image above that gives a manifest and an image, in this order. The hints say how a
