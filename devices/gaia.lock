@@ -1,7 +1,9 @@
 # The Gaia `next` commit the descriptions in devices/ are checked with, read by
 # scripts/check-devices.sh. This is HeliOS's pin, written by hand. It is not Gaia's
 # lock: each product's own gaia.lock is written by `gaia lock`.
-# Moved to 6be1a071 (2026-12-05, MCU step 1): Gaia next with one job pool for the whole build (`--jobs N` is the
+# Moved to 37a67651 (2026-12-05, MCU step 1): Gaia next with `esp-flash-ota-web` (the firmware with the web UI in its
+# own partition, for MCU step 8), on top of what 6be1a071 brought:
+# Gaia next with one job pool for the whole build (`--jobs N` is the
 # budget cargo, Buildroot and the kernel take from; c06ab2fb), the exact static RAM count of a firmware
 # (`ram_exclude`, which the two ESP32-S3 images set), and the `.flash` file carrying Lemnos's first-flash record,
 # signed when the product names a key (raze-base, zero-3e-bench) and the key is given. Before: 162c1512.
@@ -139,4 +141,4 @@
 # disk), config-dir #151, slot-disk-blobs #152 (the first flash carries the bootloader areas).
 version = 1
 url = "https://github.com/Prometheus-Dynamics/Gaia-Image-Builder.git"
-commit = "6be1a0710db241fe2cb24be4d9dbf959a7acd9d8"
+commit = "37a676514d583551f4ec386f5aed2638bdc87922"
