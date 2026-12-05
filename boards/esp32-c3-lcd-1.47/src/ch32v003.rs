@@ -11,7 +11,6 @@
 //! hardware revision (`0x24` CH32V003 + `0x6A`/`0x6B` QMI8658) on boot.
 
 use embedded_hal::{delay::DelayNs, i2c::I2c};
-use esp_println::println;
 
 /// 7-bit I2C address of the CH32V003 IO expander (`U7`).
 pub const EXIO_ADDR: u8 = 0x24;
@@ -36,27 +35,27 @@ const INIT_OUTPUT_LATCH: u8 = 0xF7;
 pub fn scan_i2c_bus<I2C: I2c>(i2c: &mut I2C, delay: &mut impl DelayNs) -> bool {
     let mut found_exio = false;
     let mut count = 0usize;
-    println!("I2C0 scan (SCL=GPIO3, SDA=GPIO4, 0x08..=0x77):");
+    helios_mcu::log!("I2C0 scan (SCL=GPIO3, SDA=GPIO4, 0x08..=0x77):");
     for addr in 0x08u8..=0x77 {
         let mut dummy = [0u8; 1];
         let ack = i2c.write(addr, &[]).is_ok() || i2c.read(addr, &mut dummy).is_ok();
         if ack {
             count += 1;
-            println!("  I2C ACK at 0x{:02x}", addr);
+            helios_mcu::log!("  I2C ACK at 0x{:02x}", addr);
             if addr == EXIO_ADDR {
                 found_exio = true;
             }
             if addr == 0x6A || addr == 0x6B {
                 let mut who = [0u8; 1];
                 match i2c.write_read(addr, &[0x00], &mut who) {
-                    Ok(()) => println!("    QMI8658 probe @ 0x{:02x}: WHO_AM_I=0x{:02x} (expect 0x05)", addr, who[0]),
-                    Err(_) => println!("    QMI8658 probe @ 0x{:02x}: WHO_AM_I read failed", addr),
+                    Ok(()) => helios_mcu::log!("    QMI8658 probe @ 0x{:02x}: WHO_AM_I=0x{:02x} (expect 0x05)", addr, who[0]),
+                    Err(_) => helios_mcu::log!("    QMI8658 probe @ 0x{:02x}: WHO_AM_I read failed", addr),
                 }
             }
             delay.delay_ms(2);
         }
     }
-    println!("I2C0 scan complete: {} device(s) found (0x24 EXIO present={})", count, found_exio);
+    helios_mcu::log!("I2C0 scan complete: {} device(s) found (0x24 EXIO present={})", count, found_exio);
     found_exio
 }
 
@@ -137,8 +136,8 @@ impl<I2C: I2c> Ch32v003Expander<I2C> {
         ] {
             let mut val = [0u8; 1];
             match self.i2c.write_read(EXIO_ADDR, &[reg], &mut val) {
-                Ok(()) => println!("  EXIO {}: 0x{:02x}", name, val[0]),
-                Err(_) => println!("  EXIO {}: read failed", name),
+                Ok(()) => helios_mcu::log!("  EXIO {}: 0x{:02x}", name, val[0]),
+                Err(_) => helios_mcu::log!("  EXIO {}: read failed", name),
             }
             delay.delay_ms(2);
         }

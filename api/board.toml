@@ -12,8 +12,13 @@
 #                 preview frames, one part per new frame.
 #   GET /health   {"status": "ok", "service": SERVICE, "version": VERSION}
 #   GET /v1/info  {"product", "version", "arch", "ui", "bridge", "stack": [..], "modules": [..]}
-# On a microcontroller the same call also arrives as an Orion device action of the same name (the payload is ARGS as
-# JSON), and the update topics as Orion device topics.
+# On a microcontroller the board is an Orion device on its USB serial port, which carries nothing else (its log is
+# served by support.logs, board.logs.fetch and board.journal). Its resource is `helios-<board>-<chip id, 12 hex>`.
+#   calls     each call of a module the board has is an action of that resource, of the same name: its arguments
+#             are ARGS as a JSON object (absent: each takes its default), its output RESULT as JSON; a call that
+#             fails fails with TEXT as its detail.
+#   topics    each update topic is a device topic with one text field `json` holding DATA: `board_fast:<id>` is
+#             `<resource>.board_fast`, `board:<id>` is `<resource>.board`, `settings` is `<resource>.settings`.
 #
 # The format:
 #   [[call]]   name, module (what a board must have to serve it), summary, args, ok.
@@ -25,8 +30,8 @@
 #   types      string, bool, u8, u32, u64, f64, json (any JSON value), null, [T] (array), T|U, a shape's name.
 version = 1
 
-# The modules a board can have. A board states its set (devices/boards/<board>/board.toml for an MCU; a Linux board
-# has all of them) and reports it in /v1/info.
+# The modules a board can have. A board states its set (an MCU in its firmware's `Board::MODULES`, core and board
+# today; a Linux board has all of them) and reports it in /v1/info.
 modules = ["core", "board", "files", "camera", "vision", "calibration", "nt4", "hostname", "slots", "hardware"]
 
 # ---------------------------------------------------------------------------------------------------------- core

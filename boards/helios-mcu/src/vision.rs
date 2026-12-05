@@ -275,7 +275,20 @@ pub fn run_bench_suite<C: Clock, E: BandExecutor>(
     buf: &'static mut [u8],
     heap_used_fn: fn() -> usize,
 ) -> (&'static mut [u8], BenchRow) {
-    run_bench_suite_inner(clock, exec, spec, buf, heap_used_fn)
+    run_bench_suite_inner(clock, exec, spec, buf, heap_used_fn, &mut || {})
+}
+
+/// As [`run_bench_suite`], calling `between` before each of its frames: the loop keeps its Orion link alive with
+/// it while a suite runs.
+pub fn run_bench_suite_with<C: Clock, E: BandExecutor>(
+    clock: &C,
+    exec: &E,
+    spec: BenchSuiteSpec,
+    buf: &'static mut [u8],
+    heap_used_fn: fn() -> usize,
+    between: &mut dyn FnMut(),
+) -> (&'static mut [u8], BenchRow) {
+    run_bench_suite_inner(clock, exec, spec, buf, heap_used_fn, between)
 }
 
 #[inline(never)]
@@ -302,6 +315,7 @@ fn run_bench_suite_inner<C: Clock, E: BandExecutor>(
     spec: BenchSuiteSpec,
     buf: &'static mut [u8],
     heap_used_fn: fn() -> usize,
+    between: &mut dyn FnMut(),
 ) -> (&'static mut [u8], BenchRow) {
     let BenchSuiteSpec {
         label,
@@ -360,6 +374,7 @@ fn run_bench_suite_inner<C: Clock, E: BandExecutor>(
     let mut last_n = 0usize;
 
     for step in 0..6usize {
+        between();
         let dx = step * step_dx;
         let dy = step * step_dy;
         let placements = [
@@ -903,14 +918,8 @@ pub fn run_btc4_clip_replay<C: Clock, E: BandExecutor>(
     )
 }
 
-/// 4-byte wire magic prefix for live USB `BTC4` camera frames (`P4 -> host -> S3` fan-out).
-pub const BTC4_WIRE_MAGIC: [u8; 4] = *b"BTC4";
-
-/// Wire header size in bytes: `magic[4] | width:u16 LE | height:u16 LE | seq:u32 LE | crc32c:u32 LE`.
-pub const BTC4_WIRE_HDR_BYTES: usize = 16;
-
 /// Pure `#![no_std]` Castagnoli CRC-32C (`0x82F6_3B78` reflected polynomial), matching Gaia
-/// `gaia.firmware.clip-bundle` and `scripts/usb-camera-relay.py` bit-for-bit.
+/// `gaia.firmware.clip-bundle` bit-for-bit.
 const CRC32C_TABLE: [u32; 256] = {
     let mut table = [0u32; 256];
     let mut i = 0usize;
@@ -938,165 +947,6 @@ pub const fn crc32c(data: &[u8]) -> u32 {
         i += 1;
     }
     !crc
-}
-
-/// Writes a 16-byte `BTC4` wire header into `hdr` for `payload` and returns its Castagnoli CRC-32C.
-pub fn write_btc4_wire_header(
-    hdr: &mut [u8; BTC4_WIRE_HDR_BYTES],
-    width: u16,
-    height: u16,
-    seq: u32,
-    payload: &[u8],
-) -> u32 {
-    let crc = crc32c(payload);
-    hdr[0..4].copy_from_slice(&BTC4_WIRE_MAGIC);
-    hdr[4..6].copy_from_slice(&width.to_le_bytes());
-    hdr[6..8].copy_from_slice(&height.to_le_bytes());
-    hdr[8..12].copy_from_slice(&seq.to_le_bytes());
-    hdr[12..16].copy_from_slice(&crc.to_le_bytes());
-    crc
-}
-
-/// Verified metadata for one received live `BTC4` frame over USB-Serial.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Btc4WireMeta {
-    pub width: u16,
-    pub height: u16,
-    pub seq: u32,
-    pub crc32c: u32,
-    pub payload_len: usize,
-}
-
-/// Zero-allocation incremental parser for live `BTC4` USB camera streams (`P4 -> host -> S3`).
-///
-/// Resynchronizes automatically on `b"BTC4"`, validates frame dimensions against `payload_buf.len()`,
-/// and verifies Castagnoli CRC-32C fail-closed before yielding [`Btc4WireMeta`].
-pub struct UsbBtc4Receiver {
-    hdr: [u8; BTC4_WIRE_HDR_BYTES],
-    hdr_pos: usize,
-    payload_pos: usize,
-    expected_len: usize,
-    pending_w: u16,
-    pending_h: u16,
-    pending_seq: u32,
-    pending_crc: u32,
-    pub frames_ok: u32,
-    pub crc_errors: u32,
-}
-
-impl UsbBtc4Receiver {
-    pub const fn new() -> Self {
-        Self {
-            hdr: [0u8; BTC4_WIRE_HDR_BYTES],
-            hdr_pos: 0,
-            payload_pos: 0,
-            expected_len: 0,
-            pending_w: 0,
-            pending_h: 0,
-            pending_seq: 0,
-            pending_crc: 0,
-            frames_ok: 0,
-            crc_errors: 0,
-        }
-    }
-
-    /// Returns `true` when the parser is actively accumulating a header or frame payload.
-    #[inline]
-    pub const fn is_receiving(&self) -> bool {
-        self.hdr_pos > 0 || self.expected_len > 0
-    }
-
-    /// Resets any partially received frame (e.g. after a USB idle timeout) while preserving counters.
-    #[inline]
-    pub fn reset_partial(&mut self) {
-        self.hdr_pos = 0;
-        self.payload_pos = 0;
-        self.expected_len = 0;
-    }
-
-    /// Feeds one incoming byte from USB-Serial-JTAG / UART RX FIFO into the state machine.
-    /// Returns `Some(Btc4WireMeta)` when a complete CRC-32C-verified frame is ready in
-    /// `payload_buf[..meta.payload_len]`.
-    #[inline]
-    pub fn push_byte(&mut self, byte: u8, payload_buf: &mut [u8]) -> Option<Btc4WireMeta> {
-        if self.expected_len == 0 {
-            if self.hdr_pos < 4 {
-                if byte == BTC4_WIRE_MAGIC[self.hdr_pos] {
-                    self.hdr[self.hdr_pos] = byte;
-                    self.hdr_pos += 1;
-                } else if byte == BTC4_WIRE_MAGIC[0] {
-                    self.hdr[0] = byte;
-                    self.hdr_pos = 1;
-                } else {
-                    self.hdr_pos = 0;
-                }
-                return None;
-            }
-            self.hdr[self.hdr_pos] = byte;
-            self.hdr_pos += 1;
-            if self.hdr_pos == BTC4_WIRE_HDR_BYTES {
-                let w = u16::from_le_bytes([self.hdr[4], self.hdr[5]]);
-                let h = u16::from_le_bytes([self.hdr[6], self.hdr[7]]);
-                let seq = u32::from_le_bytes([
-                    self.hdr[8],
-                    self.hdr[9],
-                    self.hdr[10],
-                    self.hdr[11],
-                ]);
-                let crc = u32::from_le_bytes([
-                    self.hdr[12],
-                    self.hdr[13],
-                    self.hdr[14],
-                    self.hdr[15],
-                ]);
-                let payload_len = ((usize::from(w) + 3) / 4)
-                    .saturating_mul((usize::from(h) + 3) / 4)
-                    .saturating_mul(4);
-                self.hdr_pos = 0;
-                if w >= 16 && h >= 16 && payload_len > 0 && payload_len <= payload_buf.len() {
-                    self.pending_w = w;
-                    self.pending_h = h;
-                    self.pending_seq = seq;
-                    self.pending_crc = crc;
-                    self.expected_len = payload_len;
-                    self.payload_pos = 0;
-                } else {
-                    self.crc_errors = self.crc_errors.saturating_add(1);
-                }
-            }
-            return None;
-        }
-
-        payload_buf[self.payload_pos] = byte;
-        self.payload_pos += 1;
-        if self.payload_pos < self.expected_len {
-            return None;
-        }
-
-        let len = self.expected_len;
-        self.expected_len = 0;
-        self.payload_pos = 0;
-        let actual_crc = crc32c(&payload_buf[..len]);
-        if actual_crc == self.pending_crc {
-            self.frames_ok = self.frames_ok.saturating_add(1);
-            Some(Btc4WireMeta {
-                width: self.pending_w,
-                height: self.pending_h,
-                seq: self.pending_seq,
-                crc32c: actual_crc,
-                payload_len: len,
-            })
-        } else {
-            self.crc_errors = self.crc_errors.saturating_add(1);
-            None
-        }
-    }
-}
-
-impl Default for UsbBtc4Receiver {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 /// Per-frame timing and detection report for a live `BTC4` USB camera frame decoded and run

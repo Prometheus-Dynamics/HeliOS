@@ -90,10 +90,6 @@ boards/scripts/esp-ports.sh
 ## Tools
 
 - `scripts/esp-ports.sh`: the serial ports that belong to these boards.
-- `scripts/usb-camera-relay.py`: relays the P4 board's camera stream to the other boards over USB.
-- `tools/m3-bridge`: a host program that connects the C5 board to Orion over serial, sends it Daedalus
-  parameter updates and publishes its frames on a Styx socket. Its own workspace, with git pins like
-  the firmware's (`scripts/check.sh boards m3-bridge`).
 - `bench/`: the vision bench. `esp32-p4-cv-bench` is its firmware, `p4-cv-bench-host.py` runs it from
   the host and sends it its input frames, `capture-ov5647-clip.py` records a clip from the P4 board's
   camera into `fixtures/clips/` (run it from `boards/`).

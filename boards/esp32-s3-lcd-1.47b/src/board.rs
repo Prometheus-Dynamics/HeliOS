@@ -1,7 +1,5 @@
 //! The Waveshare ESP32-S3-LCD-1.47B as the HeliOS core sees it: its facts and the drivers `main` brought up.
 
-use core::fmt;
-
 use embedded_hal::delay::DelayNs;
 use embedded_hal_bus::spi::{ExclusiveDevice, NoDelay};
 use esp_alloc::MemoryCapability;
@@ -12,7 +10,6 @@ use esp_hal::{
     i2c::master::I2c,
     spi::master::Spi,
 };
-use esp_println::println;
 use helios_mcu::{
     Attitude, Board, HeapUse, Screen,
     dashboard::{BoardCaps, PixelOrder},
@@ -70,7 +67,7 @@ impl Screen for S3Screen<'_> {
         {
             // The first failure and every 1024th after it, so a broken panel is seen without flooding the log.
             if self.failed_sends.is_multiple_of(1024) {
-                println!(
+                helios_mcu::log!(
                     "WARNING: ST7789 send of rows {y0}..{y1} failed ({} so far)",
                     self.failed_sends + 1
                 );
@@ -122,6 +119,7 @@ impl<'d> Board for S3Board<'d> {
     };
     // The dashboard's SRAM is the internal heap: the static buffers are in PSRAM.
     const STATIC_SRAM_KB: u32 = 0;
+    const CAN_RESTART: bool = true;
     const STATIC_PSRAM_KB: u32 = (PSRAM_STATIC_BYTES / 1024) as u32;
 
     type Clock = EspClock;
@@ -155,20 +153,20 @@ impl<'d> Board for S3Board<'d> {
         })
     }
 
-    fn log(&mut self, line: fmt::Arguments<'_>) {
-        println!("{line}");
-    }
-
     fn serial_read(&mut self, buf: &mut [u8]) -> usize {
         self.serial.read(buf)
     }
 
-    fn serial_write(&mut self, text: &str) {
-        self.serial.write(text);
+    fn serial_write(&mut self, bytes: &[u8]) -> usize {
+        self.serial.write(bytes)
     }
 
-    fn serial_flush(&mut self) {
-        self.serial.flush();
+    fn chip_id(&mut self) -> u64 {
+        helios_mcu::esp::system::chip_id()
+    }
+
+    fn restart(&mut self) {
+        helios_mcu::esp::system::restart()
     }
 
     fn set_led(&mut self, [r, g, b]: [u8; 3]) {

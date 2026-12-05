@@ -40,7 +40,6 @@ use esp_hal::{
     },
     time::Rate,
 };
-use esp_println::println;
 use helios_mcu::{
     Memory, Vision,
     esp::{
@@ -203,7 +202,7 @@ fn main() -> ! {
     esp_alloc::heap_allocator!(size: HEAP_DRAM_BYTES);
     esp_alloc::heap_allocator!(#[ram(reclaimed)] size: HEAP_RECLAIMED_BYTES);
 
-    println!(
+    helios_mcu::log!(
         "esp32-c5-lcd-1.47 boot (240 MHz RV32IMAC, 384 KiB SRAM, {}x{} ST7789V3 @ {} MHz SPI | FB={}B R8={}B heap={}B)",
         LCD_WIDTH, LCD_HEIGHT, LCD_SPI_FREQ_MHZ, FB_BYTES, SCENE_BYTES, HEAP_BYTES
     );
@@ -229,14 +228,14 @@ fn main() -> ! {
     let tsens = C5Tsens::init(peripherals.APB_SARADC, &mut delay);
     let (tsens_raw, init_temp_c_x10) = tsens.read_temp_c_x10();
     if init_temp_c_x10 != DeviceStats::TEMP_NA {
-        println!(
+        helios_mcu::log!(
             "TSENS ready: raw={} temp={}.{}C",
             tsens_raw,
             init_temp_c_x10 / 10,
             (init_temp_c_x10 % 10).abs()
         );
     } else {
-        println!("TSENS unavailable (raw={}); reporting TEMP_NA", tsens_raw);
+        helios_mcu::log!("TSENS unavailable (raw={}); reporting TEMP_NA", tsens_raw);
     }
 
     // 3. ST7789V3 172x320 SPI2 display (backlight off until initial dashboard chrome is painted).
@@ -278,7 +277,7 @@ fn main() -> ! {
         display.init(&mut delay).expect("ST7789V3 init failed");
         apply_waveshare_glass_tuning(&mut display).expect("Waveshare ST7789V3 glass tuning failed");
         let info = display.info().expect("Display::info failed");
-        println!(
+        helios_mcu::log!(
             "Lemnos ST7789V3 ready ({}x{}, {:?}) | SPI2 GDMA overlap @ {} MHz",
             info.width, info.height, info.format, LCD_SPI_FREQ_MHZ
         );

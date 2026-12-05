@@ -43,7 +43,7 @@ built it.
 - [x] `boards/helios-mcu`: the HeliOS MCU core the board crates share
 - [x] The HeliOS API described once (`api/board.toml`) and generated for `helios-api` and `helios-mcu`
 - [ ] The `helios-mcu` main loop; board crates thin (pins, memory, drivers)
-- [ ] The API over the Orion device session on USB serial; the text protocol, the telemetry lines and `m3-bridge` replaced
+- [x] The API over the Orion device session on USB serial; the text protocol, the telemetry lines and `m3-bridge` replaced
 - [ ] Screen, vision and camera as modules a board's `board.toml` turns on
 - [ ] A/B firmware update (`board.slots.*`)
 - [ ] IP links (USB network, Ethernet, Wi-Fi), all on at once beside USB serial; HTTP on each

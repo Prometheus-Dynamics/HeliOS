@@ -48,7 +48,6 @@ use esp_hal::{
     psram::{Psram, PsramConfig},
     time::Rate,
 };
-use esp_println::println;
 use helios_mcu::{
     Memory, Vision,
     dashboard::telemetry_band_bytes,
@@ -169,7 +168,7 @@ fn run_clip_replay(exec: &DualCoreExecutor<'_>, scene: &'static mut [u8]) -> &'s
         include_bytes!("../../fixtures/clips/ov5647_wall_qvga_btc4/frames.bin");
     const CLIP_480P: &[u8] =
         include_bytes!("../../fixtures/clips/ov5647_wall_480p_btc4/frames.bin");
-    println!("=== S3-3.16 PROOF 2: REAL OV5647 WALL-TAG BTC4 CLIP REPLAY (ZERO SYNTHETIC PIXELS) ===");
+    helios_mcu::log!("=== S3-3.16 PROOF 2: REAL OV5647 WALL-TAG BTC4 CLIP REPLAY (ZERO SYNTHETIC PIXELS) ===");
     let (b1, r_qvga) = run_btc4_clip_replay(
         &EspClock,
         exec,
@@ -183,7 +182,7 @@ fn run_clip_replay(exec: &DualCoreExecutor<'_>, scene: &'static mut [u8]) -> &'s
         scene,
     );
     let scene = b1;
-    println!(
+    helios_mcu::log!(
         "PROOF2 S3_316 OV5647_WALL_QVGA 320x240 (8 real frames x4): full={}us dec={}us | det AVG={}us ({}.{} FPS) P50={}us P90={}us P99={}us MAX={}us | hits={}/{} relock_hits={} tags={} {:?}",
         r_qvga.full_us,
         r_qvga.decode_avg_us,
@@ -213,7 +212,7 @@ fn run_clip_replay(exec: &DualCoreExecutor<'_>, scene: &'static mut [u8]) -> &'s
         scene,
     );
     let scene = b2;
-    println!(
+    helios_mcu::log!(
         "PROOF2 S3_316 OV5647_WALL_480P 640x480 (4 real frames x6): full={}us dec={}us | det AVG={}us ({}.{} FPS) P50={}us P90={}us P99={}us MAX={}us | hits={}/{} relock_hits={} tags={} {:?}",
         r_480.full_us,
         r_480.decode_avg_us,
@@ -243,7 +242,7 @@ fn main() -> ! {
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: SRAM_HEAP_RECLAIMED_BYTES);
 
     let mut delay = Delay::new();
-    println!(
+    helios_mcu::log!(
         "esp32-s3-lcd-3.16 boot ({}x{} ST7701S RGB565-LE @ {} MHz PCLK | 2C 240 MHz + 8 MB OPI PSRAM)",
         LCD_WIDTH, LCD_HEIGHT, LCD_PCLK_MHZ
     );
@@ -278,7 +277,7 @@ fn main() -> ! {
 
     // 2. Core 1 (APP_CPU) takes half of each band run.
     let exec = DualCoreExecutor::start(peripherals.CPU_CTRL);
-    println!(
+    helios_mcu::log!(
         "PSRAM mapped ({psram_len} B), heap free {} B, Core 1 online",
         esp_alloc::HEAP.free()
     );
@@ -297,13 +296,13 @@ fn main() -> ! {
     let i2c_bus = RefCell::new(i2c);
     let mut imu = init_imu(&i2c_bus, &mut delay);
     match imu.as_mut() {
-        Some(dev) => println!(
+        Some(dev) => helios_mcu::log!(
             "QMI8658 ready @ 0x{:02x}: WHO_AM_I=0x{:02x} REV=0x{:02x}",
             dev.config().address,
             dev.who_am_i().unwrap_or(0),
             dev.revision_id().unwrap_or(0)
         ),
-        None => println!("WARNING: QMI8658 not found on I2C0 (SCL=GPIO7, SDA=GPIO15)"),
+        None => helios_mcu::log!("WARNING: QMI8658 not found on I2C0 (SCL=GPIO7, SDA=GPIO15)"),
     }
     let rtc = {
         let mut dev = Pcf85063::with_default_address(RefCellDevice::new(&i2c_bus));
@@ -320,9 +319,9 @@ fn main() -> ! {
             Ok(reading) => {
                 if reading.oscillator_stopped {
                     let _ = dev.set_time(seed);
-                    println!("Lemnos PCF85063 ready @ 0x51 (OS cleared, seeded 00:00:00)");
+                    helios_mcu::log!("Lemnos PCF85063 ready @ 0x51 (OS cleared, seeded 00:00:00)");
                 } else {
-                    println!(
+                    helios_mcu::log!(
                         "Lemnos PCF85063 ready @ 0x51 ({:04}-{:02}-{:02} {:02}:{:02}:{:02})",
                         reading.datetime.year,
                         reading.datetime.month,
@@ -336,15 +335,15 @@ fn main() -> ! {
             }
             Err(_) if dev.is_oscillator_stopped().is_ok() => {
                 if dev.set_time(seed).is_ok() {
-                    println!("Lemnos PCF85063 ready @ 0x51 (BCD reset, seeded 00:00:00)");
+                    helios_mcu::log!("Lemnos PCF85063 ready @ 0x51 (BCD reset, seeded 00:00:00)");
                     Some(dev)
                 } else {
-                    println!("WARNING: PCF85063 @ 0x51 set_time failed");
+                    helios_mcu::log!("WARNING: PCF85063 @ 0x51 set_time failed");
                     None
                 }
             }
             Err(st) => {
-                println!(
+                helios_mcu::log!(
                     "WARNING: PCF85063 not detected on I2C0 (SCL=GPIO7, SDA=GPIO15): {:?}",
                     st
                 );
@@ -368,7 +367,7 @@ fn main() -> ! {
         &mut lcd_rst,
         &mut delay,
     );
-    println!("ST7701S 3-wire 9-bit SPI init complete (CS GPIO0+GPIO42, RST GPIO16)");
+    helios_mcu::log!("ST7701S 3-wire 9-bit SPI init complete (CS GPIO0+GPIO42, RST GPIO16)");
 
 #[cfg(feature = "clip-replay")]
     let scene = run_clip_replay(&exec, scene);

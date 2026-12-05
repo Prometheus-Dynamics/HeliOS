@@ -29,19 +29,32 @@ esp-spi-dma-psram = ["esp-spi-dma"]
 esp-ws2812 = ["dep:esp-hal", "dep:lemnos-driver-ws2812"]
 # The USB serial/JTAG port polled through its registers (C3, C5, S3, P4).
 esp-usb-serial-jtag = ["dep:esp-hal"]
+# The chip's id (its factory MAC) and restart.
+esp-system = ["dep:esp-hal"]
 st7789-tuning = ["dep:lemnos-contract-display", "dep:lemnos-driver-st7789", "dep:lemnos-hal"]
 
 [dependencies]
+critical-section = "1.2.0"
 daedalus-cpu = { workspace = true, features = ["chip"] }
 eidos-aruco = { workspace = true }
 eidos-core = { workspace = true }
 eidos-detectors = { workspace = true }
 eidos-frame = { workspace = true }
-esp-hal = { version = "1.2.3", optional = true }
+esp-hal = { version = "1.2.3", optional = true, features = ["unstable"] }
 lemnos-contract-display = { workspace = true, optional = true }
 lemnos-driver-st7789 = { workspace = true, optional = true }
 lemnos-driver-ws2812 = { workspace = true, optional = true }
 lemnos-hal = { workspace = true, optional = true }
+orion-device-actions = { workspace = true }
+orion-device-core = { workspace = true }
+orion-device-topics = { workspace = true }
 styx-format = { workspace = true }
 styx-frame = { workspace = true, optional = true }
 styx-simd = { workspace = true }
+
+[dev-dependencies]
+critical-section = { version = "1.2.0", features = ["std"] }
+orion-device-host = { workspace = true }
+orion-msg-actions = { workspace = true }
+orion-msg-session = { workspace = true }
+orion-wire = { workspace = true }

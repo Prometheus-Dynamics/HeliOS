@@ -1,11 +1,10 @@
 //! What a board hands the HeliOS core: its facts and the drivers the main loop drives. A board crate is its
 //! pins, its memory, one `impl Board` and a `main` that brings the hardware up and calls [`crate::run`].
 
-use core::fmt;
-
 use daedalus_cpu::chip::DeviceStats;
 
 use crate::Clock;
+use crate::api::Module;
 use crate::dashboard::BoardCaps;
 
 /// The heap's use, in bytes.
@@ -37,6 +36,10 @@ pub trait Board {
     const STATIC_SRAM_KB: u32;
     /// The PSRAM the board's static buffers take, in KiB; the dashboard adds the PSRAM heap's use to it.
     const STATIC_PSRAM_KB: u32 = 0;
+    /// The modules of the board API the board has, as its `devices/boards/<board>/board.toml` states them.
+    const MODULES: &'static [Module] = &[Module::Core, Module::Board];
+    /// Whether [`Board::restart`] restarts the board.
+    const CAN_RESTART: bool = false;
 
     /// The board's microsecond clock. Plain data, copied into the loop.
     type Clock: Clock + Copy;
@@ -52,14 +55,15 @@ pub trait Board {
     fn psram_heap() -> Option<HeapUse> {
         None
     }
-    /// Writes one line to the board's console.
-    fn log(&mut self, line: fmt::Arguments<'_>);
-    /// Reads what the host sent, without waiting; gives the number of bytes read.
+    /// The chip's unique id (its factory MAC address): the board's Orion name carries it.
+    fn chip_id(&mut self) -> u64;
+    /// Reads what the host sent on the USB serial port, without waiting; gives the number of bytes read.
     fn serial_read(&mut self, buf: &mut [u8]) -> usize;
-    /// Sends text to the host, giving up on a piece the host does not take in time.
-    fn serial_write(&mut self, text: &str);
-    /// Waits, bounded, until what was sent has left.
-    fn serial_flush(&mut self) {}
+    /// Writes what the USB serial port takes now of `bytes`, without waiting; gives the number taken. The port
+    /// carries the board's Orion frames and nothing else.
+    fn serial_write(&mut self, bytes: &[u8]) -> usize;
+    /// Restarts the board, when [`Board::CAN_RESTART`].
+    fn restart(&mut self) {}
     /// The status LED, red, green, blue. A board without one ignores it.
     fn set_led(&mut self, _rgb: [u8; 3]) {}
     /// The chip's temperature in tenths of a degree, or [`DeviceStats::TEMP_NA`].

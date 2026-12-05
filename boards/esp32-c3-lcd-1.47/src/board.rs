@@ -1,12 +1,9 @@
 //! The Waveshare ESP32-C3-LCD-1.47 as the HeliOS core sees it: its facts and the drivers `main` brought up.
 
-use core::fmt;
-
 use daedalus_cpu::chip::DeviceStats;
 use embedded_hal::delay::DelayNs;
 use embedded_hal_bus::i2c::RefCellDevice;
 use esp_hal::{Blocking, delay::Delay, gpio::Input, i2c::master::I2c, tsens::TemperatureSensor};
-use esp_println::println;
 use helios_mcu::{
     Attitude, Board, HeapUse, Screen,
     dashboard::{BoardCaps, PixelOrder},
@@ -55,7 +52,7 @@ impl Screen for C3Screen<'_, '_> {
         if let Some(exp) = self.expander.as_mut() {
             let duty = if on { BACKLIGHT_DUTY } else { 0 };
             if exp.set_backlight(duty, &mut self.delay).is_err() {
-                println!("WARNING: CH32V003 backlight PWM write failed");
+                helios_mcu::log!("WARNING: CH32V003 backlight PWM write failed");
             }
         }
     }
@@ -88,6 +85,7 @@ impl<'b, 'd> Board for C3Board<'b, 'd> {
         target_budget_us: 50_000,
     };
     const STATIC_SRAM_KB: u32 = (STATIC_SRAM_BYTES / 1024) as u32;
+    const CAN_RESTART: bool = true;
 
     type Clock = EspClock;
     type Screen = C3Screen<'b, 'd>;
@@ -111,20 +109,20 @@ impl<'b, 'd> Board for C3Board<'b, 'd> {
         }
     }
 
-    fn log(&mut self, line: fmt::Arguments<'_>) {
-        println!("{line}");
-    }
-
     fn serial_read(&mut self, buf: &mut [u8]) -> usize {
         self.serial.read(buf)
     }
 
-    fn serial_write(&mut self, text: &str) {
-        self.serial.write(text);
+    fn serial_write(&mut self, bytes: &[u8]) -> usize {
+        self.serial.write(bytes)
     }
 
-    fn serial_flush(&mut self) {
-        self.serial.flush();
+    fn chip_id(&mut self) -> u64 {
+        helios_mcu::esp::system::chip_id()
+    }
+
+    fn restart(&mut self) {
+        helios_mcu::esp::system::restart()
     }
 
     fn soc_temp_c_x10(&mut self) -> i16 {

@@ -1,12 +1,9 @@
 //! The Waveshare ESP32-S3-LCD-3.16 as the HeliOS core sees it: its facts and the drivers `main` brought up.
 
-use core::fmt;
-
 use embedded_hal::delay::DelayNs;
 use embedded_hal_bus::i2c::RefCellDevice;
 use esp_alloc::MemoryCapability;
 use esp_hal::{Blocking, delay::Delay, i2c::master::I2c};
-use esp_println::println;
 use helios_mcu::{
     Attitude, Board, HeapUse,
     dashboard::{BoardCaps, PixelOrder},
@@ -53,6 +50,7 @@ impl<'b, 'd> Board for S316Board<'b, 'd> {
     const CAPS: BoardCaps = BOARD_CAPS;
     // The dashboard's SRAM is the internal heap: the static buffers are in PSRAM.
     const STATIC_SRAM_KB: u32 = 0;
+    const CAN_RESTART: bool = true;
     const STATIC_PSRAM_KB: u32 = (PSRAM_STATIC_BYTES / 1024) as u32;
 
     type Clock = EspClock;
@@ -86,20 +84,20 @@ impl<'b, 'd> Board for S316Board<'b, 'd> {
         })
     }
 
-    fn log(&mut self, line: fmt::Arguments<'_>) {
-        println!("{line}");
-    }
-
     fn serial_read(&mut self, buf: &mut [u8]) -> usize {
         self.serial.read(buf)
     }
 
-    fn serial_write(&mut self, text: &str) {
-        self.serial.write(text);
+    fn serial_write(&mut self, bytes: &[u8]) -> usize {
+        self.serial.write(bytes)
     }
 
-    fn serial_flush(&mut self) {
-        self.serial.flush();
+    fn chip_id(&mut self) -> u64 {
+        helios_mcu::esp::system::chip_id()
+    }
+
+    fn restart(&mut self) {
+        helios_mcu::esp::system::restart()
     }
 
     // No `soc_temp_c_x10`: esp-hal 1.2.3 has no TSENS for the S3; the IMU's temperature stands in. No button:

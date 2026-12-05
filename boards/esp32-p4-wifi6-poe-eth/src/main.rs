@@ -52,7 +52,7 @@ use eidos_detectors::aruco::{
 };
 use eidos_frame::{StaticMutMemory, frame_in_memory};
 use embedded_hal::{delay::DelayNs, i2c::I2c as EhI2c};
-use esp32p4::{LP_PERI, LP_TSENS, UART0};
+use esp32p4::{LP_PERI, LP_TSENS};
 use esp_alloc::{HeapRegion, MemoryCapability};
 use esp_backtrace as _;
 use esp_hal::{
@@ -64,9 +64,8 @@ use esp_hal::{
     psram::{Psram, PsramConfig},
     time::{Duration, Instant, Rate},
 };
-use esp_println::{print, println};
 use helios_mcu::{
-    AtlasTelemetry, Clock, Memory, Vision,
+    Clock, Identity, Memory, OrionLink, Telemetry, Vision,
     dashboard::{
         AR_POSE_SMOOTHER_CONFIG, ArCubeScratch, ArPoseSmoother, BoardCaps, CachedCard1, PixelOrder,
         ProjectedArCube, StageBar, blit_rgb565_rect_u32, draw_chrome,
@@ -78,10 +77,9 @@ use helios_mcu::{
     },
     esp::EspClock,
     node_proto::{
-        NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_uyvy_to_80x60,
-        emit_frame_r8_b64, execute_graph_r8,
+        NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_uyvy_to_80x60, execute_graph_r8,
     },
-    vision::{BenchRow, BenchSuiteSpec, LiveTagRunner, run_bench_suite},
+    vision::{BenchRow, BenchSuiteSpec, LiveTagRunner, run_bench_suite_with},
 };
 use lemnos_driver_gt911::Gt911;
 use lemnos_driver_ov5647::{
@@ -98,7 +96,7 @@ use styx_simd::{
 };
 
 use crate::{
-    board::P4Board,
+    board::{P4Board, Uart0, serve_link},
     csi::{MipiCsiRx, cache_invalidate_psram, cache_writeback_psram, with_cache_sync_lock},
     dsi_screen::DsiScreen,
     dual_core::DualCoreExecutor,
@@ -453,14 +451,14 @@ fn probe_i2c_device<I: EhI2c>(i2c: &mut I, addr: u8) {
             let id1 = read_reg8(i2c, addr, 0xFD);
             let id2 = read_reg8(i2c, addr, 0xFE);
             let ver = read_reg8(i2c, addr, 0xFF);
-            println!(
+            helios_mcu::log!(
                 "    -> ES8311 audio codec: ID1={:?} ID2={:?} VER={:?}",
                 id1, id2, ver
             );
         }
         0x36 => {
             if let Some([hi, lo]) = read_reg16_be(i2c, addr, 0x300A) {
-                println!(
+                helios_mcu::log!(
                     "    -> OV5647 camera sensor: reg 0x300A..0B = 0x{:02x}{:02x}",
                     hi, lo
                 );
@@ -471,7 +469,7 @@ fn probe_i2c_device<I: EhI2c>(i2c: &mut I, addr: u8) {
             let r81 = read_reg8(i2c, addr, 0x81);
             let r82 = read_reg8(i2c, addr, 0x82);
             let r85 = read_reg8(i2c, addr, 0x85);
-            println!(
+            helios_mcu::log!(
                 "    -> Waveshare DSI MCU: reg80={:?} reg81={:?} reg82={:?} reg85={:?}",
                 r80, r81, r82, r85
             );
@@ -480,18 +478,18 @@ fn probe_i2c_device<I: EhI2c>(i2c: &mut I, addr: u8) {
             if let Some(hdr) = read_reg16_n::<_, 10>(i2c, addr, 0x8140) {
                 let s = core::str::from_utf8(&hdr[..4]).unwrap_or("?");
                 let fw = u16::from_le_bytes([hdr[4], hdr[5]]);
-                println!("    -> GT9xx touch: product={:?} fw={:#06x}", s, fw);
+                helios_mcu::log!("    -> GT9xx touch: product={:?} fw={:#06x}", s, fw);
             }
         }
         _ => {
             let r00 = read_reg8(i2c, addr, 0x00);
-            println!("    -> generic I2C device: reg8(0x00)={:?}", r00);
+            helios_mcu::log!("    -> generic I2C device: reg8(0x00)={:?}", r00);
         }
     }
 }
 
 fn scan_i2c_bus<I: EhI2c>(i2c: &mut I, delay: &mut Delay, label: &str) -> Vec<u8> {
-    println!(
+    helios_mcu::log!(
         "I2C0 scan [{}] (SCL=GPIO8, SDA=GPIO7, {} kHz, 0x08..=0x77):",
         label, I2C_FREQ_KHZ
     );
@@ -501,12 +499,12 @@ fn scan_i2c_bus<I: EhI2c>(i2c: &mut I, delay: &mut Delay, label: &str) -> Vec<u8
         let ack = i2c.write(addr, &[]).is_ok() || i2c.read(addr, &mut dummy).is_ok();
         if ack {
             found_addrs.push(addr);
-            println!("  I2C ACK at 0x{:02x}", addr);
+            helios_mcu::log!("  I2C ACK at 0x{:02x}", addr);
             probe_i2c_device(i2c, addr);
             delay.delay_ms(2);
         }
     }
-    println!(
+    helios_mcu::log!(
         "I2C0 scan [{}] complete: {} device(s) found: {:02x?}",
         label,
         found_addrs.len(),
@@ -520,20 +518,20 @@ fn scan_i2c_bus<I: EhI2c>(i2c: &mut I, delay: &mut Delay, label: &str) -> Vec<u8
 /// `3.15 ms` VBLANK, bench vertical crop `Y=404..=1859` preserving `BGGR` phase), leaving MIPI
 /// lanes cleanly in LP-11 `stream_off` idle.
 fn init_ov5647_live<I: EhI2c>(cam: &mut Ov5647<I>, delay: &mut Delay) -> bool {
-    println!("--- Lemnos `lemnos-driver-ov5647` live silicon init (I2C0 0x36) ---");
+    helios_mcu::log!("--- Lemnos `lemnos-driver-ov5647` live silicon init (I2C0 0x36) ---");
     let id = match cam.chip_id() {
         Ok(id) => id,
         Err(st) => {
-            println!("OV5647 chip_id() failed: {:?}", st);
+            helios_mcu::log!("OV5647 chip_id() failed: {:?}", st);
             return false;
         }
     };
     if id != OV5647_CHIP_ID || cam.probe().is_err() {
-        println!("OV5647 probe mismatch: id={:#06x}", id);
+        helios_mcu::log!("OV5647 probe mismatch: id={:#06x}", id);
         return false;
     }
     if let Err(st) = cam.configure_mode(Ov5647Mode::Hd720pRaw8, delay) {
-        println!("OV5647 configure_mode(Hd720pRaw8) failed: {:?}", st);
+        helios_mcu::log!("OV5647 configure_mode(Hd720pRaw8) failed: {:?}", st);
         return false;
     }
     // Cap PLL multiplier to `0x60` (96 -> `96.0 MHz` SCLK, `384 Mbps` 2-lane RAW8) strictly inside
@@ -555,7 +553,7 @@ fn init_ov5647_live<I: EhI2c>(cam: &mut Ov5647<I>, delay: &mut Delay) -> bool {
     let vts_lo = cam.read_reg(ov5647_reg::VTS_LO).unwrap_or(0);
     let vts = u16::from_be_bytes([vts_hi, vts_lo]);
     let ok = pll0 == 0x18 && pll2 == OV5647_720P_PLL_MULT && vts == OV5647_720P_VTS;
-    println!(
+    helios_mcu::log!(
         "OV5647 ready [{}]: id={:#06x} Hd720pRaw8 PLL[3034..3037]=[{:02x},{:02x},{:02x},{:02x}] 3106={:02x} VTS={:#06x}",
         if ok { "PASS" } else { "FAIL" },
         id,
@@ -746,7 +744,7 @@ fn log_dsi_diag(tag: &str) {
     if underrun {
         brg.int_clr().write(|w| w.underrun().clear_bit_by_one());
     }
-    println!(
+    helios_mcu::log!(
         "DSI DIAG [{}]: underrun={} vsync={} host_st=({:#x},{:#x}) vdma_chen0={:#x} ch0_st={:#x}",
         tag, underrun, vsync, st0, st1, chen0, ch0_st
     );
@@ -767,14 +765,14 @@ fn main() -> ! {
     let mut delay = Delay::new();
     let dual_exec = DualCoreExecutor::start(peripherals.CPU_CTRL);
 
-    println!("================================================================");
-    println!("esp32-p4-wifi6-poe-eth UNIFIED VISION NODE: OV5647 + STYX ISP + 16H5 + IPPE 6-DOF");
-    println!("================================================================");
+    helios_mcu::log!("================================================================");
+    helios_mcu::log!("esp32-p4-wifi6-poe-eth UNIFIED VISION NODE: OV5647 + STYX ISP + 16H5 + IPPE 6-DOF");
+    helios_mcu::log!("================================================================");
 
     // 1. Map 32 MB 16-line DDR Hex PSRAM via `PsramConfig::default()` (`MHZ_250` = MPLL 500/2).
     let psram = Psram::new(peripherals.PSRAM, PsramConfig::default());
     let (psram_ptr, psram_len) = psram.raw_parts();
-    println!(
+    helios_mcu::log!(
         "Hex PSRAM mapped: ptr={:p} size={} B ({} MB) @ 250 MHz",
         psram_ptr,
         psram_len,
@@ -843,10 +841,22 @@ fn main() -> ! {
             MemoryCapability::External.into(),
         ));
     }
-    println!(
+    helios_mcu::log!(
         "Heap ready: 280 KiB L2MEM (216K + 64K dram2) + 12 MiB Hex PSRAM (free={} B) | Dual-core BandExecutor ONLINE (Core 0 + Core 1 @ 400 MHz)",
         esp_alloc::HEAP.free()
     );
+
+    // The board's Orion link on UART0, from here on: Orion closes a port that says nothing for 3 s, so boot
+    // serves it between its steps, and whichever loop runs takes it over.
+    let mut link = OrionLink::new(Identity {
+        board: <P4Board as helios_mcu::Board>::ID,
+        shown: BOARD_CAPS.board_name,
+        chip: <P4Board as helios_mcu::Board>::CHIP,
+        chip_id: helios_mcu::esp::system::chip_id(),
+        modules: <P4Board as helios_mcu::Board>::MODULES,
+        can_restart: <P4Board as helios_mcu::Board>::CAN_RESTART,
+    });
+    serve_link(&mut link);
 
     // 2. Scan shared I2C0 bus (SCL=GPIO8, SDA=GPIO7, 100 kHz, 20 ms transaction timeout so an I2C
     //    bus glitch can never hang the live camera loop).
@@ -861,6 +871,7 @@ fn main() -> ! {
     .with_sda(peripherals.GPIO7);
 
     let initial_addrs = scan_i2c_bus(&mut i2c, &mut delay, "boot");
+    serve_link(&mut link);
     let dsi_mcu_present = initial_addrs.contains(&0x45);
     let ov5647_present = initial_addrs.contains(&0x36);
     if dsi_mcu_present {
@@ -871,7 +882,7 @@ fn main() -> ! {
         let r95 = read_reg8(&mut i2c, 0x45, 0x95);
         let r96 = read_reg8(&mut i2c, 0x45, 0x96);
         let r97 = read_reg8(&mut i2c, 0x45, 0x97);
-        println!(
+        helios_mcu::log!(
             "0x45 pre-init: 94={:02x?} 95={:02x?} 96={:02x?} 97={:02x?}",
             r94, r95, r96, r97
         );
@@ -881,7 +892,7 @@ fn main() -> ! {
         delay.delay_ms(20);
         let rst_hi = i2c.write(0x45, &[0x95, 0x17]).is_ok();
         delay.delay_ms(120);
-        println!(
+        helios_mcu::log!(
             "10.1-DSI-TOUCH-A 0x45 HW reset (0x95: 0x11->0x17) ack=({},{})",
             rst_lo, rst_hi
         );
@@ -896,7 +907,7 @@ fn main() -> ! {
             let (xmax, ymax) = info
                 .map(|i| (i.x_max.max(1), i.y_max.max(1)))
                 .unwrap_or((LCD_WIDTH as u16, LCD_HEIGHT as u16));
-            println!(
+            helios_mcu::log!(
                 "GT911 touch ONLINE [PASS]: addr=0x{:02x} id={:?} fw={:#06x} res={}x{}",
                 addr,
                 info.as_ref().and_then(|i| i.product_id_str()),
@@ -907,10 +918,12 @@ fn main() -> ! {
             Some((addr, xmax, ymax))
         }
         Err(st) => {
-            println!("GT911 touch not detected on I2C0 (0x5D/0x14): {:?}", st);
+            helios_mcu::log!("GT911 touch not detected on I2C0 (0x5D/0x14): {:?}", st);
             None
         }
     };
+
+    serve_link(&mut link);
 
     // 3. Styx display format check + unified Eidos 480p / 720p / 1080p Stretch-Ladder benchmarks!
     let disp_res =
@@ -924,7 +937,7 @@ fn main() -> ! {
         None,
     )
     .expect("RGBP plane geometry valid");
-    println!(
+    helios_mcu::log!(
         "Styx display fmt: {:?} ({} B/frame)",
         disp_fmt, disp_planes[0].len
     );
@@ -934,9 +947,11 @@ fn main() -> ! {
     if ov5647_present {
         for (slot, spec) in bench_rows.iter_mut().zip(BENCH) {
             let (buf_back, row) =
-                run_bench_suite(&clock, &dual_exec, spec, bench_buf, heap_used_bytes);
+                run_bench_suite_with(&clock, &dual_exec, spec, bench_buf, heap_used_bytes, &mut || {
+                    serve_link(&mut link)
+                });
             bench_buf = buf_back;
-            println!("{row}");
+            helios_mcu::log!("{row}");
             *slot = row;
         }
         let _ = dual_exec.take_core1_busy_us();
@@ -951,7 +966,7 @@ fn main() -> ! {
             include_bytes!("../../fixtures/clips/ov5647_wall_qvga_btc4/frames.bin");
         const CLIP_480P: &[u8] =
             include_bytes!("../../fixtures/clips/ov5647_wall_480p_btc4/frames.bin");
-        println!("=== PROOF 2: REAL OV5647 WALL-TAG BTC4 CLIP REPLAY (ZERO SYNTHETIC PIXELS) ===");
+        helios_mcu::log!("=== PROOF 2: REAL OV5647 WALL-TAG BTC4 CLIP REPLAY (ZERO SYNTHETIC PIXELS) ===");
         let (b1, r_qvga) = run_btc4_clip_replay(
             &clock,
             &dual_exec,
@@ -965,7 +980,7 @@ fn main() -> ! {
             bench_buf,
         );
         bench_buf = b1;
-        println!(
+        helios_mcu::log!(
             "PROOF2 OV5647_WALL_QVGA 320x240 (8 real frames x8): full={}us dec={}us | det AVG={}us ({}.{} FPS) P50={}us P90={}us P99={}us MAX={}us | hits={}/{} relock_hits={} tags={} {:?}",
             r_qvga.full_us,
             r_qvga.decode_avg_us,
@@ -995,7 +1010,7 @@ fn main() -> ! {
             bench_buf,
         );
         bench_buf = b2;
-        println!(
+        helios_mcu::log!(
             "PROOF2 OV5647_WALL_480P 640x480 (4 real frames x12): full={}us dec={}us | det AVG={}us ({}.{} FPS) P50={}us P90={}us P99={}us MAX={}us | hits={}/{} relock_hits={} tags={} {:?}",
             r_480.full_us,
             r_480.decode_avg_us,
@@ -1013,6 +1028,8 @@ fn main() -> ! {
             &r_480.last_tag_ids[..r_480.last_tag_count.min(6)],
         );
     }
+
+    serve_link(&mut link);
 
     // 4. Paint unified Tablet Device Stats & Stretch-Ladder dashboard chrome + bottom interactive
     //    GT911 touch tab bar on all 3 framebuffers and bring up 2-lane MIPI-DSI FIRST so `LDO_VO3`
@@ -1071,14 +1088,14 @@ fn main() -> ! {
             let mut sm = [0u8; 1];
             let r_pm = dcs_read_bounded(0x0A, &mut pm, 50_000).ok().map(|_| pm[0]);
             let r_sm = dcs_read_bounded(0x0E, &mut sm, 50_000).ok().map(|_| sm[0]);
-            println!(
+            helios_mcu::log!(
                 "JD9365 [{}]: RDDPM(0x0A)={:02x?} RDDSM(0x0E)={:02x?}",
                 stage, r_pm, r_sm
             );
         };
         let mut id = [0u8; 3];
         if let Ok(n) = dcs_read_bounded(0x04, &mut id, 50_000) {
-            println!("JD9365 DCS RDDID(0x04): {:02x?} ({} B)", &id[..n], n);
+            helios_mcu::log!("JD9365 DCS RDDID(0x04): {:02x?} ({} B)", &id[..n], n);
         }
         log_pm("pre-init");
         init_10_1_dsi_touch_a_traced(&mut dbi, &mut delay, log_pm);
@@ -1122,8 +1139,10 @@ fn main() -> ! {
     // Without the camera the core lights the panel once its first frames are drawn.
     if dsi_mcu_present && ov5647_present {
         let bl_ok = i2c.write(0x45, &[0x96, 0xD0]).is_ok();
-        println!("10.1-DSI-TOUCH-A backlight ON @ 0xD0 (~80%, ack={}).", bl_ok);
+        helios_mcu::log!("10.1-DSI-TOUCH-A backlight ON @ 0xD0 (~80%, ack={}).", bl_ok);
     }
+
+    serve_link(&mut link);
 
     // 5. Power up ESP32-P4 LP_TSENS die temperature sensor & attach `VDMA_CH1` for live OV5647!
     init_p4_tsens();
@@ -1136,13 +1155,13 @@ fn main() -> ! {
     if let Some((csi_frame_bytes, csi_hs_freq_sel)) = csi_fe {
         let mut cam = Ov5647::new(&mut i2c, Ov5647Config::default()).expect("OV5647 cfg");
         if init_ov5647_live(&mut cam, &mut delay) {
-            println!(
+            helios_mcu::log!(
                 "--- Bare-metal 2-lane MIPI-CSI RAW8 (1280x720 @ {} Mbps) attaching VDMA_CH1 ---",
                 OV5647_720P_RAW8_LANE_MBPS
             );
             let mut csi =
                 MipiCsiRx::attach_vdma(peripherals.VDMA_CH1, csi_frame_bytes, csi_hs_freq_sel);
-            println!(
+            helios_mcu::log!(
                 "CSI init complete: hs_freq_sel={:#04x}, pre-stream diag={:x?}",
                 csi.hs_freq_sel(),
                 csi.diag()
@@ -1182,7 +1201,7 @@ fn main() -> ! {
                         let r = r1[x + 1];
                         *slot = (r, g, b);
                     }
-                    println!(
+                    helios_mcu::log!(
                         "CSI 720P ColorBars SELF-CHECK PASS! us={} dma_st={:#x} qwords={}/{} changed={}/{} min={} max={} mean={} bars_rgb={:?}",
                         cap_us,
                         dma_st,
@@ -1252,7 +1271,7 @@ fn main() -> ! {
                         wb_gains_q8,
                         hw_isp_wbg_gamma,
                     );
-                    println!(
+                    helios_mcu::log!(
                         "OV5647 LIVE 1280x720@60.0 INLINE HW-ISP (YUV422 UYVY) armed: vts={:#06x}({:?}) hs_sel={:#04x} manual={:?} exp_us={}({:?}) gain_q8={}({:?}) isp_regs={:x?}",
                         cam.vts(),
                         vts_res,
@@ -1269,6 +1288,7 @@ fn main() -> ! {
                     // indoor exposure converges cleanly and confirm zero ISP error bits!
                     let mut first_warmup_logged = false;
                     for wi in 0..6u32 {
+                        serve_link(&mut link);
                         csi.arm_capture(csi_buf_a);
                         let cap_w = csi.finish_full_frame(&clock, csi_buf_a, 300_000);
                         csi.stop();
@@ -1279,7 +1299,7 @@ fn main() -> ! {
                                 if !first_warmup_logged {
                                     first_warmup_logged = true;
                                     let isp_raw = csi.take_isp_int_raw();
-                                    println!(
+                                    helios_mcu::log!(
                                         "HW-ISP 1280x720 UYVY FIRST FRAME [PASS]: wi={} qwords={}/230399 isp_int={:#x} wbg_gamma={} y_mean={} min={} max={}",
                                         wi,
                                         qw,
@@ -1301,13 +1321,13 @@ fn main() -> ! {
                             }
                             Err(d) => {
                                 let raw = csi.take_isp_int_raw();
-                                println!(
+                                helios_mcu::log!(
                                     "FAULT warmup wi={} isp_int={:#x} wbg_gamma={} diag={:x?}",
                                     wi, raw, hw_isp_wbg_gamma, d
                                 );
                                 if wi >= 2 && hw_isp_wbg_gamma {
                                     hw_isp_wbg_gamma = false;
-                                    println!("HW-ISP fallback: retrying without WBG/Gamma (exact T2b config 0x20000443)");
+                                    helios_mcu::log!("HW-ISP fallback: retrying without WBG/Gamma (exact T2b config 0x20000443)");
                                 }
                                 csi.reset_isp_yuv422_only(
                                     W_CAM as u32,
@@ -1336,7 +1356,7 @@ fn main() -> ! {
                     // Supports dense 30+ tag calibration boards (`max_tracks=64`,
                     // `min_perimeter_permille=32`) while keeping strict 0-bit Hamming decode and
                     // staggered `full_search_every=50` to eliminate periodic >33ms frame spikes!
-                    println!(
+                    helios_mcu::log!(
                         "Live Eidos TrackedTagDetector: AprilTag16h5 ({}x{}, {} tags, max_tracks=64, fs_every={}) + IPPE 6-DOF + Coplanar Consensus ZERO-COPY on 1280x720 UYVY + Inline Silicon HW-ISP + PPA SRM 0.5x",
                         DICT_APRILTAG_16H5.marker_size,
                         DICT_APRILTAG_16H5.marker_size,
@@ -1345,6 +1365,7 @@ fn main() -> ! {
                     );
                     const MAX_AR_CUBES: usize = 64;
                     const MAX_TRIADS: usize = 16;
+                    serve_link(&mut link);
                     let mut tracker = build_live_tracker(&DICT_APRILTAG_16H5);
                     let mut pose_smoother = alloc_pose_smoother();
                     let mut ar_scratch = Box::new(ArCubeScratch::new());
@@ -1406,7 +1427,7 @@ fn main() -> ! {
                     };
                     let l2_free_after_warm =
                         esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-                    println!(
+                    helios_mcu::log!(
                         "L2MEM AUDIT: total={}B free_pre_warm={}B free_post_warm={}B | warm_fs={}us warm_trk={}us tags={} | ptrs: tag_out={:p} refined={:p} ar_cubes={:p}",
                         L2_HEAP_BYTES,
                         l2_free_before_warm,
@@ -1418,11 +1439,11 @@ fn main() -> ! {
                         tag_out.refined.items.as_ptr(),
                         ar_cubes.as_ptr(),
                     );
-                    let mut proto = NodeProto::new("esp32-p4", "ov5647", 1, 2);
+                    let proto = NodeProto::new("esp32-p4", "ov5647", 1, 2);
                     let mut raw_small = Box::new([0u8; STREAM_BYTES]);
                     let mut stream_buf = Box::new([0u8; STREAM_BYTES]);
                     let mut graph_scratch = Box::new([0u8; STREAM_BYTES]);
-                    println!(
+                    helios_mcu::log!(
                         "[MCU-BOOT] board=esp32-p4 chip=esp32p4 fw={} cam=ov5647 res={}x{} heap_used={}KiB heap_free={}KiB",
                         helios_mcu::FW_VERSION,
                         W_CAM,
@@ -1495,32 +1516,16 @@ fn main() -> ! {
                         prev_t0 = now;
                         frame_idx = frame_idx.wrapping_add(1);
 
-                        // Non-blocking UART0 RX FIFO command drain (`GET CFG`, `SET ...`, `SNAP`, `STREAM ON/OFF`).
-                        let mut actions = NodeActions::default();
-                        {
-                            let uart = unsafe { &*UART0::ptr() };
-                            for _ in 0..128 {
-                                if uart.status().read().rxfifo_cnt().bits() == 0 {
-                                    break;
-                                }
-                                let byte = uart.fifo().read().rxfifo_rd_byte().bits();
-                                proto.push_rx_byte(byte, &mut actions);
-                            }
+                        // The Orion link: calls answered, topics published, never waiting.
+                        helios_mcu::log::set_now_ms(now / 1000);
+                        let requests = link.service(&mut Uart0, (now / 1000) as u32);
+                        if requests.restart {
+                            helios_mcu::log!("[MCU] board=esp32-p4 event=software_restart");
+                            helios_mcu::esp::system::restart();
                         }
-                        if actions.family_changed {
-                            tracker = build_live_tracker(proto.cfg.family.dictionary());
-                            pose_smoother = alloc_pose_smoother();
-                            prior_board_normal = None;
-                        }
-                        if actions.mode_changed {
-                            tag_out.validated.kept.items.clear();
-                            tag_out.refined.items.clear();
-                        }
-                        if actions.emit_graph {
-                            println!("{}", proto.graph_json());
-                        }
-                        if actions.emit_cfg {
-                            println!("{}", proto.cfg);
+                        if requests.locate {
+                            // The panel's backlight is on the I2C bus the camera holds: the locate is logged.
+                            helios_mcu::log!("[MCU] board=esp32-p4 event=locate");
                         }
 
                         {
@@ -1636,7 +1641,7 @@ fn main() -> ! {
                             if next_fh != FrameHealthVerdict::Healthy
                                 && (next_fh != frame_health || (frame_idx & 63) == 23)
                             {
-                                println!(
+                                helios_mcu::log!(
                                     "CAM_HEALTH state={:?} span={} mean_y={} zero_pm={} green_pm={}",
                                     next_fh,
                                     fh_stats.luma_span(),
@@ -1665,11 +1670,11 @@ fn main() -> ! {
                                 {
                                     if tab == 3 {
                                         tracker.request_full_search();
-                                        println!("GT911 tap ({},{}) -> RE-LOCK full search", tx, ty);
+                                        helios_mcu::log!("GT911 tap ({},{}) -> RE-LOCK full search", tx, ty);
                                     } else if tab != ui_mode {
                                         ui_mode = tab;
                                         tab_dirty_mask = 0b111;
-                                        println!(
+                                        helios_mcu::log!(
                                             "GT911 tap ({},{}) -> mode {} ({})",
                                             tx, ty, ui_mode, TAB_LABELS[ui_mode]
                                         );
@@ -2255,7 +2260,7 @@ fn main() -> ! {
                         if ppa_kicked {
                             let tw0 = clock.now_us();
                             if let Err(err) = ppa.wait_done(&clock, 25_000) {
-                                println!(
+                                helios_mcu::log!(
                                     "PPA 0.5x YUV422->RGB565 error={:x?}; disabling PPA",
                                     err
                                 );
@@ -2265,7 +2270,7 @@ fn main() -> ! {
                                 ppa_us = ppa_us.saturating_add(tail_w);
                                 isp_cpu_us = isp_cpu_us.saturating_add(tail_w);
                                 if !ppa_logged {
-                                    println!(
+                                    helios_mcu::log!(
                                         "1280x720 INLINE HW-ISP (UYVY) + 2X-STRIDE PPA 0.5x || EIDOS+IPPE [PASS]: ppa={}us (incl_ae={}us ppa_tail={}us) det={}us ippe={}us isp_int={:#x}",
                                         ppa_us,
                                         isp_cpu_us,
@@ -2648,7 +2653,7 @@ fn main() -> ! {
                                 csi_consec_errs = csi_consec_errs.saturating_add(1);
                                 let isp_err_int = csi.take_isp_int_raw();
                                 if csi_consec_errs <= 3 || csi_consec_errs.is_multiple_of(10) {
-                                    println!(
+                                    helios_mcu::log!(
                                         "CAM_TIMEOUT wait={}us consec={} drp={} isp_int={:#x} diag={:x?}",
                                         clock.now_us().saturating_sub(t_csi0),
                                         csi_consec_errs,
@@ -2678,33 +2683,19 @@ fn main() -> ! {
                         }
                         last_csi_us = clock.now_us().saturating_sub(t_csi0) as u32;
 
-                        // On-demand `SNAP` / `STREAM ON` live OV5647 frame emit (zero cost when idle).
-                        let now_stream = clock.now_us();
-                        if proto.should_emit_frame(now_stream) {
-                            if !has_px {
-                                downsample_uyvy_to_80x60(
-                                    csi_bufs[ready_idx],
-                                    W_CAM,
-                                    H_CAM,
-                                    &mut stream_buf,
-                                );
-                            }
-                            emit_frame_r8_b64(&stream_buf, |s| print!("{s}"));
-                        }
-
                         ready_idx = next_ready_idx;
                         if !rearmed_early {
                             csi.arm_capture(csi_bufs[1 - ready_idx]);
                         }
 
-                        // Honor optional `SET fps_cap=<1..120>`.
+                        // The pipeline config's frame cap, if it has one.
                         let loop_elapsed_us = clock.now_us().saturating_sub(now) as u32;
                         let pace_us = proto.pacing_delay_us(loop_elapsed_us);
                         if pace_us > 0 {
                             delay.delay_us(pace_us);
                         }
 
-                        // 7. 1 Hz standardized Atlas `[MCU]` telemetry + periodic `ARCH_PROF`.
+                        // 7. The telemetry on the Orion link once a second, and the periodic `ARCH_PROF`.
                         let now_end = clock.now_us();
                         let _ = (
                             cubes_dr_us,
@@ -2766,7 +2757,7 @@ fn main() -> ! {
                                 let c1_pm = core_load.core_permille(1).unwrap_or(0);
                                 let l2_f =
                                     esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-                                println!(
+                                helios_mcu::log!(
                                     "ARCH_PROF f200..300: det={}us ppa={}us inv={}us com={}us(n={}) ip={}us(s={}+p={}) c1_draw={}us(n={}) c1_wb={}us | c0={}.{}% c1={}.{}% l2_free={}B heap_f200={}B heap_f300={}B heap_delta={}B",
                                     d_avg,
                                     p_avg,
@@ -2793,9 +2784,7 @@ fn main() -> ! {
                         if now_end.saturating_sub(last_mcu_log_us) >= 1_000_000 {
                             last_mcu_log_us = now_end;
                             mcu_seq = mcu_seq.wrapping_add(1);
-                            let tel = AtlasTelemetry {
-                                board: "esp32-p4",
-                                chip: "esp32p4",
+                            let tel = Telemetry {
                                 seq: mcu_seq,
                                 fps_x10: fps_meter.fps_x10(),
                                 avg_us: lat_hist.avg_us(),
@@ -2810,16 +2799,16 @@ fn main() -> ! {
                                 psram_free_kb: Some(ps_heap_free / 1024),
                                 temp_c_x10: (soc_temp_c_x10 != DeviceStats::TEMP_NA)
                                     .then_some(soc_temp_c_x10),
-                                imu_roll_pitch_x10: None,
+                                imu_euler_x10: None,
                                 uptime_s: (now_end.saturating_sub(boot_us) / 1_000_000) as u32,
-                                cam: Some("ov5647"),
+                                camera: "ov5647",
                             };
-                            println!("{tel}");
+                            link.set_telemetry(tel.board_fast_json(now_end / 1000), tel.readings());
                         }
                     }
                 }
                 Err(diag_final) => {
-                    println!(
+                    helios_mcu::log!(
                         "CSI ColorBars FAILED (diag={:x?}). Falling back to synthetic dashboard.",
                         diag_final
                     );
@@ -2845,7 +2834,7 @@ fn main() -> ! {
         camera: "virtual",
         stream_hz: (1, 2),
     };
-    helios_mcu::run(board, dual_exec, mem, vision)
+    helios_mcu::run_with_link(board, dual_exec, mem, vision, link)
 }
 
 #[inline(never)]

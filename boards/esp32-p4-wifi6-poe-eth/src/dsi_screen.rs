@@ -3,7 +3,6 @@
 //! back from the cache and committed; the bridge shows it from the next frame on.
 
 use esp_hal::{Blocking, i2c::master::I2c, mipi_dsi::dpi::DsiDpi, peripherals::MIPI_DSI_BRIDGE};
-use esp_println::println;
 use helios_mcu::{Clock, Screen, esp::EspClock};
 
 use crate::csi::{cache_writeback_psram, with_cache_sync_lock};
@@ -90,7 +89,7 @@ impl Screen for DsiScreen<'_> {
             if clock.now_us().saturating_sub(t0) >= VSYNC_TIMEOUT_US {
                 // Logged the first time and every 1024th, so a stalled bridge shows without flooding.
                 if self.vsync_timeouts.is_multiple_of(1024) {
-                    println!(
+                    helios_mcu::log!(
                         "[MCU] DSI: no vertical sync in {VSYNC_TIMEOUT_US} us (timeouts={})",
                         self.vsync_timeouts + 1
                     );

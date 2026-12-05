@@ -11,21 +11,29 @@
 //!   `UsbSerialJtag`, `apply_waveshare_glass_tuning`) enabled per-board via Cargo features.
 //! - [`board`] and [`run`]: what a board hands the core ([`Board`], [`Screen`]) and the main loop that drives
 //!   it. A board crate brings its hardware up and calls [`run`].
+//! - [`orion`]: the board as an Orion device on its USB serial port, serving the board API's calls and topics;
+//!   [`log`]: the board's log, kept in memory and served through those calls ([`log!`]).
 
 #![no_std]
 
 extern crate alloc;
+#[cfg(test)]
+extern crate std;
 
 pub mod api;
 pub mod board;
 pub mod dashboard;
 pub mod esp;
+pub mod json;
+pub mod log;
 pub mod node_proto;
+pub mod orion;
 pub mod run;
 pub mod vision;
 
 pub use board::{Attitude, Board, HeapUse, Screen};
-pub use run::{Executor, Memory, Vision, run};
+pub use orion::{Identity, OrionLink, SerialPort};
+pub use run::{Executor, Memory, Vision, run, run_with_link};
 
 /// Active width of the 1.47" portrait ST7789 panels.
 pub const PANEL_WIDTH: u16 = 172;
@@ -46,12 +54,9 @@ pub const FW_VERSION: &str = match option_env!("HELIOS_VERSION") {
     None => "unversioned",
 };
 
-/// Standardized zero-alloc Atlas Desktop & Orion-friendly serial telemetry line (`fps=`, `avg=..ms`,
-/// `p50=..ms`, `p90=..ms`, `p99=..ms`, `max=..ms` — strictly omits `min` and any soak fail-pattern
-/// tokens).
-pub struct AtlasTelemetry<'a> {
-    pub board: &'a str,
-    pub chip: &'a str,
+/// One second's telemetry: what the loop measured, published as the API's `board_fast` data
+/// ([`Telemetry::board_fast_json`]) and listed as readings in `controller.status` ([`Telemetry::readings`]).
+pub struct Telemetry<'a> {
     pub seq: u32,
     pub fps_x10: u32,
     pub avg_us: u32,
@@ -65,74 +70,95 @@ pub struct AtlasTelemetry<'a> {
     pub sram_free_kb: Option<usize>,
     pub psram_free_kb: Option<usize>,
     pub temp_c_x10: Option<i16>,
-    pub imu_roll_pitch_x10: Option<(i16, i16)>,
+    /// Roll, pitch and yaw in tenths of a degree, from the IMU's fused readings.
+    pub imu_euler_x10: Option<(i16, i16, i16)>,
     pub uptime_s: u32,
-    pub cam: Option<&'a str>,
+    /// The camera the pipeline reads (`virtual` for the rendered scene).
+    pub camera: &'a str,
 }
 
-impl core::fmt::Display for AtlasTelemetry<'_> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let fmt_ms = |us: u32| (us / 1000, (us % 1000) / 10);
-        let (a_i, a_f) = fmt_ms(self.avg_us);
-        let (p50_i, p50_f) = fmt_ms(self.p50_us);
-        let (p90_i, p90_f) = fmt_ms(self.p90_us);
-        let (p99_i, p99_f) = fmt_ms(self.p99_us);
-        let (mx_i, mx_f) = fmt_ms(self.max_us);
-        write!(
-            f,
-            "[MCU] board={} chip={} fw={} seq={} fps={}.{} avg={}.{:02}ms p50={}.{:02}ms p90={}.{:02}ms p99={}.{:02}ms max={}.{:02}ms tags={} heap_used={}KiB heap_free={}KiB",
-            self.board,
-            self.chip,
-            FW_VERSION,
-            self.seq,
-            self.fps_x10 / 10,
-            self.fps_x10 % 10,
-            a_i,
-            a_f,
-            p50_i,
-            p50_f,
-            p90_i,
-            p90_f,
-            p99_i,
-            p99_f,
-            mx_i,
-            mx_f,
-            self.tags,
-            self.heap_used_kb,
-            self.heap_free_kb,
-        )?;
-        if let Some(sram_kb) = self.sram_free_kb {
-            write!(f, " sram_free={}KiB", sram_kb)?;
+/// `x10` tenths as a decimal (`-12.3`).
+fn push_tenths(out: &mut alloc::string::String, x10: i32) {
+    use core::fmt::Write;
+    let sign = if x10 < 0 { "-" } else { "" };
+    let abs = x10.unsigned_abs();
+    let _ = write!(out, "{sign}{}.{}", abs / 10, abs % 10);
+}
+
+/// `us` microseconds as milliseconds with two decimals.
+fn push_ms(out: &mut alloc::string::String, us: u32) {
+    use core::fmt::Write;
+    let _ = write!(out, "{}.{:02}", us / 1000, (us % 1000) / 10);
+}
+
+impl Telemetry<'_> {
+    /// The API's `board_fast` shape: `ts_ms`, `live`, `imu`, `scalars` (the numbers), `pipeline`.
+    pub fn board_fast_json(&self, ts_ms: u64) -> alloc::string::String {
+        use core::fmt::Write;
+        let mut out = alloc::string::String::with_capacity(512);
+        let _ = write!(out, "{{\"ts_ms\":{ts_ms},\"live\":true,\"imu\":{{\"quat\":null,\"accel\":null,\"gyro\":null,\"mag\":null,\"euler\":");
+        match self.imu_euler_x10 {
+            Some((roll, pitch, yaw)) => {
+                out.push('[');
+                push_tenths(&mut out, i32::from(roll));
+                out.push(',');
+                push_tenths(&mut out, i32::from(pitch));
+                out.push(',');
+                push_tenths(&mut out, i32::from(yaw));
+                out.push_str("],\"euler_fused\":true");
+            }
+            None => out.push_str("null,\"euler_fused\":false"),
         }
-        if let Some(psram_kb) = self.psram_free_kb {
-            write!(f, " psram_free={}KiB", psram_kb)?;
+        out.push_str(",\"rate_hz\":null},\"scalars\":{\"fps\":");
+        push_tenths(&mut out, self.fps_x10 as i32);
+        for (key, us) in [
+            ("avg_ms", self.avg_us),
+            ("p50_ms", self.p50_us),
+            ("p90_ms", self.p90_us),
+            ("p99_ms", self.p99_us),
+            ("max_ms", self.max_us),
+        ] {
+            let _ = write!(out, ",\"{key}\":");
+            push_ms(&mut out, us);
+        }
+        let _ = write!(
+            out,
+            ",\"tags\":{},\"heap_used_kb\":{},\"heap_free_kb\":{},\"uptime_s\":{},\"seq\":{}",
+            self.tags, self.heap_used_kb, self.heap_free_kb, self.uptime_s, self.seq
+        );
+        if let Some(kb) = self.sram_free_kb {
+            let _ = write!(out, ",\"sram_free_kb\":{kb}");
+        }
+        if let Some(kb) = self.psram_free_kb {
+            let _ = write!(out, ",\"psram_free_kb\":{kb}");
         }
         if let Some(t) = self.temp_c_x10 {
-            let sign = if t < 0 { "-" } else { "" };
-            let abs = t.unsigned_abs();
-            write!(f, " temp={}{}.{}C", sign, abs / 10, abs % 10)?;
+            out.push_str(",\"temp_c\":");
+            push_tenths(&mut out, i32::from(t));
         }
-        if let Some((r, p)) = self.imu_roll_pitch_x10 {
-            let rs = if r < 0 { "-" } else { "" };
-            let ra = r.unsigned_abs();
-            let ps = if p < 0 { "-" } else { "" };
-            let pa = p.unsigned_abs();
-            write!(
-                f,
-                " imu={}{}.{},{}{}.{}",
-                rs,
-                ra / 10,
-                ra % 10,
-                ps,
-                pa / 10,
-                pa % 10
-            )?;
+        out.push_str("},\"pipeline\":{\"camera\":");
+        json::push_str(&mut out, self.camera);
+        out.push_str("}}");
+        out
+    }
+
+    /// The readings `controller.status` lists for the board.
+    pub fn readings(&self) -> alloc::vec::Vec<(&'static str, alloc::string::String)> {
+        use alloc::format;
+        let mut readings = alloc::vec![
+            ("fps", format!("{}.{}", self.fps_x10 / 10, self.fps_x10 % 10)),
+            ("p99", format!("{}.{:02} ms", self.p99_us / 1000, (self.p99_us % 1000) / 10)),
+            ("tags", format!("{}", self.tags)),
+            ("heap free", format!("{} KiB", self.heap_free_kb)),
+            ("uptime", format!("{} s", self.uptime_s)),
+        ];
+        if let Some(t) = self.temp_c_x10 {
+            let mut value = alloc::string::String::new();
+            push_tenths(&mut value, i32::from(t));
+            value.push_str(" C");
+            readings.push(("temperature", value));
         }
-        write!(f, " uptime={}s", self.uptime_s)?;
-        if let Some(cam) = self.cam {
-            write!(f, " cam={}", cam)?;
-        }
-        Ok(())
+        readings
     }
 }
 
@@ -147,4 +173,39 @@ pub(crate) fn fast_sqrt_f32(x: f32) -> f32 {
     y = 0.5 * (y + x / y);
     y = 0.5 * (y + x / y);
     y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn telemetry_is_board_fast_json() {
+        let tel = Telemetry {
+            seq: 3,
+            fps_x10: 305,
+            avg_us: 12_340,
+            p50_us: 12_000,
+            p90_us: 15_000,
+            p99_us: 20_500,
+            max_us: 31_000,
+            tags: 2,
+            heap_used_kb: 100,
+            heap_free_kb: 50,
+            sram_free_kb: Some(40),
+            psram_free_kb: None,
+            temp_c_x10: Some(-15),
+            imu_euler_x10: Some((12, -3, 1800)),
+            uptime_s: 9,
+            camera: "virtual",
+        };
+        let fast = tel.board_fast_json(1234);
+        assert!(fast.starts_with(r#"{"ts_ms":1234,"live":true,"imu":{"quat":null"#));
+        assert!(fast.contains(r#""euler":[1.2,-0.3,180.0],"euler_fused":true"#));
+        assert!(fast.contains(r#""fps":30.5,"avg_ms":12.34"#));
+        assert!(fast.contains(r#""temp_c":-1.5"#));
+        assert!(fast.ends_with(r#""pipeline":{"camera":"virtual"}}"#));
+        assert!(json::for_each_member(&fast, |_, _| {}));
+        assert!(tel.readings().contains(&("temperature", "-1.5 C".into())));
+    }
 }

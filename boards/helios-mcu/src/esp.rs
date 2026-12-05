@@ -333,18 +333,23 @@ mod usb_serial_jtag_impl {
 
     use crate::Clock;
 
-    /// How long a write waits for the host to take a piece, in microseconds.
-    const WRITE_WAIT_US: u64 = 20_000;
+    /// How long a write waits for the host to empty a full FIFO, in microseconds: two USB frames.
+    const WRITE_WAIT_US: u64 = 2_000;
 
-    /// The chip's USB serial/JTAG port, polled through its registers: reads what is there, writes with a
-    /// bounded wait, so a host that is not reading never stalls the loop.
+    /// The chip's USB serial/JTAG port, polled through its registers: reads what is there, writes what the
+    /// 64-byte FIFO takes, so a host that is not reading never stalls the loop. A write waits a little for a
+    /// full FIFO to drain, and not at all again until the host takes something.
     pub struct UsbSerialJtag<C: Clock> {
         clock: C,
+        stalled: bool,
     }
 
     impl<C: Clock> UsbSerialJtag<C> {
         pub fn new(clock: C) -> Self {
-            Self { clock }
+            Self {
+                clock,
+                stalled: false,
+            }
         }
 
         /// Reads what the host sent, up to `buf.len()` bytes, without waiting.
@@ -358,35 +363,67 @@ mod usb_serial_jtag_impl {
             n
         }
 
-        /// Writes `text` as one piece once the port has room; drops it if the host takes nothing in time.
-        pub fn write(&mut self, text: &str) {
+        /// Writes what the port takes of `bytes`; gives the number taken.
+        pub fn write(&mut self, bytes: &[u8]) -> usize {
             let usb = USB_DEVICE::regs();
-            let t0 = self.clock.now_us();
-            while usb.ep1_conf().read().serial_in_ep_data_free().bit_is_clear() {
-                if self.clock.now_us().saturating_sub(t0) >= WRITE_WAIT_US {
-                    return;
+            let free = || usb.ep1_conf().read().serial_in_ep_data_free().bit_is_set();
+            let mut n = 0;
+            let mut queued = false;
+            while n < bytes.len() {
+                if free() {
+                    // SAFETY: any byte is a valid value of the FIFO's data field.
+                    usb.ep1().write(|w| unsafe { w.rdwr_byte().bits(bytes[n]) });
+                    n += 1;
+                    queued = true;
+                    self.stalled = false;
+                    continue;
+                }
+                // The FIFO is full: send it and give the host a moment to take it.
+                if queued {
+                    usb.ep1_conf().write(|w| w.wr_done().set_bit());
+                    queued = false;
+                }
+                if self.stalled {
+                    break;
+                }
+                let t0 = self.clock.now_us();
+                while !free() {
+                    if self.clock.now_us().saturating_sub(t0) >= WRITE_WAIT_US {
+                        self.stalled = true;
+                        break;
+                    }
+                }
+                if self.stalled {
+                    break;
                 }
             }
-            for &b in text.as_bytes() {
-                // SAFETY: any byte is a valid value of the FIFO's data field.
-                usb.ep1().write(|w| unsafe { w.rdwr_byte().bits(b) });
+            if queued {
+                usb.ep1_conf().write(|w| w.wr_done().set_bit());
             }
-            usb.ep1_conf().write(|w| w.wr_done().set_bit());
-        }
-
-        /// Waits, bounded, until the port has room again.
-        pub fn flush(&mut self) {
-            let usb = USB_DEVICE::regs();
-            let t0 = self.clock.now_us();
-            while usb.ep1_conf().read().serial_in_ep_data_free().bit_is_clear()
-                && self.clock.now_us().saturating_sub(t0) < WRITE_WAIT_US
-            {}
+            n
         }
     }
 }
 
 #[cfg(feature = "esp-usb-serial-jtag")]
 pub use usb_serial_jtag_impl::UsbSerialJtag;
+
+/// The chip itself: who it is and how it restarts.
+#[cfg(feature = "esp-system")]
+pub mod system {
+    /// The chip's factory MAC address, from its eFuses, as a number: unique to the chip.
+    pub fn chip_id() -> u64 {
+        esp_hal::efuse::base_mac_address()
+            .as_bytes()
+            .iter()
+            .fold(0u64, |id, &b| (id << 8) | u64::from(b))
+    }
+
+    /// Restarts the chip.
+    pub fn restart() -> ! {
+        esp_hal::system::software_reset()
+    }
+}
 
 #[cfg(feature = "esp-ws2812")]
 mod ws2812_impl {

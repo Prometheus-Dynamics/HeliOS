@@ -1,7 +1,5 @@
 //! The Waveshare ESP32-C5-LCD-1.47 as the HeliOS core sees it: its facts and the drivers `main` brought up.
 
-use core::fmt;
-
 use daedalus_cpu::chip::DeviceStats;
 use embedded_hal::delay::DelayNs;
 use esp_hal::{
@@ -9,7 +7,6 @@ use esp_hal::{
     gpio::Input,
     peripherals::{APB_SARADC, PCR},
 };
-use esp_println::println;
 use helios_mcu::{
     Board, HeapUse,
     dashboard::{BoardCaps, PixelOrder},
@@ -49,6 +46,7 @@ impl<'d> Board for C5Board<'d> {
     };
     // The static buffers and 12 KiB for the rest of `.bss`/`.data`.
     const STATIC_SRAM_KB: u32 = ((STATIC_SRAM_BYTES + 12 * 1024) / 1024) as u32;
+    const CAN_RESTART: bool = true;
 
     type Clock = EspClock;
     type Screen = St7789Screen<'d>;
@@ -72,20 +70,20 @@ impl<'d> Board for C5Board<'d> {
         }
     }
 
-    fn log(&mut self, line: fmt::Arguments<'_>) {
-        println!("{line}");
-    }
-
     fn serial_read(&mut self, buf: &mut [u8]) -> usize {
         self.serial.read(buf)
     }
 
-    fn serial_write(&mut self, text: &str) {
-        self.serial.write(text);
+    fn serial_write(&mut self, bytes: &[u8]) -> usize {
+        self.serial.write(bytes)
     }
 
-    fn serial_flush(&mut self) {
-        self.serial.flush();
+    fn chip_id(&mut self) -> u64 {
+        helios_mcu::esp::system::chip_id()
+    }
+
+    fn restart(&mut self) {
+        helios_mcu::esp::system::restart()
     }
 
     fn set_led(&mut self, [r, g, b]: [u8; 3]) {

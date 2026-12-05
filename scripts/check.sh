@@ -11,7 +11,7 @@
 #                                    configuration resolved and every product's config-only build. A cold cache
 #                                    fetches the pinned kernel and U-Boot trees and the LLVM tools (network, once)
 #   scripts/check.sh boards [CRATE]  boards/: `cargo check --release` of each firmware crate for its target
-#                                    and of the host tool `m3-bridge`, and the core's host tests (`helios-mcu`)
+#                                    and the core's host tests (`helios-mcu`)
 #                                    (or the one named), after the board API's tables are compared with
 #                                    api/board.toml; needs the RISC-V
 #                                    targets and, for the S3 boards, the `esp` toolchain
@@ -110,11 +110,6 @@ lane_boards() {
     fi
     ( cd "$repo/boards" && run "${cmd[@]}" check --locked --release -p "$crate" --target "$target" "${extra[@]}" )
   done
-  # The host tool beside the firmware (its own workspace, a build for this machine).
-  if [[ -z $only || $only == m3-bridge ]]; then
-    found=1
-    ( cd "$repo/boards/tools/m3-bridge" && CARGO_TARGET_DIR=$CARGO_TARGET_DIR/m3-bridge run cargo check --locked )
-  fi
   [[ $found == 1 ]] || die "no firmware crate named '$only' (see BOARDS in scripts/check.sh)"
 }
 

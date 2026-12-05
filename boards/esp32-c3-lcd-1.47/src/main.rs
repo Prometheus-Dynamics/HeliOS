@@ -48,7 +48,6 @@ use esp_hal::{
     time::Rate,
     tsens::{Config as TsensConfig, TemperatureSensor},
 };
-use esp_println::println;
 use helios_mcu::{
     Memory, Vision,
     esp::{EspClock, SPI_DMA_DESCS, St7789DmaBlitter, UsbSerialJtag},
@@ -281,7 +280,7 @@ fn main() -> ! {
     esp_alloc::heap_allocator!(size: HEAP_DRAM_BYTES);
     esp_alloc::heap_allocator!(#[ram(reclaimed)] size: HEAP_RECLAIMED_BYTES);
 
-    println!(
+    helios_mcu::log!(
         "esp32-c3-lcd-1.47 boot: {}x{} @ {} MHz SPI | SRAM static={}B (FB={}B R8={}B) + heap={}B ({}K DRAM + {}K reclaimed)",
         LCD_WIDTH,
         LCD_HEIGHT,
@@ -320,7 +319,7 @@ fn main() -> ! {
             .expect("CH32V003 reset_lcd failed");
         Some(exp)
     } else {
-        println!("WARNING: CH32V003 (0x24) did NOT ACK on I2C0! Skipping EXIO init.");
+        helios_mcu::log!("WARNING: CH32V003 (0x24) did NOT ACK on I2C0! Skipping EXIO init.");
         None
     };
 
@@ -341,14 +340,14 @@ fn main() -> ! {
         let rev = dev.revision_id().unwrap_or(0);
         // The first 250 Hz conversion after the soft reset and enable, before the core's first read.
         delay.delay_ms(50);
-        println!(
+        helios_mcu::log!(
             "Lemnos QMI8658 ready @ 0x{:02x}: WHO_AM_I=0x{:02x} REV=0x{:02x}",
             dev.config().address,
             who,
             rev
         );
     } else {
-        println!("INFO: QMI8658 not detected on I2C0 (GPIO3/4)");
+        helios_mcu::log!("INFO: QMI8658 not detected on I2C0 (GPIO3/4)");
     }
 
     // 3. Direct GPIOs (`LCD_DC=GPIO8`, `BOOT=GPIO9`) + hardware SPI2 GDMA (`SCLK=GPIO7`,
@@ -398,7 +397,7 @@ fn main() -> ! {
             .init_with_setup(&mut delay, true, waveshare_st7789t_setup)
             .expect("Lemnos ST7789T init_with_setup failed");
         let info = init_display.info().expect("Display::info failed");
-        println!(
+        helios_mcu::log!(
             "Lemnos ST7789T ready ({}x{}, {:?}, MADCTL={:#04x}) | SPI2 GDMA overlap @ {} MHz",
             info.width,
             info.height,
@@ -461,7 +460,7 @@ fn main() -> ! {
     };
     let soc_temp = helios_mcu::Board::soc_temp_c_x10(&mut board);
     if soc_temp != DeviceStats::TEMP_NA {
-        println!(
+        helios_mcu::log!(
             "ESP32-C3 TSENS ready: {}C",
             fmt_signed_tenths(soc_temp).as_str()
         );

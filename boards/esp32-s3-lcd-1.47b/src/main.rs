@@ -38,7 +38,6 @@ use esp_hal::{
     },
     time::Rate,
 };
-use esp_println::println;
 use helios_mcu::{
     Memory, Vision,
     esp::{EspClock, UsbSerialJtag, Ws2812Rmt},
@@ -193,7 +192,7 @@ fn main() -> ! {
     esp_alloc::heap_allocator!(size: SRAM_HEAP_BYTES);
 
     let mut delay = Delay::new();
-    println!(
+    helios_mcu::log!(
         "esp32-s3-lcd-1.47b boot ({}x{} ST7789T @ {} MHz SPI | 2C 240 MHz + 8 MB OPI PSRAM)",
         LCD_WIDTH, LCD_HEIGHT, LCD_SPI_FREQ_MHZ
     );
@@ -225,7 +224,7 @@ fn main() -> ! {
 
     // 2. Core 1 (APP_CPU) takes half of each of Eidos's band runs.
     let exec = DualCoreExecutor::start(peripherals.CPU_CTRL);
-    println!(
+    helios_mcu::log!(
         "PSRAM mapped ({psram_len} B), heap free {} B, Core 1 online",
         esp_alloc::HEAP.free()
     );
@@ -254,13 +253,13 @@ fn main() -> ! {
     .with_sda(peripherals.GPIO48);
     let mut imu = init_imu(i2c, &mut delay);
     match imu.as_mut() {
-        Some(dev) => println!(
+        Some(dev) => helios_mcu::log!(
             "QMI8658 ready @ 0x{:02x}: WHO_AM_I=0x{:02x} REV=0x{:02x}",
             dev.config().address,
             dev.who_am_i().unwrap_or(0),
             dev.revision_id().unwrap_or(0)
         ),
-        None => println!("WARNING: QMI8658 not found on I2C0 (GPIO47/48)"),
+        None => helios_mcu::log!("WARNING: QMI8658 not found on I2C0 (GPIO47/48)"),
     }
 
     // 5. ST7789T on SPI2; the backlight (GPIO46) stays off until the dashboard's first paint.
@@ -295,7 +294,7 @@ fn main() -> ! {
     display.init(&mut delay).expect("ST7789T init failed");
     apply_waveshare_glass_tuning(&mut display).expect("Waveshare ST7789T glass tuning failed");
     let info = display.info().expect("Display::info failed");
-    println!(
+    helios_mcu::log!(
         "Lemnos ST7789T ready ({}x{}, {:?})",
         info.width, info.height, info.format
     );
