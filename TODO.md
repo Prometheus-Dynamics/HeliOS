@@ -37,7 +37,8 @@ built it.
 
 ## Wave 4: MCU firmware
 - [x] Firmware for the five Waveshare ESP32 boards (`full-v3`: vision node, pipeline graph over USB serial), dependencies as git pins
-- [x] The `waveshare-lab` Gaia product in `devices/`: the C3, C5 and P4 firmware built by Gaia from `boards/`, and their fleet release
+- [x] The `waveshare-lab` Gaia product in `devices/`: the C3, C5 and P4 firmware from `boards/`, their fleet release, checked and planned
+- [ ] A real Gaia build of `waveshare-lab`: its vendor step cannot fetch Eidos, a private git dependency of the firmware (needs Gaia to vendor with the host's git and credentials)
 - [ ] The two ESP32-S3 firmwares in `waveshare-lab` (needs Espressif's Xtensa Rust toolchain as a Gaia toolchain source)
 - [ ] OTA bundles in `waveshare-lab` (needs a Gaia `esp-flash-ota` recipe that takes a build)
 - [x] The lab's host tools and recorded clips in `boards/` (`scripts/`, `tools/m3-bridge`, `fixtures/clips`), the clips as `clip-bundle` images of `waveshare-lab`
