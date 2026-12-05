@@ -1,26 +1,16 @@
-# On-board Atlas Web Mode UI (Pass 10.1 430d950c) served by helios-api on :5800.
+# On-board Atlas Web Mode UI (Pass 11.1 095434e6) served by helios-api on :5800.
 version = 1
 name = "helios-ui"
 description = "Atlas Web Mode SPA assets installed into /usr/share/helios-ui for helios-api :5800"
 
 [[install]]
-from = { file = "files/assets/BufferGeometryUtils-DJd_zkhx.js" }
-to = "/usr/share/helios-ui/assets/BufferGeometryUtils-DJd_zkhx.js"
-mode = "0644"
-
-[[install]]
-from = { file = "files/assets/GLTFLoader-F6FjP9oJ.js" }
-to = "/usr/share/helios-ui/assets/GLTFLoader-F6FjP9oJ.js"
+from = { file = "files/assets/GLTFLoader-th9qlOf2.js" }
+to = "/usr/share/helios-ui/assets/GLTFLoader-th9qlOf2.js"
 mode = "0644"
 
 [[install]]
 from = { file = "files/assets/OrbitControls-DVf70a7w.js" }
 to = "/usr/share/helios-ui/assets/OrbitControls-DVf70a7w.js"
-mode = "0644"
-
-[[install]]
-from = { file = "files/assets/RoomEnvironment-erpXQC6y.js" }
-to = "/usr/share/helios-ui/assets/RoomEnvironment-erpXQC6y.js"
 mode = "0644"
 
 [[install]]
@@ -119,13 +109,18 @@ to = "/usr/share/helios-ui/assets/ibm-plex-sans-latin-ext-600-normal-DOrvGEcy.wo
 mode = "0644"
 
 [[install]]
-from = { file = "files/assets/index-CHZVmK0Z.css" }
-to = "/usr/share/helios-ui/assets/index-CHZVmK0Z.css"
+from = { file = "files/assets/index-CajuwIdl.css" }
+to = "/usr/share/helios-ui/assets/index-CajuwIdl.css"
 mode = "0644"
 
 [[install]]
-from = { file = "files/assets/index-D3Yw1-Cw.js" }
-to = "/usr/share/helios-ui/assets/index-D3Yw1-Cw.js"
+from = { file = "files/assets/index-yV07lC2T.js" }
+to = "/usr/share/helios-ui/assets/index-yV07lC2T.js"
+mode = "0644"
+
+[[install]]
+from = { file = "files/assets/studioScene-Ns27IOyj.js" }
+to = "/usr/share/helios-ui/assets/studioScene-Ns27IOyj.js"
 mode = "0644"
 
 [[install]]

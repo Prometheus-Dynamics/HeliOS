@@ -122,8 +122,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/HeliOS.git"
-ref = "889b228e2d33950c69db9c418b4e5997c40dc489"
-commit = "889b228e2d33950c69db9c418b4e5997c40dc489"
+ref = "6c8b28ae9e4b233069551ca4715bf8220dcd08c2"
+commit = "6c8b28ae9e4b233069551ca4715bf8220dcd08c2"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
@@ -521,8 +521,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."styx-orion-bridge.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "560386afdb88fb7985c27f49fc0977495c6deb18"
-commit = "560386afdb88fb7985c27f49fc0977495c6deb18"
+ref = "c16a45d33f81a17ccecf0a572879c397d5fcd110"
+commit = "c16a45d33f81a17ccecf0a572879c397d5fcd110"
 
 [source."styx-orion-bridge.toolchain.cargo"]
 kind = "download"
@@ -552,8 +552,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."styx-record.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "560386afdb88fb7985c27f49fc0977495c6deb18"
-commit = "560386afdb88fb7985c27f49fc0977495c6deb18"
+ref = "c16a45d33f81a17ccecf0a572879c397d5fcd110"
+commit = "c16a45d33f81a17ccecf0a572879c397d5fcd110"
 
 [source."styx-record.toolchain.cargo"]
 kind = "download"
@@ -583,8 +583,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."styx-service.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "560386afdb88fb7985c27f49fc0977495c6deb18"
-commit = "560386afdb88fb7985c27f49fc0977495c6deb18"
+ref = "c16a45d33f81a17ccecf0a572879c397d5fcd110"
+commit = "c16a45d33f81a17ccecf0a572879c397d5fcd110"
 
 [source."styx-service.toolchain.cargo"]
 kind = "download"
@@ -614,8 +614,8 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."styx-source-plugin.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "560386afdb88fb7985c27f49fc0977495c6deb18"
-commit = "560386afdb88fb7985c27f49fc0977495c6deb18"
+ref = "c16a45d33f81a17ccecf0a572879c397d5fcd110"
+commit = "c16a45d33f81a17ccecf0a572879c397d5fcd110"
 
 [source."styx-source-plugin.toolchain.cargo"]
 kind = "download"
