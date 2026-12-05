@@ -26,4 +26,3 @@ fps_milli = 120000
 max_width = 640
 quality = 65
 output = 1
-topic = "styx.cam0.preview"

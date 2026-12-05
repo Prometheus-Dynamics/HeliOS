@@ -249,7 +249,7 @@ fn parse_stream_request(raw_headers: &str) -> Option<StreamRequest> {
         .strip_prefix("/stream/")
         .map(|s| s.trim_end_matches(".mjpeg").to_owned())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "styx.cam0.preview".to_owned());
+        .unwrap_or_else(|| orion_bridge::DEFAULT_PREVIEW.to_owned());
     let mut field = String::new();
     let mut target_id = None;
     for pair in query.split('&') {

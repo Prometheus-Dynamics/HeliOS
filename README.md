@@ -46,7 +46,7 @@ One static binary on the board, port 5800 (`HELIOS_BIND`; 5808 on a SystemCore, 
 | `GET /health`, `GET /v1/info` | Health probe; product, version, architecture, whether a UI and the bridge are present |
 | `POST /call` | One named call, `{"name": ..., "args": ...}`: board info and telemetry, NT4 and hostname settings, slots, LED ring and locate, power switches, files, logs (`board.*`), and pipelines on `daedalusd` (`board.pipeline.*`: list, catalog, activate, deploy, patch, rename, delete, stop, heatmap, detections) |
 | `GET /updates?after=N` | Long poll: the topics that changed since `N` |
-| `GET /stream` | MJPEG of a camera's preview topic (`?topic=`, default `styx.cam0.preview`) |
+| `GET /stream` | MJPEG of a camera's preview topic (`?topic=`; with none, the first camera's, as Styx lists it) |
 
 Other boards on the network are found through Orion and shown in the same page (`HELIOS_PEERS`
 adds fixed ones).

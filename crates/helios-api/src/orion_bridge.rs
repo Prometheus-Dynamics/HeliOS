@@ -606,7 +606,7 @@ impl Bridge {
                 let topic = args
                     .get("topic")
                     .and_then(Value::as_str)
-                    .unwrap_or("styx.cam0.preview")
+                    .unwrap_or(DEFAULT_PREVIEW)
                     .to_owned();
                 let field = args
                     .get("field")
@@ -979,6 +979,8 @@ struct SessionState {
     descriptions: BTreeMap<String, DeviceDesc>,
     history: BTreeMap<(String, String), VecDeque<f64>>,
     styx_cameras: Vec<String>,
+    /// Each Styx camera's preview topic, as Styx lists it; the first is the default camera's.
+    preview_topics: Vec<String>,
     slots_resource: Option<String>,
     ring_resource: Option<String>,
     log_sub: Option<Subscriber>,
@@ -1417,6 +1419,7 @@ fn init_session(
         descriptions: BTreeMap::new(),
         history: BTreeMap::new(),
         styx_cameras: Vec::new(),
+        preview_topics: Vec::new(),
         slots_resource: None,
         ring_resource: None,
         log_sub,
@@ -1796,16 +1799,8 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
             }
         }
     }
-    for res_name in &listed {
-        if let Some(stem) = res_name.strip_prefix("lemnos.")
-            && stem.starts_with("cam")
-        {
-            let cam_id = stem.split('-').next().unwrap_or(stem);
-            if !cam_id.is_empty() {
-                cam_candidates.insert(format!("styx.{cam_id}.preview"));
-            }
-        }
-    }
+    state.preview_topics = styx_preview_topics(orion, state);
+    cam_candidates.extend(state.preview_topics.iter().cloned());
     for cname in cam_candidates {
         if !state.topics.contains_key(&cname)
             && let Ok(sub) = orion.subscribe(&cname)
@@ -2098,6 +2093,56 @@ fn publish_fast(bridge: &Bridge, state: &mut SessionState) {
     );
 }
 
+/// A camera asked for with no topic named: the first camera Styx lists with a preview.
+pub const DEFAULT_PREVIEW: &str = "";
+
+/// The topic to read for `asked`: itself, or for [`DEFAULT_PREVIEW`] the first preview topic Styx lists.
+fn preview_topic_for(state: &SessionState, asked: &str) -> Result<String, String> {
+    if asked != DEFAULT_PREVIEW {
+        return Ok(asked.to_owned());
+    }
+    state
+        .preview_topics
+        .first()
+        .cloned()
+        .ok_or_else(|| "Styx lists no camera with a preview".to_owned())
+}
+
+/// Every camera's `preview_topic` out of Styx's camera list, in its order. The list is the one
+/// `styx.list` returns (an array of camera entries); a camera with no preview has no such field.
+fn preview_topics_from(cameras_json: &str) -> Vec<String> {
+    let Ok(Value::Array(cameras)) = serde_json::from_str::<Value>(cameras_json) else {
+        return Vec::new();
+    };
+    cameras
+        .iter()
+        .filter_map(|camera| camera.get("preview_topic")?.as_str())
+        .filter(|topic| !topic.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The preview topics of the cameras Styx has now. Styx publishes the entries of `styx.list` as
+/// state on `styx.cameras` (`cameras_json`), so they are read there and nothing is polled.
+fn styx_preview_topics(orion: &Orion, state: &mut SessionState) -> Vec<String> {
+    const CAMERAS: &str = "styx.cameras";
+    if !state.topics.contains_key(CAMERAS)
+        && let Ok(sub) = orion.subscribe(CAMERAS)
+    {
+        state.topics.insert(CAMERAS.to_owned(), sub);
+    }
+    let Some(sub) = state.topics.get_mut(CAMERAS) else {
+        return Vec::new();
+    };
+    let (fields, _) = read_topic_fields(sub);
+    fields
+        .into_iter()
+        .find(|(name, _)| name == "cameras_json")
+        .and_then(|(_, (_, text))| text)
+        .map(|json| preview_topics_from(&json))
+        .unwrap_or_default()
+}
+
 type FieldValue = (Option<f64>, Option<String>);
 type TopicReadResult = (Vec<(String, FieldValue)>, Vec<String>);
 
@@ -2156,6 +2201,7 @@ fn handle_camera_frame_raw(
     last_seq: u64,
 ) -> Result<Option<RawCameraFrame>, String> {
     let _ = orion.pump(Duration::ZERO);
+    let topic = &preview_topic_for(state, topic)?;
     if !state.topics.contains_key(topic) {
         let sub = orion.subscribe(topic).map_err(|e| e.to_string())?;
         state.topics.insert(topic.to_owned(), sub);
@@ -2207,6 +2253,7 @@ fn handle_camera_frame(
     field: &str,
 ) -> Result<Value, String> {
     let _ = orion.pump(Duration::ZERO);
+    let topic = &preview_topic_for(state, topic)?;
     if !state.topics.contains_key(topic) {
         let sub = orion.subscribe(topic).map_err(|e| e.to_string())?;
         state.topics.insert(topic.to_owned(), sub);
@@ -2764,6 +2811,22 @@ pub fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_topics_come_from_styx_list_entries() {
+        // Two entries as `styx.list` gives them: one with a preview, one without.
+        let cameras = r#"[
+            {"id":"lemnos:cam0-sensor","resource":"styx.lemnos:cam0-sensor","state":"streaming",
+             "preview_topic":"styx.lemnos:cam0-sensor.preview","preview_viewers":0,"recording":false},
+            {"id":"usb:cam1","resource":"styx.usb:cam1","state":"stopped","recording":false}
+        ]"#;
+        assert_eq!(
+            preview_topics_from(cameras),
+            ["styx.lemnos:cam0-sensor.preview"]
+        );
+        assert!(preview_topics_from("[]").is_empty());
+        assert!(preview_topics_from("not json").is_empty());
+    }
 
     fn temp_root(tag: &str) -> PathBuf {
         let stamp = SystemTime::now()
