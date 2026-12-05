@@ -7,7 +7,7 @@ description = "the Lemnos hardware daemon, lemnosd (service profile)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "122073698a287a29ca0b4e2e8cf8a3cc507bd6ec"  # Lemnos next with nt4-imu (stamped samples) and the FrameStream stall-race fix (coordinator, round 4, 2026-12-05); before: 16b8e448
+ref = "81c061c195cf3e65877e60ef10f1c9d3df53f1c3"  # Lemnos next (coordinator, round 5, 2026-12-05); before: 12207369
 
 # The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
 # lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).

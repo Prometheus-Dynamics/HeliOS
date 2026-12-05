@@ -2,8 +2,10 @@
 //!
 //! A session is one run of the calibration graph, `styx.source -> eidos:calibration.camera`
 //! (Eidos's `calibration_graph`, with the camera's frames coming from the graph's own Styx
-//! source instead of the host). The commands are held host inputs: `solve`, `capture` and
-//! `reset` are counters (a new value is a command) and `drop_views` the ids to drop. The node
+//! source instead of the host). The commands are host inputs: `solve`, `capture` and `reset` are
+//! held counters (a new value is a command, read on the next frame), and `drop_views` the ids to
+//! drop, a consume input: a held input wakes nothing, so a held `drop_views` reached the node only
+//! once (Eidos `docs/calibration-session.md`). The node
 //! says what each frame gave as `frame_json` and what a solve gave as `result_json`; helios-api
 //! peeks both. One session runs at a time, on its own connection to daedalusd, so a solve that
 //! takes a while never holds up the live tag graph.
@@ -516,7 +518,7 @@ fn edge(from: u32, from_port: &str, to: u32, to_port: &str) -> EdgeDoc {
 }
 
 /// The calibration graph: the stream's frames into `eidos:calibration.camera`, the commands from
-/// the host (held), and its frame and result JSON back to it.
+/// the host (the counters held, `drop_views` consumed), and its frame and result JSON back to it.
 pub fn build_calibration_graph_json(
     socket: &str,
     target: Lit,
@@ -530,12 +532,11 @@ pub fn build_calibration_graph_json(
         host.host_inputs
             .insert(command.to_owned(), HostInputPolicy::Held);
     }
+    // A consume input, the default: each feed wakes the node.
     host.port_types.insert(
         "drop_views".to_owned(),
         "eidos:calibration_view_ids".to_owned(),
     );
-    host.host_inputs
-        .insert("drop_views".to_owned(), HostInputPolicy::Held);
     for out in ["frame_json", "result_json"] {
         host.port_types.insert(out.to_owned(), "string".to_owned());
     }
@@ -848,5 +849,109 @@ mod tests {
             Some(Lit::Struct(_))
         ));
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The calibration graph's `drop_views` input, as this module declares it, run on a Daedalus
+    /// host with a stand-in for `eidos:calibration.camera` that counts the ids it is given: every
+    /// drop reaches the node. Held, the second drop never did (Eidos c573d4d7).
+    mod drop_views_reaches_the_node {
+        use std::sync::Arc;
+
+        use daedalus::prelude::*;
+        use daedalus_cpu::CpuBackend;
+        use daedalus_graph::{EdgeDoc, EdgePolicyDoc, NodeDoc, NodeKindDoc, PortRefDoc};
+
+        use super::super::build_calibration_graph_json;
+        use super::super::target_lit;
+
+        /// `eidos:calibration_view_ids`, as Eidos declares it.
+        #[derive(Type)]
+        #[type_key("eidos:calibration_view_ids")]
+        pub struct ViewIds {
+            pub views: Vec<i64>,
+        }
+
+        #[derive(Default)]
+        pub struct Dropped(u64);
+
+        /// How many ids it has been given so far.
+        #[node(
+            id = "test.calibration.drops",
+            inputs(drop_views),
+            outputs(dropped),
+            state(Dropped)
+        )]
+        fn drops(drop_views: &ViewIds, state: &mut Dropped) -> u64 {
+            state.0 += drop_views.views.len() as u64;
+            state.0
+        }
+
+        fn port(node: u32, port: &str) -> PortRefDoc {
+            PortRefDoc {
+                node,
+                port: port.to_owned(),
+            }
+        }
+
+        #[test]
+        fn twice() {
+            let target = target_lit(&serde_json::json!({ "kind": "charuco", "squares_x": 7,
+                "squares_y": 5, "square_m": 0.04, "marker_m": 0.03, "dictionary": "aruco_4x4_50" }))
+            .unwrap();
+            let doc = build_calibration_graph_json(
+                "/run/styx/cameras/cam0.isp1.sock",
+                target,
+                "auto",
+                "manual",
+            )
+            .unwrap();
+            let built = GraphDoc::parse(&doc).unwrap();
+            let host_of = &built.graph.nodes[0];
+
+            // The host side of `drop_views` exactly as the calibration graph has it.
+            let mut host = NodeDoc::new("host");
+            host.kind = NodeKindDoc::HostBridge;
+            host.port_types.insert(
+                "drop_views".to_owned(),
+                host_of.port_types["drop_views"].clone(),
+            );
+            if let Some(policy) = host_of.host_inputs.get("drop_views") {
+                host.host_inputs.insert("drop_views".to_owned(), *policy);
+            }
+            host.port_types
+                .insert("dropped".to_owned(), "u64".to_owned());
+            let graph = GraphBody {
+                nodes: vec![host, NodeDoc::new("test.calibration.drops")],
+                edges: vec![
+                    EdgeDoc {
+                        from: port(0, "drop_views"),
+                        to: port(1, "drop_views"),
+                        policy: EdgePolicyDoc::LatestOnly,
+                    },
+                    EdgeDoc {
+                        from: port(1, "dropped"),
+                        to: port(0, "dropped"),
+                        policy: EdgePolicyDoc::Fifo,
+                    },
+                ],
+                groups: Vec::new(),
+            };
+            let mut registry = Registry::new();
+            registry.register_all(&[&DROPS_NODE]).unwrap();
+            let planned = plan(&graph, &registry, &[&CpuBackend], &Config::default()).unwrap();
+            let mut loaded = LoadedHost::load(planned, LoadOptions::default()).unwrap();
+            let io = loaded.host();
+
+            let mut seen = Vec::new();
+            for views in [vec![3], vec![5, 7]] {
+                io.feed_typed("drop_views", Arc::new(ViewIds { views }))
+                    .unwrap();
+                io.step().unwrap();
+                while let Some(dropped) = io.take_copy::<u64>("dropped").unwrap() {
+                    seen.push(dropped);
+                }
+            }
+            assert_eq!(seen, [1, 3], "both drops reached the node");
+        }
     }
 }

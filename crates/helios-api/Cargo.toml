@@ -11,16 +11,24 @@ name = "helios-api"
 path = "src/main.rs"
 
 [dependencies]
-daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", features = ["json"] }
-daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", default-features = false, features = ["alloc"] }
-daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1" }
-orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d617363f3ab1d697221a41cb1aeb718171567430", features = ["provider", "topics", "records", "actions", "files"] }
-orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d617363f3ab1d697221a41cb1aeb718171567430" }
-orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d617363f3ab1d697221a41cb1aeb718171567430" }
-orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d617363f3ab1d697221a41cb1aeb718171567430" }
+daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "567bbc520dd3e5e6e0ece08d62753cd8ede18e8d", features = ["json"] }
+daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "567bbc520dd3e5e6e0ece08d62753cd8ede18e8d", default-features = false, features = ["alloc"] }
+daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "567bbc520dd3e5e6e0ece08d62753cd8ede18e8d" }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "4344fbc6b614d032518c1f2bf850f10b8b594edc", features = ["provider", "topics", "records", "actions", "files"] }
+orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "4344fbc6b614d032518c1f2bf850f10b8b594edc" }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "4344fbc6b614d032518c1f2bf850f10b8b594edc" }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "4344fbc6b614d032518c1f2bf850f10b8b594edc" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # The Orion side's test runs a whole board in the test's process (Linux).
+[dev-dependencies]
+# The calibration test runs the graph's `drop_views` input on a Daedalus host, with a stand-in node
+# written with `#[node]` (which names the registry and the CPU backend's authoring crate).
+daedalus = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "567bbc520dd3e5e6e0ece08d62753cd8ede18e8d", features = ["std"] }
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "567bbc520dd3e5e6e0ece08d62753cd8ede18e8d" }
+daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "567bbc520dd3e5e6e0ece08d62753cd8ede18e8d" }
+daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "567bbc520dd3e5e6e0ece08d62753cd8ede18e8d" }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "d617363f3ab1d697221a41cb1aeb718171567430" }
+orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "4344fbc6b614d032518c1f2bf850f10b8b594edc" }
