@@ -1,0 +1,11 @@
+{
+  "name": "ov5647_wall_480p_btc4",
+  "width": 640,
+  "height": 480,
+  "fourcc": "BTC4",
+  "frames": 4,
+  "fps_x10": 300,
+  "frame_bytes": 76800,
+  "total_bytes": 307200,
+  "crc32c": "aa18cdb5"
+}

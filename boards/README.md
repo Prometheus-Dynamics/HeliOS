@@ -46,8 +46,16 @@ An Xtensa board (the two S3 boards), from `boards/`, with the `esp` toolchain on
 cargo +esp build --release -p esp32-s3-lcd-316 --target xtensa-esp32s3-none-elf -Z build-std=core,alloc --ignore-rust-version
 ```
 
-Building these with Gaia, as images with size checks and an OTA bundle, is the `waveshare-lab`
-product. It is not in `devices/` yet (`TODO.md`).
+Gaia builds the C3, C5 and P4 firmware from this directory as the `waveshare-lab` product
+(`devices/products/waveshare-lab/`): each ELF is checked for its target, float ABI, forbidden
+symbols and size budgets, packed into one merged `.bin`, and gathered into a fleet release. The
+product's lock holds this directory's tree, so a change here needs
+`scripts/check-devices.sh --write-locks`. Keep build output out of `boards/` (`scripts/check.sh`
+builds under `/mnt/nvme-wd/helios/target`; set `CARGO_TARGET_DIR` for a build by hand).
+
+```bash
+scripts/build-product.sh waveshare-lab --plan
+```
 
 ## Flash
 
@@ -64,3 +72,17 @@ espflash flash --port <PORT> --monitor <ELF>
 
 `boards/espflash.toml` sets the flash mode (QIO, 80 MHz); a crate's own `espflash.toml` wins inside
 that crate.
+
+## Host tools
+
+- `scripts/esp-ports.sh`: the serial ports that belong to these boards.
+- `scripts/p4-cv-bench-host.py`: runs the P4 CV bench (`esp32-p4-cv-bench`) from the host and sends it
+  its input frames.
+- `scripts/capture-ov5647-clip.py`: records a clip from the P4 board's camera into `fixtures/clips/`
+  (run it from `boards/`).
+- `scripts/usb-camera-relay.py`: relays the P4 board's camera stream to the other boards over USB.
+- `tools/m3-bridge`: a host program that connects the C5 board to Orion over serial, sends it Daedalus
+  parameter updates and publishes its frames on a Styx socket. Its own workspace, with git pins like
+  the firmware's (`scripts/check.sh boards m3-bridge`).
+- `fixtures/clips/`: recorded OV5647 wall-tag clips (BTC4), replayed by the P4 CV bench and packaged
+  by `waveshare-lab`.

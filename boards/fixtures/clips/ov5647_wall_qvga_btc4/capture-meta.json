@@ -1,0 +1,11 @@
+{
+  "name": "ov5647_wall_qvga_btc4",
+  "width": 320,
+  "height": 240,
+  "fourcc": "BTC4",
+  "frames": 8,
+  "fps_x10": 300,
+  "frame_bytes": 19200,
+  "total_bytes": 153600,
+  "crc32c": "ab6c2b83"
+}

@@ -6,8 +6,8 @@
 #   scripts/check.sh api             crates/: format, clippy with warnings as errors, tests
 #   scripts/check.sh devices         devices/ and scripts/: scripts/check-devices.sh (Gaia at devices/gaia.lock)
 #   scripts/check.sh boards [CRATE]  boards/: `cargo check --release` of each firmware crate for its target
-#                                    (or the one named); needs the RISC-V targets and, for the S3 boards,
-#                                    the `esp` toolchain
+#                                    and of the host tool `m3-bridge` (or the one named); needs the RISC-V
+#                                    targets and, for the S3 boards, the `esp` toolchain
 #
 # Builds go to $CARGO_TARGET_DIR when set, else to /mnt/nvme-wd/helios/target when that exists, else to
 # cargo's default. Everything runs at the lowest CPU and disk priority (nice 19, idle I/O class) with at
@@ -60,6 +60,12 @@ lane_boards() {
     ( cd "$repo/boards" && CARGO_TARGET_DIR=${target_dir:-$repo/boards/target} \
         run "${cmd[@]}" check --locked --release -p "$crate" --target "$target" "${extra[@]}" )
   done
+  # The host tool beside the firmware (its own workspace, a build for this machine).
+  if [[ -z $only || $only == m3-bridge ]]; then
+    found=1
+    ( cd "$repo/boards/tools/m3-bridge" && CARGO_TARGET_DIR=${target_dir:-$repo/boards/target}/m3-bridge \
+        run cargo check --locked )
+  fi
   [[ $found == 1 ]] || die "no firmware crate named '$only' (see BOARDS in scripts/check.sh)"
 }
 

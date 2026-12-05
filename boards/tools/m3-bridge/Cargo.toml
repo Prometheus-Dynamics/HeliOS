@@ -1,0 +1,28 @@
+# A host tool, its own workspace: the firmware workspace beside it never builds it.
+# The stack's crates are git pins, as in boards/Cargo.toml (Orion at the rev helios-api pins).
+[workspace]
+
+[package]
+name = "m3-bridge"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+
+[dependencies]
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", features = ["std", "chip-params"] }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }
+orion-broker = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }
+orion-broker-buffers = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }
+orion-broker-proxy = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }
+orion-device-gateway = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }
+orion-link-serial = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }
+orion-outbound = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }
+orion-server = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }
+orion-types = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }
+orion-unix = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "765fe56a8885f52fb35e24ae7302906600eb2357", features = ["std"] }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "765fe56a8885f52fb35e24ae7302906600eb2357", features = ["std"] }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "765fe56a8885f52fb35e24ae7302906600eb2357" }
+styx-wire = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "765fe56a8885f52fb35e24ae7302906600eb2357", features = ["socket"] }
+tokio = { version = "1", features = ["rt", "net", "time", "sync"] }
