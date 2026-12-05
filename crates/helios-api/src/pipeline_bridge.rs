@@ -102,10 +102,7 @@ impl PipelineBridge {
         }
         let active = guard.active.clone()?;
         let client = guard.client.as_ref()?;
-        let dets = client.peek(active.run_id, "detections").ok().flatten();
-        let poses = client.peek(active.run_id, "poses").ok().flatten();
-        let dets_json = djson::typed(&dets);
-        let poses_json = djson::typed(&poses);
+        let payload = peek_apriltag_json(client, active.run_id).ok()?;
         Some(json!({
             "active": true,
             "graph": active.graph,
@@ -114,8 +111,10 @@ impl PipelineBridge {
             "tracked": active.tracked,
             "tag_size_m": active.tag_size_m,
             "socket": active.socket,
-            "detections": dets_json,
-            "poses": poses_json,
+            "frame_width": payload.get("frame_width").cloned().unwrap_or(Value::Null),
+            "frame_height": payload.get("frame_height").cloned().unwrap_or(Value::Null),
+            "detections": payload.get("detections").cloned().unwrap_or_else(|| json!([])),
+            "poses": payload.get("poses").cloned().unwrap_or_else(|| json!([])),
         }))
     }
 
@@ -123,6 +122,7 @@ impl PipelineBridge {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match name {
             "board.pipeline.list" => self.cmd_list(&mut guard),
+            "board.pipeline.catalog" => self.cmd_catalog(&mut guard),
             "board.pipeline.activate" => self.cmd_activate(&mut guard, args),
             "board.pipeline.stop" => self.cmd_stop(&mut guard),
             "board.pipeline.deploy" => self.cmd_deploy(&mut guard, args),
@@ -515,30 +515,74 @@ impl PipelineBridge {
         }))
     }
 
+    fn cmd_catalog(&self, inner: &mut Inner) -> Result<Value, String> {
+        let client = match self.ensure_client(inner) {
+            Ok(c) => c,
+            Err(reason) => return Ok(json!({ "available": false, "reason": reason, "nodes": [] })),
+        };
+        let mut all_nodes = Vec::new();
+        let mut after: Option<String> = None;
+        for _ in 0..32 {
+            let insp = client
+                .inspect(InspectTarget::Nodes {
+                    plugin: None,
+                    prefix: None,
+                    after: after.clone(),
+                    limit: 256,
+                })
+                .map_err(|e| format!("inspect nodes failed: {e}"))?;
+            let page = djson::inspection(&insp);
+            if let Some(arr) = page.get("nodes").and_then(Value::as_array) {
+                all_nodes.extend(arr.iter().cloned());
+            }
+            match page.get("next").and_then(Value::as_str) {
+                Some(next_id) if !next_id.is_empty() => after = Some(next_id.to_owned()),
+                _ => break,
+            }
+        }
+        Ok(json!({
+            "available": true,
+            "count": all_nodes.len(),
+            "nodes": all_nodes,
+        }))
+    }
+
     fn cmd_detections(&self, inner: &mut Inner) -> Result<Value, String> {
         if !inner.auto_booted && self.ensure_default_running(inner).is_ok() {
             inner.auto_booted = true;
         }
         let Some(active) = inner.active.clone() else {
-            return Ok(json!({ "active": false, "detections": Value::Null, "poses": Value::Null }));
+            return Ok(json!({ "active": false, "detections": [], "poses": [] }));
         };
         let client = self.ensure_client(inner)?;
-        let dets = client
-            .peek(active.run_id, "detections")
-            .map_err(|e| format!("peek detections failed: {e}"))?;
-        let poses = client
-            .peek(active.run_id, "poses")
-            .map_err(|e| format!("peek poses failed: {e}"))?;
+        let payload = peek_apriltag_json(client, active.run_id)?;
         Ok(json!({
             "active": true,
             "graph": active.graph,
             "run_id": active.run_id,
             "family": active.family,
             "tracked": active.tracked,
-            "detections": djson::typed(&dets),
-            "poses": djson::typed(&poses),
+            "frame_width": payload.get("frame_width").cloned().unwrap_or(Value::Null),
+            "frame_height": payload.get("frame_height").cloned().unwrap_or(Value::Null),
+            "detections": payload.get("detections").cloned().unwrap_or_else(|| json!([])),
+            "poses": payload.get("poses").cloned().unwrap_or_else(|| json!([])),
         }))
     }
+}
+
+fn peek_apriltag_json(client: &Client, run_id: RunId) -> Result<Value, String> {
+    let raw = client
+        .peek(run_id, "apriltag_json")
+        .map_err(|e| format!("peek apriltag_json failed: {e}"))?;
+    let wrapped = djson::typed(&raw);
+    let Some(text) = wrapped
+        .get("value")
+        .and_then(|v| v.get("value"))
+        .and_then(Value::as_str)
+    else {
+        return Ok(json!({ "detections": [], "poses": [] }));
+    };
+    serde_json::from_str::<Value>(text).map_err(|e| format!("invalid apriltag_json payload: {e}"))
 }
 
 fn discover_styx_socket() -> Option<String> {
@@ -634,9 +678,7 @@ pub fn build_apriltag_graph_json(
     let mut host = NodeDoc::new("host");
     host.kind = NodeKindDoc::HostBridge;
     host.port_types
-        .insert("detections".to_owned(), "eidos:detections".to_owned());
-    host.port_types
-        .insert("poses".to_owned(), "eidos:tag_poses".to_owned());
+        .insert("apriltag_json".to_owned(), "str".to_owned());
 
     let mut source = NodeDoc::new("styx.source");
     source.label = Some("Camera Input".to_owned());
@@ -669,6 +711,9 @@ pub fn build_apriltag_graph_json(
         .consts
         .insert("camera".to_owned(), default_camera_lit(socket));
 
+    let mut exporter = NodeDoc::new("eidos:export.apriltag_json");
+    exporter.label = Some("AprilTag JSON".to_owned());
+
     let edges = vec![
         EdgeDoc {
             from: PortRefDoc {
@@ -687,7 +732,7 @@ pub fn build_apriltag_graph_json(
                 port: "detections".to_owned(),
             },
             to: PortRefDoc {
-                node: 0,
+                node: 3,
                 port: "detections".to_owned(),
             },
             policy: EdgePolicyDoc::LatestOnly,
@@ -698,15 +743,26 @@ pub fn build_apriltag_graph_json(
                 port: "poses".to_owned(),
             },
             to: PortRefDoc {
-                node: 0,
+                node: 3,
                 port: "poses".to_owned(),
+            },
+            policy: EdgePolicyDoc::LatestOnly,
+        },
+        EdgeDoc {
+            from: PortRefDoc {
+                node: 3,
+                port: "json".to_owned(),
+            },
+            to: PortRefDoc {
+                node: 0,
+                port: "apriltag_json".to_owned(),
             },
             policy: EdgePolicyDoc::LatestOnly,
         },
     ];
 
     let body = GraphBody {
-        nodes: vec![host, source, detector],
+        nodes: vec![host, source, detector, exporter],
         edges,
         groups: Vec::new(),
     };
@@ -730,10 +786,11 @@ mod tests {
         )
         .expect("graph json");
         let parsed = GraphDoc::parse(&json_str).expect("valid GraphDoc");
-        assert_eq!(parsed.graph.nodes.len(), 3);
-        assert_eq!(parsed.graph.edges.len(), 3);
+        assert_eq!(parsed.graph.nodes.len(), 4);
+        assert_eq!(parsed.graph.edges.len(), 4);
         assert_eq!(parsed.graph.nodes[1].id, "styx.source");
         assert_eq!(parsed.graph.nodes[2].id, "eidos:detectors.apriltag_pose");
+        assert_eq!(parsed.graph.nodes[3].id, "eidos:export.apriltag_json");
     }
 
     #[test]
