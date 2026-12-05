@@ -1,0 +1,24 @@
+# A host tool, its own workspace: `scripts/build-product.sh` runs it on every OS image a build makes.
+# It reads the image with Atlas's own readers, so Atlas is a git pin here (the rev `devices/` pins for
+# the web UI). A re-pin of Atlas moves both.
+[workspace]
+
+[package]
+name = "helios-image-readback"
+description = "Reads the slot back out of an OS image a build made, as an install reads it, and compares it with the build's own slot file."
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+
+[dependencies]
+atlas-bundle = { git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git", rev = "e86cb5884fbed1bd45a5f4d157fda86df794abc7" }
+atlas-image = { git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git", rev = "e86cb5884fbed1bd45a5f4d157fda86df794abc7" }
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
+
+# Atlas reads a board's data partition (meta_bg, the shape `devices/` makes it in) with its own copy of ext4-view;
+# a patch does not travel with a git dependency, so it is named here, from the same Atlas rev.
+[patch.crates-io]
+ext4-view = { git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git", rev = "e86cb5884fbed1bd45a5f4d157fda86df794abc7" }

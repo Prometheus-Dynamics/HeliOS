@@ -59,6 +59,9 @@ lane_devices() {
   run "$repo/scripts/check-kernel-fragments.sh" --self-test
   run "$repo/scripts/check-uboot-fragments.sh" --self-test
   run "$repo/scripts/check-config-only.sh"
+  # The host tool build-product.sh reads every image back with (its own workspace, Atlas by git pin).
+  ( cd "$repo/scripts/image-readback" && run cargo fmt --check \
+    && CARGO_TARGET_DIR=$CARGO_TARGET_DIR/image-readback run cargo clippy --locked --all-targets -- -D warnings )
 }
 
 # crate, target, toolchain ("" = the pinned one, "esp" = the Xtensa toolchain)

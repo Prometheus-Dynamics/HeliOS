@@ -322,8 +322,9 @@ PY
   done < <(grep -oE "$GAIA_STORE/[^ ]+" <<<"$shown" | sort -u)
   [[ $n -gt 0 ]] || die "gaia show $o names no store object under $GAIA_STORE: nothing to copy"
 done
-# The slot, read back out of each image this build made, as an install reads it (atlas-image and atlas-bundle), and
-# compared with the build's own slot file member for member: name, length and SHA-256. The images are the one OS image
+# The slot, read back out of each image this build made, as an install reads it (Atlas's atlas-image and atlas-bundle,
+# through scripts/image-readback, which pins Atlas), and compared with the build's own slot file member for member:
+# name, length and SHA-256. The images are the one OS image
 # (`.flash`) and the disk the emulator boots (`.disk`). Atlas could not read the first MBR image a board was given
 # (2026-11-23): the fixtures were GPT only, and no build read its own image back.
 for o in $outputs; do
@@ -334,11 +335,11 @@ for o in $outputs; do
   command -v cargo >/dev/null || die "FAILED products/$pname: cargo is needed to read the slot back out of $o"
   rb=$(mktemp -d)
   ln -s "${object[$o]}" "$rb/$o"  # the store names objects by digest; the reader is given the output's name
-  said=$(cd "$repo" && ATLAS_REAL_IMAGE=$rb/$o ATLAS_REAL_BUNDLE=$slot_file cargo test --locked -p atlas-bundle --test all \
-    image::a_real_product_image_gives_the_slot_its_build_made -- --exact --nocapture 2>&1) \
+  said=$(CARGO_TARGET_DIR=$(helios_cache_root)/image-readback cargo run --locked --release --quiet \
+    --manifest-path "$repo/scripts/image-readback/Cargo.toml" -- "$rb/$o" "$slot_file" 2>&1) \
     || { echo "$said" >&2; rm -rf "${rb:?}"; die "FAILED products/$pname: the slot read back out of $o is not the build's slot file (above)"; }
   rm -rf "${rb:?}"
-  # The test does nothing without its two paths: its own line is what says the comparison ran.
+  # The comparison's own line is what says it ran.
   line=$(grep -m1 "equal to the build's own slot file" <<<"$said") \
     || { echo "$said" >&2; die "FAILED products/$pname: the read-back of $o did not compare the slot (above)"; }
   echo "build-product: $o: the slot read back is $line"
