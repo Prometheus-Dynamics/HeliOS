@@ -47,6 +47,9 @@ pub struct BenchSuiteSpec {
     pub width: usize,
     pub height: usize,
     pub cell_px: usize,
+    /// Searches with `TrackedTagDetector::new_fast_coarse` (quarter-resolution acquisition, full-resolution
+    /// decode), the search for `720p` and up.
+    pub coarse: bool,
 }
 
 /// Verified Stretch-Ladder benchmark result reporting `AVG / P50 / P90 / P99 / MAX` (no `min`).
@@ -263,8 +266,8 @@ pub fn max_corner_error_px(
     crate::fast_sqrt_f32(max_err2)
 }
 
-/// Runs one `TrackedTagDetector::new_fast` Stretch-Ladder suite across 1 full-search frame +
-/// 5 smoothly translating tracked frames, returning the recovered buffer and verified [`BenchRow`].
+/// Runs one Stretch-Ladder suite (one full-search frame, then five tracked frames of the tags moving smoothly),
+/// with the coarse search when the spec asks for it; gives the buffer back with the verified [`BenchRow`].
 pub fn run_bench_suite<C: Clock, E: BandExecutor>(
     clock: &C,
     exec: &E,
@@ -272,20 +275,7 @@ pub fn run_bench_suite<C: Clock, E: BandExecutor>(
     buf: &'static mut [u8],
     heap_used_fn: fn() -> usize,
 ) -> (&'static mut [u8], BenchRow) {
-    run_bench_suite_inner(clock, exec, spec, buf, heap_used_fn, false)
-}
-
-/// Runs one `TrackedTagDetector::new_fast_coarse` (Eidos Step 7: 4x quarter-resolution
-/// single-pass acquisition + ROI search, full-resolution decode & corner refinement)
-/// Stretch-Ladder suite for high-resolution `720p`/`1080p` targets.
-pub fn run_bench_suite_coarse<C: Clock, E: BandExecutor>(
-    clock: &C,
-    exec: &E,
-    spec: BenchSuiteSpec,
-    buf: &'static mut [u8],
-    heap_used_fn: fn() -> usize,
-) -> (&'static mut [u8], BenchRow) {
-    run_bench_suite_inner(clock, exec, spec, buf, heap_used_fn, true)
+    run_bench_suite_inner(clock, exec, spec, buf, heap_used_fn)
 }
 
 #[inline(never)]
@@ -312,7 +302,6 @@ fn run_bench_suite_inner<C: Clock, E: BandExecutor>(
     spec: BenchSuiteSpec,
     buf: &'static mut [u8],
     heap_used_fn: fn() -> usize,
-    coarse: bool,
 ) -> (&'static mut [u8], BenchRow) {
     let BenchSuiteSpec {
         label,
@@ -321,6 +310,7 @@ fn run_bench_suite_inner<C: Clock, E: BandExecutor>(
         width: w,
         height: h,
         cell_px,
+        coarse,
     } = spec;
     let lookup = dict.compact_lookup_table();
     let marker_size = dict.marker_size as usize;

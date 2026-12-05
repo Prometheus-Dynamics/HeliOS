@@ -1021,10 +1021,8 @@ dependencies = [
 name = "esp32-s3-lcd-147b"
 version = "0.1.0"
 dependencies = [
- "daedalus-cpu",
  "eidos-aruco",
  "eidos-core",
- "eidos-detectors",
  "embedded-hal 1.0.0",
  "embedded-hal-bus",
  "esp-alloc",
@@ -1034,7 +1032,6 @@ dependencies = [
  "esp-println",
  "helios-mcu",
  "lemnos-contract-display",
- "lemnos-driver-indicator",
  "lemnos-driver-orientation",
  "lemnos-driver-qmi8658",
  "lemnos-driver-st7789",
@@ -1477,11 +1474,6 @@ dependencies = [
  "lemnos-core",
  "lemnos-hal",
 ]
-
-[[package]]
-name = "lemnos-driver-indicator"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=16b8e448df469ce7b24dde1207049ecc1ed646fb#16b8e448df469ce7b24dde1207049ecc1ed646fb"
 
 [[package]]
 name = "lemnos-driver-orientation"

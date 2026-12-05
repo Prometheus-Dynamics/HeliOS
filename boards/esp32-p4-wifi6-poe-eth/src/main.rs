@@ -76,9 +76,7 @@ use helios_mcu::{
         NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60,
         downsample_uyvy_to_80x60, emit_frame_r8_b64, execute_graph_r8,
     },
-    vision::{
-        BenchRow, BenchSuiteSpec, LiveTagRunner, run_bench_suite, run_bench_suite_coarse,
-    },
+    vision::{BenchRow, BenchSuiteSpec, LiveTagRunner, run_bench_suite},
 };
 use lemnos_driver_gt911::Gt911;
 use lemnos_driver_ov5647::{
@@ -865,6 +863,7 @@ fn main() -> ! {
                 width: W_480P,
                 height: H_480P,
                 cell_px: 13,
+                coarse: false,
             },
             false,
         ),
@@ -876,6 +875,7 @@ fn main() -> ! {
                 width: W_480P,
                 height: H_480P,
                 cell_px: 13,
+                coarse: false,
             },
             false,
         ),
@@ -887,6 +887,7 @@ fn main() -> ! {
                 width: W_480P,
                 height: H_480P,
                 cell_px: 11,
+                coarse: false,
             },
             false,
         ),
@@ -898,6 +899,7 @@ fn main() -> ! {
                 width: W_720P,
                 height: H_720P,
                 cell_px: 20,
+                coarse: false,
             },
             true,
         ),
@@ -909,6 +911,7 @@ fn main() -> ! {
                 width: W_720P,
                 height: H_720P,
                 cell_px: 18,
+                coarse: false,
             },
             true,
         ),
@@ -920,6 +923,7 @@ fn main() -> ! {
                 width: W_1080P,
                 height: H_1080P,
                 cell_px: 30,
+                coarse: false,
             },
             true,
         ),
@@ -931,6 +935,7 @@ fn main() -> ! {
                 width: W_1080P,
                 height: H_1080P,
                 cell_px: 26,
+                coarse: false,
             },
             true,
         ),
@@ -939,11 +944,9 @@ fn main() -> ! {
     let mut bench_rows = [BenchRow::EMPTY; 7];
     println!("--- Eidos Stretch-Ladder (Dual-Core 400 MHz + 32 MB 250 MHz Hex PSRAM) ---");
     for (slot, (spec, coarse)) in bench_rows.iter_mut().zip(bench_suites) {
-        let (buf_back, row) = if coarse {
-            run_bench_suite_coarse(&clock, &dual_exec, spec, bench_buf, heap_used_bytes)
-        } else {
-            run_bench_suite(&clock, &dual_exec, spec, bench_buf, heap_used_bytes)
-        };
+        let spec = BenchSuiteSpec { coarse, ..spec };
+        let (buf_back, row) =
+            run_bench_suite(&clock, &dual_exec, spec, bench_buf, heap_used_bytes);
         bench_buf = buf_back;
         println!(
             "BENCH {:<12} {}x{} [{}]: full={}us ({}.{} FPS) | trk AVG={}us ({}.{} FPS) P50={}us P90={}us P99={}us MAX={}us | err={}.{:02}px heap={}B",

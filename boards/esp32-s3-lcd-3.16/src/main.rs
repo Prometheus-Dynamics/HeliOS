@@ -70,10 +70,7 @@ use helios_mcu::{
         NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60,
         emit_frame_r8_b64, execute_graph_r8,
     },
-    vision::{
-        BenchRow, BenchSuiteSpec, LiveStepReport, LiveTagRunner, run_bench_suite,
-        run_bench_suite_coarse,
-    },
+    vision::{BenchRow, BenchSuiteSpec, LiveStepReport, LiveTagRunner, run_bench_suite},
 };
 use lemnos_driver_orientation::fusion::ComplementaryFixed;
 use lemnos_driver_pcf85063::{DateTime, Pcf85063};
@@ -475,6 +472,7 @@ fn main() -> ! {
                 width: 640,
                 height: 480,
                 cell_px: 13,
+                coarse: false,
             },
             false,
         ),
@@ -486,6 +484,7 @@ fn main() -> ! {
                 width: 640,
                 height: 480,
                 cell_px: 13,
+                coarse: false,
             },
             false,
         ),
@@ -497,6 +496,7 @@ fn main() -> ! {
                 width: 1280,
                 height: 720,
                 cell_px: 20,
+                coarse: false,
             },
             true,
         ),
@@ -508,6 +508,7 @@ fn main() -> ! {
                 width: 1920,
                 height: 1080,
                 cell_px: 30,
+                coarse: false,
             },
             true,
         ),
@@ -516,11 +517,9 @@ fn main() -> ! {
     let mut bench_rows = [BenchRow::EMPTY; 4];
     println!("--- Eidos Stretch-Ladder (Dual-Core 240 MHz + 8 MB OPI PSRAM) ---");
     for (slot, (spec, coarse)) in bench_rows.iter_mut().zip(bench_suites) {
-        let (buf_back, row) = if coarse {
-            run_bench_suite_coarse(&clock, &dual_exec, spec, bench_buf, heap_used_bytes)
-        } else {
-            run_bench_suite(&clock, &dual_exec, spec, bench_buf, heap_used_bytes)
-        };
+        let spec = BenchSuiteSpec { coarse, ..spec };
+        let (buf_back, row) =
+            run_bench_suite(&clock, &dual_exec, spec, bench_buf, heap_used_bytes);
         bench_buf = buf_back;
         println!(
             "BENCH {:<12} {}x{} [{}]: full={}us ({}.{} FPS) | trk AVG={}us ({}.{} FPS) P50={}us P90={}us P99={}us MAX={}us | err={}.{:02}px heap={}B",

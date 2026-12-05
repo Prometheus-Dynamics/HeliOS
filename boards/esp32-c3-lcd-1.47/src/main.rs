@@ -105,6 +105,7 @@ static BENCH: [BenchSuiteSpec; 3] = [
         width: 128,
         height: 96,
         cell_px: 4,
+        coarse: false,
     },
     BenchSuiteSpec {
         label: "160P 16H5",
@@ -113,6 +114,7 @@ static BENCH: [BenchSuiteSpec; 3] = [
         width: 160,
         height: 120,
         cell_px: 5,
+        coarse: false,
     },
     BenchSuiteSpec {
         label: "256P 16H5",
@@ -121,6 +123,7 @@ static BENCH: [BenchSuiteSpec; 3] = [
         width: 256,
         height: 144,
         cell_px: 6,
+        coarse: false,
     },
 ];
 

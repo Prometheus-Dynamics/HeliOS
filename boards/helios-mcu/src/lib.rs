@@ -25,7 +25,7 @@ pub mod run;
 pub mod vision;
 
 pub use board::{Attitude, Board, HeapUse, Screen};
-pub use run::{Memory, Vision, run};
+pub use run::{Executor, Memory, Vision, run};
 
 /// Active width of the 1.47" portrait ST7789 panels.
 pub const PANEL_WIDTH: u16 = 172;

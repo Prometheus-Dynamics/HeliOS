@@ -10,7 +10,7 @@ use daedalus_cpu::chip::{
 use eidos_core::BandExecutor;
 use eidos_detectors::aruco::TrackedTagOutput;
 
-use crate::board::{Attitude, Board, Screen};
+use crate::board::{Attitude, Board, HeapUse, Screen};
 use crate::dashboard::{
     DashboardSnapshot, StageBar, draw_chrome, draw_compact_telemetry_slice, draw_r8_live_frame,
 };
@@ -27,6 +27,32 @@ pub const MAX_BENCH_ROWS: usize = 4;
 const IMU_EVERY: u32 = 8;
 /// The longest gap the IMU's filter is given, so a stall does not throw the heading.
 const IMU_MAX_DT_US: u64 = 250_000;
+
+/// What the loop runs the vision on: an Eidos band executor that can also say how long its other cores worked,
+/// so the dashboard shows each core's load.
+pub trait Executor: BandExecutor {
+    /// The microseconds the other core worked since the last call; `None` on an executor that runs on one core.
+    fn take_other_core_busy_us(&self) -> Option<u32> {
+        None
+    }
+}
+
+impl Executor for eidos_core::InlineExecutor {}
+
+/// The heap's use, the internal heap and the PSRAM one together.
+fn all_heap<B: Board>() -> HeapUse {
+    let sram = B::heap();
+    let psram = B::psram_heap().unwrap_or_default();
+    HeapUse {
+        used: sram.used + psram.used,
+        free: sram.free + psram.free,
+    }
+}
+
+/// The heap bytes in use, for the bench runner.
+fn all_heap_used<B: Board>() -> usize {
+    all_heap::<B>().used
+}
 
 /// The board's static buffers, claimed once at boot.
 pub struct Memory {
@@ -60,7 +86,7 @@ pub struct Vision {
 }
 
 /// Runs the board: the startup benchmarks and the dashboard's first paint, then the main loop, forever.
-pub fn run<B: Board, E: BandExecutor>(board: B, exec: E, mem: Memory, vision: Vision) -> ! {
+pub fn run<B: Board, E: Executor>(board: B, exec: E, mem: Memory, vision: Vision) -> ! {
     let mut core = Core::start(board, exec, mem, vision);
     loop {
         core.tick();
@@ -68,7 +94,7 @@ pub fn run<B: Board, E: BandExecutor>(board: B, exec: E, mem: Memory, vision: Vi
 }
 
 /// The loop's state between two frames.
-pub struct Core<B: Board, E: BandExecutor> {
+pub struct Core<B: Board, E: Executor> {
     board: B,
     exec: E,
     clock: B::Clock,
@@ -84,7 +110,7 @@ pub struct Core<B: Board, E: BandExecutor> {
     proto: NodeProto,
     fps: FpsMeter,
     hist: RollingLogLinearHist<16>,
-    cores: CoreLoadTracker<1>,
+    cores: CoreLoadTracker<2>,
     spark: SampleRing<u32, 48>,
     spark_ordered: [u32; 48],
     boot_us: u64,
@@ -101,7 +127,7 @@ pub struct Core<B: Board, E: BandExecutor> {
     last_imu_us: u64,
 }
 
-impl<B: Board, E: BandExecutor> Core<B, E> {
+impl<B: Board, E: Executor> Core<B, E> {
     /// Runs the startup benchmarks, paints the dashboard, lights the screen and makes the live runner.
     pub fn start(mut board: B, exec: E, mem: Memory, vision: Vision) -> Self {
         let clock = board.clock();
@@ -119,11 +145,13 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
 
         let (scene, bench_rows) =
             run_startup_benches(&mut board, &clock, &exec, vision.bench, mem.scene);
+        // The benchmarks' work is not the loop's.
+        let _ = exec.take_other_core_busy_us();
         let fb = mem.fb;
         draw_chrome(fb, &B::CAPS, &bench_rows[..vision.bench.len()]);
         board.screen().blit_rows_sync(fb, 0, B::CAPS.height);
         board.screen().set_backlight(true);
-        let heap = B::heap();
+        let heap = all_heap::<B>();
         board.log(format_args!(
             "Dashboard live (heap used={}B free={}B).",
             heap.used, heap.free
@@ -136,7 +164,7 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
         let (raw_small, tail) = tail.split_at_mut(STREAM_BYTES);
         let (stream_buf, tail) = tail.split_at_mut(STREAM_BYTES);
         let graph_scratch = &mut tail[..STREAM_BYTES];
-        let heap = B::heap();
+        let heap = all_heap::<B>();
         board.log(format_args!(
             "[MCU-BOOT] board={} chip={} fw={} res={}x{} heap_used={}KiB heap_free={}KiB",
             B::ID,
@@ -167,7 +195,7 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
             proto,
             fps: FpsMeter::new(),
             hist: RollingLogLinearHist::<16>::with_base_shift(30, 4),
-            cores: CoreLoadTracker::<1>::with_ema_shift(2),
+            cores: CoreLoadTracker::<2>::with_ema_shift(2),
             spark: SampleRing::new(),
             spark_ordered: [0; 48],
             boot_us,
@@ -264,6 +292,9 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
         let caps = &B::CAPS;
         let sram_used_kb =
             (B::STATIC_SRAM_KB + (B::heap().used / 1024) as u32).min(caps.sram_total_kb);
+        let psram_used_kb = (B::STATIC_PSRAM_KB
+            + B::psram_heap().map_or(0, |p| (p.used / 1024) as u32))
+        .min(caps.psram_total_kb);
         let spark_len = self.spark.copy_ordered_into(&mut self.spark_ordered);
         let spark_max_us = self
             .spark
@@ -293,11 +324,14 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
             p90_us: self.hist.p90_us(),
             p99_us: self.hist.p99_us(),
             max_us: self.hist.max_us(),
-            core_permille: [self.cores.core_permille(0).unwrap_or(0), 0],
+            core_permille: [
+                self.cores.core_permille(0).unwrap_or(0),
+                self.cores.core_permille(1).unwrap_or(0),
+            ],
             soc_temp_c_x10: self.soc_temp_c_x10,
             sensor_temp_c_x10,
             sram_used_kb,
-            psram_used_kb: 0,
+            psram_used_kb,
             stages: &stages,
             spark_samples: &self.spark_ordered[..spark_len],
             spark_max_us,
@@ -364,6 +398,9 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
         };
         self.fps.tick_period(effective_period);
         self.cores.record_core(0, active_us, effective_period);
+        if let Some(busy_us) = self.exec.take_other_core_busy_us() {
+            self.cores.record_core(1, busy_us, effective_period);
+        }
         self.hist.record(active_us);
         self.spark.push(active_us);
         self.frame_count = self.frame_count.wrapping_add(1);
@@ -371,8 +408,15 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
         if frame_end_us.saturating_sub(self.last_log_us) >= 1_000_000 {
             self.last_log_us = frame_end_us;
             self.log_seq = self.log_seq.wrapping_add(1);
-            let heap = B::heap();
-            let heap_free_kb = heap.free / 1024;
+            let sram = B::heap();
+            let psram = B::psram_heap();
+            let heap = all_heap::<B>();
+            // The chip's temperature, else the IMU's on a board whose chip does not give one.
+            let temp_c_x10 = if self.soc_temp_c_x10 != DeviceStats::TEMP_NA {
+                self.soc_temp_c_x10
+            } else {
+                sensor_temp_c_x10
+            };
             let tel = AtlasTelemetry {
                 board: B::ID,
                 chip: B::CHIP,
@@ -385,11 +429,10 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
                 max_us: self.hist.max_us(),
                 tags: step.detected_count,
                 heap_used_kb: heap.used / 1024,
-                heap_free_kb,
-                sram_free_kb: Some(heap_free_kb),
-                psram_free_kb: None,
-                temp_c_x10: (self.soc_temp_c_x10 != DeviceStats::TEMP_NA)
-                    .then_some(self.soc_temp_c_x10),
+                heap_free_kb: heap.free / 1024,
+                sram_free_kb: Some(sram.free / 1024),
+                psram_free_kb: psram.map(|p| p.free / 1024),
+                temp_c_x10: (temp_c_x10 != DeviceStats::TEMP_NA).then_some(temp_c_x10),
                 imu_roll_pitch_x10,
                 uptime_s: (frame_end_us.saturating_sub(self.boot_us) / 1_000_000) as u32,
                 cam: None,
@@ -515,7 +558,7 @@ fn alloc_tag_out() -> Box<TrackedTagOutput> {
 
 /// The startup benchmarks, each row logged; gives the scene buffer back.
 #[inline(never)]
-fn run_startup_benches<B: Board, E: BandExecutor>(
+fn run_startup_benches<B: Board, E: Executor>(
     board: &mut B,
     clock: &B::Clock,
     exec: &E,
@@ -524,7 +567,7 @@ fn run_startup_benches<B: Board, E: BandExecutor>(
 ) -> (&'static mut [u8], [BenchRow; MAX_BENCH_ROWS]) {
     let mut rows = [BenchRow::EMPTY; MAX_BENCH_ROWS];
     for (i, spec) in specs.iter().enumerate() {
-        let (back, row) = run_bench_suite(clock, exec, *spec, scene, || B::heap().used);
+        let (back, row) = run_bench_suite(clock, exec, *spec, scene, all_heap_used::<B>);
         scene = back;
         board.log(format_args!("{row}"));
         rows[i] = row;
@@ -536,6 +579,8 @@ fn run_startup_benches<B: Board, E: BandExecutor>(
 mod tests {
     extern crate std;
 
+    use core::cell::Cell;
+    use core::ops::Range;
     use core::sync::atomic::{AtomicU64, Ordering};
     use std::collections::VecDeque;
     use std::string::{String, ToString};
@@ -551,6 +596,38 @@ mod tests {
 
     /// The fake clock moves 50 ms on every read, so a few frames make a second.
     static NOW_US: AtomicU64 = AtomicU64::new(0);
+
+    std::thread_local! {
+        /// The fake board's PSRAM heap, per test (each test runs on its own thread).
+        static PSRAM_HEAP: Cell<Option<HeapUse>> = const { Cell::new(None) };
+    }
+
+    /// An executor on two cores: the bands run inline, and the other core says it worked 10 ms each frame.
+    struct TwoCores;
+
+    impl BandExecutor for TwoCores {
+        fn worker_count(&self) -> usize {
+            2
+        }
+        fn run_bands<F>(&self, total_rows: usize, f: F)
+        where
+            F: Fn(usize, Range<usize>) + Sync,
+        {
+            InlineExecutor.run_bands(total_rows, f);
+        }
+        fn run_bands_mut<F>(&self, total_rows: usize, dst_stride: usize, dst: &mut [u8], f: F)
+        where
+            F: Fn(usize, Range<usize>, &mut [u8]) + Sync,
+        {
+            InlineExecutor.run_bands_mut(total_rows, dst_stride, dst, f);
+        }
+    }
+
+    impl Executor for TwoCores {
+        fn take_other_core_busy_us(&self) -> Option<u32> {
+            Some(10_000)
+        }
+    }
 
     #[derive(Clone, Copy)]
     struct FakeClock;
@@ -631,6 +708,9 @@ mod tests {
                 used: 64 * 1024,
                 free: 100 * 1024,
             }
+        }
+        fn psram_heap() -> Option<HeapUse> {
+            PSRAM_HEAP.with(Cell::get)
         }
         fn log(&mut self, line: core::fmt::Arguments<'_>) {
             self.logs.push(line.to_string());
@@ -797,5 +877,57 @@ mod tests {
             "the roll is in the telemetry line: {:?}",
             core.board().logs
         );
+    }
+
+    #[test]
+    fn a_second_core_a_psram_heap_and_the_imu_temperature_reach_the_telemetry() {
+        PSRAM_HEAP.with(|h| {
+            h.set(Some(HeapUse {
+                used: 1024 * 1024,
+                free: 3 * 1024 * 1024,
+            }))
+        });
+        let mem = Memory {
+            fb: leak(172 * 320 * 2),
+            scene: leak(40 * 1024),
+        };
+        let vision = Vision {
+            bench: &[],
+            runner,
+            live_w: 160,
+            live_h: 120,
+            camera: "virtual",
+            stream_hz: (4, 5),
+        };
+        let board = FakeBoard {
+            imu: Some(Attitude {
+                temp_c_x10: 287,
+                ..Attitude::default()
+            }),
+            ..FakeBoard::default()
+        };
+        let mut core = Core::start(board, TwoCores, mem, vision);
+        for _ in 0..4 {
+            core.tick();
+        }
+        assert!(
+            core.cores.core_permille(1).is_some_and(|p| p > 0),
+            "the other core's work is its load"
+        );
+        let line = core
+            .board()
+            .logs
+            .iter()
+            .find(|l| l.starts_with("[MCU] board=fake-147"))
+            .expect("a telemetry line");
+        for part in [
+            "heap_used=1088KiB",
+            "heap_free=3172KiB",
+            "sram_free=100KiB",
+            "psram_free=3072KiB",
+            "temp=28.7C",
+        ] {
+            assert!(line.contains(part), "{part} in {line}");
+        }
     }
 }

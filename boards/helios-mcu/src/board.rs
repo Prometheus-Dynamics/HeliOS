@@ -35,6 +35,8 @@ pub trait Board {
     const CAPS: BoardCaps;
     /// The SRAM the board's static buffers take, in KiB; the dashboard adds the heap's use to it.
     const STATIC_SRAM_KB: u32;
+    /// The PSRAM the board's static buffers take, in KiB; the dashboard adds the PSRAM heap's use to it.
+    const STATIC_PSRAM_KB: u32 = 0;
 
     /// The board's microsecond clock. Plain data, copied into the loop.
     type Clock: Clock + Copy;
@@ -44,8 +46,12 @@ pub trait Board {
     fn clock(&self) -> Self::Clock;
     fn screen(&mut self) -> &mut Self::Screen;
     fn delay_us(&mut self, us: u32);
-    /// The heap's use now. A plain function: the bench runner takes it as a `fn`.
+    /// The internal SRAM heap's use now. A plain function: the bench runner takes it as a `fn`.
     fn heap() -> HeapUse;
+    /// The PSRAM heap's use now, `None` on a board without one.
+    fn psram_heap() -> Option<HeapUse> {
+        None
+    }
     /// Writes one line to the board's console.
     fn log(&mut self, line: fmt::Arguments<'_>);
     /// Reads what the host sent, without waiting; gives the number of bytes read.
