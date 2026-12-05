@@ -2787,7 +2787,10 @@ mod tests {
             let res = entry_under(&root, rel).and_then(|target| remove_entry(&target));
             assert!(res.is_err(), "`{rel}` names the root and must be refused");
             assert!(root.join("keep.txt").is_file(), "`{rel}` removed a file");
-            assert!(root.join("sub/inner.txt").is_file(), "`{rel}` removed a folder");
+            assert!(
+                root.join("sub/inner.txt").is_file(),
+                "`{rel}` removed a folder"
+            );
         }
         assert!(entry_under(&root, "../outside").is_err());
         assert!(entry_under(&root, "sub/../..").is_err());

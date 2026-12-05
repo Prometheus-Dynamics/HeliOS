@@ -1,0 +1,26 @@
+# The `api` lane of scripts/check.sh on every push to `next`. The devices and boards lanes are run
+# locally (scripts/check.sh): they need Gaia at the pinned commit and the firmware toolchains.
+name: Next
+
+on:
+  push:
+    branches: [next]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: next-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust (rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: scripts/check.sh api
+        run: scripts/check.sh api
