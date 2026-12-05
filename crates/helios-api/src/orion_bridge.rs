@@ -2597,8 +2597,13 @@ fn safe_resolve(root: &str, rel: &str, need_write: bool) -> Result<PathBuf, Stri
     if need_write && !writable {
         return Err(format!("root `{root}` is read-only"));
     }
+    resolve_under(&base, rel)
+}
+
+/// `rel` under `base`, by its normal segments only: no `..`, no absolute escape.
+fn resolve_under(base: &Path, rel: &str) -> Result<PathBuf, String> {
     let clean = rel.trim_start_matches('/');
-    let mut out = base.clone();
+    let mut out = base.to_path_buf();
     if !clean.is_empty() {
         for comp in Path::new(clean).components() {
             match comp {
@@ -2609,6 +2614,34 @@ fn safe_resolve(root: &str, rel: &str, need_write: bool) -> Result<PathBuf, Stri
         }
     }
     Ok(out)
+}
+
+/// An entry inside `base`, for the calls that remove or rename: a path that names the root
+/// itself (empty, `/`, `.`) is refused, so no call can take a whole file root away.
+fn entry_under(base: &Path, rel: &str) -> Result<PathBuf, String> {
+    let out = resolve_under(base, rel)?;
+    if out == base {
+        return Err("a file root itself cannot be removed or renamed: name an entry in it".into());
+    }
+    Ok(out)
+}
+
+/// `entry_under` for a named, writable file root.
+fn safe_resolve_entry(root: &str, rel: &str) -> Result<PathBuf, String> {
+    let (base, writable) =
+        file_root_dir(root).ok_or_else(|| format!("unknown file root `{root}`"))?;
+    if !writable {
+        return Err(format!("root `{root}` is read-only"));
+    }
+    entry_under(&base, rel)
+}
+
+fn remove_entry(target: &Path) -> Result<(), String> {
+    if target.is_dir() {
+        fs::remove_dir_all(target).map_err(|e| format!("{}: {e}", target.display()))
+    } else {
+        fs::remove_file(target).map_err(|e| format!("{}: {e}", target.display()))
+    }
 }
 
 fn local_files_list(root: &str, path: &str) -> Result<Value, String> {
@@ -2670,18 +2703,13 @@ fn local_files_mkdir(root: &str, path: &str) -> Result<Value, String> {
 }
 
 fn local_files_remove(root: &str, path: &str) -> Result<Value, String> {
-    let target = safe_resolve(root, path, true)?;
-    if target.is_dir() {
-        fs::remove_dir_all(&target).map_err(|e| format!("{}: {e}", target.display()))?;
-    } else {
-        fs::remove_file(&target).map_err(|e| format!("{}: {e}", target.display()))?;
-    }
+    remove_entry(&safe_resolve_entry(root, path)?)?;
     Ok(Value::Null)
 }
 
 fn local_files_rename(root: &str, from: &str, to: &str) -> Result<Value, String> {
-    let src = safe_resolve(root, from, true)?;
-    let dst = safe_resolve(root, to, true)?;
+    let src = safe_resolve_entry(root, from)?;
+    let dst = safe_resolve_entry(root, to)?;
     fs::rename(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
     Ok(Value::Null)
 }
@@ -2731,4 +2759,52 @@ pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let root = env::temp_dir().join(format!(
+            "helios-api-files-{tag}-{stamp}-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(root.join("sub")).expect("mkdir sub");
+        fs::write(root.join("keep.txt"), b"keep").expect("write keep");
+        fs::write(root.join("sub/inner.txt"), b"inner").expect("write inner");
+        root
+    }
+
+    #[test]
+    fn a_remove_that_names_the_root_itself_is_refused_and_removes_nothing() {
+        let root = temp_root("root");
+        for rel in ["", "/", "//", ".", "./", "/./."] {
+            let res = entry_under(&root, rel).and_then(|target| remove_entry(&target));
+            assert!(res.is_err(), "`{rel}` names the root and must be refused");
+            assert!(root.join("keep.txt").is_file(), "`{rel}` removed a file");
+            assert!(root.join("sub/inner.txt").is_file(), "`{rel}` removed a folder");
+        }
+        assert!(entry_under(&root, "../outside").is_err());
+        assert!(entry_under(&root, "sub/../..").is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_remove_of_an_entry_takes_only_that_entry() {
+        let root = temp_root("entry");
+        let sub = entry_under(&root, "/sub").expect("sub resolves");
+        remove_entry(&sub).expect("remove sub");
+        assert!(!root.join("sub").exists());
+        assert!(root.join("keep.txt").is_file());
+        let file = entry_under(&root, "keep.txt").expect("file resolves");
+        remove_entry(&file).expect("remove file");
+        assert!(!root.join("keep.txt").exists());
+        assert!(root.is_dir(), "the root itself stays");
+        let _ = fs::remove_dir_all(&root);
+    }
 }
