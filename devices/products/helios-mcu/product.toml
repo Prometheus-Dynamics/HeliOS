@@ -21,6 +21,9 @@
 # panic record's 1 KiB: it is in the chip's RTC memory, not the RAM these budgets cap. The fleet totals are the sums
 # of the per-board budgets.
 # Re-measured since: the P4's .rodata at HeliOS b2cdc90a (95,040 B, with the Orion device's call table and topics).
+# Re-measured at HeliOS 35d30579, when the RISC-V boards (C5, C3, P4) took frame pointers for their panic backtraces
+# (boards/.cargo/config.toml): their .text, flash and image budgets. C5: .text 513,564 B, flash 616,364, image 682,000;
+# C3: 528,366, 626,302, 725,056; P4: 655,106, 859,146, 924,784. The fleet's flash total follows.
 #
 # The firmware depends on Eidos, a private repository: a real build gives Gaia a clone of it,
 #   scripts/build-product.sh helios-mcu --jobs 6 --git-local https://github.com/Prometheus-Dynamics/Eidos.git=<clone>
@@ -56,11 +59,11 @@ flash_mode = "qio"
 flash_freq = "80mhz"
 xtal_freq = "48mhz"
 skip_padding = true
-max_bytes = 696320
-max_flash_bytes = 626688
+max_bytes = 753664
+max_flash_bytes = 679936
 ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 360448
-section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=500K,.rodata=76K,.data=4K,.bss=280K,.dram2_uninit=72K"
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=552K,.rodata=76K,.data=4K,.bss=280K,.dram2_uninit=72K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
@@ -80,11 +83,11 @@ flash_mode = "qio"
 flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
-max_bytes = 753664
-max_flash_bytes = 643072
+max_bytes = 798720
+max_flash_bytes = 692224
 ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 368640
-section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=524K,.rodata=80K,.data=4K,.bss=288K,.dram2_uninit=72K"
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=568K,.rodata=80K,.data=4K,.bss=288K,.dram2_uninit=72K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
@@ -150,11 +153,11 @@ flash_mode = "qio"
 flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
-max_bytes = 905216
-max_flash_bytes = 831488
+max_bytes = 1019904
+max_flash_bytes = 946176
 ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 360448
-section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=4K,.text=624K,.rodata=104K,.data=12K,.bss=276K"
+section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=4K,.text=704K,.rodata=104K,.data=12K,.bss=276K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,__addsf3,__subsf3,__mulsf3,__divsf3,malloc,printf,std::"
 
 # The fleet: every image above that gives a manifest and an image, in this order. The hints say how a
@@ -165,7 +168,7 @@ board = "../../boards/esp32-c5-lcd-1.47/board.toml"
 recipe = "firmware-fleet"
 
 [images.settings]
-max_total_flash_bytes = 3657728
+max_total_flash_bytes = 3874816
 max_total_ram_bytes = 1753088
 flash_hints = '''
 {
