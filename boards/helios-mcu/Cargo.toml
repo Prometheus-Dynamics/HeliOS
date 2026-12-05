@@ -32,6 +32,9 @@ esp-usb-serial-jtag = ["dep:esp-hal"]
 # The chip's id (its factory MAC) and restart.
 esp-system = ["dep:esp-hal"]
 st7789-tuning = ["dep:lemnos-contract-display", "dep:lemnos-driver-st7789", "dep:lemnos-hal"]
+# Bench builds only: the call `support.panic`, which answers and then panics, for the panic path's proof.
+# A shipping image never has it: scripts/build-product.sh fails a firmware image that holds the call.
+bench-panic = []
 
 [dependencies]
 critical-section = "1.2.0"

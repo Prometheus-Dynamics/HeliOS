@@ -97,6 +97,8 @@ lane_boards() {
   if [[ -z $only || $only == helios-mcu ]]; then
     found=1
     ( cd "$repo/boards" && run cargo test --locked -p helios-mcu -- --test-threads="$CARGO_BUILD_JOBS" )
+    # And as a bench build, with `support.panic` (feature bench-panic), which shipping images never have.
+    ( cd "$repo/boards" && run cargo test --locked -p helios-mcu --features bench-panic -- --test-threads="$CARGO_BUILD_JOBS" )
   fi
   for row in "${BOARDS[@]}"; do
     read -r crate target toolchain <<<"$row"

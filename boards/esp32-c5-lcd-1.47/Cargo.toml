@@ -12,6 +12,10 @@ path = "src/main.rs"
 test = false
 bench = false
 
+[features]
+# Bench builds only: `support.panic` (helios-mcu); never in a shipping image (scripts/build-product.sh).
+bench-panic = ["helios-mcu/bench-panic"]
+
 [dependencies]
 daedalus-cpu = { workspace = true, features = ["chip"] }
 eidos-aruco = { workspace = true }

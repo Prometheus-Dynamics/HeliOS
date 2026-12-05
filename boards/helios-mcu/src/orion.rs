@@ -41,6 +41,28 @@ const ANSWERED: &[Module] = &[Module::Core, Module::Board];
 /// The journal's one unit.
 const UNIT: &str = "helios-mcu";
 
+/// `support.panic`: a bench build's call (feature `bench-panic`), never in a shipping image
+/// (scripts/build-product.sh fails one that holds it). It answers, then panics once the answer has left
+/// the port, so a bench run sees the panic path: the backtrace on the port as its `last_fault`, then a
+/// fresh hello after the restart.
+#[cfg(feature = "bench-panic")]
+pub static BENCH_PANIC: Call = Call {
+    name: "support.panic",
+    module: Module::Core,
+    summary: "Bench builds only: answers, then panics on purpose (the board prints its backtrace and restarts)",
+    args: &[],
+    ok: "null",
+};
+
+/// The board API's call `name`, and the bench build's own calls.
+fn find_call(name: &str) -> Option<&'static Call> {
+    #[cfg(feature = "bench-panic")]
+    if name == BENCH_PANIC.name {
+        return Some(&BENCH_PANIC);
+    }
+    api::call(name)
+}
+
 /// What a board's serial port does for the link: read what came, write what fits, neither waiting.
 pub trait SerialPort {
     /// Reads what the host sent, up to `buf.len()` bytes; gives the number read.
@@ -170,7 +192,17 @@ struct Answer {
     outcome: Outcome,
     output: Vec<u8>,
     detail: String,
-    restart_after: bool,
+    then: Then,
+}
+
+/// What a call asks for once its answer has left the port.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
+    Nothing,
+    Restart,
+    /// `support.panic` (feature `bench-panic`).
+    #[cfg(feature = "bench-panic")]
+    Panic,
 }
 
 /// The calls, settings and topic values behind the device: everything but the wire, so it can be tested alone.
@@ -206,7 +238,11 @@ impl Calls {
 
     /// The calls the board serves: those of the modules it states that this core answers.
     pub fn served(&self) -> impl Iterator<Item = &'static Call> + '_ {
-        api::CALLS.iter().filter(|call| {
+        #[cfg(feature = "bench-panic")]
+        let bench: &[Call] = core::slice::from_ref(&BENCH_PANIC);
+        #[cfg(not(feature = "bench-panic"))]
+        let bench: &[Call] = &[];
+        api::CALLS.iter().chain(bench).filter(|call| {
             self.identity.modules.contains(&call.module) && ANSWERED.contains(&call.module)
         })
     }
@@ -256,7 +292,7 @@ impl Calls {
         if !json::for_each_member(args, |_, _| {}) {
             return Err(format!("{name}: the arguments are not a JSON object"));
         }
-        let call = api::call(name).ok_or_else(|| format!("no call `{name}`"))?;
+        let call = find_call(name).ok_or_else(|| format!("no call `{name}`"))?;
         if !self.identity.modules.contains(&call.module) || !ANSWERED.contains(&call.module) {
             return Err(format!("{name} is not on this board"));
         }
@@ -419,6 +455,8 @@ impl Calls {
             "board.software.restart" => {
                 Err("board.software.restart is not on this board".to_string())
             }
+            #[cfg(feature = "bench-panic")]
+            "support.panic" => Ok("null".to_string()),
             _ => Err(format!("{name} is not on this board")),
         }
     }
@@ -437,6 +475,8 @@ pub struct OrionLink {
     tx_pos: usize,
     fast_dirty: bool,
     restart_sent: bool,
+    #[cfg(feature = "bench-panic")]
+    panic_sent: bool,
     connected: bool,
 }
 
@@ -481,6 +521,8 @@ impl OrionLink {
             tx_pos: 0,
             fast_dirty: false,
             restart_sent: false,
+            #[cfg(feature = "bench-panic")]
+            panic_sent: false,
             connected: false,
         }
     }
@@ -547,7 +589,13 @@ impl OrionLink {
             };
             let args = core::str::from_utf8(&args).unwrap_or("\u{FFFD}");
             let result = self.calls.answer(spec.name, args);
-            let restart_after = spec.name == "board.software.restart" && result.is_ok();
+            let then = match spec.name {
+                _ if result.is_err() => Then::Nothing,
+                "board.software.restart" => Then::Restart,
+                #[cfg(feature = "bench-panic")]
+                "support.panic" => Then::Panic,
+                _ => Then::Nothing,
+            };
             let (outcome, output, detail) = match result {
                 Ok(json) => (Outcome::Succeeded, json.into_bytes(), String::new()),
                 Err(error) => (Outcome::Failed, Vec::new(), error),
@@ -557,7 +605,7 @@ impl OrionLink {
                 outcome,
                 output,
                 detail,
-                restart_after,
+                then,
             });
         }
         requests.locate = core::mem::take(&mut self.calls.locate);
@@ -602,7 +650,11 @@ impl OrionLink {
                 Ok(_) => {}
             }
             let answer = self.answers.pop_front().expect("front");
-            self.restart_sent |= answer.restart_after;
+            self.restart_sent |= answer.then == Then::Restart;
+            #[cfg(feature = "bench-panic")]
+            {
+                self.panic_sent |= answer.then == Then::Panic;
+            }
             self.flush(port);
         }
 
@@ -624,9 +676,13 @@ impl OrionLink {
             };
         }
 
-        // The restart waits until its answer has left the port.
+        // The restart waits until its answer has left the port, and so does the bench build's panic.
         if self.restart_sent && self.tx_pos == self.tx_len {
             requests.restart = true;
+        }
+        #[cfg(feature = "bench-panic")]
+        if self.panic_sent && self.tx_pos == self.tx_len {
+            panic!("support.panic: a panic asked for on purpose (a bench build)");
         }
         requests
     }
@@ -708,7 +764,11 @@ mod tests {
             ..ID
         });
         assert!(calls.served().all(|call| call.module == Module::Core));
-        assert_eq!(calls.served().count(), 10);
+        // The core module's ten calls, and a bench build's `support.panic`.
+        assert_eq!(
+            calls.served().count(),
+            10 + usize::from(cfg!(feature = "bench-panic"))
+        );
         assert!(
             calls
                 .answer("board.locate", "")
@@ -911,6 +971,75 @@ mod tests {
             }
             panic!("no result for {name}");
         }
+    }
+
+    /// A shipping build has no way to panic on purpose.
+    #[cfg(not(feature = "bench-panic"))]
+    #[test]
+    fn a_shipping_build_has_no_panic_call() {
+        let mut calls = Calls::new(ID);
+        assert!(calls.served().all(|call| call.name != "support.panic"));
+        assert!(calls.answer("support.panic", "").is_err());
+    }
+
+    /// A bench build's `support.panic` is served, answers, and panics once the answer is out.
+    #[cfg(feature = "bench-panic")]
+    #[test]
+    fn support_panic_answers_then_panics_once_its_answer_is_out() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let mut link = OrionLink::new(ID);
+        assert!(link.served.iter().any(|call| call.name == "support.panic"));
+        let mut host = TestHost {
+            host: orion_device_host::Host::default(),
+            wire: Wire::default(),
+            now: 0,
+            registered: 0,
+        };
+        host.pass(&mut link);
+        let welcome = host.host.welcome();
+        host.wire.to_board.extend(welcome);
+        for _ in 0..500 {
+            host.pass(&mut link);
+            if host.registered == link.served.len() {
+                break;
+            }
+        }
+        assert!(link.connected());
+
+        let claim = orion_msg_actions::Claim {
+            call: 21,
+            name: "support.panic".parse().expect("a name"),
+            target: orion_msg_actions::Target::Resource(link.name().parse().expect("a name")),
+            args: orion_wire::Bytes(b""),
+            deadline_ms: 2_000,
+            caller: "operator:test",
+            session: 1,
+            detached: false,
+            kept: false,
+        };
+        let bytes = host.host.frame(&claim);
+        host.wire.to_board.extend(bytes);
+        let mut seen = Vec::new();
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            for _ in 0..50 {
+                seen.extend(host.pass(&mut link).1.iter().map(|sent| sent.kind()));
+            }
+        }))
+        .expect_err("the board panicked");
+        let said = panicked
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panicked.downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        assert!(said.starts_with("support.panic"), "{said}");
+        // What the board wrote before it panicked holds the answer.
+        let left: Vec<u8> = core::mem::take(&mut host.wire.from_board);
+        seen.extend(host.host.read(&left).iter().map(|sent| sent.kind()));
+        assert!(
+            seen.contains(&orion_wire::kind::ACTION_RESULT),
+            "the answer left before the panic"
+        );
     }
 
     #[test]

@@ -14,6 +14,8 @@ bench = false
 
 [features]
 default = []
+# Bench builds only: `support.panic` (helios-mcu); never in a shipping image (scripts/build-product.sh).
+bench-panic = ["helios-mcu/bench-panic"]
 # Live OV5647 1296x972@30 and 1920x1080@30 CSI + Eidos wall-tag verification probe.
 hires-probe = []
 # Real OV5647 multi-frame wall-tag clip capture (BTC4 320x240 & 640x480 over UART0).

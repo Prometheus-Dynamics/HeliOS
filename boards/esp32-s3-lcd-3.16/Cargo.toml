@@ -14,6 +14,8 @@ bench = false
 
 [features]
 default = []
+# Bench builds only: `support.panic` (helios-mcu); never in a shipping image (scripts/build-product.sh).
+bench-panic = ["helios-mcu/bench-panic"]
 # Proof 2: Unthrottled replay of real captured OV5647 BTC4 wall-tag clips (zero synthetic pixels).
 clip-replay = []
 

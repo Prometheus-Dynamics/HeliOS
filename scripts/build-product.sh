@@ -325,6 +325,19 @@ PY
   done < <(grep -oE "$GAIA_STORE/[^ ]+" <<<"$shown" | sort -u)
   [[ $n -gt 0 ]] || die "gaia show $o names no store object under $GAIA_STORE: nothing to copy"
 done
+# Bench-only code never ships: a firmware image (`.image`) that holds a bench build's call fails the build.
+# `support.panic` is helios-mcu's `bench-panic` feature (boards/README.md), which only bench builds turn on.
+bench_only=("support.panic")
+for o in $outputs; do
+  case $o in *.image) ;; *) continue ;; esac
+  [[ -f ${object[$o]:-} ]] || die "FAILED products/$pname: $o has no file in the store to check"
+  for marker in "${bench_only[@]}"; do
+    if grep -qaF -- "$marker" "${object[$o]}"; then
+      die "FAILED products/$pname: $o holds \`$marker\`, a bench build's call: shipping firmware is built without bench features"
+    fi
+  done
+  echo "build-product: $o: no bench-only call (${bench_only[*]})"
+done
 # The slot, read back out of each image this build made, as an install reads it (Atlas's atlas-image and atlas-bundle,
 # through scripts/image-readback, which pins Atlas), and compared with the build's own slot file member for member:
 # name, length and SHA-256. The images are the one OS image

@@ -34,6 +34,11 @@ board's esp-backtrace has `custom-halt`, and `helios_mcu::esp::system::custom_ha
 leave the port, then resets the chip. Orion keeps the printed text as the port's `last_fault` and takes
 the board up again when it says hello after the restart.
 
+To see it on the bench, build a board with the feature `bench-panic` (each board crate passes it to
+`helios-mcu`). That build serves one more call, `support.panic`, which answers and then panics. A shipping
+image never has it: `scripts/build-product.sh` fails a firmware image that holds the call, and the
+`boards` lane tests `helios-mcu` both with and without the feature.
+
 ## Dependencies
 
 The stack's crates (Daedalus, Eidos, Lemnos, Styx) are git pins in `[workspace.dependencies]` of
