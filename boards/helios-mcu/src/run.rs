@@ -1,29 +1,43 @@
 //! The HeliOS MCU main loop. A board brings its hardware up, hands it over as a [`Board`] with its memory
-//! ([`Memory`]) and its vision setup ([`Vision`]), and calls [`run`]. The loop is a blocking poll loop: serve the
-//! board's Orion link, run the vision pipeline, draw the dashboard, pace; once a second it publishes the
-//! telemetry on the link.
+//! ([`Memory`]) and the setup of the optional modules it has on ([`Modules`]), and calls [`run`]. The loop is a
+//! blocking poll loop: serve the board's Orion link, run the vision pipeline, draw the dashboard, pace; once a
+//! second it publishes the telemetry on the link.
+//!
+//! The screen and the vision are modules a board turns on in its crate (the `screen` and `vision` features of
+//! `helios-mcu`). Without `screen` the loop draws nothing and a board gives no [`crate::Screen`]; without `vision`
+//! it runs no pipeline, takes no scene memory and paces itself to the board's frame budget. The link, the stats,
+//! the IMU, the LED and the telemetry are always on.
 
+#[cfg(feature = "vision")]
 use alloc::boxed::Box;
 
-use daedalus_cpu::chip::{
-    CoreLoadTracker, DeviceStats, FpsMeter, RollingLogLinearHist, SampleRing, StrBuf,
-};
+#[cfg(feature = "screen")]
+use daedalus_cpu::chip::{SampleRing, StrBuf};
+use daedalus_cpu::chip::{CoreLoadTracker, DeviceStats, FpsMeter, RollingLogLinearHist};
 use eidos_core::BandExecutor;
+#[cfg(feature = "vision")]
 use eidos_detectors::aruco::TrackedTagOutput;
 
-use crate::board::{Attitude, Board, HeapUse, Screen};
+use crate::board::{Attitude, Board, HeapUse};
+#[cfg(feature = "screen")]
+use crate::board::Screen;
+#[cfg(all(feature = "screen", feature = "vision"))]
+use crate::dashboard::draw_r8_live_frame_parallel;
+#[cfg(feature = "screen")]
 use crate::dashboard::{
     DashboardSnapshot, StageBar, draw_chrome, draw_compact_telemetry_slice,
-    draw_r8_live_frame_parallel, draw_telemetry_slice_in_band, telemetry_band,
-    telemetry_band_bytes, telemetry_slices,
+    draw_telemetry_slice_in_band, telemetry_band, telemetry_band_bytes, telemetry_slices,
 };
+#[cfg(feature = "vision")]
 use crate::node_proto::{
     NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60, execute_graph_r8,
 };
 use crate::orion::{Identity, OrionLink, SerialPort};
-use crate::vision::{
-    BenchRow, BenchSuiteSpec, LiveStepReport, LiveTagRunner, run_bench_suite_with,
-};
+use crate::vision::LiveStepReport;
+#[cfg(any(feature = "vision", feature = "screen"))]
+use crate::vision::BenchRow;
+#[cfg(feature = "vision")]
+use crate::vision::{BenchSuiteSpec, LiveTagRunner, run_bench_suite_with};
 use crate::{Clock, Telemetry};
 
 /// The most startup benchmark rows a dashboard shows (a `Tablet`'s seven).
@@ -36,10 +50,16 @@ const IMU_MAX_DT_US: u64 = 250_000;
 const RTC_EVERY: u32 = 30;
 /// A layout with a telemetry band starts drawing it again every this many frames: each round ends in a copy
 /// of the whole band into every framebuffer.
+#[cfg(feature = "screen")]
 const BAND_ROUND_FRAMES: u32 = 12;
 /// How long `board.locate` flashes the lights, and how fast.
 const LOCATE_US: u64 = 5_000_000;
 const LOCATE_BLINK_US: u64 = 250_000;
+/// The LED with nothing found (or no vision).
+const LED_IDLE: [u8; 3] = [0x40, 0x60, 0xFF];
+/// The camera the telemetry names on a board without vision.
+#[cfg(not(feature = "vision"))]
+const NO_CAMERA: &str = "none";
 
 /// A board's USB serial port, as the Orion link uses it.
 struct BoardPort<'a, B: Board>(&'a mut B);
@@ -61,7 +81,7 @@ fn identity<B: Board>(board: &mut B) -> Identity {
         shown: B::CAPS.board_name,
         chip: B::CHIP,
         chip_id: board.chip_id(),
-        modules: B::MODULES,
+        modules: crate::MODULES,
         can_restart: B::CAN_RESTART,
     }
 }
@@ -71,8 +91,8 @@ fn link_ms(us: u64) -> u32 {
     (us / 1000) as u32
 }
 
-/// What the loop runs the vision on: an Eidos band executor that can also say how long its other cores worked,
-/// so the dashboard shows each core's load.
+/// What the loop runs the vision and the dashboard's drawing on: an Eidos band executor that can also say how
+/// long its other cores worked, so the dashboard shows each core's load.
 pub trait Executor: BandExecutor {
     /// The microseconds the other core worked since the last call; `None` on an executor that runs on one core.
     fn take_other_core_busy_us(&self) -> Option<u32> {
@@ -93,27 +113,31 @@ fn all_heap<B: Board>() -> HeapUse {
 }
 
 /// The heap bytes in use, for the bench runner.
+#[cfg(feature = "vision")]
 fn all_heap_used<B: Board>() -> usize {
     all_heap::<B>().used
 }
 
 /// The board's static buffers, claimed once at boot. The framebuffers are the screen's.
 pub struct Memory {
-    /// The scene: the startup benchmarks' frames, then the live frame (`live_w * live_h` bytes) followed by
-    /// the pipeline's three `80x60` buffers and, on a layout with one, the telemetry card's band
-    /// ([`telemetry_band_bytes`]).
+    /// The vision's scene (with `vision`): the startup benchmarks' frames, then the live frame
+    /// (`live_w * live_h` bytes) followed by the pipeline's three `80x60` buffers ([`Memory::scene_bytes`]).
+    /// After it, on a screen whose layout has one, the telemetry card's band (`dashboard::telemetry_band_bytes`).
+    /// A board with neither may give an empty slice.
     pub scene: &'static mut [u8],
 }
 
+#[cfg(feature = "vision")]
 impl Memory {
     /// The scene bytes a live size needs: the live frame and the pipeline's three buffers. A layout with a
-    /// telemetry band needs [`telemetry_band_bytes`] more.
+    /// telemetry band needs `dashboard::telemetry_band_bytes` more.
     pub const fn scene_bytes(live_w: usize, live_h: usize) -> usize {
         live_w * live_h + 3 * STREAM_BYTES
     }
 }
 
 /// What the board's vision runs.
+#[cfg(feature = "vision")]
 pub struct Vision {
     /// The startup benchmarks, run once before the dashboard comes up (at most [`MAX_BENCH_ROWS`]).
     pub bench: &'static [BenchSuiteSpec],
@@ -128,9 +152,16 @@ pub struct Vision {
     pub stream_hz: (u32, u32),
 }
 
+/// The setup of each optional module a board has on, one field per module that needs one. The screen needs
+/// none: it is the board's [`crate::Screen`].
+pub struct Modules {
+    #[cfg(feature = "vision")]
+    pub vision: Vision,
+}
+
 /// Runs the board: the startup benchmarks and the dashboard's first paint, then the main loop, forever.
-pub fn run<B: Board, E: Executor>(board: B, exec: E, mem: Memory, vision: Vision) -> ! {
-    let mut core = Core::start(board, exec, mem, vision);
+pub fn run<B: Board, E: Executor>(board: B, exec: E, mem: Memory, modules: Modules) -> ! {
+    let mut core = Core::start(board, exec, mem, modules);
     loop {
         core.tick();
     }
@@ -142,13 +173,45 @@ pub fn run_with_link<B: Board, E: Executor>(
     board: B,
     exec: E,
     mem: Memory,
-    vision: Vision,
+    modules: Modules,
     link: OrionLink,
 ) -> ! {
-    let mut core = Core::start_with_link(board, exec, mem, vision, link);
+    let mut core = Core::start_with_link(board, exec, mem, modules, link);
     loop {
         core.tick();
     }
+}
+
+/// The vision module's state: the scene, the pipeline's buffers, the live runner and the pipeline's settings.
+#[cfg(feature = "vision")]
+struct Pipeline {
+    scene: &'static mut [u8],
+    raw_small: &'static mut [u8; STREAM_BYTES],
+    stream_buf: &'static mut [u8; STREAM_BYTES],
+    graph_scratch: &'static mut [u8; STREAM_BYTES],
+    live_w: usize,
+    live_h: usize,
+    runner: Box<LiveTagRunner>,
+    tag_out: Box<TrackedTagOutput>,
+    /// The pipeline's graph and settings, as the board starts them.
+    proto: NodeProto,
+    camera: &'static str,
+}
+
+/// The screen module's state between two frames.
+#[cfg(feature = "screen")]
+struct Dashboard {
+    /// The telemetry card's band, drawn here and copied into each framebuffer (empty for `Compact`).
+    band: &'static mut [u8],
+    /// Which framebuffers still need the band's last finished round, a bit each.
+    band_copy_mask: u8,
+    /// Frames presented, so the loop knows which buffer of a double-buffered screen it draws into.
+    presents: usize,
+    tel_slice: u8,
+    last_draw_us: u32,
+    last_blit_us: u32,
+    spark: SampleRing<u32, 48>,
+    spark_ordered: [u32; 48],
 }
 
 /// The loop's state between two frames.
@@ -156,41 +219,23 @@ pub struct Core<B: Board, E: Executor> {
     board: B,
     exec: E,
     clock: B::Clock,
-    scene: &'static mut [u8],
-    raw_small: &'static mut [u8; STREAM_BYTES],
-    stream_buf: &'static mut [u8; STREAM_BYTES],
-    graph_scratch: &'static mut [u8; STREAM_BYTES],
-    /// The telemetry card's band, drawn here and copied into each framebuffer (empty for `Compact`).
-    band: &'static mut [u8],
-    /// Which framebuffers still need the band's last finished round, a bit each.
-    band_copy_mask: u8,
-    /// Frames presented, so the loop knows which buffer of a double-buffered screen it draws into.
-    presents: usize,
-    live_w: usize,
-    live_h: usize,
-    runner: Box<LiveTagRunner>,
-    tag_out: Box<TrackedTagOutput>,
-    /// The pipeline's graph and settings, as the board starts them.
-    proto: NodeProto,
+    #[cfg(feature = "vision")]
+    pipeline: Pipeline,
+    #[cfg(feature = "screen")]
+    dashboard: Dashboard,
     link: OrionLink,
-    camera: &'static str,
     /// While `board.locate` flashes the lights: until when.
     locate_until_us: Option<u64>,
     fps: FpsMeter,
     hist: RollingLogLinearHist<16>,
     cores: CoreLoadTracker<2>,
-    spark: SampleRing<u32, 48>,
-    spark_ordered: [u32; 48],
     boot_us: u64,
     last_frame_start_us: u64,
     last_log_us: u64,
     log_seq: u32,
     frame_count: u32,
-    last_draw_us: u32,
-    last_blit_us: u32,
     soc_temp_c_x10: i16,
     prev_button: bool,
-    tel_slice: u8,
     attitude: Option<Attitude>,
     last_imu_us: u64,
     rtc_hms: Option<(u8, u8, u8)>,
@@ -199,9 +244,9 @@ pub struct Core<B: Board, E: Executor> {
 impl<B: Board, E: Executor> Core<B, E> {
     /// Starts the Orion link, runs the startup benchmarks (the link served between their frames), paints the
     /// dashboard, lights the screen and makes the live runner.
-    pub fn start(mut board: B, exec: E, mem: Memory, vision: Vision) -> Self {
+    pub fn start(mut board: B, exec: E, mem: Memory, modules: Modules) -> Self {
         let link = OrionLink::new(identity(&mut board));
-        Self::start_with_link(board, exec, mem, vision, link)
+        Self::start_with_link(board, exec, mem, modules, link)
     }
 
     /// [`Core::start`] on a link the board already started.
@@ -209,75 +254,133 @@ impl<B: Board, E: Executor> Core<B, E> {
         mut board: B,
         exec: E,
         mem: Memory,
-        vision: Vision,
+        modules: Modules,
         mut link: OrionLink,
     ) -> Self {
         let clock = board.clock();
         crate::log::set_now_ms(clock.now_us() / 1000);
         let _ = link.service(&mut BoardPort(&mut board), link_ms(clock.now_us()));
+        #[cfg(feature = "vision")]
+        let vision = modules.vision;
+        #[cfg(not(feature = "vision"))]
+        let Modules {} = modules;
+        #[cfg(feature = "vision")]
+        let vision_bytes = Memory::scene_bytes(vision.live_w, vision.live_h);
+        #[cfg(not(feature = "vision"))]
+        let vision_bytes = 0;
+        #[cfg(feature = "screen")]
         let band_bytes = telemetry_band_bytes(&B::CAPS);
-        let need = Memory::scene_bytes(vision.live_w, vision.live_h) + band_bytes;
-        assert!(
-            B::Screen::BUFFERS == 1 || telemetry_band(&B::CAPS).is_some(),
-            "a double-buffered screen needs a layout with a telemetry band"
-        );
-        assert!(
-            (1..=8).contains(&B::Screen::BUFFERS),
-            "one to eight framebuffers"
-        );
+        #[cfg(not(feature = "screen"))]
+        let band_bytes = 0;
+        let need = vision_bytes + band_bytes;
+        #[cfg(feature = "screen")]
+        {
+            assert!(
+                B::Screen::BUFFERS == 1 || telemetry_band(&B::CAPS).is_some(),
+                "a double-buffered screen needs a layout with a telemetry band"
+            );
+            assert!(
+                (1..=8).contains(&B::Screen::BUFFERS),
+                "one to eight framebuffers"
+            );
+        }
         assert!(
             mem.scene.len() >= need,
-            "the scene buffer has {} bytes; the live size needs {need}",
+            "the scene buffer has {} bytes; the board's modules need {need}",
             mem.scene.len()
-        );
-        assert!(
-            vision.bench.len() <= MAX_BENCH_ROWS,
-            "at most {MAX_BENCH_ROWS} startup benchmarks"
         );
         let soc_temp_c_x10 = board.soc_temp_c_x10();
 
-        let (scene, bench_rows) =
-            run_startup_benches(&mut board, &mut link, &clock, &exec, vision.bench, mem.scene);
-        // The benchmarks' work is not the loop's.
-        let _ = exec.take_other_core_busy_us();
-        let (scene, tail) = scene.split_at_mut(vision.live_w * vision.live_h);
-        let (raw_small, tail) = tail.split_at_mut(STREAM_BYTES);
-        let (stream_buf, tail) = tail.split_at_mut(STREAM_BYTES);
-        let (graph_scratch, tail) = tail.split_at_mut(STREAM_BYTES);
-        let band = &mut tail[..band_bytes];
+        #[cfg(feature = "vision")]
+        let (arena, bench_rows) = {
+            assert!(
+                vision.bench.len() <= MAX_BENCH_ROWS,
+                "at most {MAX_BENCH_ROWS} startup benchmarks"
+            );
+            let (arena, rows) =
+                run_startup_benches(&mut board, &mut link, &clock, &exec, vision.bench, mem.scene);
+            // The benchmarks' work is not the loop's.
+            let _ = exec.take_other_core_busy_us();
+            (arena, (rows, vision.bench.len()))
+        };
+        #[cfg(all(feature = "screen", not(feature = "vision")))]
+        let (arena, bench_rows) = (mem.scene, ([BenchRow::EMPTY; MAX_BENCH_ROWS], 0));
+        #[cfg(not(any(feature = "screen", feature = "vision")))]
+        let _ = mem;
+        #[cfg(feature = "vision")]
+        let (scene, raw_small, stream_buf, graph_scratch, arena) = {
+            let (scene, tail) = arena.split_at_mut(vision.live_w * vision.live_h);
+            let (raw_small, tail) = tail.split_at_mut(STREAM_BYTES);
+            let (stream_buf, tail) = tail.split_at_mut(STREAM_BYTES);
+            let (graph_scratch, tail) = tail.split_at_mut(STREAM_BYTES);
+            (scene, raw_small, stream_buf, graph_scratch, tail)
+        };
+        #[cfg(all(feature = "vision", not(feature = "screen")))]
+        let _ = (arena, bench_rows, band_bytes);
 
-        // The chrome in every framebuffer; the band starts as the chrome's rows.
-        let stride = B::CAPS.width * 2;
-        for i in 0..B::Screen::BUFFERS {
-            let screen = board.screen();
-            let fb = screen.back_buffer();
-            draw_chrome(fb, &B::CAPS, &bench_rows[..vision.bench.len()]);
-            if i == 0
-                && let Some((y0, y1)) = telemetry_band(&B::CAPS)
-            {
-                band.copy_from_slice(&fb[y0 * stride..y1 * stride]);
+        #[cfg(feature = "screen")]
+        let dashboard = {
+            let band = &mut arena[..band_bytes];
+            let (rows, bench_len) = bench_rows;
+            // The chrome in every framebuffer; the band starts as the chrome's rows.
+            let stride = B::CAPS.width * 2;
+            for i in 0..B::Screen::BUFFERS {
+                let screen = board.screen();
+                let fb = screen.back_buffer();
+                draw_chrome(fb, &B::CAPS, &rows[..bench_len]);
+                if i == 0
+                    && let Some((y0, y1)) = telemetry_band(&B::CAPS)
+                {
+                    band.copy_from_slice(&fb[y0 * stride..y1 * stride]);
+                }
+                screen.present(0, B::CAPS.height);
+                screen.wait_pending();
             }
-            screen.present(0, B::CAPS.height);
-            screen.wait_pending();
-        }
-        board.screen().set_backlight(true);
-        let heap = all_heap::<B>();
-        crate::log!("Dashboard live (heap used={}B free={}B).", heap.used, heap.free);
+            board.screen().set_backlight(true);
+            let heap = all_heap::<B>();
+            crate::log!("Dashboard live (heap used={}B free={}B).", heap.used, heap.free);
+            Dashboard {
+                band,
+                band_copy_mask: 0,
+                presents: B::Screen::BUFFERS,
+                tel_slice: 0,
+                last_draw_us: 0,
+                last_blit_us: 0,
+                spark: SampleRing::new(),
+                spark_ordered: [0; 48],
+            }
+        };
 
-        let runner = (vision.runner)();
-        let tag_out = alloc_tag_out();
-        let proto = NodeProto::new(B::ID, vision.camera, vision.stream_hz.0, vision.stream_hz.1);
+        #[cfg(feature = "vision")]
+        let pipeline = Pipeline {
+            scene,
+            raw_small: raw_small.try_into().expect("STREAM_BYTES"),
+            stream_buf: stream_buf.try_into().expect("STREAM_BYTES"),
+            graph_scratch: graph_scratch.try_into().expect("STREAM_BYTES"),
+            live_w: vision.live_w,
+            live_h: vision.live_h,
+            runner: (vision.runner)(),
+            tag_out: alloc_tag_out(),
+            proto: NodeProto::new(B::ID, vision.camera, vision.stream_hz.0, vision.stream_hz.1),
+            camera: vision.camera,
+        };
         let heap = all_heap::<B>();
         crate::log!(
-            "[MCU-BOOT] board={} chip={} fw={} name={} res={}x{} heap_used={}KiB heap_free={}KiB",
+            "[MCU-BOOT] board={} chip={} fw={} name={} modules={} heap_used={}KiB heap_free={}KiB",
             B::ID,
             B::CHIP,
             crate::FW_VERSION,
             link.name(),
-            vision.live_w,
-            vision.live_h,
+            crate::module_names(),
             heap.used / 1024,
             heap.free / 1024,
+        );
+        #[cfg(feature = "vision")]
+        crate::log!(
+            "[MCU-BOOT] vision camera={} res={}x{}",
+            pipeline.camera,
+            pipeline.live_w,
+            pipeline.live_h
         );
 
         let boot_us = clock.now_us();
@@ -288,36 +391,22 @@ impl<B: Board, E: Executor> Core<B, E> {
             board,
             exec,
             clock,
-            scene,
-            raw_small: raw_small.try_into().expect("STREAM_BYTES"),
-            stream_buf: stream_buf.try_into().expect("STREAM_BYTES"),
-            graph_scratch: graph_scratch.try_into().expect("STREAM_BYTES"),
-            band,
-            band_copy_mask: 0,
-            presents: B::Screen::BUFFERS,
-            live_w: vision.live_w,
-            live_h: vision.live_h,
-            runner,
-            tag_out,
-            proto,
+            #[cfg(feature = "vision")]
+            pipeline,
+            #[cfg(feature = "screen")]
+            dashboard,
             link,
-            camera: vision.camera,
             locate_until_us: None,
             fps: FpsMeter::new(),
             hist: RollingLogLinearHist::<16>::with_base_shift(30, 4),
             cores: CoreLoadTracker::<2>::with_ema_shift(2),
-            spark: SampleRing::new(),
-            spark_ordered: [0; 48],
             boot_us,
             last_frame_start_us: boot_us,
             last_log_us: boot_us,
             log_seq: 0,
             frame_count: 0,
-            last_draw_us: 0,
-            last_blit_us: 0,
             soc_temp_c_x10,
             prev_button,
-            tel_slice: 0,
             attitude,
             last_imu_us: boot_us,
             rtc_hms,
@@ -366,7 +455,8 @@ impl<B: Board, E: Executor> Core<B, E> {
             self.hist.reset();
             self.fps.reset();
             self.cores.reset();
-            self.spark.clear();
+            #[cfg(feature = "screen")]
+            self.dashboard.spark.clear();
             force_redraw = true;
             self.board.button_reset();
             crate::log!("[MCU] board={} event=boot_btn_reset", B::ID);
@@ -387,166 +477,42 @@ impl<B: Board, E: Executor> Core<B, E> {
         {
             self.rtc_hms = Some(hms);
         }
-        let imu_roll_pitch_x10 = self.attitude.map(|a| (a.roll_x10, a.pitch_x10));
         let sensor_temp_c_x10 = self.attitude.map_or(DeviceStats::TEMP_NA, |a| a.temp_c_x10);
 
-        let live_n = self.live_w * self.live_h;
-        let has_px = self.proto.graph.has_pixel_ops();
-        let step = self.run_pipeline(has_px);
+        #[cfg(feature = "vision")]
+        let step = self.pipeline.run(&clock, &self.exec);
+        #[cfg(not(feature = "vision"))]
+        let step = LiveStepReport::default();
 
         let locating = self.locate_until_us.filter(|&until| frame_start_us < until);
+        let blink_on = (frame_start_us / LOCATE_BLINK_US).is_multiple_of(2);
+        #[cfg(feature = "screen")]
+        {
+            if self.locate_until_us.is_some() && locating.is_none() {
+                self.board.screen().set_backlight(true);
+            }
+            if locating.is_some() {
+                self.board.screen().set_backlight(blink_on);
+            }
+        }
         if self.locate_until_us.is_some() && locating.is_none() {
             self.locate_until_us = None;
-            self.board.screen().set_backlight(true);
-        }
-        let blink_on = (frame_start_us / LOCATE_BLINK_US).is_multiple_of(2);
-        if locating.is_some() {
-            self.board.screen().set_backlight(blink_on);
         }
         let rgb = if locating.is_some() {
             if blink_on { [0xFF, 0xFF, 0xFF] } else { [0, 0, 0] }
-        } else if self.proto.cfg.led_override {
-            self.proto.cfg.led
-        } else if step.detected_count >= 2 {
-            [0x00, 0xFF, 0x50]
-        } else if step.detected_count == 1 {
-            [0x00, 0xD8, 0xFF]
         } else {
-            [0x40, 0x60, 0xFF]
+            self.led_rgb(&step)
         };
         self.board.set_led(rgb);
 
-        let caps = &B::CAPS;
-        let band_rows = telemetry_band(caps);
-        let slices = telemetry_slices(caps);
-        let draw_all_tel = self.frame_count == 0 || force_redraw;
-        // A band's round starts only every `BAND_ROUND_FRAMES`, since it ends in a copy of the whole band.
-        let round_may_start = band_rows.is_none()
-            || self.tel_slice != 0
-            || self.frame_count.is_multiple_of(BAND_ROUND_FRAMES);
-        let slice_now = if draw_all_tel {
-            Some(0xFFu8)
-        } else if !step.is_full_search && round_may_start {
-            let s = self.tel_slice;
-            self.tel_slice = (self.tel_slice + 1) % slices;
-            Some(s)
-        } else {
-            None
-        };
-        if draw_all_tel || slice_now == Some(0) {
-            self.soc_temp_c_x10 = self.board.soc_temp_c_x10();
-        }
-
-        let sram_used_kb =
-            (B::STATIC_SRAM_KB + (B::heap().used / 1024) as u32).min(caps.sram_total_kb);
-        let psram_used_kb = (B::STATIC_PSRAM_KB
-            + B::psram_heap().map_or(0, |p| (p.used / 1024) as u32))
-        .min(caps.psram_total_kb);
-        let spark_len = self.spark.copy_ordered_into(&mut self.spark_ordered);
-        let spark_max_us = self
-            .spark
-            .min_max()
-            .map_or(caps.target_budget_us, |(_, hi)| {
-                hi.max(caps.target_budget_us)
-            });
-        let stages = [
-            StageBar {
-                label: "DET",
-                us: step.detect_us,
-            },
-            StageBar {
-                label: "RND",
-                us: step.render_us.saturating_add(self.last_draw_us),
-            },
-            StageBar {
-                label: "BLT",
-                us: self.last_blit_us,
-            },
-        ];
-        let extra = self.extra_line(has_px, sensor_temp_c_x10);
-        let snap = DashboardSnapshot {
-            fps_x10: self.fps.fps_x10(),
-            avg_us: self.hist.avg_us(),
-            p50_us: self.hist.p50_us(),
-            p90_us: self.hist.p90_us(),
-            p99_us: self.hist.p99_us(),
-            max_us: self.hist.max_us(),
-            core_permille: [
-                self.cores.core_permille(0).unwrap_or(0),
-                self.cores.core_permille(1).unwrap_or(0),
-            ],
-            soc_temp_c_x10: self.soc_temp_c_x10,
-            sensor_temp_c_x10,
-            sram_used_kb,
-            psram_used_kb,
-            stages: &stages,
-            spark_samples: &self.spark_ordered[..spark_len],
-            spark_max_us,
-            detected_count: step.detected_count,
-            detected_ids: step.detected_ids,
-            is_full_search: step.is_full_search,
-            uptime_s: (frame_start_us.saturating_sub(self.boot_us) / 1_000_000) as u32,
-            frame_count: self.frame_count,
-            drop_count: 0,
-            imu_roll_pitch_x10,
-            rtc_hms: self.rtc_hms,
-            extra_line: Some(extra.as_str()),
-            redraw_telemetry: false,
-        };
-
-        let t_draw0 = clock.now_us();
-        let screen = self.board.screen();
-        screen.wait_pending();
-        let fb = screen.back_buffer();
-        let (disp, disp_w, disp_h): (&[u8], usize, usize) = if has_px {
-            (&self.stream_buf[..], STREAM_W, STREAM_H)
-        } else {
-            (&self.scene[..live_n], self.live_w, self.live_h)
-        };
-        let (dirty_y0, dirty_y1) = draw_r8_live_frame_parallel(
-            &self.exec,
-            fb,
-            caps,
-            disp,
-            disp_w,
-            disp_h,
-            &self.tag_out,
-            &snap,
-        );
-        let tel_dirty = match band_rows {
-            None => slice_now.map(|si| draw_compact_telemetry_slice(fb, caps, &snap, si)),
-            Some((y0, y1)) => {
-                if let Some(si) = slice_now {
-                    draw_telemetry_slice_in_band(self.band, caps, &snap, si);
-                    if si == 0xFF || si + 1 == slices {
-                        self.band_copy_mask = ((1u16 << B::Screen::BUFFERS) - 1) as u8;
-                    }
-                }
-                let back_bit = 1u8 << (self.presents % B::Screen::BUFFERS);
-                if self.band_copy_mask & back_bit != 0 {
-                    self.band_copy_mask &= !back_bit;
-                    let stride = caps.width * 2;
-                    fb[y0 * stride..y1 * stride].copy_from_slice(self.band);
-                    Some((y0, y1))
-                } else {
-                    None
-                }
-            }
-        };
-        let t_blit0 = clock.now_us();
-        if let Some((sy0, sy1)) = tel_dirty
-            && sy1 > sy0
-        {
-            screen.blit_rows_sync(sy0, sy1);
-        }
-        screen.present(dirty_y0, dirty_y1);
-        self.presents = self.presents.wrapping_add(1);
+        #[cfg(feature = "screen")]
+        self.draw(&step, frame_start_us, force_redraw, sensor_temp_c_x10);
+        #[cfg(not(feature = "screen"))]
+        let _ = force_redraw;
 
         let frame_end_us = clock.now_us();
-        self.last_draw_us = t_blit0.saturating_sub(t_draw0) as u32;
-        self.last_blit_us = frame_end_us.saturating_sub(t_blit0) as u32;
         let active_us = frame_end_us.saturating_sub(frame_start_us) as u32;
-        let pace_us = self.proto.pacing_delay_us(active_us);
+        let pace_us = self.pacing_delay_us(active_us);
         if pace_us > 0 {
             self.board.delay_us(pace_us);
         }
@@ -561,12 +527,14 @@ impl<B: Board, E: Executor> Core<B, E> {
             self.cores.record_core(1, busy_us, effective_period);
         }
         self.hist.record(active_us);
-        self.spark.push(active_us);
+        #[cfg(feature = "screen")]
+        self.dashboard.spark.push(active_us);
         self.frame_count = self.frame_count.wrapping_add(1);
 
         if frame_end_us.saturating_sub(self.last_log_us) >= 1_000_000 {
             self.last_log_us = frame_end_us;
             self.log_seq = self.log_seq.wrapping_add(1);
+            self.soc_temp_c_x10 = self.board.soc_temp_c_x10();
             let sram = B::heap();
             let psram = B::psram_heap();
             let heap = all_heap::<B>();
@@ -576,6 +544,10 @@ impl<B: Board, E: Executor> Core<B, E> {
             } else {
                 sensor_temp_c_x10
             };
+            #[cfg(feature = "vision")]
+            let camera = self.pipeline.camera;
+            #[cfg(not(feature = "vision"))]
+            let camera = NO_CAMERA;
             let tel = Telemetry {
                 seq: self.log_seq,
                 fps_x10: self.fps.fps_x10(),
@@ -592,45 +564,219 @@ impl<B: Board, E: Executor> Core<B, E> {
                 temp_c_x10: (temp_c_x10 != DeviceStats::TEMP_NA).then_some(temp_c_x10),
                 imu_euler_x10: self.attitude.map(|a| (a.roll_x10, a.pitch_x10, a.yaw_x10)),
                 uptime_s: (frame_end_us.saturating_sub(self.boot_us) / 1_000_000) as u32,
-                camera: self.camera,
+                camera,
             };
             self.link
                 .set_telemetry(tel.board_fast_json(frame_end_us / 1000), tel.readings());
         }
     }
 
-    /// The dashboard's extra line: the pixel stages and their threshold when the graph has them, else the IMU's
-    /// temperature and heading on a board with one, else the graph's label.
-    fn extra_line(&self, has_px: bool, sensor_temp_c_x10: i16) -> StrBuf<24> {
-        let mut line = StrBuf::<24>::new();
-        if has_px {
-            let _ = line.push_str(self.proto.graph.hud_label());
-            let _ = line.push_str(" T:");
-            let _ = line.push_u32(u32::from(self.proto.cfg.threshold));
-        } else if let Some(attitude) = self.attitude
-            && sensor_temp_c_x10 != DeviceStats::TEMP_NA
-        {
-            let _ = line.push_str("IMU:");
-            let _ = line.push_signed_tenths(i32::from(sensor_temp_c_x10));
-            let _ = line.push_byte(b'C');
-            let _ = line.push_str(" Y:");
-            let _ = line.push_i32(i32::from(attitude.yaw_x10) / 10);
-        } else {
-            let _ = line.push_str(self.proto.graph.hud_label());
+    /// The LED's colour when not locating: the pipeline's override, else by the tags found (idle without vision).
+    fn led_rgb(&self, step: &LiveStepReport) -> [u8; 3] {
+        #[cfg(feature = "vision")]
+        if self.pipeline.proto.cfg.led_override {
+            return self.pipeline.proto.cfg.led;
         }
-        line
+        match step.detected_count {
+            0 => LED_IDLE,
+            1 => [0x00, 0xD8, 0xFF],
+            _ => [0x00, 0xFF, 0x50],
+        }
     }
 
+    /// How long to wait at the end of a frame that took `active_us`: the pipeline's frame cap with vision, the
+    /// board's frame budget without it (the loop then only serves the link and the screen).
+    fn pacing_delay_us(&self, active_us: u32) -> u32 {
+        #[cfg(feature = "vision")]
+        let delay_us = self.pipeline.proto.pacing_delay_us(active_us);
+        #[cfg(not(feature = "vision"))]
+        let delay_us = B::CAPS.target_budget_us.saturating_sub(active_us);
+        delay_us
+    }
+
+    /// The dashboard's frame: the live viewport (with vision), the telemetry card's next slice, sent and
+    /// presented.
+    #[cfg(feature = "screen")]
+    fn draw(
+        &mut self,
+        step: &LiveStepReport,
+        frame_start_us: u64,
+        force_redraw: bool,
+        sensor_temp_c_x10: i16,
+    ) {
+        let clock = self.clock;
+        let caps = &B::CAPS;
+        let band_rows = telemetry_band(caps);
+        let slices = telemetry_slices(caps);
+        let draw_all_tel = self.frame_count == 0 || force_redraw;
+        let d = &mut self.dashboard;
+        // A band's round starts only every `BAND_ROUND_FRAMES`, since it ends in a copy of the whole band.
+        let round_may_start = band_rows.is_none()
+            || d.tel_slice != 0
+            || self.frame_count.is_multiple_of(BAND_ROUND_FRAMES);
+        let slice_now = if draw_all_tel {
+            Some(0xFFu8)
+        } else if !step.is_full_search && round_may_start {
+            let s = d.tel_slice;
+            d.tel_slice = (d.tel_slice + 1) % slices;
+            Some(s)
+        } else {
+            None
+        };
+
+        let sram_used_kb =
+            (B::STATIC_SRAM_KB + (B::heap().used / 1024) as u32).min(caps.sram_total_kb);
+        let psram_used_kb = (B::STATIC_PSRAM_KB
+            + B::psram_heap().map_or(0, |p| (p.used / 1024) as u32))
+        .min(caps.psram_total_kb);
+        let spark_len = d.spark.copy_ordered_into(&mut d.spark_ordered);
+        let spark_max_us = d
+            .spark
+            .min_max()
+            .map_or(caps.target_budget_us, |(_, hi)| {
+                hi.max(caps.target_budget_us)
+            });
+        let stages = [
+            StageBar {
+                label: "DET",
+                us: step.detect_us,
+            },
+            StageBar {
+                label: "RND",
+                us: step.render_us.saturating_add(d.last_draw_us),
+            },
+            StageBar {
+                label: "BLT",
+                us: d.last_blit_us,
+            },
+        ];
+        #[cfg(feature = "vision")]
+        let (pixel_stages, label) = {
+            let proto = &self.pipeline.proto;
+            let label = proto.graph.hud_label();
+            (proto.graph.has_pixel_ops().then_some((label, proto.cfg.threshold)), label)
+        };
+        #[cfg(not(feature = "vision"))]
+        let (pixel_stages, label) = (None, "");
+        let extra = extra_line(pixel_stages, label, self.attitude, sensor_temp_c_x10);
+        let snap = DashboardSnapshot {
+            fps_x10: self.fps.fps_x10(),
+            avg_us: self.hist.avg_us(),
+            p50_us: self.hist.p50_us(),
+            p90_us: self.hist.p90_us(),
+            p99_us: self.hist.p99_us(),
+            max_us: self.hist.max_us(),
+            core_permille: [
+                self.cores.core_permille(0).unwrap_or(0),
+                self.cores.core_permille(1).unwrap_or(0),
+            ],
+            soc_temp_c_x10: self.soc_temp_c_x10,
+            sensor_temp_c_x10,
+            sram_used_kb,
+            psram_used_kb,
+            stages: &stages,
+            spark_samples: &d.spark_ordered[..spark_len],
+            spark_max_us,
+            detected_count: step.detected_count,
+            detected_ids: step.detected_ids,
+            is_full_search: step.is_full_search,
+            uptime_s: (frame_start_us.saturating_sub(self.boot_us) / 1_000_000) as u32,
+            frame_count: self.frame_count,
+            drop_count: 0,
+            imu_roll_pitch_x10: self.attitude.map(|a| (a.roll_x10, a.pitch_x10)),
+            rtc_hms: self.rtc_hms,
+            extra_line: Some(extra.as_str()),
+            redraw_telemetry: false,
+        };
+
+        let t_draw0 = clock.now_us();
+        let screen = self.board.screen();
+        screen.wait_pending();
+        let fb = screen.back_buffer();
+        #[cfg(feature = "vision")]
+        let (dirty_y0, dirty_y1) = {
+            let p = &self.pipeline;
+            let (disp, disp_w, disp_h): (&[u8], usize, usize) = if p.proto.graph.has_pixel_ops() {
+                (&p.stream_buf[..], STREAM_W, STREAM_H)
+            } else {
+                (&p.scene[..p.live_w * p.live_h], p.live_w, p.live_h)
+            };
+            draw_r8_live_frame_parallel(&self.exec, fb, caps, disp, disp_w, disp_h, &p.tag_out, &snap)
+        };
+        // Without vision the viewport keeps the chrome.
+        #[cfg(not(feature = "vision"))]
+        let (dirty_y0, dirty_y1) = (0, 0);
+        let tel_dirty = match band_rows {
+            None => slice_now.map(|si| draw_compact_telemetry_slice(fb, caps, &snap, si)),
+            Some((y0, y1)) => {
+                if let Some(si) = slice_now {
+                    draw_telemetry_slice_in_band(d.band, caps, &snap, si);
+                    if si == 0xFF || si + 1 == slices {
+                        d.band_copy_mask = ((1u16 << B::Screen::BUFFERS) - 1) as u8;
+                    }
+                }
+                let back_bit = 1u8 << (d.presents % B::Screen::BUFFERS);
+                if d.band_copy_mask & back_bit != 0 {
+                    d.band_copy_mask &= !back_bit;
+                    let stride = caps.width * 2;
+                    fb[y0 * stride..y1 * stride].copy_from_slice(d.band);
+                    Some((y0, y1))
+                } else {
+                    None
+                }
+            }
+        };
+        let t_blit0 = clock.now_us();
+        if let Some((sy0, sy1)) = tel_dirty
+            && sy1 > sy0
+        {
+            screen.blit_rows_sync(sy0, sy1);
+        }
+        screen.present(dirty_y0, dirty_y1);
+        d.presents = d.presents.wrapping_add(1);
+        d.last_draw_us = t_blit0.saturating_sub(t_draw0) as u32;
+        d.last_blit_us = clock.now_us().saturating_sub(t_blit0) as u32;
+    }
+}
+
+/// The dashboard's extra line: the pixel stages (`label`) and their threshold when the graph has them, else the
+/// IMU's temperature and heading on a board with one, else the graph's label (empty without vision).
+#[cfg(feature = "screen")]
+fn extra_line(
+    pixel_stages: Option<(&'static str, u8)>,
+    label: &'static str,
+    attitude: Option<Attitude>,
+    sensor_temp_c_x10: i16,
+) -> StrBuf<24> {
+    let mut line = StrBuf::<24>::new();
+    if let Some((label, threshold)) = pixel_stages {
+        let _ = line.push_str(label);
+        let _ = line.push_str(" T:");
+        let _ = line.push_u32(u32::from(threshold));
+    } else if let Some(attitude) = attitude
+        && sensor_temp_c_x10 != DeviceStats::TEMP_NA
+    {
+        let _ = line.push_str("IMU:");
+        let _ = line.push_signed_tenths(i32::from(sensor_temp_c_x10));
+        let _ = line.push_byte(b'C');
+        let _ = line.push_str(" Y:");
+        let _ = line.push_i32(i32::from(attitude.yaw_x10) / 10);
+    } else {
+        let _ = line.push_str(label);
+    }
+    line
+}
+
+#[cfg(feature = "vision")]
+impl Pipeline {
     /// The live scene through the pipeline: tag detection when the graph has it, its pixel stages on the
     /// `80x60` copy when it has those.
-    fn run_pipeline(&mut self, has_px: bool) -> LiveStepReport {
-        let clock = self.clock;
+    fn run<C: Clock, E: Executor>(&mut self, clock: &C, exec: &E) -> LiveStepReport {
         let live_n = self.live_w * self.live_h;
+        let has_px = self.proto.graph.has_pixel_ops();
         if self.proto.graph.has_apriltag() {
             let scene = core::mem::take(&mut self.scene);
-            let (scene, mut step) = self
-                .runner
-                .step(&clock, &self.exec, scene, &mut self.tag_out);
+            let (scene, mut step) = self.runner.step(clock, exec, scene, &mut self.tag_out);
             self.scene = scene;
             if has_px {
                 let t0 = clock.now_us();
@@ -643,9 +789,7 @@ impl<B: Board, E: Executor> Core<B, E> {
         } else {
             self.tag_out.validated.kept.items.clear();
             self.tag_out.refined.items.clear();
-            let render_us = self
-                .runner
-                .step_scene_only(&clock, &mut self.scene[..live_n]);
+            let render_us = self.runner.step_scene_only(clock, &mut self.scene[..live_n]);
             let t0 = clock.now_us();
             let features = if has_px {
                 self.run_pixel_stages(live_n)
@@ -682,6 +826,7 @@ impl<B: Board, E: Executor> Core<B, E> {
     }
 }
 
+#[cfg(feature = "vision")]
 #[inline(never)]
 fn alloc_tag_out() -> Box<TrackedTagOutput> {
     Box::new(TrackedTagOutput::default())
@@ -689,6 +834,7 @@ fn alloc_tag_out() -> Box<TrackedTagOutput> {
 
 /// The startup benchmarks, each row logged, the Orion link served between their frames; gives the scene buffer
 /// back.
+#[cfg(feature = "vision")]
 #[inline(never)]
 fn run_startup_benches<B: Board, E: Executor>(
     board: &mut B,
@@ -723,17 +869,21 @@ mod tests {
     use core::marker::PhantomData;
     use core::ops::Range;
     use core::sync::atomic::{AtomicU64, Ordering};
+    use std::boxed::Box;
     use std::collections::VecDeque;
     use std::string::String;
     use std::vec;
     use std::vec::Vec;
 
+    #[cfg(feature = "vision")]
     use eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
     use eidos_core::InlineExecutor;
 
     use super::*;
     use crate::board::HeapUse;
     use crate::dashboard::{BoardCaps, PixelOrder};
+    #[cfg(feature = "screen")]
+    use crate::board::Screen;
 
     /// The fake clock moves 50 ms on every read, so a few frames make a second.
     static NOW_US: AtomicU64 = AtomicU64::new(0);
@@ -782,6 +932,7 @@ mod tests {
     /// What a fake board is: its dashboard facts and how many framebuffers its screen has.
     trait Kind: Default {
         const CAPS: BoardCaps;
+        #[cfg_attr(not(feature = "screen"), allow(dead_code))]
         const BUFFERS: usize;
     }
 
@@ -806,9 +957,11 @@ mod tests {
     }
 
     /// The tall `320x820` RGB panel, two framebuffers.
+    #[cfg(all(feature = "screen", feature = "vision"))]
     #[derive(Default)]
     struct TallDouble;
 
+    #[cfg(all(feature = "screen", feature = "vision"))]
     impl Kind for TallDouble {
         const CAPS: BoardCaps = BoardCaps {
             board_name: "FAKE 3.16",
@@ -825,6 +978,7 @@ mod tests {
         const BUFFERS: usize = 2;
     }
 
+    #[cfg(feature = "screen")]
     struct FakeScreen<K: Kind> {
         buffers: Vec<Vec<u8>>,
         back: usize,
@@ -835,6 +989,7 @@ mod tests {
         kind: PhantomData<K>,
     }
 
+    #[cfg(feature = "screen")]
     impl<K: Kind> Default for FakeScreen<K> {
         fn default() -> Self {
             Self {
@@ -848,6 +1003,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "screen")]
     impl<K: Kind> Screen for FakeScreen<K> {
         const BUFFERS: usize = K::BUFFERS;
         fn back_buffer(&mut self) -> &mut [u8] {
@@ -868,7 +1024,9 @@ mod tests {
 
     #[derive(Default)]
     struct FakeBoard<K: Kind> {
+        #[cfg(feature = "screen")]
         screen: FakeScreen<K>,
+        kind: PhantomData<K>,
         host_in: VecDeque<u8>,
         host_out: Vec<u8>,
         led: Option<[u8; 3]>,
@@ -881,14 +1039,27 @@ mod tests {
     type CompactBoard = FakeBoard<Compact>;
 
     /// The log's lines after line `first`.
+    #[cfg(all(feature = "screen", feature = "vision"))]
     fn lines_after(first: u64) -> Vec<String> {
         let mut lines = Vec::new();
         crate::log::for_each_after(first, usize::MAX, |line| lines.push(line.text.clone()));
         lines
     }
 
+    #[cfg(all(feature = "screen", feature = "vision"))]
     fn logged_after(first: u64, part: &str) -> bool {
         lines_after(first).iter().any(|line| line.contains(part))
+    }
+
+    /// Ticks until the loop has published its telemetry (a second on the fake clock).
+    fn tick_until_telemetry<B: Board, E: Executor>(core: &mut Core<B, E>) {
+        for _ in 0..100 {
+            core.tick();
+            if core.link().calls.board_fast_json().is_some() {
+                return;
+            }
+        }
+        panic!("no telemetry after 100 frames");
     }
 
     /// The newest telemetry the loop gave its link.
@@ -906,11 +1077,13 @@ mod tests {
         const CAPS: BoardCaps = K::CAPS;
         const STATIC_SRAM_KB: u32 = 160;
         type Clock = FakeClock;
+        #[cfg(feature = "screen")]
         type Screen = FakeScreen<K>;
 
         fn clock(&self) -> FakeClock {
             FakeClock
         }
+        #[cfg(feature = "screen")]
         fn screen(&mut self) -> &mut FakeScreen<K> {
             &mut self.screen
         }
@@ -953,6 +1126,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "vision")]
     fn runner() -> Box<LiveTagRunner> {
         Box::new(LiveTagRunner::new(
             &DICT_APRILTAG_16H5,
@@ -968,17 +1142,22 @@ mod tests {
         Box::leak(vec![0u8; len].into_boxed_slice())
     }
 
-    fn vision() -> Vision {
-        Vision {
-            bench: &[],
-            runner,
-            live_w: 160,
-            live_h: 120,
-            camera: "virtual",
-            stream_hz: (4, 5),
+    /// The modules the build has on: the vision on the rendered `160x120` scene.
+    fn modules() -> Modules {
+        Modules {
+            #[cfg(feature = "vision")]
+            vision: Vision {
+                bench: &[],
+                runner,
+                live_w: 160,
+                live_h: 120,
+                camera: "virtual",
+                stream_hz: (4, 5),
+            },
         }
     }
 
+    #[cfg(all(feature = "screen", feature = "vision"))]
     #[test]
     fn the_loop_paints_says_hello_on_its_link_and_publishes_telemetry_once_a_second() {
         let _log = crate::log::test_guard();
@@ -986,7 +1165,7 @@ mod tests {
         let mem = Memory {
             scene: leak(40 * 1024),
         };
-        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, vision());
+        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
         let board = core.board();
         assert!(
             board.screen.lit,
@@ -1042,12 +1221,13 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "screen", feature = "vision"))]
     #[test]
     fn locate_flashes_the_lights_for_a_while_then_gives_them_back() {
         let mem = Memory {
             scene: leak(40 * 1024),
         };
-        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, vision());
+        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
         core.tick();
         assert_eq!(core.board().led, Some([0x00, 0xFF, 0x50]));
         assert!(core.link.calls.answer("board.locate", "").is_ok());
@@ -1070,18 +1250,11 @@ mod tests {
         assert!(core.board().screen.lit, "the backlight is back on");
     }
 
+    #[cfg(feature = "screen")]
     #[test]
     fn an_imu_is_read_every_few_frames_and_reaches_the_telemetry() {
         let mem = Memory {
             scene: leak(40 * 1024),
-        };
-        let vision = Vision {
-            bench: &[],
-            runner,
-            live_w: 160,
-            live_h: 120,
-            camera: "virtual",
-            stream_hz: (4, 5),
         };
         let board = CompactBoard {
             imu: Some(Attitude {
@@ -1092,7 +1265,7 @@ mod tests {
             }),
             ..CompactBoard::default()
         };
-        let mut core = Core::start(board, InlineExecutor, mem, vision);
+        let mut core = Core::start(board, InlineExecutor, mem, modules());
         assert_eq!(
             core.board().imu_reads,
             [0],
@@ -1112,7 +1285,7 @@ mod tests {
                 .iter()
                 .all(|&dt| dt > 0 && u64::from(dt) <= IMU_MAX_DT_US)
         );
-        assert_eq!(core.extra_line(false, 312).as_str(), "IMU:31.2C Y:90");
+        assert_eq!(extra_line(None, "", core.attitude, 312).as_str(), "IMU:31.2C Y:90");
         let fast = board_fast(&core);
         assert!(
             fast.contains(r#""euler":[1.5,-3.2,90.0],"euler_fused":true"#),
@@ -1131,14 +1304,6 @@ mod tests {
         let mem = Memory {
             scene: leak(40 * 1024),
         };
-        let vision = Vision {
-            bench: &[],
-            runner,
-            live_w: 160,
-            live_h: 120,
-            camera: "virtual",
-            stream_hz: (4, 5),
-        };
         let board = CompactBoard {
             imu: Some(Attitude {
                 temp_c_x10: 287,
@@ -1146,10 +1311,8 @@ mod tests {
             }),
             ..CompactBoard::default()
         };
-        let mut core = Core::start(board, TwoCores, mem, vision);
-        for _ in 0..4 {
-            core.tick();
-        }
+        let mut core = Core::start(board, TwoCores, mem, modules());
+        tick_until_telemetry(&mut core);
         assert!(
             core.cores.core_permille(1).is_some_and(|p| p > 0),
             "the other core's work is its load"
@@ -1166,21 +1329,14 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "screen", feature = "vision"))]
     #[test]
     fn a_double_buffered_screen_gets_the_chrome_and_the_telemetry_in_both_buffers() {
         let (band_y0, band_y1) = telemetry_band(&TallDouble::CAPS).expect("Tall has a band");
         let mem = Memory {
             scene: leak(Memory::scene_bytes(160, 120) + telemetry_band_bytes(&TallDouble::CAPS)),
         };
-        let vision = Vision {
-            bench: &[],
-            runner,
-            live_w: 160,
-            live_h: 120,
-            camera: "virtual",
-            stream_hz: (4, 5),
-        };
-        let mut core = Core::start(FakeBoard::<TallDouble>::default(), TwoCores, mem, vision);
+        let mut core = Core::start(FakeBoard::<TallDouble>::default(), TwoCores, mem, modules());
         let screen = &core.board().screen;
         assert_eq!(
             screen.presented,
@@ -1200,11 +1356,89 @@ mod tests {
         let stride = 320 * 2;
         let band = band_y0 * stride..band_y1 * stride;
         assert_eq!(screen.buffers[0][band.clone()], screen.buffers[1][band.clone()]);
-        assert_eq!(&screen.buffers[0][band], &core.band[..]);
+        assert_eq!(&screen.buffers[0][band], &core.dashboard.band[..]);
         assert_eq!(
             screen.presented[2..],
             [(1, 52, 232), (0, 52, 232)],
             "each frame presents the viewport, the buffers in turn"
         );
+    }
+
+    /// The hello and the board's resource name went out on the port.
+    #[cfg(not(all(feature = "screen", feature = "vision")))]
+    fn said_hello<K: Kind>(board: &FakeBoard<K>) -> bool {
+        let mut host = orion_device_host::Host::default();
+        host.read(&board.host_out)
+            .iter()
+            .any(|frame| frame.kind() == orion_wire::kind::HELLO)
+    }
+
+    #[cfg(all(feature = "screen", not(feature = "vision")))]
+    #[test]
+    fn a_screen_without_vision_shows_the_chrome_and_the_telemetry() {
+        let mem = Memory { scene: leak(0) };
+        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
+        assert!(said_hello(core.board()));
+        assert!(core.board().screen.lit);
+        assert_eq!(core.board().screen.presented, [(0, 0, 320)]);
+        for _ in 0..4 {
+            core.tick();
+        }
+        let board = core.board();
+        assert!(
+            !board.screen.sync_rows.is_empty(),
+            "the telemetry card is drawn and sent"
+        );
+        assert!(
+            board.screen.presented[1..].iter().all(|&(_, y0, y1)| y0 == y1),
+            "no live viewport is presented: {:?}",
+            board.screen.presented
+        );
+        assert_eq!(board.led, Some(LED_IDLE));
+        assert_eq!(core.pacing_delay_us(1_000), 32_333, "paced to the frame budget");
+        let fast = board_fast(&core);
+        assert!(fast.contains(r#""tags":0"#), "{fast}");
+        assert!(fast.ends_with(r#""pipeline":{"camera":"none"}}"#), "{fast}");
+    }
+
+    #[cfg(all(feature = "vision", not(feature = "screen")))]
+    #[test]
+    fn vision_without_a_screen_finds_the_tags() {
+        let mem = Memory {
+            scene: leak(Memory::scene_bytes(160, 120)),
+        };
+        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
+        assert!(said_hello(core.board()));
+        for _ in 0..3 {
+            core.tick();
+        }
+        assert_eq!(
+            core.board().led,
+            Some([0x00, 0xFF, 0x50]),
+            "both tags of the rendered scene are found"
+        );
+        let fast = board_fast(&core);
+        assert!(fast.contains(r#""tags":2"#), "{fast}");
+        assert!(fast.ends_with(r#""pipeline":{"camera":"virtual"}}"#), "{fast}");
+    }
+
+    #[cfg(not(any(feature = "screen", feature = "vision")))]
+    #[test]
+    fn with_neither_module_the_board_serves_its_link_and_its_telemetry() {
+        let mem = Memory { scene: leak(0) };
+        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
+        assert!(said_hello(core.board()));
+        tick_until_telemetry(&mut core);
+        assert!(core.link.calls.answer("board.locate", "").is_ok());
+        core.tick();
+        let led = core.board().led;
+        assert!(
+            led == Some([0xFF, 0xFF, 0xFF]) || led == Some([0, 0, 0]),
+            "locate blinks the LED: {led:?}"
+        );
+        assert_eq!(core.pacing_delay_us(1_000), 32_333, "paced to the frame budget");
+        let fast = board_fast(&core);
+        assert!(fast.contains(r#""tags":0"#), "{fast}");
+        assert!(fast.ends_with(r#""pipeline":{"camera":"none"}}"#), "{fast}");
     }
 }

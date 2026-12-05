@@ -41,7 +41,7 @@ use esp_hal::{
     time::Rate,
 };
 use helios_mcu::{
-    Memory, Vision,
+    Memory, Modules, Vision,
     esp::{
         EspClock, SPI_DMA_DESCS, St7789DmaBlitter, St7789Screen, UsbSerialJtag, Ws2812Rmt,
         apply_waveshare_glass_tuning,
@@ -333,5 +333,5 @@ fn main() -> ! {
         camera: "virtual",
         stream_hz: (4, 5),
     };
-    helios_mcu::run(board, InlineExecutor, mem, vision)
+    helios_mcu::run(board, InlineExecutor, mem, Modules { vision })
 }

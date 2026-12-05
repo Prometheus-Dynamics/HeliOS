@@ -473,7 +473,7 @@ const fn tri_wave(step: u32, span: usize) -> usize {
 }
 
 /// Result of stepping [`LiveTagRunner`] by one frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct LiveStepReport {
     pub render_us: u32,
     pub detect_us: u32,

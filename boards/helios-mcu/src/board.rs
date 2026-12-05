@@ -1,10 +1,11 @@
 //! What a board hands the HeliOS core: its facts and the drivers the main loop drives. A board crate is its
-//! pins, its memory, one `impl Board` and a `main` that brings the hardware up and calls [`crate::run`].
+//! pins, its memory, one `impl Board`, a `main` that brings the hardware up and calls [`crate::run`], and the
+//! modules it has on: its Cargo features `screen` and `vision`, which turn on those of `helios-mcu`
+//! ([`crate::MODULES`] is what the board then serves).
 
 use daedalus_cpu::chip::DeviceStats;
 
 use crate::Clock;
-use crate::api::Module;
 use crate::dashboard::BoardCaps;
 
 /// The heap's use, in bytes.
@@ -36,17 +37,17 @@ pub trait Board {
     const STATIC_SRAM_KB: u32;
     /// The PSRAM the board's static buffers take, in KiB; the dashboard adds the PSRAM heap's use to it.
     const STATIC_PSRAM_KB: u32 = 0;
-    /// The modules of the board API the board has, as its `devices/boards/<board>/board.toml` states them.
-    const MODULES: &'static [Module] = &[Module::Core, Module::Board];
     /// Whether [`Board::restart`] restarts the board.
     const CAN_RESTART: bool = false;
 
     /// The board's microsecond clock. Plain data, copied into the loop.
     type Clock: Clock + Copy;
-    /// The board's screen.
+    /// The board's screen (with the `screen` module).
+    #[cfg(feature = "screen")]
     type Screen: Screen;
 
     fn clock(&self) -> Self::Clock;
+    #[cfg(feature = "screen")]
     fn screen(&mut self) -> &mut Self::Screen;
     fn delay_us(&mut self, us: u32);
     /// The internal SRAM heap's use now. A plain function: the bench runner takes it as a `fn`.

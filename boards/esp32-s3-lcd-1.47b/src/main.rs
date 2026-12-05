@@ -39,7 +39,7 @@ use esp_hal::{
     time::Rate,
 };
 use helios_mcu::{
-    Memory, Vision,
+    Memory, Modules, Vision,
     esp::{EspClock, UsbSerialJtag, Ws2812Rmt},
     vision::{BenchSuiteSpec, LiveTagRunner},
 };
@@ -316,5 +316,5 @@ fn main() -> ! {
         camera: "virtual",
         stream_hz: (4, 5),
     };
-    helios_mcu::run(board, exec, mem, vision)
+    helios_mcu::run(board, exec, mem, Modules { vision })
 }

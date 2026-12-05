@@ -65,7 +65,7 @@ use esp_hal::{
     time::{Duration, Instant, Rate},
 };
 use helios_mcu::{
-    Clock, Identity, Memory, OrionLink, Telemetry, Vision,
+    Clock, Identity, Memory, Modules, OrionLink, Telemetry, Vision,
     dashboard::{
         AR_POSE_SMOOTHER_CONFIG, ArCubeScratch, ArPoseSmoother, BoardCaps, CachedCard1, PixelOrder,
         ProjectedArCube, StageBar, blit_rgb565_rect_u32, draw_chrome,
@@ -853,7 +853,7 @@ fn main() -> ! {
         shown: BOARD_CAPS.board_name,
         chip: <P4Board as helios_mcu::Board>::CHIP,
         chip_id: helios_mcu::esp::system::chip_id(),
-        modules: <P4Board as helios_mcu::Board>::MODULES,
+        modules: helios_mcu::MODULES,
         can_restart: <P4Board as helios_mcu::Board>::CAN_RESTART,
     });
     serve_link(&mut link);
@@ -2834,7 +2834,7 @@ fn main() -> ! {
         camera: "virtual",
         stream_hz: (1, 2),
     };
-    helios_mcu::run_with_link(board, dual_exec, mem, vision, link)
+    helios_mcu::run_with_link(board, dual_exec, mem, Modules { vision }, link)
 }
 
 #[inline(never)]

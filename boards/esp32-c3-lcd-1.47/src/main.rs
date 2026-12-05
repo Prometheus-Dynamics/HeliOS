@@ -49,7 +49,7 @@ use esp_hal::{
     tsens::{Config as TsensConfig, TemperatureSensor},
 };
 use helios_mcu::{
-    Memory, Vision,
+    Memory, Modules, Vision,
     esp::{EspClock, SPI_DMA_DESCS, St7789DmaBlitter, UsbSerialJtag},
     vision::{BenchSuiteSpec, LiveTagRunner},
 };
@@ -473,5 +473,5 @@ fn main() -> ! {
         camera: "virtual",
         stream_hz: (4, 5),
     };
-    helios_mcu::run(board, InlineExecutor, mem, vision)
+    helios_mcu::run(board, InlineExecutor, mem, Modules { vision })
 }

@@ -11,6 +11,9 @@
 //!   `UsbSerialJtag`, `apply_waveshare_glass_tuning`) enabled per-board via Cargo features.
 //! - [`board`] and [`run`]: what a board hands the core ([`Board`], [`Screen`]) and the main loop that drives
 //!   it. A board crate brings its hardware up and calls [`run`].
+//!
+//! The optional modules are Cargo features a board crate turns on: `screen` (the dashboard on the board's
+//! screen) and `vision` (the pipeline). [`MODULES`] is the board API's modules a build serves.
 //! - [`orion`]: the board as an Orion device on its USB serial port, serving the board API's calls and topics;
 //!   [`log`]: the board's log, kept in memory and served through those calls ([`log!`]).
 
@@ -33,7 +36,23 @@ pub mod vision;
 
 pub use board::{Attitude, Board, HeapUse, Screen};
 pub use orion::{Identity, OrionLink, SerialPort};
-pub use run::{Executor, Memory, Vision, run, run_with_link};
+#[cfg(feature = "vision")]
+pub use run::Vision;
+pub use run::{Executor, Memory, Modules, run, run_with_link};
+
+/// The board API's modules this build serves, in the description's order: what `/v1/info` and the board's
+/// Orion resource report. The vision module's calls are not answered yet, so `vision` is not among them.
+pub const MODULES: &[api::Module] = &[api::Module::Core, api::Module::Board];
+
+/// The firmware modules this build has on, for the boot log (`screen,vision`; `-` for none).
+pub fn module_names() -> &'static str {
+    match (cfg!(feature = "screen"), cfg!(feature = "vision")) {
+        (true, true) => "screen,vision",
+        (true, false) => "screen",
+        (false, true) => "vision",
+        (false, false) => "-",
+    }
+}
 
 /// Active width of the 1.47" portrait ST7789 panels.
 pub const PANEL_WIDTH: u16 = 172;

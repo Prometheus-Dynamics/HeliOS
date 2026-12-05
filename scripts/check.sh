@@ -93,12 +93,16 @@ BOARDS=(
 lane_boards() {
   local only=${1:-} found=0 crate target toolchain
   api_gen_check
-  # The core's host tests (its main loop on a fake board, the pipeline protocol), a build for this machine.
+  # The core's host tests (its main loop on a fake board, the pipeline protocol), a build for this machine: with
+  # both optional modules (screen, vision), with each alone and with neither, since a board turns on any set.
   if [[ -z $only || $only == helios-mcu ]]; then
     found=1
-    ( cd "$repo/boards" && run cargo test --locked -p helios-mcu -- --test-threads="$CARGO_BUILD_JOBS" )
+    local modules
+    for modules in screen,vision screen vision ""; do
+      ( cd "$repo/boards" && run cargo test --locked -p helios-mcu --features "$modules" -- --test-threads="$CARGO_BUILD_JOBS" )
+    done
     # And as a bench build, with `support.panic` (feature bench-panic), which shipping images never have.
-    ( cd "$repo/boards" && run cargo test --locked -p helios-mcu --features bench-panic -- --test-threads="$CARGO_BUILD_JOBS" )
+    ( cd "$repo/boards" && run cargo test --locked -p helios-mcu --features screen,vision,bench-panic -- --test-threads="$CARGO_BUILD_JOBS" )
   fi
   for row in "${BOARDS[@]}"; do
     read -r crate target toolchain <<<"$row"
