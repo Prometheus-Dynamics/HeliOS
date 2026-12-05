@@ -1,0 +1,155 @@
+//! The Waveshare ESP32-C3-LCD-1.47 as the HeliOS core sees it: its facts and the drivers `main` brought up.
+
+use core::fmt;
+
+use daedalus_cpu::chip::DeviceStats;
+use embedded_hal::delay::DelayNs;
+use embedded_hal_bus::i2c::RefCellDevice;
+use esp_hal::{Blocking, delay::Delay, gpio::Input, i2c::master::I2c, tsens::TemperatureSensor};
+use esp_println::println;
+use helios_mcu::{
+    Attitude, Board, HeapUse, Screen,
+    dashboard::{BoardCaps, PixelOrder},
+    esp::{EspClock, St7789DmaBlitter, UsbSerialJtag},
+};
+use lemnos_driver_orientation::fusion::ComplementaryFixed;
+use lemnos_driver_qmi8658::Qmi8658;
+
+use crate::STATIC_SRAM_BYTES;
+use crate::ch32v003::Ch32v003Expander;
+use crate::pins::{LCD_HEIGHT, LCD_WIDTH};
+
+/// The shared I2C0 bus, as each device on it holds it.
+pub type I2cBus<'b, 'd> = RefCellDevice<'b, I2c<'d, Blocking>>;
+
+/// The backlight's PWM duty when lit (of 255).
+const BACKLIGHT_DUTY: u8 = 220;
+
+/// The panel: SPI2 with DMA for the pixels, and the CH32V003 expander for its backlight (and its CS, held low).
+pub struct C3Screen<'b, 'd> {
+    pub blitter: St7789DmaBlitter<'d>,
+    pub expander: Option<Ch32v003Expander<I2cBus<'b, 'd>>>,
+    pub delay: Delay,
+}
+
+impl Screen for C3Screen<'_, '_> {
+    fn blit_rows_sync(&mut self, fb: &[u8], y0: usize, y1: usize) {
+        self.blitter.blit_rows_sync(fb, y0, y1);
+    }
+
+    fn start_rows_async(&mut self, fb: &[u8], y0: usize, y1: usize) {
+        self.blitter.start_rows_async(fb, y0, y1);
+    }
+
+    fn wait_pending(&mut self) {
+        self.blitter.wait_pending();
+    }
+
+    fn set_backlight(&mut self, on: bool) {
+        if let Some(exp) = self.expander.as_mut() {
+            let duty = if on { BACKLIGHT_DUTY } else { 0 };
+            if exp.set_backlight(duty, &mut self.delay).is_err() {
+                println!("WARNING: CH32V003 backlight PWM write failed");
+            }
+        }
+    }
+}
+
+/// The drivers `main` brought up.
+pub struct C3Board<'b, 'd> {
+    pub screen: C3Screen<'b, 'd>,
+    pub tsens: Option<TemperatureSensor<'d>>,
+    pub imu: Option<Qmi8658<I2cBus<'b, 'd>>>,
+    pub fusion: ComplementaryFixed,
+    pub boot_btn: Input<'d>,
+    pub serial: UsbSerialJtag<EspClock>,
+    pub delay: Delay,
+}
+
+impl<'b, 'd> Board for C3Board<'b, 'd> {
+    const ID: &'static str = "esp32-c3-147";
+    const CHIP: &'static str = "esp32c3";
+    const CAPS: BoardCaps = BoardCaps {
+        board_name: "ESP32-C3 1.47",
+        chip_label: "160M 1C 400K",
+        stream_label: "DET 160X120 LIVE",
+        width: LCD_WIDTH as usize,
+        height: LCD_HEIGHT as usize,
+        order: PixelOrder::BigEndian,
+        core_count: 1,
+        sram_total_kb: 400,
+        psram_total_kb: 0,
+        target_budget_us: 50_000,
+    };
+    const STATIC_SRAM_KB: u32 = (STATIC_SRAM_BYTES / 1024) as u32;
+
+    type Clock = EspClock;
+    type Screen = C3Screen<'b, 'd>;
+
+    fn clock(&self) -> EspClock {
+        EspClock
+    }
+
+    fn screen(&mut self) -> &mut C3Screen<'b, 'd> {
+        &mut self.screen
+    }
+
+    fn delay_us(&mut self, us: u32) {
+        self.delay.delay_us(us);
+    }
+
+    fn heap() -> HeapUse {
+        HeapUse {
+            used: esp_alloc::HEAP.used(),
+            free: esp_alloc::HEAP.free(),
+        }
+    }
+
+    fn log(&mut self, line: fmt::Arguments<'_>) {
+        println!("{line}");
+    }
+
+    fn serial_read(&mut self, buf: &mut [u8]) -> usize {
+        self.serial.read(buf)
+    }
+
+    fn serial_write(&mut self, text: &str) {
+        self.serial.write(text);
+    }
+
+    fn serial_flush(&mut self) {
+        self.serial.flush();
+    }
+
+    fn soc_temp_c_x10(&mut self) -> i16 {
+        let Some(ts) = self.tsens.as_ref() else {
+            return DeviceStats::TEMP_NA;
+        };
+        let c = ts.get_temperature().to_celsius();
+        let scaled = if c >= 0.0 {
+            c * 10.0 + 0.5
+        } else {
+            c * 10.0 - 0.5
+        };
+        (scaled as i32).clamp(-400, 1250) as i16
+    }
+
+    fn button_pressed(&mut self) -> bool {
+        self.boot_btn.is_low()
+    }
+
+    fn button_reset(&mut self) {
+        self.fusion.set_yaw_deg_x10(0);
+    }
+
+    fn read_attitude(&mut self, dt_us: u32) -> Option<Attitude> {
+        let sample = self.imu.as_mut()?.read_fixed().ok()?;
+        let att = self.fusion.update(sample.accel_mg, sample.gyro_mdps, dt_us);
+        Some(Attitude {
+            roll_x10: att.roll_deg_x10,
+            pitch_x10: att.pitch_deg_x10,
+            yaw_x10: att.yaw_deg_x10,
+            temp_c_x10: sample.temp_c_x10,
+        })
+    }
+}

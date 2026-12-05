@@ -15,6 +15,16 @@ pub struct HeapUse {
     pub free: usize,
 }
 
+/// What a board's IMU says once its readings are fused: roll, pitch and yaw in tenths of a degree, and the
+/// sensor's temperature in tenths of a degree (or [`DeviceStats::TEMP_NA`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Attitude {
+    pub roll_x10: i16,
+    pub pitch_x10: i16,
+    pub yaw_x10: i16,
+    pub temp_c_x10: i16,
+}
+
 /// A board's facts and drivers.
 pub trait Board {
     /// The board's id in its serial lines and its pipeline config (`esp32-c5-147`).
@@ -53,6 +63,13 @@ pub trait Board {
     /// Whether the board's button is held now.
     fn button_pressed(&mut self) -> bool {
         false
+    }
+    /// The button was pressed: the board starts over what it keeps of its own (an IMU's heading).
+    fn button_reset(&mut self) {}
+    /// Reads the IMU and fuses the reading, `dt_us` after the last one (0 the first time); the board keeps the
+    /// filter. `None` without an IMU, or when it did not answer.
+    fn read_attitude(&mut self, _dt_us: u32) -> Option<Attitude> {
+        None
     }
 }
 

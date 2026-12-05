@@ -5,12 +5,12 @@
 use alloc::boxed::Box;
 
 use daedalus_cpu::chip::{
-    CoreLoadTracker, DeviceStats, FpsMeter, RollingLogLinearHist, SampleRing,
+    CoreLoadTracker, DeviceStats, FpsMeter, RollingLogLinearHist, SampleRing, StrBuf,
 };
 use eidos_core::BandExecutor;
 use eidos_detectors::aruco::TrackedTagOutput;
 
-use crate::board::{Board, Screen};
+use crate::board::{Attitude, Board, Screen};
 use crate::dashboard::{
     DashboardSnapshot, StageBar, draw_chrome, draw_compact_telemetry_slice, draw_r8_live_frame,
 };
@@ -23,6 +23,10 @@ use crate::{AtlasTelemetry, Clock};
 
 /// The most startup benchmark rows the dashboard shows.
 pub const MAX_BENCH_ROWS: usize = 4;
+/// The IMU is read every this many frames.
+const IMU_EVERY: u32 = 8;
+/// The longest gap the IMU's filter is given, so a stall does not throw the heading.
+const IMU_MAX_DT_US: u64 = 250_000;
 
 /// The board's static buffers, claimed once at boot.
 pub struct Memory {
@@ -93,6 +97,8 @@ pub struct Core<B: Board, E: BandExecutor> {
     soc_temp_c_x10: i16,
     prev_button: bool,
     tel_slice: u8,
+    attitude: Option<Attitude>,
+    last_imu_us: u64,
 }
 
 impl<B: Board, E: BandExecutor> Core<B, E> {
@@ -144,6 +150,7 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
 
         let boot_us = clock.now_us();
         let prev_button = board.button_pressed();
+        let attitude = board.read_attitude(0);
         Self {
             board,
             exec,
@@ -173,6 +180,8 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
             soc_temp_c_x10,
             prev_button,
             tel_slice: 0,
+            attitude,
+            last_imu_us: boot_us,
         }
     }
 
@@ -204,10 +213,23 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
             self.cores.reset();
             self.spark.clear();
             force_redraw = true;
+            self.board.button_reset();
             self.board
                 .log(format_args!("[MCU] board={} event=boot_btn_reset", B::ID));
         }
         self.prev_button = button;
+
+        if self.frame_count.is_multiple_of(IMU_EVERY) {
+            let dt_us = frame_start_us
+                .saturating_sub(self.last_imu_us)
+                .min(IMU_MAX_DT_US) as u32;
+            if let Some(attitude) = self.board.read_attitude(dt_us) {
+                self.attitude = Some(attitude);
+                self.last_imu_us = frame_start_us;
+            }
+        }
+        let imu_roll_pitch_x10 = self.attitude.map(|a| (a.roll_x10, a.pitch_x10));
+        let sensor_temp_c_x10 = self.attitude.map_or(DeviceStats::TEMP_NA, |a| a.temp_c_x10);
 
         let live_n = self.live_w * self.live_h;
         let has_px = self.proto.graph.has_pixel_ops();
@@ -263,6 +285,7 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
                 us: self.last_blit_us,
             },
         ];
+        let extra = self.extra_line(has_px, sensor_temp_c_x10);
         let snap = DashboardSnapshot {
             fps_x10: self.fps.fps_x10(),
             avg_us: self.hist.avg_us(),
@@ -272,7 +295,7 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
             max_us: self.hist.max_us(),
             core_permille: [self.cores.core_permille(0).unwrap_or(0), 0],
             soc_temp_c_x10: self.soc_temp_c_x10,
-            sensor_temp_c_x10: DeviceStats::TEMP_NA,
+            sensor_temp_c_x10,
             sram_used_kb,
             psram_used_kb: 0,
             stages: &stages,
@@ -284,9 +307,9 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
             uptime_s: (frame_start_us.saturating_sub(self.boot_us) / 1_000_000) as u32,
             frame_count: self.frame_count,
             drop_count: 0,
-            imu_roll_pitch_x10: None,
+            imu_roll_pitch_x10,
             rtc_hms: None,
-            extra_line: Some(self.proto.graph.hud_label()),
+            extra_line: Some(extra.as_str()),
             redraw_telemetry: false,
         };
 
@@ -367,12 +390,34 @@ impl<B: Board, E: BandExecutor> Core<B, E> {
                 psram_free_kb: None,
                 temp_c_x10: (self.soc_temp_c_x10 != DeviceStats::TEMP_NA)
                     .then_some(self.soc_temp_c_x10),
-                imu_roll_pitch_x10: None,
+                imu_roll_pitch_x10,
                 uptime_s: (frame_end_us.saturating_sub(self.boot_us) / 1_000_000) as u32,
                 cam: None,
             };
             self.board.log(format_args!("{tel}"));
         }
+    }
+
+    /// The dashboard's extra line: the pixel stages and their threshold when the graph has them, else the IMU's
+    /// temperature and heading on a board with one, else the graph's label.
+    fn extra_line(&self, has_px: bool, sensor_temp_c_x10: i16) -> StrBuf<24> {
+        let mut line = StrBuf::<24>::new();
+        if has_px {
+            let _ = line.push_str(self.proto.graph.hud_label());
+            let _ = line.push_str(" T:");
+            let _ = line.push_u32(u32::from(self.proto.cfg.threshold));
+        } else if let Some(attitude) = self.attitude
+            && sensor_temp_c_x10 != DeviceStats::TEMP_NA
+        {
+            let _ = line.push_str("IMU:");
+            let _ = line.push_signed_tenths(i32::from(sensor_temp_c_x10));
+            let _ = line.push_byte(b'C');
+            let _ = line.push_str(" Y:");
+            let _ = line.push_i32(i32::from(attitude.yaw_x10) / 10);
+        } else {
+            let _ = line.push_str(self.proto.graph.hud_label());
+        }
+        line
     }
 
     /// Reads the host's commands (`GET CFG`, `SET ...`, `SNAP`, `STREAM ON/OFF`) without waiting, and does
@@ -544,6 +589,9 @@ mod tests {
         host_out: String,
         led: Option<[u8; 3]>,
         button: bool,
+        imu: Option<Attitude>,
+        imu_reads: Vec<u32>,
+        heading_resets: usize,
     }
 
     impl FakeBoard {
@@ -602,6 +650,13 @@ mod tests {
         }
         fn button_pressed(&mut self) -> bool {
             self.button
+        }
+        fn button_reset(&mut self) {
+            self.heading_resets += 1;
+        }
+        fn read_attitude(&mut self, dt_us: u32) -> Option<Attitude> {
+            self.imu_reads.push(dt_us);
+            self.imu
         }
     }
 
@@ -682,6 +737,65 @@ mod tests {
         assert!(
             core.board()
                 .logged("[MCU] board=fake-147 event=boot_btn_reset")
+        );
+        assert_eq!(
+            core.board().heading_resets,
+            1,
+            "the button resets the heading"
+        );
+    }
+
+    #[test]
+    fn an_imu_is_read_every_few_frames_and_reaches_the_telemetry() {
+        let mem = Memory {
+            fb: leak(172 * 320 * 2),
+            scene: leak(40 * 1024),
+        };
+        let vision = Vision {
+            bench: &[],
+            runner,
+            live_w: 160,
+            live_h: 120,
+            camera: "virtual",
+            stream_hz: (4, 5),
+        };
+        let board = FakeBoard {
+            imu: Some(Attitude {
+                roll_x10: 15,
+                pitch_x10: -32,
+                yaw_x10: 900,
+                temp_c_x10: 312,
+            }),
+            ..FakeBoard::default()
+        };
+        let mut core = Core::start(board, InlineExecutor, mem, vision);
+        assert_eq!(
+            core.board().imu_reads,
+            [0],
+            "read once at the start, with no gap"
+        );
+        for _ in 0..(IMU_EVERY + 1) {
+            core.tick();
+        }
+        let reads = &core.board().imu_reads;
+        assert_eq!(
+            reads.len(),
+            3,
+            "the start, frame 0 and frame {IMU_EVERY}: {reads:?}"
+        );
+        assert!(
+            reads[1..]
+                .iter()
+                .all(|&dt| dt > 0 && u64::from(dt) <= IMU_MAX_DT_US)
+        );
+        assert_eq!(core.extra_line(false, 312).as_str(), "IMU:31.2C Y:90");
+        assert!(
+            core.board()
+                .logs
+                .iter()
+                .any(|l| l.contains("[MCU] board=fake-147") && l.contains("1.5")),
+            "the roll is in the telemetry line: {:?}",
+            core.board().logs
         );
     }
 }

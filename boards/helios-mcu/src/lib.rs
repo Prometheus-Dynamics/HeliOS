@@ -24,7 +24,7 @@ pub mod node_proto;
 pub mod run;
 pub mod vision;
 
-pub use board::{Board, HeapUse, Screen};
+pub use board::{Attitude, Board, HeapUse, Screen};
 pub use run::{Memory, Vision, run};
 
 /// Active width of the 1.47" portrait ST7789 panels.
