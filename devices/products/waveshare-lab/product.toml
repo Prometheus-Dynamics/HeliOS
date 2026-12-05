@@ -8,10 +8,11 @@
 # All five boards are in it: the C5, the C3 and the P4 (RISC-V, the pinned Rust release) and the two ESP32-S3
 # boards (Xtensa, Espressif's Rust; their components say how).
 #
-# The budgets (max_bytes, max_flash_bytes, max_ram_bytes, section_caps) hold the full-v3 firmware with room. Static
-# RAM is counted as Gaia counts it: .data and every writable section with no file bytes, which takes in the stacks
-# and the linker scripts' placeholder sections (.rotext_dummy, .rwdata_dummy, .dram2_uninit) with .bss. The lab's
-# RAM budgets were below that count for four of the five boards, so those four are set from it here.
+# The budgets (max_bytes, max_flash_bytes, max_ram_bytes, section_caps) are the lab's, except for the two ESP32-S3
+# boards. Static RAM is counted as Gaia counts it: .data and every writable section with no file bytes. In the
+# Xtensa firmware that takes in the stack and the linker scripts' placeholder sections (.rotext_dummy,
+# .rwdata_dummy) with .bss: 472,792 bytes (S3-1.47B) and 538,336 (S3-3.16), over the lab's 458,752, so those two
+# RAM budgets are set from the count. The RISC-V firmware counts 325,720 to 334,664 bytes, inside the lab's.
 #
 # The firmware depends on Eidos, a private repository: a real build gives Gaia a clone of it,
 #   scripts/build-product.sh waveshare-lab --jobs 6 --git-local https://github.com/Prometheus-Dynamics/Eidos.git=<clone>
@@ -74,7 +75,7 @@ xtal_freq = "40mhz"
 skip_padding = true
 max_bytes = 1310720
 max_flash_bytes = 1280000
-max_ram_bytes = 557056
+max_ram_bytes = 368640
 section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=256,.text=640K,.rodata=768K,.data=4K,.bss=280K,.dram2_uninit=64K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
@@ -146,7 +147,7 @@ xtal_freq = "40mhz"
 skip_padding = true
 max_bytes = 2621440
 max_flash_bytes = 2516582
-max_ram_bytes = 458752
+max_ram_bytes = 393216
 section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=256,.text=832K,.rodata=1792K,.data=16K,.bss=384K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,__addsf3,__subsf3,__mulsf3,__divsf3,malloc,printf,std::"
 
@@ -159,7 +160,7 @@ recipe = "firmware-fleet"
 
 [images.settings]
 max_total_flash_bytes = 9437184
-max_total_ram_bytes = 2621440
+max_total_ram_bytes = 2097152
 flash_hints = '''
 {
   "*": {
