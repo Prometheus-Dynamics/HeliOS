@@ -624,6 +624,8 @@ impl Calls {
                 Ok(out)
             }
             "board.journal.units" => Ok(format!("{{\"units\":[\"{UNIT}\"]}}")),
+            // The board's entry lists no hardware entries: an MCU board's readings are on `board_fast`.
+            "board.hardware" => Ok(r#"{"hardware":[],"next":null}"#.to_string()),
             "board.software.restart" if self.identity.can_restart => Ok("null".to_string()),
             "board.software.restart" => {
                 Err("board.software.restart is not on this board".to_string())

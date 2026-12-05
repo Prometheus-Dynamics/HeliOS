@@ -55,7 +55,7 @@ lane_api() {
 # the second takes --self-test as a second run.
 DEVICES_RULES=(check-board-ids check-lemnos-gadget check-usb-ifname check-orion-link check-lemnos0-address)
 DEVICES_RULES_SELF_TEST=(check-health-sources check-runtime-hostname check-data-owners check-slots-files
-  check-wired-ethernet check-console-gate check-script-commands)
+  check-wired-ethernet check-console-gate check-script-commands check-journal-readers)
 
 lane_devices() {
   local rule

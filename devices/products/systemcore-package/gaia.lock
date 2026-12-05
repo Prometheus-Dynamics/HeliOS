@@ -4,7 +4,7 @@ version = 1
 [source."systemcore-config.files"]
 kind = "tree"
 path = "components/systemcore-config/files"
-digest = "sha256:f983ebf972040bf8f29419e710c685408e62f5deaa84fcf23b5e7cb50c14cd22"
+digest = "sha256:0d299426cc9d7dcf45327f563c993bb5b301667a2ad8385962ee0fa98c5d50cc"
 
 [source."systemcore-helios-api.root"]
 kind = "image"
@@ -14,7 +14,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:46d5a5cb5a84266d62e163ea4661e00ce480c48eed864ce65005376e4feeaf57"
+digest = "sha256:f1381ef761b54ac269e4241cb2ccf7e682985b3832ab87042d18e9020981cdb4"
 
 [source."systemcore-helios-api.toolchain.cargo"]
 kind = "download"

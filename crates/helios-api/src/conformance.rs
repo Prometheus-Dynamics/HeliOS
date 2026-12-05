@@ -67,6 +67,10 @@ fn ok_type(name: &str) -> &'static str {
         .ok
 }
 
+/// The most bytes of a run's output Orion carries to a caller (`Registration::max_output` on a board's 64 KiB
+/// frames, as a Raze's session gives it): an answer that is not paged stays under it.
+const ORION_OUTPUT_MAX: usize = 65_408;
+
 /// Checks an answer against its call's type; an error is not an answer, and passes.
 fn check(name: &str, answer: &Result<Value, String>) {
     if let Ok(value) = answer
@@ -632,12 +636,49 @@ fn every_answer_is_what_board_toml_says() {
         Some("raze:c0ffee01")
     );
 
-    // Each call as it comes, its arguments left to their defaults.
+    // A real-sized board beside it: a Raze's entry as its bridge published it (21 hardware entries, their
+    // readings' history included; 72 KB), as a peer this bridge watches would be.
+    let raze: Value = serde_json::from_str(include_str!("testdata/raze-board.json")).unwrap();
+    let raze_id = raze["id"].as_str().unwrap().to_owned();
+    bridge.publish_for_test(&format!("board:{raze_id}"), raze.clone());
+
+    // Each call as it comes, its arguments left to their defaults: it conforms, and an answer that is not
+    // paged fits what Orion carries of a run's output, with that board in the snapshot.
     for call in api::CALLS {
         if !NOT_HERE.contains(&call.name) {
-            check(call.name, &bridge.call(call.name, json!({})));
+            let got = bridge.call(call.name, json!({}));
+            check(call.name, &got);
+            if let Ok(value) = &got {
+                let len = serde_json::to_vec(value).unwrap().len();
+                assert!(
+                    len <= ORION_OUTPUT_MAX,
+                    "{}: {len} bytes, over the {ORION_OUTPUT_MAX} Orion carries: page it",
+                    call.name
+                );
+            }
         }
     }
+    // The real board's hardware, a page at a time, each fitting: every entry once.
+    let mut paged: Vec<Value> = Vec::new();
+    let mut after = String::new();
+    loop {
+        let page = answer(
+            &bridge,
+            "board.hardware",
+            json!({ "id": raze_id, "after": after }),
+        );
+        assert!(serde_json::to_vec(&page).unwrap().len() <= ORION_OUTPUT_MAX);
+        paged.extend(page["hardware"].as_array().unwrap().iter().cloned());
+        match page["next"].as_str() {
+            Some(next) => after = next.to_owned(),
+            None => break,
+        }
+    }
+    assert_eq!(
+        Value::Array(paged),
+        raze["hardware"],
+        "the hardware, whole and in order"
+    );
 
     // The board's Orion: its NT4 client and host name, read, set and put back.
     answer(&bridge, "board.nt4.get", json!({}));

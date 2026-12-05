@@ -70,6 +70,10 @@ pub trait Served: Send + Sync + 'static {
     /// The newest update's number and the updates after `after`, oldest first, without waiting; after a
     /// gap, the last data of every topic.
     fn updates_since(&self, after: u64) -> (u64, Vec<Update>);
+    /// The newest update's number and every topic's last data: what a session publishes when it starts, so
+    /// each topic has a sample from the first (the settings before anyone changes them, say), and a subscriber
+    /// that opens it later gets that one.
+    fn current(&self) -> (u64, Vec<Update>);
     /// Notes a line in the board's log.
     fn log_line(&self, line: &str);
 }
@@ -183,8 +187,9 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
     ));
 
     let (done_tx, done_rx) = mpsc::channel::<(u64, Result<Value, String>)>();
-    let mut seen = 0;
     let mut too_large = [false; TOPICS.len()];
+    // Every topic's data now, then what changes after it.
+    let (mut seen, mut pending) = served.current();
     loop {
         if shutdown.load(Ordering::Relaxed) {
             let _ = write_record(&orion, &resource, ResourceState::Lost, false);
@@ -234,7 +239,8 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
 
         let (last, updates) = served.updates_since(seen);
         seen = last;
-        for update in updates {
+        pending.extend(updates);
+        for update in pending.drain(..) {
             let Some(index) = topic_for(&update.topic, &board_id) else {
                 continue;
             };
@@ -408,6 +414,8 @@ mod tests {
     struct Fake {
         board_id: Mutex<Option<String>>,
         updates: Mutex<Vec<Update>>,
+        /// Data a topic had before any update (the settings a board starts with).
+        known: Mutex<Vec<Update>>,
     }
 
     impl Fake {
@@ -415,6 +423,7 @@ mod tests {
             Self {
                 board_id: Mutex::new(board_id.map(str::to_owned)),
                 updates: Mutex::default(),
+                known: Mutex::default(),
             }
         }
 
@@ -451,6 +460,16 @@ mod tests {
                 updates.len() as u64,
                 updates[after.min(updates.len())..].to_vec(),
             )
+        }
+
+        fn current(&self) -> (u64, Vec<Update>) {
+            let updates = self.updates.lock().unwrap();
+            let mut last: Vec<Update> = self.known.lock().unwrap().clone();
+            for update in updates.iter() {
+                last.retain(|u| u.topic != update.topic);
+                last.push(update.clone());
+            }
+            (updates.len() as u64, last)
         }
 
         fn log_line(&self, _line: &str) {}
@@ -494,6 +513,11 @@ mod tests {
         let fake = Arc::new(Fake::new(Some(BOARD)));
         fake.push("board_fast:raze:T1", json!({ "ts_ms": 1 }));
         fake.push("board_fast:raze:T9", json!({ "ts_ms": 9 }));
+        // The settings the board starts with, never changed: no update says them.
+        fake.known.lock().unwrap().push(Update {
+            topic: "settings".to_owned(),
+            data: json!({ "theme": "system" }),
+        });
         let shutdown = Arc::new(AtomicBool::new(false));
         spawn(
             Arc::clone(&fake) as Arc<dyn Served>,
@@ -549,6 +573,20 @@ mod tests {
         );
         let after = run(&atlas, "snapshot", b"{}");
         assert_eq!(after.outcome, Outcome::Succeeded, "{}", after.detail);
+
+        // The settings are on their topic from the start, though nobody changed them.
+        let mut settings = atlas.subscribe(&format!("{RESOURCE}.settings")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let latest = settings
+                .latest(FieldId(0))
+                .map(|sample| serde_json::from_slice::<Value>(sample.payload).unwrap());
+            if latest == Some(json!({ "theme": "system" })) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "settings says {latest:?}");
+            let _ = settings.wait(Duration::from_millis(100));
+        }
 
         let mut fast = atlas.subscribe(&format!("{RESOURCE}.board_fast")).unwrap();
         fake.push("board_fast:raze:T1", json!({ "ts_ms": 2 }));

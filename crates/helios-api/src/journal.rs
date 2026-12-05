@@ -238,6 +238,35 @@ fn entry(fields: &serde_json::Map<String, Value>) -> Value {
     })
 }
 
+/// The board's own stack as journalctl `--unit` patterns: Orion, Lemnos, Styx, Daedalus and helios-api, under the
+/// unit names each image gives them (`orion-comm`, `orion-node`, `lemnos-orion`, ...). Their logs are in the
+/// journal: the units write to it, not to files.
+const STACK_UNITS: [&str; 5] = ["orion*", "lemnos*", "styx*", "daedalus*", "helios-api*"];
+
+/// The newest `lines` journal lines of the board's stack ([`STACK_UNITS`]), oldest first: `board.logs.fetch`'s
+/// journal source.
+pub fn stack_lines(lines: usize) -> Result<Vec<Value>, String> {
+    let out = journalctl(&stack_args(lines))?;
+    Ok(out
+        .lines()
+        .filter_map(|line| match serde_json::from_str::<Value>(line) {
+            Ok(Value::Object(fields)) => Some(entry(&fields)),
+            _ => None,
+        })
+        .collect())
+}
+
+fn stack_args(lines: usize) -> Vec<String> {
+    let mut args = vec![
+        "--no-pager".to_owned(),
+        "--quiet".to_owned(),
+        "--output=json".to_owned(),
+        format!("--lines={lines}"),
+    ];
+    args.extend(STACK_UNITS.iter().map(|unit| format!("--unit={unit}")));
+    args
+}
+
 /// Runs journalctl with `args` and gives its output, or what it said when it failed or took too long.
 fn journalctl(args: &[String]) -> Result<String, String> {
     let mut child = Command::new("journalctl")
@@ -378,6 +407,15 @@ mod tests {
         let idle = page("", &ask(json!({ "after": "c10" })), PAGE_BYTES);
         assert_eq!(idle["next"], "c10");
         assert_eq!(idle["older"], "c10");
+    }
+
+    #[test]
+    fn the_stack_is_read_by_unit_pattern() {
+        let args = stack_args(50);
+        assert!(args.contains(&"--lines=50".to_owned()));
+        for unit in ["orion*", "lemnos*", "styx*", "daedalus*", "helios-api*"] {
+            assert!(args.contains(&format!("--unit={unit}")), "{args:?}");
+        }
     }
 
     #[test]

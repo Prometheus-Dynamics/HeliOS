@@ -105,7 +105,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "snapshot",
         module: Module::Core,
-        summary: "Every update topic's last data, with the API's version",
+        summary: "Every update topic's last data, with the API's version; a board entry (`board:*`) leaves out its `hardware`, which `board.hardware` gives a page at a time",
         args: &[],
         ok: "snapshot",
     },
@@ -179,6 +179,24 @@ pub const CALLS: &[Call] = &[
         summary: "Takes the arguments (an object) as the user's choice of UI settings, a null going back to the default, and publishes them on `settings`",
         args: &[],
         ok: "null",
+    },
+    Call {
+        name: "board.hardware",
+        module: Module::Board,
+        summary: "The board's hardware entries (as its `board:*` topic carries them, readings and their history included), a page at a time: ask again `after` `next` until it is null; `id` names the board (none: this one)",
+        args: &[
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "after",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "hardware_page",
     },
     Call {
         name: "controller.status",
@@ -1534,6 +1552,19 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "readings",
                 ty: "[reading]",
+            },
+        ],
+    },
+    Shape {
+        name: "hardware_page",
+        fields: &[
+            Field {
+                name: "hardware",
+                ty: "[json]",
+            },
+            Field {
+                name: "next",
+                ty: "?string",
             },
         ],
     },

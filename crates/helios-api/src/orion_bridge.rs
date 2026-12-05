@@ -523,6 +523,12 @@ impl Bridge {
         (last, updates)
     }
 
+    /// A topic's data as if the bridge had read it (the conformance test's real-sized board).
+    #[cfg(test)]
+    pub(crate) fn publish_for_test(&self, topic: &str, data: Value) {
+        self.publish(topic, data);
+    }
+
     /// A line as if Orion's log topic had carried it (the conformance test pages through them).
     #[cfg(test)]
     pub(crate) fn push_orion_log(&self, text: &str) {
@@ -596,16 +602,43 @@ impl Bridge {
         let target_id = args.get("id").and_then(Value::as_str);
         match name {
             "snapshot" => {
-                let topics = self
+                let mut topics = self
                     .topics
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .clone();
+                // A board's hardware, readings and their history, is most of its entry and grows with the
+                // board: `board.hardware` pages it, so the snapshot stays a summary that fits an answer.
+                for (topic, data) in &mut topics {
+                    if topic.starts_with("board:")
+                        && let Some(entry) = data.as_object_mut()
+                    {
+                        entry.remove("hardware");
+                    }
+                }
                 Ok(json!({
                     "version": self.version,
                     "mode": "real",
                     "topics": topics,
                 }))
+            }
+            "board.hardware" => {
+                let bid = target_id
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| self.local_board_id())
+                    .unwrap_or_default();
+                let hardware = self
+                    .topics
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .get(&format!("board:{bid}"))
+                    .and_then(|board| board.get("hardware"))
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let after = args.get("after").and_then(Value::as_str).unwrap_or("");
+                Ok(hardware_page(&hardware, after, HARDWARE_PAGE_BYTES))
             }
             "scan.now" => {
                 let senders: Vec<mpsc::Sender<WorkerCmd>> = self
@@ -1025,8 +1058,9 @@ impl Bridge {
         })
     }
 
-    /// Every log line this board can give, oldest first: Orion's, then each log file's (its last 64 KiB), and
-    /// the files read.
+    /// Every log line this board can give, oldest first: Orion's, the journal's of the board's stack (its
+    /// newest 2000; the units write there, not to files), then each log file's (its last 64 KiB), and the
+    /// sources read. A journal that cannot be read says why in a line of its own.
     fn fetch_local_logs(&self) -> (Vec<Value>, Vec<String>) {
         let mut entries: Vec<Value> = Vec::new();
         let mut files_read: Vec<String> = Vec::new();
@@ -1041,6 +1075,19 @@ impl Bridge {
                     "text": text,
                 }));
             }
+        }
+
+        match crate::journal::stack_lines(2000) {
+            Ok(lines) => {
+                entries.extend(lines);
+                files_read.push("journal".to_owned());
+            }
+            Err(err) => entries.push(json!({
+                "source": "journal",
+                "unit": "helios-api",
+                "level": "error",
+                "text": format!("the journal was not read: {err}"),
+            })),
         }
 
         for dir in ["/data/logs", "/var/log"] {
@@ -1161,7 +1208,7 @@ fn logs_page(
     let page: Vec<Value> = entries.drain(start..end).collect();
     Ok(json!({
         "entries": page,
-        "roots_checked": ["orion.log", "/data/logs", "/var/log"],
+        "roots_checked": ["orion.log", "journal", "/data/logs", "/var/log"],
         "files_read": files_read,
         "older": older,
         "next": next,
@@ -3321,9 +3368,65 @@ impl crate::orion_api::Served for Bridge {
         Bridge::updates_since(self, after)
     }
 
+    fn current(&self) -> (u64, Vec<Update>) {
+        // The number first: an update made while the topics are read comes again after it, never lost.
+        let last = self
+            .feed
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last;
+        let topics = self.topics.lock().unwrap_or_else(|e| e.into_inner());
+        let updates = topics
+            .iter()
+            .map(|(topic, data)| Update {
+                topic: topic.clone(),
+                data: data.clone(),
+            })
+            .collect();
+        (last, updates)
+    }
+
     fn log_line(&self, line: &str) {
         Bridge::log_line(self, line);
     }
+}
+
+/// The most bytes of hardware entries a `board.hardware` page holds (a page holds one entry at least).
+const HARDWARE_PAGE_BYTES: usize = 32 * 1024;
+
+/// The page of `hardware` after the entry named `after` ("" the first), entries up to `budget` bytes.
+fn hardware_page(hardware: &[Value], after: &str, budget: usize) -> Value {
+    let name = |entry: &Value| {
+        entry
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    };
+    let start = if after.is_empty() {
+        0
+    } else {
+        hardware
+            .iter()
+            .position(|entry| name(entry) == after)
+            .map_or(hardware.len(), |i| i + 1)
+    };
+    let mut used = 0;
+    let mut page = Vec::new();
+    for entry in &hardware[start..] {
+        let len = serde_json::to_vec(entry).map_or(0, |b| b.len()) + 1;
+        if !page.is_empty() && used + len > budget {
+            break;
+        }
+        used += len;
+        page.push(entry.clone());
+    }
+    let end = start + page.len();
+    let next = (end < hardware.len())
+        .then(|| page.last().map(name))
+        .flatten();
+    json!({ "hardware": page, "next": next })
 }
 
 fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
@@ -3340,6 +3443,40 @@ fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hardware_comes_in_pages_that_fit() {
+        let hardware: Vec<Value> = (0..10)
+            .map(|i| json!({ "name": format!("lemnos.d{i}"), "readings": "r".repeat(100) }))
+            .collect();
+        let one = serde_json::to_vec(&hardware[0]).unwrap().len() + 1;
+        let mut seen = Vec::new();
+        let mut after = String::new();
+        loop {
+            let page = hardware_page(&hardware, &after, 3 * one);
+            let entries = page["hardware"].as_array().unwrap();
+            assert!(!entries.is_empty() && entries.len() <= 3, "{page}");
+            seen.extend(
+                entries
+                    .iter()
+                    .map(|e| e["name"].as_str().unwrap().to_owned()),
+            );
+            match page["next"].as_str() {
+                Some(next) => after = next.to_owned(),
+                None => break,
+            }
+        }
+        let all: Vec<String> = (0..10).map(|i| format!("lemnos.d{i}")).collect();
+        assert_eq!(seen, all, "every entry once, in order");
+        // An entry larger than a page still comes, alone.
+        let alone = hardware_page(&hardware, "", 1);
+        assert_eq!(alone["hardware"].as_array().unwrap().len(), 1);
+        assert_eq!(alone["next"], "lemnos.d0");
+        assert_eq!(
+            hardware_page(&hardware, "lemnos.d9", 1),
+            json!({ "hardware": [], "next": null })
+        );
+    }
 
     #[test]
     fn logs_come_in_pages_with_cursors_and_are_cut_to_fit() {

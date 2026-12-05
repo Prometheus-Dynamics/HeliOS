@@ -38,7 +38,7 @@ modules = ["core", "board", "files", "camera", "vision", "calibration", "nt4", "
 [[call]]
 name = "snapshot"
 module = "core"
-summary = "Every update topic's last data, with the API's version"
+summary = "Every update topic's last data, with the API's version; a board entry (`board:*`) leaves out its `hardware`, which `board.hardware` gives a page at a time"
 args = []
 ok = "snapshot"
 
@@ -97,6 +97,13 @@ module = "core"
 summary = "Takes the arguments (an object) as the user's choice of UI settings, a null going back to the default, and publishes them on `settings`"
 args = []
 ok = "null"
+
+[[call]]
+name = "board.hardware"
+module = "board"
+summary = "The board's hardware entries (as its `board:*` topic carries them, readings and their history included), a page at a time: ask again `after` `next` until it is null; `id` names the board (none: this one)"
+args = [{ name = "id", type = "string", default = "" }, { name = "after", type = "string", default = "" }]
+ok = "hardware_page"
 
 [[call]]
 name = "controller.status"
@@ -694,6 +701,10 @@ fields = [
   { name = "active", type = "?pipeline_active" },
   { name = "camera_socket", type = "?string" },
 ]
+
+# `hardware`, in the order the board's entry has them; `next` the last one's name, null after the last page.
+[shape.hardware_page]
+fields = [{ name = "hardware", type = "[json]" }, { name = "next", type = "?string" }]
 
 [shape.pipeline_catalog]
 fields = [{ name = "available", type = "bool" }, { name = "reason", type = "?string" }, { name = "count", type = "?u64" }, { name = "nodes", type = "[json]" }, { name = "next", type = "?string" }]
