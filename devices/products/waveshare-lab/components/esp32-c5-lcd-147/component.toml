@@ -1,0 +1,27 @@
+# The firmware of the Waveshare ESP32-C5-LCD-1.47, built from boards/ of this checkout (crate esp32-c5-lcd-147).
+# The symbols stay in the ELF: the image's size step reads them (forbidden symbols, the largest ones).
+version = 1
+name = "esp32-c5-lcd-147"
+description = "Firmware of the Waveshare ESP32-C5-LCD-1.47, built from boards/"
+
+[sources.src]
+path = "../../../../../boards"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["riscv32imac-unknown-none-elf"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "esp32-c5-lcd-147"
+profile = "release"
+linker = "rust-lld"
+icf = "none"
+strip = "none"

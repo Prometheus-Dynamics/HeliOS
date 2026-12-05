@@ -1,0 +1,137 @@
+# The firmware of the Waveshare ESP32 boards, built by Gaia from boards/ of this checkout: one image per board
+# (the ELF checked for its target, float ABI, forbidden symbols, section and flash/RAM budgets, then packed
+# by espflash into one merged .bin that is flashed at offset 0 and checked again) and `fleet`, which gathers
+# the images into a release tree with a fleet manifest, a flash manifest and SHA256SUMS. Two more images
+# are the recorded camera clips the P4 CV bench replays, each a checked clip bundle.
+#
+# In it: the C3, the C5 and the P4 board. Not yet: the two ESP32-S3 boards (boards/esp32-s3-lcd-147b and
+# esp32-s3-lcd-316; their board files are in devices/boards/), which need Espressif's Xtensa Rust toolchain
+# as a Gaia toolchain source, and the OTA bundles, which need an `esp-flash-ota` recipe that takes a build
+# (Gaia has it for a prebuilt ELF only). Both are asked of Gaia (TODO.md).
+#
+# A change under boards/ changes what this product's lock holds: scripts/check-devices.sh --write-locks.
+version = 1
+name = "waveshare-lab"
+description = "Firmware of the Waveshare ESP32 boards (C3, C5, P4), built from boards/, and their fleet release"
+
+[components]
+esp32-c5-lcd-147 = "components/esp32-c5-lcd-147/component.toml"
+esp32-c3-lcd-147 = "components/esp32-c3-lcd-147/component.toml"
+esp32-p4-wifi6-poe-eth = "components/esp32-p4-wifi6-poe-eth/component.toml"
+ov5647-wall-clips = "components/ov5647-wall-clips/component.toml"
+
+[[images]]
+name = "esp32-c5-lcd-147"
+board = "../../boards/esp32-c5-lcd-1.47/board.toml"
+components = ["esp32-c5-lcd-147"]
+recipe = "esp-flash"
+
+[images.settings]
+chip = "esp32c5"
+target_triple = "riscv32imac-unknown-none-elf"
+expected_float_abi = "soft"
+flash_size = "4mb"
+flash_mode = "qio"
+flash_freq = "80mhz"
+xtal_freq = "48mhz"
+skip_padding = true
+max_bytes = 1310720
+max_flash_bytes = 1280000
+max_ram_bytes = 368640
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=256,.text=640K,.rodata=768K,.data=4K,.bss=320K,.dram2_uninit=64K"
+forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
+
+[[images]]
+name = "esp32-c3-lcd-147"
+board = "../../boards/esp32-c3-lcd-1.47/board.toml"
+components = ["esp32-c3-lcd-147"]
+recipe = "esp-flash"
+
+[images.settings]
+chip = "esp32c3"
+target_triple = "riscv32imc-unknown-none-elf"
+expected_float_abi = "soft"
+flash_size = "4mb"
+flash_mode = "qio"
+flash_freq = "80mhz"
+xtal_freq = "40mhz"
+skip_padding = true
+max_bytes = 1310720
+max_flash_bytes = 1280000
+max_ram_bytes = 368640
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=256,.text=640K,.rodata=768K,.data=4K,.bss=280K,.dram2_uninit=64K"
+forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
+
+[[images]]
+name = "esp32-p4-wifi6-poe-eth"
+board = "../../boards/esp32-p4-wifi6-poe-eth/board.toml"
+components = ["esp32-p4-wifi6-poe-eth"]
+recipe = "esp-flash"
+
+[images.settings]
+chip = "esp32p4"
+target_triple = "riscv32imafc-unknown-none-elf"
+expected_float_abi = "single"
+flash_size = "32mb"
+flash_mode = "qio"
+flash_freq = "80mhz"
+xtal_freq = "40mhz"
+skip_padding = true
+max_bytes = 2621440
+max_flash_bytes = 2516582
+max_ram_bytes = 393216
+section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=256,.text=832K,.rodata=1792K,.data=16K,.bss=384K"
+forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,__addsf3,__subsf3,__mulsf3,__divsf3,malloc,printf,std::"
+
+# The fleet: every image above that gives a manifest and an image, in this order. The hints say how a
+# flasher finds each board on USB (Espressif's USB-Serial-JTAG; the P4 board's CH343 bridge).
+[[images]]
+name = "fleet"
+board = "../../boards/esp32-c5-lcd-1.47/board.toml"
+recipe = "firmware-fleet"
+
+[images.settings]
+max_total_flash_bytes = 9437184
+max_total_ram_bytes = 2097152
+flash_hints = '''
+{
+  "*": {
+    "usb_match": [{ "vid": "0x303a", "pid": "0x1001" }]
+  },
+  "esp32-p4-wifi6-poe-eth": {
+    "baud": 460800,
+    "usb_match": [{ "vid": "0x1a86", "pid": "0x55d3" }]
+  }
+}
+'''
+
+# The recorded clips (boards/fixtures/clips), each as a clip bundle with its manifest and check.
+[[images]]
+name = "clip-ov5647-wall-qvga-btc4"
+board = "../../boards/esp32-p4-wifi6-poe-eth/board.toml"
+components = ["ov5647-wall-clips"]
+recipe = "clip-bundle"
+
+[images.settings]
+clip_path = "ov5647_wall_qvga_btc4/frames.bin"
+clip_name = "ov5647-wall-qvga-btc4"
+clip_width = 320
+clip_height = 240
+clip_fourcc = "BTC4X4"
+clip_frame_count = 8
+clip_fps_x10 = 600
+
+[[images]]
+name = "clip-ov5647-wall-480p-btc4"
+board = "../../boards/esp32-p4-wifi6-poe-eth/board.toml"
+components = ["ov5647-wall-clips"]
+recipe = "clip-bundle"
+
+[images.settings]
+clip_path = "ov5647_wall_480p_btc4/frames.bin"
+clip_name = "ov5647-wall-480p-btc4"
+clip_width = 640
+clip_height = 480
+clip_fourcc = "BTC4X4"
+clip_frame_count = 4
+clip_fps_x10 = 600

@@ -22,7 +22,8 @@ program HeliOS adds to a board.
 - `devices/`: families, boards, components and products (`devices/README.md`). The products:
   `raze-base`, `raze-bench`, `raze-dev`, `helios-raze` (raze-base plus Styx, `daedalusd`, the Eidos
   plugin, `helios-api` and the web UI), `systemcore-package` (seven `.ipk` packages for a
-  SystemCore), `flasher-bcm2712`, `flasher-rk35xx`, and bring-up images for other boards.
+  SystemCore), `flasher-bcm2712`, `flasher-rk35xx`, `waveshare-lab` (the ESP32 firmware, built from
+  `boards/`), and bring-up images for other boards.
 - `scripts/`: `check.sh` (the local check, by lane), `check-devices.sh` (validates and plans every
   product with Gaia at the commit `devices/gaia.lock` names), `build-product.sh` (a real build of
   one product).

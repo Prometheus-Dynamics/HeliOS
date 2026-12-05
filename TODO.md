@@ -37,7 +37,10 @@ built it.
 
 ## Wave 4: MCU firmware
 - [x] Firmware for the five Waveshare ESP32 boards (`full-v3`: vision node, pipeline graph over USB serial), dependencies as git pins
-- [ ] The `waveshare-lab` Gaia product in `devices/`, with Gaia building the firmware from `boards/`
+- [x] The `waveshare-lab` Gaia product in `devices/`: the C3, C5 and P4 firmware built by Gaia from `boards/`, and their fleet release
+- [ ] The two ESP32-S3 firmwares in `waveshare-lab` (needs Espressif's Xtensa Rust toolchain as a Gaia toolchain source)
+- [ ] OTA bundles in `waveshare-lab` (needs a Gaia `esp-flash-ota` recipe that takes a build)
+- [x] The lab's host tools and recorded clips in `boards/` (`scripts/`, `tools/m3-bridge`, `fixtures/clips`), the clips as `clip-bundle` images of `waveshare-lab`
 - [ ] The vision-node protocol and wire types shared between Linux and the firmware (today in `boards/demo-common`)
 
 ## SystemCore
@@ -47,5 +50,5 @@ built it.
 - [x] One local check, by lane (`scripts/check.sh`)
 - [ ] `devices/` is HeliOS's alone: Atlas reads it at a pinned HeliOS commit
 - [ ] `helios-api` in `devices/` built from this checkout's own commit, not a pinned earlier one
-- [ ] `devices/gaia.lock` moved to Gaia's current `next`
+- [x] `devices/gaia.lock` at Gaia `next` with the firmware recipes (`2c7e5eb5`)
 - [ ] A fresh `helios-raze` image on a Raze, with the board check

@@ -25,7 +25,8 @@ the one UI, and its web build is what a board serves; Daedalus runs graphs as a 
 - A dependency on another repo of the stack is a git pin, never a path outside this repository.
   `boards/Cargo.toml` holds the firmware's pins in one place; `devices/` holds each component's.
 - A change to `devices/` that alters what a product's lock holds needs
-  `scripts/check-devices.sh --write-locks`.
+  `scripts/check-devices.sh --write-locks`. So does a change under `boards/`: `waveshare-lab`
+  builds the firmware from it and locks its tree.
 - Board and product names in code are allowed. What is not wanted is solving something for one
   named product when it could be built generally: prefer a fact the board states (an Orion fact,
   a Lemnos contract, a field in `devices/`) over a name in `helios-api`.

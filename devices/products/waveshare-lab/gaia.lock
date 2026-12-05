@@ -1,0 +1,97 @@
+# Written by `gaia lock`. Do not edit.
+version = 1
+
+[source."esp32-c3-lcd-147.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."esp32-c3-lcd-147.src"]
+kind = "tree"
+path = "../../../boards"
+digest = "sha256:d5b1f08a70986a0bb7fae832ea5d6b45294d900c4ef9f11d993204c8d192cd74"
+
+[source."esp32-c3-lcd-147.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."esp32-c3-lcd-147.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."esp32-c3-lcd-147.toolchain.std.riscv32imc-unknown-none-elf"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-riscv32imc-unknown-none-elf.tar.xz"
+digest = "sha256:964d79d6e1ce8c26e80c28c4e64617b517573063630f6216d01e3b9f767a5489"
+
+[source."esp32-c3-lcd-147.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."esp32-c5-lcd-147.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."esp32-c5-lcd-147.src"]
+kind = "tree"
+path = "../../../boards"
+digest = "sha256:d5b1f08a70986a0bb7fae832ea5d6b45294d900c4ef9f11d993204c8d192cd74"
+
+[source."esp32-c5-lcd-147.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."esp32-c5-lcd-147.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."esp32-c5-lcd-147.toolchain.std.riscv32imac-unknown-none-elf"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-riscv32imac-unknown-none-elf.tar.xz"
+digest = "sha256:32209e2086b621a2207684ff9d659a4fe4993d7c666fe134270143938f4b96f7"
+
+[source."esp32-c5-lcd-147.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."esp32-p4-wifi6-poe-eth.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."esp32-p4-wifi6-poe-eth.src"]
+kind = "tree"
+path = "../../../boards"
+digest = "sha256:d5b1f08a70986a0bb7fae832ea5d6b45294d900c4ef9f11d993204c8d192cd74"
+
+[source."esp32-p4-wifi6-poe-eth.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."esp32-p4-wifi6-poe-eth.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."esp32-p4-wifi6-poe-eth.toolchain.std.riscv32imafc-unknown-none-elf"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-riscv32imafc-unknown-none-elf.tar.xz"
+digest = "sha256:725b014986de6b8a14bf3702287975fdeaf823ba7db33272cc81b17693ed9b0a"
+
+[source."esp32-p4-wifi6-poe-eth.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."ov5647-wall-clips.clips"]
+kind = "tree"
+path = "../../../boards/fixtures/clips"
+digest = "sha256:8867f953869dfb55c78cba5587bb2eeab358c39e18993aceda164a05770870d9"

@@ -104,7 +104,7 @@ lemnos_ctl_path() {
 # The default run (devices/, the check and its self-check) is deterministic in its inputs, so a run that passed is kept,
 # keyed by every one of them, and a later run with the same key prints what it printed and passes without running.
 # The inputs were read off a traced run (every file opened, stat'ed or executed, the children included):
-#   - this repository's devices/ (every file, by path and content), the four scripts the check is made of, the
+#   - this repository's devices/ and boards/ (every file, by path and content), the four scripts the check is made of, the
 #     Cargo.toml and Cargo.lock (the Lemnos pin rules) and the rust-toolchain files;
 #   - the gaia binary (by content) and the recipes of its checkout (by path and content);
 #   - every host program the check or gaia runs or looks for, each by its resolved path and content, or as absent
@@ -124,6 +124,8 @@ devices_result_key() {
   {
     echo "devices-result v1"
     (cd "$repo" && find devices -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+    # boards/ too: a product that builds the firmware from it (a path source) locks its tree.
+    (cd "$repo" && if [[ -d boards ]]; then find boards -type f -not -path 'boards/target/*' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; fi)
     (cd "$repo" && sha256sum scripts/check-devices.sh scripts/check-watchdog-owner.sh scripts/version-rule.sh \
       scripts/pc-key-strip.sh scripts/plan-erofs-images.py scripts/patch-rail-state.py scripts/product-view.py scripts/check-lemnos0-address.py scripts/check-mdns-responder.py \
       Cargo.toml Cargo.lock)
@@ -1075,8 +1077,9 @@ erofs_rule() {  # <devices dir> <plans dir>: plans hold <product dir name>.json
     fam=$(product_family "$p")
     named+="$fam "
     if [[ -z $fam ]]; then
-      if grep -qE '^recipe = "ipk' "$p" && ! grep -qE '^os[[:space:]]*=' "$p"; then
-        out+="NOTE products/$pname: package-only product (no OS/kernel); erofs rule skipped"$'\n'; continue
+      # A product with no OS builds no kernel: packages only, or firmware for a microcontroller.
+      if ! grep -qE '^os[[:space:]]*=' "$p"; then
+        out+="NOTE products/$pname: no OS (packages or firmware only), so no kernel; erofs rule skipped"$'\n'; continue
       fi
       out+="FAIL products/$pname: its board names no family, so its kernel cannot be checked"$'\n'; rc=1; continue
     fi

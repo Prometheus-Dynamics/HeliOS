@@ -1,0 +1,13 @@
+# Waveshare ESP32-C3-LCD-1.47 (SKU 34663): a microcontroller board. Its firmware is boards/ of this repository; the image is
+# products/waveshare-lab.
+version = 1
+name = "esp32-c3-lcd-1.47"
+
+[target]
+arch = "riscv32"
+os = "none"
+triple = "riscv32imc-unknown-none-elf"
+
+[flash]
+medium = "spi-nor"
+methods = ["espflash"]

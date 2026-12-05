@@ -1,0 +1,13 @@
+# Waveshare ESP32-S3-LCD-3.16 (SKU 31786): a microcontroller board. Its firmware is boards/ of this repository; the image is
+# products/waveshare-lab.
+version = 1
+name = "esp32-s3-lcd-3.16"
+
+[target]
+arch = "xtensa"
+os = "none"
+triple = "xtensa-esp32s3-none-elf"
+
+[flash]
+medium = "spi-nor"
+methods = ["espflash"]
