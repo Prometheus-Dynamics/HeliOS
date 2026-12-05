@@ -22,8 +22,8 @@ use serde_json::{Value, json};
 
 use crate::api;
 use crate::describe::{
-    DeviceDesc, base64_encode, extract_image_payload, parse_boots_text, parse_describe,
-    transform_slots_json,
+    DeviceDesc, PreviewFacts, base64_encode, extract_image_payload, parse_boots_text,
+    parse_describe, preview_facts, transform_slots_json,
 };
 use crate::pipeline_bridge::PipelineBridge;
 
@@ -141,6 +141,8 @@ pub struct RawCameraFrame {
     pub mime: &'static str,
     pub bytes: Vec<u8>,
     pub seq: u64,
+    /// What the frame's Styx preview header says (its capture time first); `None` for a bare image.
+    pub facts: Option<PreviewFacts>,
 }
 
 enum WorkerCmd {
@@ -2786,6 +2788,7 @@ fn handle_camera_frame_raw(
         mime,
         bytes: img.to_vec(),
         seq,
+        facts: preview_facts(sample.payload),
     }))
 }
 
@@ -2830,11 +2833,17 @@ fn handle_camera_frame(
     }
     let (mime, img) = extract_image_payload(sample.payload)
         .ok_or_else(|| "camera frame is not JPEG/PNG/WebP/SPV1".to_owned())?;
+    let facts = preview_facts(sample.payload).unwrap_or_default();
     Ok(json!({
         "mime": mime,
         "data_base64": base64_encode(img),
         "bytes": img.len(),
         "at_ms": now_ms(),
+        "timestamp_ns": facts.timestamp_ns,
+        "captured_ms": facts.captured_ms,
+        "fps": facts.fps,
+        "exposure_us": facts.exposure_us,
+        "gain": facts.gain,
     }))
 }
 

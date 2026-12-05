@@ -634,8 +634,23 @@ fields = [{ name = "stopped", type = "string" }, { name = "camera", type = "stri
 [shape.ring_set]
 fields = [{ name = "ok", type = "bool" }, { name = "resource", type = "string" }, { name = "count", type = "u64" }]
 
+# A preview frame. What its Styx preview header says rides along, each null when the publisher leaves it unset or
+# the frame is a bare image: `timestamp_ns` the capture time (CLOCK_MONOTONIC ns of the board), the key a viewer
+# pairs it by, exactly, with a tag result's `timestamp_ns` (`detections:*`); `captured_ms` the same time on the wall
+# clock; `fps` the rate the camera delivers frames at; `exposure_us` and `gain` the camera's then. Web Mode's
+# `/stream` parts carry the capture time as an `X-Timestamp-Ns` header. `at_ms` is when helios-api read it.
 [shape.frame]
-fields = [{ name = "mime", type = "string" }, { name = "data_base64", type = "string" }, { name = "bytes", type = "u64" }, { name = "at_ms", type = "u64" }]
+fields = [
+  { name = "mime", type = "string" },
+  { name = "data_base64", type = "string" },
+  { name = "bytes", type = "u64" },
+  { name = "at_ms", type = "u64" },
+  { name = "timestamp_ns", type = "?u64" },
+  { name = "captured_ms", type = "?u64" },
+  { name = "fps", type = "?f64" },
+  { name = "exposure_us", type = "?u64" },
+  { name = "gain", type = "?f64" },
+]
 
 [shape.nt4]
 fields = [

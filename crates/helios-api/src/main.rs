@@ -348,8 +348,15 @@ fn serve_mjpeg_stream(
         match bridge.camera_frame_raw(req.target_id.as_deref(), &req.topic, &req.field, last_seq) {
             Ok(Some(frame)) => {
                 last_seq = frame.seq;
+                // The capture time goes with each part: the key a viewer pairs the frame by with a
+                // tag result's `timestamp_ns` (`<resource>.detections`).
+                let stamp = frame
+                    .facts
+                    .and_then(|f| f.timestamp_ns)
+                    .map(|ns| format!("X-Timestamp-Ns: {ns}\r\n"))
+                    .unwrap_or_default();
                 let part_hdr = format!(
-                    "--frame\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n",
+                    "--frame\r\nContent-Type: {}\r\nContent-Length: {}\r\n{stamp}\r\n",
                     frame.mime,
                     frame.bytes.len()
                 );

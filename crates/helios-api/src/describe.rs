@@ -245,6 +245,49 @@ fn spv1_image(bytes: &[u8]) -> Option<&[u8]> {
     bytes.get(len..len.checked_add(image_len)?)
 }
 
+/// What a Styx preview header says of its frame (`SPV1`, little-endian; Styx's preview format):
+/// the capture time, the pairing key with anything found in that frame, and the camera's state then.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PreviewFacts {
+    /// The frame's capture time, CLOCK_MONOTONIC ns of the board (bytes 16..24): the same Styx
+    /// entry field a tag result carries as its `timestamp_ns`, so the two pair by an exact match.
+    pub timestamp_ns: Option<u64>,
+    /// The capture time on the wall clock, in ms (bytes 56..64, version 2 on).
+    pub captured_ms: Option<u64>,
+    /// The rate frames are delivered at (bytes 40..44, in thousandths of a frame a second).
+    pub fps: Option<f64>,
+    /// The exposure, in µs (bytes 44..48).
+    pub exposure_us: Option<u64>,
+    /// The analog gain (bytes 48..52, in thousandths).
+    pub gain: Option<f64>,
+}
+
+/// The facts of a Styx preview sample's header; `None` for a payload that is no `SPV1` preview.
+/// A zero field is one the publisher left unset, so it is `None`. (The header's sequence, bytes
+/// 24..32, is the preview publisher's own counter, not the camera's: it pairs with nothing.)
+pub fn preview_facts(bytes: &[u8]) -> Option<PreviewFacts> {
+    const V1_LEN: usize = 56;
+    if !bytes.starts_with(b"SPV1") {
+        return None;
+    }
+    let head = bytes.get(..V1_LEN)?;
+    let len = usize::from(u16::from_le_bytes([head[6], head[7]]));
+    let u32_at = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap());
+    let u64_at = |b: &[u8], at: usize| u64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+    let set = |v: u64| (v != 0).then_some(v);
+    let wall_ns = (len >= 64)
+        .then(|| bytes.get(..64))
+        .flatten()
+        .map(|h| u64_at(h, 56));
+    Some(PreviewFacts {
+        timestamp_ns: set(u64_at(head, 16)),
+        captured_ms: wall_ns.and_then(set).map(|ns| ns / 1_000_000),
+        fps: set(u64::from(u32_at(40))).map(|m| m as f64 / 1000.0),
+        exposure_us: set(u64::from(u32_at(44))),
+        gain: set(u64::from(u32_at(48))).map(|m| m as f64 / 1000.0),
+    })
+}
+
 fn plain_image(bytes: &[u8]) -> Option<(&'static str, &[u8])> {
     if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
         return Some(("image/jpeg", bytes));
@@ -446,6 +489,30 @@ mod tests {
                 "version {version}"
             );
         }
+        let mut stamped = preview(2, 64);
+        stamped[16..24].copy_from_slice(&1_234_567_890_123u64.to_le_bytes());
+        stamped[24..32].copy_from_slice(&7u64.to_le_bytes());
+        stamped[40..44].copy_from_slice(&29_970u32.to_le_bytes());
+        stamped[44..48].copy_from_slice(&8_000u32.to_le_bytes());
+        stamped[48..52].copy_from_slice(&1_500u32.to_le_bytes());
+        stamped[56..64].copy_from_slice(&1_764_900_000_123_456_789u64.to_le_bytes());
+        assert_eq!(
+            preview_facts(&stamped),
+            Some(PreviewFacts {
+                timestamp_ns: Some(1_234_567_890_123),
+                captured_ms: Some(1_764_900_000_123),
+                fps: Some(29.97),
+                exposure_us: Some(8_000),
+                gain: Some(1.5),
+            })
+        );
+        assert_eq!(
+            preview_facts(&preview(1, 56)),
+            Some(PreviewFacts::default()),
+            "unset fields, and no wall clock before version 2"
+        );
+        assert_eq!(preview_facts(&jpeg), None, "a bare JPEG has no header");
+        assert_eq!(preview_facts(b"SPV1\x02\x00"), None, "a cut header");
         let mut short = preview(2, 64);
         short.truncate(66);
         assert_eq!(extract_image_payload(&short), None, "an image past the end");

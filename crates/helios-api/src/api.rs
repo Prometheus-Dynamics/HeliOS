@@ -1532,6 +1532,26 @@ pub const SHAPES: &[Shape] = &[
                 name: "at_ms",
                 ty: "u64",
             },
+            Field {
+                name: "timestamp_ns",
+                ty: "?u64",
+            },
+            Field {
+                name: "captured_ms",
+                ty: "?u64",
+            },
+            Field {
+                name: "fps",
+                ty: "?f64",
+            },
+            Field {
+                name: "exposure_us",
+                ty: "?u64",
+            },
+            Field {
+                name: "gain",
+                ty: "?f64",
+            },
         ],
     },
     Shape {
