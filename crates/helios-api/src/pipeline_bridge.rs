@@ -15,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use daedalus_client::protocol::{
-    InspectTarget, Inspection, RunId, StartConfig, StopMode, TelemetryLevel,
+    InspectTarget, Inspection, RunId, Severity, StartConfig, StopMode, TelemetryLevel,
 };
 use daedalus_client::{Client, Endpoint, Options, json as djson};
 use daedalus_graph::{
@@ -210,7 +210,7 @@ impl PipelineBridge {
         let diags = client
             .put_graph(graph_name, &graph_json)
             .map_err(|e| format!("daedalusd put_graph failed: {e}"))?;
-        if let Some(first_err) = diags.first() {
+        if let Some(first_err) = diags.iter().find(|d| d.severity == Severity::Error) {
             return Err(format!("graph diagnostic: {}", first_err.message));
         }
 
@@ -355,7 +355,7 @@ impl PipelineBridge {
                 .put_graph(name, raw_json)
                 .map_err(|e| format!("put_graph failed: {e}"))?;
             let diag_json = djson::diagnostics(&diags);
-            if !diags.is_empty() {
+            if diags.iter().any(|d| d.severity == Severity::Error) {
                 if let Some(prev) = prev_active {
                     inner.active = Some(prev);
                 }
