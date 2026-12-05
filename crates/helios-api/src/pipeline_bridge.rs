@@ -678,7 +678,7 @@ pub fn build_apriltag_graph_json(
     let mut host = NodeDoc::new("host");
     host.kind = NodeKindDoc::HostBridge;
     host.port_types
-        .insert("apriltag_json".to_owned(), "str".to_owned());
+        .insert("apriltag_json".to_owned(), "string".to_owned());
 
     let mut source = NodeDoc::new("styx.source");
     source.label = Some("Camera Input".to_owned());
