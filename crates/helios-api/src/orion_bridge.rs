@@ -543,37 +543,14 @@ impl Bridge {
                     .map_err(|_| "timed out reading NT4 configuration".to_owned())?
             }
             "board.nt4.set" => {
-                let mut server = args
-                    .get("server")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-                if server.is_none()
-                    && let Some(team) = args.get("team").and_then(Value::as_u64)
-                    && team > 0
-                    && team <= 99999
-                {
-                    let a = team / 100;
-                    let b = team % 100;
-                    server = Some(format!("10.{a}.{b}.2:5810"));
-                }
-                let name = args
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
-                let period_ms = args
-                    .get("period_ms")
-                    .and_then(Value::as_u64)
-                    .and_then(|v| u32::try_from(v).ok());
-                let max_payload = args
-                    .get("max_payload")
-                    .and_then(Value::as_u64)
-                    .and_then(|v| u32::try_from(v).ok());
-                let publish = json_str_list(args.get("publish"));
-                let accept = json_str_list(args.get("accept"));
+                let Nt4Request {
+                    server,
+                    name,
+                    period_ms,
+                    max_payload,
+                    publish,
+                    accept,
+                } = Nt4Request::from_args(&args)?;
                 let (tx, rx) = mpsc::channel();
                 self.sender_for(target_id)
                     .send(WorkerCmd::Nt4Set {
@@ -606,12 +583,7 @@ impl Bridge {
                     .map_err(|_| "timed out reading board hostname".to_owned())?
             }
             "board.hostname.set" => {
-                let hname = args
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned);
+                let hname = hostname_request(&args)?;
                 let (tx, rx) = mpsc::channel();
                 self.sender_for(target_id)
                     .send(WorkerCmd::HostnameSet {
@@ -979,6 +951,87 @@ impl Bridge {
             "files_read": files_read,
         })
     }
+}
+
+/// What `board.nt4.set` asks Orion for; a field left out is left as it is.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Nt4Request {
+    server: Option<String>,
+    name: Option<String>,
+    period_ms: Option<u32>,
+    max_payload: Option<u32>,
+    publish: Vec<String>,
+    accept: Vec<String>,
+}
+
+impl Nt4Request {
+    /// The call's arguments, checked before anything goes to Orion: `team` gives the server
+    /// `10.TE.AM.2:5810` when `server` is left out, and a set that changes nothing is refused.
+    fn from_args(args: &Value) -> Result<Self, String> {
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let number = |key: &str| -> Result<Option<u32>, String> {
+            match args.get(key).and_then(Value::as_u64) {
+                None | Some(0) => Ok(None),
+                Some(n) => u32::try_from(n)
+                    .map(Some)
+                    .map_err(|_| format!("`{key}` {n} is too large")),
+            }
+        };
+        let mut server = text("server");
+        if server.is_none() {
+            match args.get("team").and_then(Value::as_u64).unwrap_or(0) {
+                0 => {}
+                team @ 1..=25599 => {
+                    server = Some(format!("10.{}.{}.2:5810", team / 100, team % 100));
+                }
+                team => return Err(format!("team {team} is not a team number (1 to 25599)")),
+            }
+        }
+        let request = Self {
+            server,
+            name: text("name"),
+            period_ms: number("period_ms")?,
+            max_payload: number("max_payload")?,
+            publish: json_str_list(args.get("publish")),
+            accept: json_str_list(args.get("accept")),
+        };
+        if request == Self::default() {
+            return Err(
+                "nothing to change: give a server or team, a name, a period, a payload size or rules"
+                    .into(),
+            );
+        }
+        Ok(request)
+    }
+}
+
+/// The name `board.hostname.set` gives the board, checked as one DNS label (Orion takes it as
+/// lowercase); an empty name gives back the name the board had from its image.
+fn hostname_request(args: &Value) -> Result<Option<String>, String> {
+    let Some(name) = args
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+    let label = name.len() <= 63
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if !label {
+        return Err(format!(
+            "`{name}` is not a network name: up to 63 letters, digits and `-`, not starting or ending with `-`"
+        ));
+    }
+    Ok(Some(name.to_owned()))
 }
 
 fn json_str_list(val: Option<&Value>) -> Vec<String> {
@@ -1516,12 +1569,16 @@ fn handle_nt4_set(
         publish: &pub_refs,
         accept: &acc_refs,
     };
-    let now = orion.set_nt4_config(&update).map_err(|e| e.to_string())?;
+    let now = orion
+        .set_nt4_config(&update)
+        .map_err(|e| format!("the board did not take the NT4 change: {e}"))?;
     Ok(nt4_now_json(&now))
 }
 
 fn handle_nt4_reset(orion: &Orion) -> Result<Value, String> {
-    let now = orion.reset_nt4_config().map_err(|e| e.to_string())?;
+    let now = orion
+        .reset_nt4_config()
+        .map_err(|e| format!("the board did not reset its NT4 settings: {e}"))?;
     Ok(nt4_now_json(&now))
 }
 
@@ -1547,7 +1604,9 @@ fn handle_hostname_get(orion: &Orion) -> Result<Value, String> {
 }
 
 fn handle_hostname_set(orion: &Orion, name: Option<&str>) -> Result<Value, String> {
-    let now = orion.set_host_name(name).map_err(|e| e.to_string())?;
+    let now = orion
+        .set_host_name(name)
+        .map_err(|e| format!("the board did not take the name: {e}"))?;
     Ok(hostname_now_json(&now))
 }
 
@@ -2882,6 +2941,39 @@ fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_nt4_set_is_checked_before_it_goes_to_orion() {
+        let team = Nt4Request::from_args(&json!({ "team": 6390, "period_ms": 0 })).unwrap();
+        assert_eq!(team.server.as_deref(), Some("10.63.90.2:5810"));
+        assert_eq!(team.period_ms, None, "0 leaves the period as it is");
+        let server =
+            Nt4Request::from_args(&json!({ "server": " 10.0.0.2 ", "team": 254 })).unwrap();
+        assert_eq!(
+            server.server.as_deref(),
+            Some("10.0.0.2"),
+            "a server wins over a team"
+        );
+
+        let refused = |args: Value| Nt4Request::from_args(&args).unwrap_err();
+        assert!(refused(json!({ "team": 25600 })).contains("not a team number"));
+        assert!(refused(json!({ "period_ms": 1u64 << 40 })).contains("too large"));
+        assert!(refused(json!({ "server": "", "publish": [] })).starts_with("nothing to change"));
+    }
+
+    #[test]
+    fn a_host_name_is_one_label_and_empty_gives_back_the_image_name() {
+        assert_eq!(
+            hostname_request(&json!({ "name": " raze-2 " }))
+                .unwrap()
+                .as_deref(),
+            Some("raze-2")
+        );
+        assert_eq!(hostname_request(&json!({ "name": "" })).unwrap(), None);
+        for bad in ["raze.local", "-raze", "raze-", "ra ze", &"a".repeat(64)] {
+            assert!(hostname_request(&json!({ "name": bad })).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn cameras_are_the_styx_list_entries_with_a_preview() {

@@ -191,7 +191,7 @@ ok = "nt4"
 [[call]]
 name = "board.nt4.set"
 module = "nt4"
-summary = "Changes the NetworkTables 4 link; an argument left out is left as it is (`team` gives the server when `server` is left out)"
+summary = "Changes the NetworkTables 4 link; an argument left out (empty or 0) is left as it is, `team` (1 to 25599) gives the server when `server` is left out, and a set that changes nothing is refused"
 args = [
   { name = "server", type = "string", default = "" },
   { name = "team", type = "u64", default = "0" },
@@ -222,7 +222,7 @@ ok = "hostname"
 [[call]]
 name = "board.hostname.set"
 module = "hostname"
-summary = "Changes the board's network name"
+summary = "Changes the board's network name (one DNS label); an empty name gives back the name it had from its image"
 args = [{ name = "name", type = "string", default = "" }, { name = "id", type = "string", default = "" }]
 ok = "hostname"
 
