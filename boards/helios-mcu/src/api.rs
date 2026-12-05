@@ -173,7 +173,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "settings.set",
         module: Module::Core,
-        summary: "Merges the arguments (an object) into the UI settings and publishes them on `settings`",
+        summary: "Takes the arguments (an object) as the user's choice of UI settings, a null going back to the default, and publishes them on `settings`",
         args: &[],
         ok: "null",
     },
@@ -863,7 +863,7 @@ pub const TOPICS: &[Topic] = &[
     Topic {
         name: "settings",
         module: Module::Core,
-        data: "json",
+        data: "settings",
     },
     Topic {
         name: "board:*",
@@ -1551,6 +1551,27 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "count",
                 ty: "u64",
+            },
+        ],
+    },
+    Shape {
+        name: "settings",
+        fields: &[
+            Field {
+                name: "theme",
+                ty: "string",
+            },
+            Field {
+                name: "keep_last",
+                ty: "u32",
+            },
+            Field {
+                name: "security",
+                ty: "bool",
+            },
+            Field {
+                name: "channel",
+                ty: "string",
             },
         ],
     },

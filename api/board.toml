@@ -89,7 +89,7 @@ ok = "support_logs"
 [[call]]
 name = "settings.set"
 module = "core"
-summary = "Merges the arguments (an object) into the UI settings and publishes them on `settings`"
+summary = "Takes the arguments (an object) as the user's choice of UI settings, a null going back to the default, and publishes them on `settings`"
 args = []
 ok = "null"
 
@@ -415,7 +415,7 @@ data = "inventory"
 [[topic]]
 name = "settings"
 module = "core"
-data = "json"
+data = "settings"
 
 [[topic]]
 name = "board:*"
@@ -430,6 +430,16 @@ data = "board_fast"
 # -------------------------------------------------------------------------------------------------------- shapes
 [shape.snapshot]
 fields = [{ name = "version", type = "string" }, { name = "mode", type = "string" }, { name = "topics", type = "json" }]
+
+# The UI settings: the defaults with the user's choices over them. `theme` is "system" (follow the system's light or
+# dark), "light" or "dark"; other keys a UI sets are kept as given.
+[shape.settings]
+fields = [
+  { name = "theme", type = "string" },
+  { name = "keep_last", type = "u32" },
+  { name = "security", type = "bool" },
+  { name = "channel", type = "string" },
+]
 
 [shape.support_logs]
 fields = [{ name = "path", type = "string" }, { name = "lines", type = "[string]" }, { name = "text", type = "string" }]

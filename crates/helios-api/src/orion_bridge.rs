@@ -192,7 +192,7 @@ pub struct Bridge {
     fleet: Arc<Mutex<FleetRegistry>>,
     app_logs: Arc<Mutex<VecDeque<String>>>,
     orion_logs: Arc<Mutex<VecDeque<(u64, String)>>>,
-    settings: Arc<Mutex<Value>>,
+    settings: Arc<Mutex<crate::settings_store::Settings>>,
     /// Where `settings` is kept across a restart (settings_store).
     settings_path: PathBuf,
     local_tx: mpsc::Sender<WorkerCmd>,
@@ -212,7 +212,8 @@ impl Bridge {
             "keep_last": 3,
             "security": false,
             "channel": "next",
-            "theme": "dark",
+            // The board's web UI follows the system's light or dark until a user picks one.
+            "theme": "system",
         }) {
             Value::Object(map) => map,
             _ => serde_json::Map::new(),
@@ -233,7 +234,7 @@ impl Bridge {
             map.insert("jobs".into(), json!([]));
             map.insert(
                 "settings".into(),
-                settings.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+                settings.lock().unwrap_or_else(|e| e.into_inner()).merged(),
             );
         }
 
@@ -517,14 +518,10 @@ impl Bridge {
             "settings.set" => {
                 if let Some(obj) = args.as_object() {
                     let mut cur = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(cur_obj) = cur.as_object_mut() {
-                        for (k, v) in obj {
-                            cur_obj.insert(k.clone(), v.clone());
-                        }
-                    }
-                    let next = cur.clone();
+                    cur.choose(obj);
+                    let next = cur.merged();
                     // Stored while the lock is held, so two calls at once are written in the order they changed it.
-                    let stored = crate::settings_store::store(&self.settings_path, &next);
+                    let stored = crate::settings_store::store(&self.settings_path, &cur);
                     drop(cur);
                     self.publish("settings", next);
                     stored.map_err(|e| {
