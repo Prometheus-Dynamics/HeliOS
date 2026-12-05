@@ -21,8 +21,8 @@ orion-outbound = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev
 orion-server = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
 orion-types = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
 orion-unix = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "765fe56a8885f52fb35e24ae7302906600eb2357", features = ["std"] }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "765fe56a8885f52fb35e24ae7302906600eb2357", features = ["std"] }
-styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "765fe56a8885f52fb35e24ae7302906600eb2357" }
-styx-wire = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "765fe56a8885f52fb35e24ae7302906600eb2357", features = ["socket"] }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "b62968881ed32a3474ae21a7cb5e9371cbf9d4db", features = ["std"] }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "b62968881ed32a3474ae21a7cb5e9371cbf9d4db", features = ["std"] }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "b62968881ed32a3474ae21a7cb5e9371cbf9d4db" }
+styx-wire = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "b62968881ed32a3474ae21a7cb5e9371cbf9d4db", features = ["socket"] }
 tokio = { version = "1", features = ["rt", "net", "time", "sync"] }

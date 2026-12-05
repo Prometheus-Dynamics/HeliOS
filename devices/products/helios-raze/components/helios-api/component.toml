@@ -1,11 +1,12 @@
-# HeliOS next HTTP control API shell (helios-api), static aarch64 musl binary listening on :5800.
+# HeliOS next HTTP control API shell (helios-api), static aarch64 musl binary listening on :5800. Built from crates/
+# of this checkout (a path source: the workspace and its lock), so a change to helios-api is in the image with the
+# commit that makes it, and changes what this product's lock holds (scripts/check-devices.sh --write-locks).
 version = 1
 name = "helios-api"
 description = "HeliOS next HTTP control API (helios-api) listening on :5800, its unit, and its user"
 
 [sources.src]
-git = "https://github.com/Prometheus-Dynamics/HeliOS.git"
-ref = "987c5ef7e9c2c516aa901e7c4b38a0c605cb4b92"
+path = "../../../../../crates"
 
 [sources.toolchain]
 rust = "1.100.1"

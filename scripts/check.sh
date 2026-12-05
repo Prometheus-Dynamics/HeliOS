@@ -14,7 +14,7 @@
 #                                    targets and, for the S3 boards, the `esp` toolchain
 #
 # Builds go to $CARGO_TARGET_DIR when set (a shared build runner sets it), else to target/ of this
-# repository; never into boards/, whose tree a product locks. Everything runs at the lowest CPU and disk
+# repository; never into boards/ or crates/, whose trees products lock. Everything runs at the lowest CPU and disk
 # priority (nice 19, idle I/O class) with at most 6 jobs ($CARGO_BUILD_JOBS to change it).
 set -euo pipefail
 
@@ -26,10 +26,13 @@ export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$repo/target}
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6}
 run() { echo "check: $*" >&2; nice -n 19 ionice -c 3 "$@"; }
 
+# The workspace is crates/ (its Cargo.toml says why).
 lane_api() {
+  cd "$repo/crates"
   run cargo fmt --all --check
   run cargo clippy --workspace --all-targets --locked -- -D warnings
   run cargo test --workspace --locked -- --test-threads="$CARGO_BUILD_JOBS"
+  cd "$repo"
 }
 
 # The rules on the descriptions that run on their own, off the board. The first list self-tests inside its one run;
@@ -50,7 +53,7 @@ lane_devices() {
   done
   run "$repo/scripts/check-boot-scripts.sh"
   # Every setting an image gives Orion is one its pinned Orion reads (crates/testing/orion-settings).
-  run cargo test --locked -p helios-orion-settings -- --test-threads="$CARGO_BUILD_JOBS"
+  (cd "$repo/crates" && run cargo test --locked -p helios-orion-settings -- --test-threads="$CARGO_BUILD_JOBS")
   # Each board's kernel and U-Boot configuration, resolved with the cross compiler; then Gaia's own resolve of every
   # product's Buildroot configuration, nothing compiled (it needs the Gaia check-devices.sh built above).
   run "$repo/scripts/check-kernel-fragments.sh" --self-test

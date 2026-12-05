@@ -1,0 +1,23 @@
+# The workspace of the Linux programs. It is this directory, not the repository root, so that devices/ can build
+# helios-api from this checkout: a Gaia path source takes a whole directory, and this one holds the crates and their
+# lock and nothing else. Keep build output out of it (scripts/check.sh builds under $CARGO_TARGET_DIR or target/ of
+# the repository): the products that build from it lock its tree.
+[workspace]
+members = ["helios-api", "testing/orion-settings"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0-next"
+edition = "2024"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Prometheus-Dynamics/HeliOS"
+
+[workspace.metadata.helios]
+release = "2026.1.0"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "z"
+strip = true
+panic = "abort"

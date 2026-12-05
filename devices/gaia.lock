@@ -1,6 +1,10 @@
 # The Gaia `next` commit the descriptions in devices/ are checked with, read by
 # scripts/check-devices.sh. This is HeliOS's pin, written by hand. It is not Gaia's
 # lock: each product's own gaia.lock is written by `gaia lock`.
+# Moved to 162c1512 (2026-12-04, round 3): Gaia next with `esp-flash-ota` (the OTA bundle of a source build), a Rust
+# toolchain from named release files with `build_std` offline (Espressif's Xtensa Rust, for the two ESP32-S3
+# firmwares), and a vendor step that takes a private git dependency from a clone on this machine (`--git-local`,
+# for Eidos). Before: 6917e8a6.
 # Moved to 6917e8a6 (2026-12-04, round 3): Gaia next where an install that names a directory places it whole,
 # which the web UI component (components/helios-ui) uses. Before: 2c7e5eb5.
 # Moved to 2c7e5eb5 (2026-12-04, round 3): Gaia next with the firmware recipes the waveshare-lab product uses
@@ -131,4 +135,4 @@
 # disk), config-dir #151, slot-disk-blobs #152 (the first flash carries the bootloader areas).
 version = 1
 url = "https://github.com/Prometheus-Dynamics/Gaia-Image-Builder.git"
-commit = "6917e8a6a57ca52ff35b0b7fdde1cde02c049798"
+commit = "162c15125327d13974e8d6804efc46733abdae7e"

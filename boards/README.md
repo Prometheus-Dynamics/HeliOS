@@ -46,15 +46,24 @@ An Xtensa board (the two S3 boards), from `boards/`, with the `esp` toolchain on
 cargo +esp build --release -p esp32-s3-lcd-316 --target xtensa-esp32s3-none-elf -Z build-std=core,alloc --ignore-rust-version
 ```
 
-Gaia builds the C3, C5 and P4 firmware from this directory as the `waveshare-lab` product
+Gaia builds the firmware of all five boards from this directory as the `waveshare-lab` product
 (`devices/products/waveshare-lab/`): each ELF is checked for its target, float ABI, forbidden
-symbols and size budgets, packed into one merged `.bin`, and gathered into a fleet release. The
-product's lock holds this directory's tree, so a change here needs
+symbols and size budgets, packed into one merged `.bin` and an OTA bundle, and gathered into a
+fleet release. The S3 firmware is built with Espressif's Rust and GCC, which the product pins.
+The product's lock holds this directory's tree, so a change here needs
 `scripts/check-devices.sh --write-locks`. Keep build output out of `boards/` (`scripts/check.sh`
-builds under `/mnt/nvme-wd/helios/target`; set `CARGO_TARGET_DIR` for a build by hand).
+builds under `$CARGO_TARGET_DIR`, else `target/` of the repository; set `CARGO_TARGET_DIR` for a
+build by hand).
 
 ```bash
 scripts/build-product.sh waveshare-lab --plan
+```
+
+A real build needs a clone of Eidos (a private repository) that holds the commit `Cargo.lock`
+names:
+
+```bash
+scripts/build-product.sh waveshare-lab --jobs 6 --git-local https://github.com/Prometheus-Dynamics/Eidos.git=<clone>
 ```
 
 ## Flash

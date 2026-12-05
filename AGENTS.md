@@ -9,6 +9,7 @@ the one UI, and its web build is what a board serves; Daedalus runs graphs as a 
 - `devices/`: the Gaia descriptions of every image (families, boards, components, products) and
   `scripts/`, which check and build them. `devices/README.md` is the reference for the format.
 - `boards/`: the MCU firmware, its own Cargo workspace (`boards/README.md`).
+- `crates/`: the Cargo workspace of the Linux programs (run cargo from `crates/`).
 - `crates/helios-api`: the one program HeliOS adds to a board. It serves Atlas's web UI and gives
   it the board over HTTP (`POST /call`, `GET /updates`, `GET /stream`), by way of Orion and
   `daedalusd`. It holds no vision code and no UI code. UI work goes into Atlas.
@@ -32,8 +33,9 @@ the one UI, and its web build is what a board serves; Daedalus runs graphs as a 
 - A dependency on another repo of the stack is a git pin, never a path outside this repository.
   `boards/Cargo.toml` holds the firmware's pins in one place; `devices/` holds each component's.
 - A change to `devices/` that alters what a product's lock holds needs
-  `scripts/check-devices.sh --write-locks`. So does a change under `boards/`: `waveshare-lab`
-  builds the firmware from it and locks its tree.
+  `scripts/check-devices.sh --write-locks`. So does a change under `boards/` (`waveshare-lab`
+  builds the firmware from it and locks its tree) and under `crates/` (`helios-raze` and
+  `systemcore-package` build `helios-api` from it). Never build inside either.
 - Board and product names in code are allowed. What is not wanted is solving something for one
   named product when it could be built generally: prefer a fact the board states (an Orion fact,
   a Lemnos contract, a field in `devices/`) over a name in `helios-api`.

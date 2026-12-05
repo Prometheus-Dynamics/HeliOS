@@ -1,0 +1,39 @@
+# The firmware of the Waveshare ESP32-S3-LCD-3.16, built from boards/ of this checkout (crate esp32-s3-lcd-316).
+# An Xtensa chip, which the official Rust releases have no compiler for: the toolchain is Espressif's Rust by its
+# release files, the linker is Espressif's GCC ([sources.tools], xtensa-esp32s3-elf-gcc, the target's own linker),
+# and core and alloc are built with the firmware from the toolchain's rust-src. The versions are those of the `esp`
+# toolchain the firmware is checked with (scripts/check.sh boards).
+# The symbols stay in the ELF: the image's size step reads them (forbidden symbols, the largest ones).
+version = 1
+name = "esp32-s3-lcd-316"
+description = "Firmware of the Waveshare ESP32-S3-LCD-3.16, built from boards/"
+
+[sources.src]
+path = "../../../../../boards"
+
+[sources.toolchain]
+rust = "1.97.0.0"
+files = [
+  "https://github.com/esp-rs/rust-build/releases/download/v1.97.0.0/rust-1.97.0.0-{host}.tar.xz",
+  "https://github.com/esp-rs/rust-build/releases/download/v1.97.0.0/rust-src-1.97.0.0.tar.xz",
+]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[sources.tools]
+download = "https://github.com/espressif/crosstool-NG/releases/download/esp-16.1.0_20260609/xtensa-esp-elf-16.1.0_20260609-x86_64-linux-gnu.tar.xz"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "esp32-s3-lcd-316"
+profile = "release"
+linker = "none"
+icf = "none"
+strip = "none"
+build_std = "core,alloc"
+ignore_rust_version = true

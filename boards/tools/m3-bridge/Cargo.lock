@@ -284,10 +284,10 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "lemnos-linux-sys"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4#daa163ae4a8546c7e686d8f2eee62a2807c239b4"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "libc",
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4)",
+ "shm-ring",
  "shm-ring-buffers",
  "shm-ring-holds",
 ]
@@ -364,7 +364,7 @@ dependencies = [
  "orion-topics",
  "orion-types",
  "orion-wire",
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
+ "shm-ring",
 ]
 
 [[package]]
@@ -385,7 +385,7 @@ version = "1.0.1-dev"
 source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d#6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d"
 dependencies = [
  "orion-msg-topics",
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
+ "shm-ring",
 ]
 
 [[package]]
@@ -399,8 +399,8 @@ dependencies = [
  "orion-server",
  "orion-types",
  "orion-wire",
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
- "shm-ring-doorbell 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
+ "shm-ring",
+ "shm-ring-doorbell",
  "tracing",
 ]
 
@@ -425,7 +425,7 @@ dependencies = [
  "orion-msg-topics",
  "orion-server",
  "orion-wire",
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
+ "shm-ring",
 ]
 
 [[package]]
@@ -459,7 +459,7 @@ dependencies = [
  "orion-types",
  "orion-wire",
  "rustix",
- "shm-fdpass 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
+ "shm-fdpass",
  "socket2",
 ]
 
@@ -600,8 +600,8 @@ dependencies = [
  "orion-msg-topics",
  "orion-server",
  "orion-wire",
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
- "shm-ring-doorbell 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
+ "shm-ring",
+ "shm-ring-doorbell",
  "tokio",
  "tracing",
 ]
@@ -628,7 +628,7 @@ dependencies = [
  "orion-supervise",
  "orion-types",
  "orion-wire",
- "shm-fdpass 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
+ "shm-fdpass",
  "tokio",
  "tracing",
 ]
@@ -649,8 +649,8 @@ dependencies = [
  "orion-types",
  "orion-wire",
  "rustix",
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
- "shm-ring-doorbell 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
+ "shm-ring",
+ "shm-ring-doorbell",
  "shm-ring-time",
 ]
 
@@ -660,7 +660,7 @@ version = "1.0.1-dev"
 source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d#6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d"
 dependencies = [
  "serde",
- "shm-sample-time 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
+ "shm-sample-time",
 ]
 
 [[package]]
@@ -669,7 +669,7 @@ version = "1.0.1-dev"
 source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d#6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d"
 dependencies = [
  "orion-server",
- "shm-fdpass 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
+ "shm-fdpass",
  "tokio",
  "tracing",
 ]
@@ -832,38 +832,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "shm-fdpass"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4#daa163ae4a8546c7e686d8f2eee62a2807c239b4"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "shm-ring"
 version = "2.0.1-dev"
 source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "libc",
- "shm-sample-time 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
-]
-
-[[package]]
-name = "shm-ring"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4#daa163ae4a8546c7e686d8f2eee62a2807c239b4"
-dependencies = [
- "libc",
- "shm-sample-time 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4)",
+ "shm-sample-time",
 ]
 
 [[package]]
 name = "shm-ring-buffers"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4#daa163ae4a8546c7e686d8f2eee62a2807c239b4"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "libc",
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4)",
+ "shm-ring",
 ]
 
 [[package]]
@@ -872,24 +855,15 @@ version = "2.0.1-dev"
 source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
  "libc",
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
-]
-
-[[package]]
-name = "shm-ring-doorbell"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4#daa163ae4a8546c7e686d8f2eee62a2807c239b4"
-dependencies = [
- "libc",
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4)",
+ "shm-ring",
 ]
 
 [[package]]
 name = "shm-ring-holds"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4#daa163ae4a8546c7e686d8f2eee62a2807c239b4"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4)",
+ "shm-ring",
  "shm-ring-buffers",
 ]
 
@@ -898,8 +872,8 @@ name = "shm-ring-time"
 version = "2.0.1-dev"
 source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313#553b481ccad9dc80d3da047a57df3d5704674313"
 dependencies = [
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
- "shm-ring-doorbell 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9dc80d3da047a57df3d5704674313)",
+ "shm-ring",
+ "shm-ring-doorbell",
 ]
 
 [[package]]
@@ -909,14 +883,6 @@ source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=553b481ccad9
 dependencies = [
  "libc",
  "serde",
-]
-
-[[package]]
-name = "shm-sample-time"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4#daa163ae4a8546c7e686d8f2eee62a2807c239b4"
-dependencies = [
- "libc",
 ]
 
 [[package]]
@@ -944,12 +910,12 @@ checksum = "0134f9043ed38b087ac4f7d4af44c79e2c9e5094421fe3164f435ce585953b10"
 [[package]]
 name = "styx-format"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=765fe56a8885f52fb35e24ae7302906600eb2357#765fe56a8885f52fb35e24ae7302906600eb2357"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=b62968881ed32a3474ae21a7cb5e9371cbf9d4db#b62968881ed32a3474ae21a7cb5e9371cbf9d4db"
 
 [[package]]
 name = "styx-frame"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=765fe56a8885f52fb35e24ae7302906600eb2357#765fe56a8885f52fb35e24ae7302906600eb2357"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=b62968881ed32a3474ae21a7cb5e9371cbf9d4db#b62968881ed32a3474ae21a7cb5e9371cbf9d4db"
 dependencies = [
  "lemnos-linux-sys",
  "styx-format",
@@ -958,12 +924,12 @@ dependencies = [
 [[package]]
 name = "styx-socket"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=765fe56a8885f52fb35e24ae7302906600eb2357#765fe56a8885f52fb35e24ae7302906600eb2357"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=b62968881ed32a3474ae21a7cb5e9371cbf9d4db#b62968881ed32a3474ae21a7cb5e9371cbf9d4db"
 dependencies = [
- "shm-fdpass 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4)",
- "shm-ring 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4)",
+ "shm-fdpass",
+ "shm-ring",
  "shm-ring-buffers",
- "shm-ring-doorbell 2.0.1-dev (git+https://github.com/Prometheus-Dynamics/Lemnos?rev=daa163ae4a8546c7e686d8f2eee62a2807c239b4)",
+ "shm-ring-doorbell",
  "shm-ring-holds",
  "styx-format",
  "styx-frame",
@@ -972,7 +938,7 @@ dependencies = [
 [[package]]
 name = "styx-wire"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=765fe56a8885f52fb35e24ae7302906600eb2357#765fe56a8885f52fb35e24ae7302906600eb2357"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=b62968881ed32a3474ae21a7cb5e9371cbf9d4db#b62968881ed32a3474ae21a7cb5e9371cbf9d4db"
 dependencies = [
  "styx-format",
  "styx-frame",

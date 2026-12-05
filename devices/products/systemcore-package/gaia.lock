@@ -12,10 +12,9 @@ reference = "docker.io/library/rust:1.99-slim"
 digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
 
 [source."systemcore-helios-api.src"]
-kind = "git"
-url = "https://github.com/Prometheus-Dynamics/HeliOS.git"
-ref = "987c5ef7e9c2c516aa901e7c4b38a0c605cb4b92"
-commit = "987c5ef7e9c2c516aa901e7c4b38a0c605cb4b92"
+kind = "tree"
+path = "../../../crates"
+digest = "sha256:6b01e0281cad245c662d0f628bb6f6df6cd941e776a7c76a8971a18fa72343e1"
 
 [source."systemcore-helios-api.toolchain.cargo"]
 kind = "download"

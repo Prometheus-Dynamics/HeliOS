@@ -107,7 +107,8 @@ lemnos_ctl_path() {
 # keyed by every one of them, and a later run with the same key prints what it printed and passes without running.
 # The inputs were read off a traced run (every file opened, stat'ed or executed, the children included):
 #   - this repository's devices/ and boards/ (every file, by path and content), the four scripts the check is made of, the
-#     Cargo.toml and Cargo.lock (the Lemnos pin rules) and the rust-toolchain files;
+#     crates/ (every file: the workspace the products build helios-api from, with the Cargo.toml and Cargo.lock
+#     the Lemnos pin rules read) and the rust-toolchain files;
 #   - the gaia binary (by content) and the recipes of its checkout (by path and content);
 #   - every host program the check or gaia runs or looks for, each by its resolved path and content, or as absent
 #     (veritysetup's absence changes a note), python's version, and the Rust toolchain gaia asks for from devices/;
@@ -128,9 +129,11 @@ devices_result_key() {
     (cd "$repo" && find devices -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
     # boards/ too: a product that builds the firmware from it (a path source) locks its tree.
     (cd "$repo" && if [[ -d boards ]]; then find boards -type f -not -path 'boards/target/*' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; fi)
+    # crates/ too: the products that build helios-api from it lock its tree (Cargo.toml and Cargo.lock, which the
+    # Lemnos pin rules read, are in it).
+    (cd "$repo" && find crates -type f -not -path 'crates/target/*' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
     (cd "$repo" && sha256sum scripts/check-devices.sh scripts/check-watchdog-owner.sh scripts/version-rule.sh \
-      scripts/pc-key-strip.sh scripts/plan-erofs-images.py scripts/patch-rail-state.py scripts/product-view.py scripts/check-lemnos0-address.py scripts/check-mdns-responder.py \
-      Cargo.toml Cargo.lock)
+      scripts/pc-key-strip.sh scripts/plan-erofs-images.py scripts/patch-rail-state.py scripts/product-view.py scripts/check-lemnos0-address.py scripts/check-mdns-responder.py)
     (cd "$repo" && for f in rust-toolchain rust-toolchain.toml; do [[ -f $f ]] && sha256sum "$f"; done; true)
     sha256sum "$gaia_bin"
     (cd "${gaia_bin%/bin/gaia}/src" && find recipes -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
@@ -3014,19 +3017,19 @@ fi
 # so they run for the default tree only. They are here, in the device checker, because that is where the Lemnos
 # rev of the image is held (the products' gaia.lock) and this checker already runs in the gate.
 if [[ $root_given -eq 0 ]]; then
-  if [[ -n $(cargo_lemnos_rev "$repo/Cargo.toml") ]]; then
-    if ! cargo_msg=$(lemnos_cargo_pin_rule "$repo/Cargo.toml" "$view"); then
+  if [[ -n $(cargo_lemnos_rev "$repo/crates/Cargo.toml") ]]; then
+    if ! cargo_msg=$(lemnos_cargo_pin_rule "$repo/crates/Cargo.toml" "$view"); then
       bad "Lemnos pin: ${cargo_msg//$'\n'/; }"
     fi
   fi
   if ! orion_rev_msg=$(orion_rev_rule "$view"); then
     bad "ORION_REV: ${orion_rev_msg//$'\n'/; }"
   fi
-  dup_msg=$(lemnos_duplicate_crates "$repo/Cargo.lock")
+  dup_msg=$(lemnos_duplicate_crates "$repo/crates/Cargo.lock")
   if [[ -n $dup_msg ]]; then
     bad "Lemnos crates at two revs in Cargo.lock: ${dup_msg//$'\n'/; }: one rev per Lemnos package"
   fi
-  if ! split_msg=$(lemnos_shm_split_rule "$repo/Cargo.lock" "$repo/Cargo.toml" "$repo/devices/components/orion/component.toml"); then
+  if ! split_msg=$(lemnos_shm_split_rule "$repo/crates/Cargo.lock" "$repo/crates/Cargo.toml" "$repo/devices/components/orion/component.toml"); then
     bad "Lemnos shm split: ${split_msg//$'\n'/; }"
   fi
 fi
@@ -3149,10 +3152,10 @@ STANDIN
   done
   st "self-check: the broken fixture passed, or failed without naming its bad key, so the checker no longer catches a broken file" broken_fixture_fails
   st "self-check: the Lemnos one-rev rule no longer refuses two revs in one product" lemnos_rule_self_test
-  st "self-check: the Cargo pin rule no longer refuses a lemnos-slot-store rev other than the products' Lemnos rev" lemnos_cargo_pin_self_test "$repo/Cargo.toml" "$root"
+  st "self-check: the Cargo pin rule no longer refuses a lemnos-slot-store rev other than the products' Lemnos rev" lemnos_cargo_pin_self_test "$repo/crates/Cargo.toml" "$root"
   st "self-check: the ORION_REV rule no longer refuses a rev other than the component's Orion ref, or a missing one" orion_rev_self_test "$root"
-  st "self-check: the one-copy rule no longer refuses a Lemnos crate at two revs" lemnos_duplicate_self_test "$repo/Cargo.lock"
-  st "self-check: the shm split rule no longer refuses what it must" lemnos_shm_split_self_test "$repo/Cargo.lock" "$repo/Cargo.toml" "$repo/devices/components/orion/component.toml"
+  st "self-check: the one-copy rule no longer refuses a Lemnos crate at two revs" lemnos_duplicate_self_test "$repo/crates/Cargo.lock"
+  st "self-check: the shm split rule no longer refuses what it must" lemnos_shm_split_self_test "$repo/crates/Cargo.lock" "$repo/crates/Cargo.toml" "$repo/devices/components/orion/component.toml"
   st "self-check: the Lemnos board file rule no longer refuses a lemnosd product without a board file" lemnos_board_rule_self_test
   st "self-check: the slot root chain check no longer refuses a module or a missing =y" slot_chain_self_test
   st "self-check: the bring-up rule no longer refuses a bring-up product without its signs" bringup_rule_self_test

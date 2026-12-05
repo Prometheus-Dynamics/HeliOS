@@ -22,8 +22,8 @@ program HeliOS adds to a board.
 - `devices/`: families, boards, components and products (`devices/README.md`). The products:
   `raze-base`, `raze-bench`, `raze-dev`, `helios-raze` (raze-base plus Styx, `daedalusd`, the Eidos
   plugin, `helios-api` and the web UI), `systemcore-package` (seven `.ipk` packages for a
-  SystemCore), `flasher-bcm2712`, `flasher-rk35xx`, `waveshare-lab` (the ESP32 firmware, built from
-  `boards/`), and bring-up images for other boards.
+  SystemCore), `flasher-bcm2712`, `flasher-rk35xx`, `waveshare-lab` (the ESP32 firmware of five boards, built
+  from `boards/`, with OTA bundles), and bring-up images for other boards.
 - `scripts/`: `check.sh` (the local check, by lane), `check-devices.sh` (validates and plans every
   product with Gaia at the commit `devices/gaia.lock` names), the other rules of the `devices` lane
   (`check-*.py`, the kernel and U-Boot configuration checks, the config-only build),
@@ -60,8 +60,11 @@ scripts/check.sh
 runs the `api` and `devices` lanes; `scripts/check.sh boards` checks the firmware
 (`AGENTS.md`, "Working here").
 
+The Cargo workspace is `crates/` (the images build `helios-api` from that directory), so cargo
+runs from there, with its output outside it:
+
 ```bash
-cargo build --release --target aarch64-unknown-linux-musl -p helios-api
+(cd crates && CARGO_TARGET_DIR=../target cargo build --release --target aarch64-unknown-linux-musl -p helios-api)
 ```
 
 ```bash

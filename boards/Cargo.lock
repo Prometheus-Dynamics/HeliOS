@@ -295,7 +295,7 @@ dependencies = [
 [[package]]
 name = "eidos-aruco"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-calibration",
  "eidos-contour",
@@ -311,7 +311,7 @@ dependencies = [
 [[package]]
 name = "eidos-calibration"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-core",
 ]
@@ -319,7 +319,7 @@ dependencies = [
 [[package]]
 name = "eidos-contour"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -330,7 +330,7 @@ dependencies = [
 [[package]]
 name = "eidos-core"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-macros",
  "portable-atomic",
@@ -347,7 +347,7 @@ dependencies = [
 [[package]]
 name = "eidos-depth"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -357,7 +357,7 @@ dependencies = [
 [[package]]
 name = "eidos-detectors"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -371,7 +371,7 @@ dependencies = [
 [[package]]
 name = "eidos-features"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -380,7 +380,7 @@ dependencies = [
 [[package]]
 name = "eidos-frame"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-core",
  "smallvec",
@@ -391,7 +391,7 @@ dependencies = [
 [[package]]
 name = "eidos-geometry"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -402,12 +402,12 @@ dependencies = [
 [[package]]
 name = "eidos-macros"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 
 [[package]]
 name = "eidos-mask"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -418,7 +418,7 @@ dependencies = [
 [[package]]
 name = "eidos-motion"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -428,7 +428,7 @@ dependencies = [
 [[package]]
 name = "eidos-reconstruction"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -437,7 +437,7 @@ dependencies = [
 [[package]]
 name = "eidos-sampling"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -446,12 +446,12 @@ dependencies = [
 [[package]]
 name = "eidos-scratch"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 
 [[package]]
 name = "eidos-temporal"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=c7ef3ca7905c361b10eff9328671efa560e31252#c7ef3ca7905c361b10eff9328671efa560e31252"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=d6609a96304cbc1ab6465ae415fb7a2f7387c7f0#d6609a96304cbc1ab6465ae415fb7a2f7387c7f0"
 dependencies = [
  "eidos-aruco",
  "eidos-core",
@@ -1947,12 +1947,12 @@ dependencies = [
 [[package]]
 name = "styx-format"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=765fe56a8885f52fb35e24ae7302906600eb2357#765fe56a8885f52fb35e24ae7302906600eb2357"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=b62968881ed32a3474ae21a7cb5e9371cbf9d4db#b62968881ed32a3474ae21a7cb5e9371cbf9d4db"
 
 [[package]]
 name = "styx-frame"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=765fe56a8885f52fb35e24ae7302906600eb2357#765fe56a8885f52fb35e24ae7302906600eb2357"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=b62968881ed32a3474ae21a7cb5e9371cbf9d4db#b62968881ed32a3474ae21a7cb5e9371cbf9d4db"
 dependencies = [
  "portable-atomic",
  "portable-atomic-util",
@@ -1962,7 +1962,7 @@ dependencies = [
 [[package]]
 name = "styx-math"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=765fe56a8885f52fb35e24ae7302906600eb2357#765fe56a8885f52fb35e24ae7302906600eb2357"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=b62968881ed32a3474ae21a7cb5e9371cbf9d4db#b62968881ed32a3474ae21a7cb5e9371cbf9d4db"
 dependencies = [
  "libm",
 ]
@@ -1970,7 +1970,7 @@ dependencies = [
 [[package]]
 name = "styx-simd"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=765fe56a8885f52fb35e24ae7302906600eb2357#765fe56a8885f52fb35e24ae7302906600eb2357"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=b62968881ed32a3474ae21a7cb5e9371cbf9d4db#b62968881ed32a3474ae21a7cb5e9371cbf9d4db"
 dependencies = [
  "libc",
  "styx-format",

@@ -37,10 +37,8 @@ built it.
 
 ## Wave 4: MCU firmware
 - [x] Firmware for the five Waveshare ESP32 boards (`full-v3`: vision node, pipeline graph over USB serial), dependencies as git pins
-- [x] The `waveshare-lab` Gaia product in `devices/`: the C3, C5 and P4 firmware from `boards/`, their fleet release, checked and planned
-- [ ] A real Gaia build of `waveshare-lab`: its vendor step cannot fetch Eidos, a private git dependency of the firmware (needs Gaia to vendor with the host's git and credentials)
-- [ ] The two ESP32-S3 firmwares in `waveshare-lab` (needs Espressif's Xtensa Rust toolchain as a Gaia toolchain source)
-- [ ] OTA bundles in `waveshare-lab` (needs a Gaia `esp-flash-ota` recipe that takes a build)
+- [x] The `waveshare-lab` Gaia product in `devices/`: the firmware of all five boards from `boards/` (the S3 boards with Espressif's Rust), their OTA bundles and fleet release, checked and planned
+- [ ] A real Gaia build of `waveshare-lab` (Eidos from a clone, `--git-local`)
 - [x] The lab's host tools and recorded clips in `boards/` (`scripts/`, `tools/m3-bridge`, `fixtures/clips`), the clips as `clip-bundle` images of `waveshare-lab`
 - [ ] The vision-node protocol and wire types shared between Linux and the firmware (today in `boards/demo-common`)
 
@@ -50,6 +48,6 @@ built it.
 ## Housekeeping
 - [x] One local check, by lane (`scripts/check.sh`)
 - [ ] `devices/` is HeliOS's alone: Atlas reads it at a pinned HeliOS commit
-- [ ] `helios-api` in `devices/` built from this checkout's own commit, not a pinned earlier one
-- [x] `devices/gaia.lock` at Gaia `next` with the firmware recipes and the directory install (`6917e8a6`)
+- [x] `helios-api` in `devices/` built from this checkout (`crates/` as a path source), not a pinned earlier commit
+- [x] `devices/gaia.lock` at Gaia `next` with the firmware recipes, the directory install, the Xtensa toolchain source and private dependencies from a clone (`162c1512`)
 - [ ] A fresh `helios-raze` image on a Raze, with the board check

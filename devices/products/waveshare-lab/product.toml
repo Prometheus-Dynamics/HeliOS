@@ -1,22 +1,27 @@
 # The firmware of the Waveshare ESP32 boards, built by Gaia from boards/ of this checkout: one image per board
 # (the ELF checked for its target, float ABI, forbidden symbols, section and flash/RAM budgets, then packed
-# by espflash into one merged .bin that is flashed at offset 0 and checked again) and `fleet`, which gathers
-# the images into a release tree with a fleet manifest, a flash manifest and SHA256SUMS. Two more images
-# are the recorded camera clips the P4 CV bench replays, each a checked clip bundle.
+# by espflash into one merged .bin that is flashed at offset 0 and checked again, and packaged as a chunked,
+# checked OTA bundle) and `fleet`, which gathers the images into a release tree with a fleet manifest, a flash
+# manifest and SHA256SUMS. Two more images are the recorded camera clips the P4 CV bench replays, each a
+# checked clip bundle.
 #
-# In it: the C3, the C5 and the P4 board. Not yet: the two ESP32-S3 boards (boards/esp32-s3-lcd-147b and
-# esp32-s3-lcd-316; their board files are in devices/boards/), which need Espressif's Xtensa Rust toolchain
-# as a Gaia toolchain source, and the OTA bundles, which need an `esp-flash-ota` recipe that takes a build
-# (Gaia has it for a prebuilt ELF only). Both are asked of Gaia (TODO.md).
+# All five boards are in it: the C5, the C3 and the P4 (RISC-V, the pinned Rust release) and the two ESP32-S3
+# boards (Xtensa, Espressif's Rust; their components say how).
+#
+# The firmware depends on Eidos, a private repository: a real build gives Gaia a clone of it,
+#   scripts/build-product.sh waveshare-lab --jobs 6 --git-local https://github.com/Prometheus-Dynamics/Eidos.git=<clone>
+# (or [git.local] in Gaia's user config). The clone must hold the commit boards/Cargo.lock names.
 #
 # A change under boards/ changes what this product's lock holds: scripts/check-devices.sh --write-locks.
 version = 1
 name = "waveshare-lab"
-description = "Firmware of the Waveshare ESP32 boards (C3, C5, P4), built from boards/, and their fleet release"
+description = "Firmware of the Waveshare ESP32 boards (C5, C3, the two S3, P4), built from boards/, their OTA bundles and their fleet release"
 
 [components]
 esp32-c5-lcd-147 = "components/esp32-c5-lcd-147/component.toml"
 esp32-c3-lcd-147 = "components/esp32-c3-lcd-147/component.toml"
+esp32-s3-lcd-147b = "components/esp32-s3-lcd-147b/component.toml"
+esp32-s3-lcd-316 = "components/esp32-s3-lcd-316/component.toml"
 esp32-p4-wifi6-poe-eth = "components/esp32-p4-wifi6-poe-eth/component.toml"
 ov5647-wall-clips = "components/ov5647-wall-clips/component.toml"
 
@@ -24,9 +29,12 @@ ov5647-wall-clips = "components/ov5647-wall-clips/component.toml"
 name = "esp32-c5-lcd-147"
 board = "../../boards/esp32-c5-lcd-1.47/board.toml"
 components = ["esp32-c5-lcd-147"]
-recipe = "esp-flash"
+recipe = "esp-flash-ota"
 
 [images.settings]
+board = "esp32-c5-lcd-1.47"
+firmware_version = "0.1.0"
+chunk_size = 4096
 chip = "esp32c5"
 target_triple = "riscv32imac-unknown-none-elf"
 expected_float_abi = "soft"
@@ -45,9 +53,12 @@ forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 name = "esp32-c3-lcd-147"
 board = "../../boards/esp32-c3-lcd-1.47/board.toml"
 components = ["esp32-c3-lcd-147"]
-recipe = "esp-flash"
+recipe = "esp-flash-ota"
 
 [images.settings]
+board = "esp32-c3-lcd-1.47"
+firmware_version = "0.1.0"
+chunk_size = 4096
 chip = "esp32c3"
 target_triple = "riscv32imc-unknown-none-elf"
 expected_float_abi = "soft"
@@ -63,12 +74,61 @@ section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=256,.text=640K,.rodata=768K,.
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
+name = "esp32-s3-lcd-147b"
+board = "../../boards/esp32-s3-lcd-1.47b/board.toml"
+components = ["esp32-s3-lcd-147b"]
+recipe = "esp-flash-ota"
+
+[images.settings]
+board = "esp32-s3-lcd-1.47b"
+firmware_version = "0.1.0"
+chunk_size = 4096
+chip = "esp32s3"
+target_triple = "xtensa-esp32s3-none-elf"
+flash_size = "16mb"
+flash_mode = "dio"
+flash_freq = "40mhz"
+xtal_freq = "40mhz"
+skip_padding = true
+max_bytes = 720896
+max_flash_bytes = 620000
+max_ram_bytes = 458752
+section_caps = ".vectors=1K,.rwtext=16K,.flash.appdesc=256,.text=560K,.rodata=64K,.data=16K,.bss=256K,.stack=128K"
+forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
+
+[[images]]
+name = "esp32-s3-lcd-316"
+board = "../../boards/esp32-s3-lcd-3.16/board.toml"
+components = ["esp32-s3-lcd-316"]
+recipe = "esp-flash-ota"
+
+[images.settings]
+board = "esp32-s3-lcd-3.16"
+firmware_version = "0.1.0"
+chunk_size = 4096
+chip = "esp32s3"
+target_triple = "xtensa-esp32s3-none-elf"
+flash_size = "16mb"
+flash_mode = "qio"
+flash_freq = "80mhz"
+xtal_freq = "40mhz"
+skip_padding = true
+max_bytes = 2621440
+max_flash_bytes = 2516582
+max_ram_bytes = 458752
+section_caps = ".vectors=1K,.rwtext=16K,.flash.appdesc=256,.text=768K,.rodata=1792K,.data=16K,.bss=256K,.stack=128K"
+forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
+
+[[images]]
 name = "esp32-p4-wifi6-poe-eth"
 board = "../../boards/esp32-p4-wifi6-poe-eth/board.toml"
 components = ["esp32-p4-wifi6-poe-eth"]
-recipe = "esp-flash"
+recipe = "esp-flash-ota"
 
 [images.settings]
+board = "esp32-p4-wifi6-poe-eth"
+firmware_version = "0.1.0"
+chunk_size = 4096
 chip = "esp32p4"
 target_triple = "riscv32imafc-unknown-none-elf"
 expected_float_abi = "single"

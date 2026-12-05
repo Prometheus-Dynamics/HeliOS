@@ -3,7 +3,7 @@
 #
 #   version  the build's own: <release>-dev.<commit count>+<commit>, the Atlas dev scheme of dev's
 #            scripts/version.sh (and scripts/build-version.rs): count = `git rev-list --count HEAD`, commit =
-#            `git rev-parse --short=8 HEAD`, release = Cargo.toml's [workspace.metadata.atlas] release.
+#            `git rev-parse --short=8 HEAD`, release = crates/Cargo.toml's [workspace.metadata.helios] release.
 #            A tree with tracked changes is refused, naming the changed paths: its commit would not be what the
 #            image holds (coordinator's ruling 2026-11-14: no `.dirty` mark, which would give two different images
 #            one name prefix and complicate the slot id rule; a WIP commit is the way).
@@ -33,12 +33,12 @@ atlas_version() {  # <repo dir> -> the Atlas dev version of its HEAD (prints it;
     echo "version-rule: $root has uncommitted changes in: ${changed% }. The version names a commit, and these are not in it: commit first (a WIP commit is fine)" >&2
     return 1
   fi
-  release=$(sed -n '/^\[workspace.metadata.helios\]/,/^\[/s/^release *= *"\(.*\)"/\1/p' "$root/Cargo.toml")
+  release=$(sed -n '/^\[workspace.metadata.helios\]/,/^\[/s/^release *= *"\(.*\)"/\1/p' "$root/crates/Cargo.toml")
   if [[ -z $release ]]; then
-    release=$(sed -n '/^\[workspace.metadata.atlas\]/,/^\[/s/^release *= *"\(.*\)"/\1/p' "$root/Cargo.toml")
+    release=$(sed -n '/^\[workspace.metadata.atlas\]/,/^\[/s/^release *= *"\(.*\)"/\1/p' "$root/crates/Cargo.toml")
   fi
   if [[ -z $release ]]; then
-    echo "version-rule: $root/Cargo.toml has no [workspace.metadata.helios] or [workspace.metadata.atlas] release" >&2
+    echo "version-rule: $root/crates/Cargo.toml has no [workspace.metadata.helios] or [workspace.metadata.atlas] release" >&2
     return 1
   fi
   if ! count=$(git -C "$root" rev-list --count HEAD) || ! commit=$(git -C "$root" rev-parse --short=8 HEAD); then
