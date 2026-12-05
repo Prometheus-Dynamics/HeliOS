@@ -1,6 +1,8 @@
 # The Gaia `next` commit the descriptions in devices/ are checked with, read by
 # scripts/check-devices.sh. This is HeliOS's pin, written by hand. It is not Gaia's
 # lock: each product's own gaia.lock is written by `gaia lock`.
+# Moved to a966dce8 (2026-12-05, MCU step 3): Gaia next where a build's env takes an image's setting
+# (`@setting:firmware_version@`), so each firmware is built with the version its OTA manifest carries. Before: 37a67651.
 # Moved to 37a67651 (2026-12-05, MCU step 1): Gaia next with `esp-flash-ota-web` (the firmware with the web UI in its
 # own partition, for MCU step 8), on top of what 6be1a071 brought:
 # Gaia next with one job pool for the whole build (`--jobs N` is the
@@ -141,4 +143,4 @@
 # disk), config-dir #151, slot-disk-blobs #152 (the first flash carries the bootloader areas).
 version = 1
 url = "https://github.com/Prometheus-Dynamics/Gaia-Image-Builder.git"
-commit = "37a676514d583551f4ec386f5aed2638bdc87922"
+commit = "a966dce8f81d44418f768367b7917f9a02efdfd0"

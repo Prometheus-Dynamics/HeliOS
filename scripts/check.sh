@@ -11,8 +11,9 @@
 #                                    configuration resolved and every product's config-only build. A cold cache
 #                                    fetches the pinned kernel and U-Boot trees and the LLVM tools (network, once)
 #   scripts/check.sh boards [CRATE]  boards/: `cargo check --release` of each firmware crate for its target
-#                                    and of the host tool `m3-bridge` (or the one named), after the board API's
-#                                    tables are compared with api/board.toml; needs the RISC-V
+#                                    and of the host tool `m3-bridge`, and the core's host tests (`helios-mcu`)
+#                                    (or the one named), after the board API's tables are compared with
+#                                    api/board.toml; needs the RISC-V
 #                                    targets and, for the S3 boards, the `esp` toolchain
 #
 # Builds go to $CARGO_TARGET_DIR when set (a shared build runner sets it), else to target/ of this
@@ -92,6 +93,11 @@ BOARDS=(
 lane_boards() {
   local only=${1:-} found=0 crate target toolchain
   api_gen_check
+  # The core's host tests (its main loop on a fake board, the pipeline protocol), a build for this machine.
+  if [[ -z $only || $only == helios-mcu ]]; then
+    found=1
+    ( cd "$repo/boards" && run cargo test --locked -p helios-mcu -- --test-threads="$CARGO_BUILD_JOBS" )
+  fi
   for row in "${BOARDS[@]}"; do
     read -r crate target toolchain <<<"$row"
     [[ -z $only || $only == "$crate" ]] || continue

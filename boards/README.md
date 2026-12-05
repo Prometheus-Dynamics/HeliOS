@@ -1,8 +1,11 @@
 # HeliOS for microcontrollers
 
-HeliOS on the MCU boards: `helios-mcu`, the core every board runs (today the vision node, the
-screen's dashboard and the serial protocol), and one thin crate per board (its pins, memory and
-drivers). It is its own Cargo workspace, kept out of `crates/` so a Linux build never compiles it.
+HeliOS on the MCU boards: `helios-mcu`, the core every board runs (the main loop, `helios_mcu::run`,
+with the vision node, the screen's dashboard and the serial protocol), and one thin crate per board:
+its pins, its memory, its drivers handed to the core as a `helios_mcu::Board` (`board.rs`), and a
+`main.rs` that brings the hardware up and calls `run`. The C5 is on the core loop; the other boards
+follow one at a time. It is its own Cargo workspace, kept out of `crates/` so a Linux build never
+compiles it.
 
 | Crate | Board | Target | Toolchain |
 |---|---|---|---|

@@ -7,18 +7,25 @@
 //!   (`800x1280` LE) screens.
 //! - [`vision`]: shared `TrackedTagDetector::new_fast` Stretch-Ladder benchmark runner, live
 //!   moving fiducial scene engine, BTC4 wire framing, and `TagObservation` conversion.
-//! - [`esp`]: opt-in ESP-HAL board adapters (`EspClock`, `St7789DmaBlitter`, `Ws2812Rmt`,
-//!   `apply_waveshare_glass_tuning`) enabled per-board via Cargo features.
+//! - [`esp`]: opt-in ESP-HAL board adapters (`EspClock`, `St7789DmaBlitter`, `St7789Screen`, `Ws2812Rmt`,
+//!   `UsbSerialJtag`, `apply_waveshare_glass_tuning`) enabled per-board via Cargo features.
+//! - [`board`] and [`run`]: what a board hands the core ([`Board`], [`Screen`]) and the main loop that drives
+//!   it. A board crate brings its hardware up and calls [`run`].
 
 #![no_std]
 
 extern crate alloc;
 
 pub mod api;
+pub mod board;
 pub mod dashboard;
 pub mod esp;
 pub mod node_proto;
+pub mod run;
 pub mod vision;
+
+pub use board::{Board, HeapUse, Screen};
+pub use run::{Memory, Vision, run};
 
 /// Active width of the 1.47" portrait ST7789 panels.
 pub const PANEL_WIDTH: u16 = 172;

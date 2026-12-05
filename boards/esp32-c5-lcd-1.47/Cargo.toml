@@ -23,7 +23,7 @@ esp-backtrace = { version = "0.20.0", features = ["esp32c5", "panic-handler", "p
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32c5"] }
 esp-hal = { version = "1.2.3", features = ["esp32c5", "unstable"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["esp32c5", "jtag-serial", "colors", "critical-section"] }
-helios-mcu = { path = "../helios-mcu", features = ["esp-clock", "esp-spi-dma", "esp-spi-dma-psram", "esp-ws2812", "st7789-tuning"] }
+helios-mcu = { path = "../helios-mcu", features = ["esp-clock", "esp-spi-dma", "esp-spi-dma-psram", "esp-usb-serial-jtag", "esp-ws2812", "st7789-tuning"] }
 lemnos-contract-display = { workspace = true }
 lemnos-driver-st7789 = { workspace = true }
 lemnos-driver-ws2812 = { workspace = true }

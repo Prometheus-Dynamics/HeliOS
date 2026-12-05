@@ -27,6 +27,8 @@ esp-spi-dma = ["dep:esp-hal"]
 # Enable on ESP chips whose `esp_hal::dma::Preparation` carries the `accesses_psram` field (e.g. C5/S3/P4).
 esp-spi-dma-psram = ["esp-spi-dma"]
 esp-ws2812 = ["dep:esp-hal", "dep:lemnos-driver-ws2812"]
+# The USB serial/JTAG port polled through its registers (C3, C5, S3, P4).
+esp-usb-serial-jtag = ["dep:esp-hal"]
 st7789-tuning = ["dep:lemnos-contract-display", "dep:lemnos-driver-st7789", "dep:lemnos-hal"]
 
 [dependencies]

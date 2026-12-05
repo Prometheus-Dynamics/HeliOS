@@ -283,6 +283,106 @@ mod spi_dma_impl {
 #[cfg(feature = "esp-spi-dma")]
 pub use spi_dma_impl::{FbBandTxBuf, SPI_DMA_DESCS, SPI_DMA_MAX_BYTES, St7789DmaBlitter};
 
+#[cfg(feature = "esp-spi-dma")]
+mod st7789_screen_impl {
+    use esp_hal::gpio::Output;
+
+    use super::St7789DmaBlitter;
+    use crate::board::Screen;
+
+    /// An ST7789 panel on the DMA blitter with its backlight on a GPIO: the core's [`Screen`].
+    pub struct St7789Screen<'d> {
+        pub blitter: St7789DmaBlitter<'d>,
+        pub backlight: Output<'d>,
+    }
+
+    impl Screen for St7789Screen<'_> {
+        fn blit_rows_sync(&mut self, fb: &[u8], y0: usize, y1: usize) {
+            self.blitter.blit_rows_sync(fb, y0, y1);
+        }
+
+        fn start_rows_async(&mut self, fb: &[u8], y0: usize, y1: usize) {
+            self.blitter.start_rows_async(fb, y0, y1);
+        }
+
+        fn wait_pending(&mut self) {
+            self.blitter.wait_pending();
+        }
+
+        fn set_backlight(&mut self, on: bool) {
+            if on {
+                self.backlight.set_high();
+            } else {
+                self.backlight.set_low();
+            }
+        }
+    }
+}
+
+#[cfg(feature = "esp-spi-dma")]
+pub use st7789_screen_impl::St7789Screen;
+
+#[cfg(feature = "esp-usb-serial-jtag")]
+mod usb_serial_jtag_impl {
+    use esp_hal::peripherals::USB_DEVICE;
+
+    use crate::Clock;
+
+    /// How long a write waits for the host to take a piece, in microseconds.
+    const WRITE_WAIT_US: u64 = 20_000;
+
+    /// The chip's USB serial/JTAG port, polled through its registers: reads what is there, writes with a
+    /// bounded wait, so a host that is not reading never stalls the loop.
+    pub struct UsbSerialJtag<C: Clock> {
+        clock: C,
+    }
+
+    impl<C: Clock> UsbSerialJtag<C> {
+        pub fn new(clock: C) -> Self {
+            Self { clock }
+        }
+
+        /// Reads what the host sent, up to `buf.len()` bytes, without waiting.
+        pub fn read(&mut self, buf: &mut [u8]) -> usize {
+            let usb = USB_DEVICE::regs();
+            let mut n = 0;
+            while n < buf.len() && usb.ep1_conf().read().serial_out_ep_data_avail().bit_is_set() {
+                buf[n] = usb.ep1().read().rdwr_byte().bits();
+                n += 1;
+            }
+            n
+        }
+
+        /// Writes `text` as one piece once the port has room; drops it if the host takes nothing in time.
+        pub fn write(&mut self, text: &str) {
+            let usb = USB_DEVICE::regs();
+            let t0 = self.clock.now_us();
+            while usb.ep1_conf().read().serial_in_ep_data_free().bit_is_clear() {
+                if self.clock.now_us().saturating_sub(t0) >= WRITE_WAIT_US {
+                    return;
+                }
+            }
+            for &b in text.as_bytes() {
+                // SAFETY: any byte is a valid value of the FIFO's data field.
+                usb.ep1().write(|w| unsafe { w.rdwr_byte().bits(b) });
+            }
+            usb.ep1_conf().write(|w| w.wr_done().set_bit());
+        }
+
+        /// Waits, bounded, until the port has room again.
+        pub fn flush(&mut self) {
+            let usb = USB_DEVICE::regs();
+            let t0 = self.clock.now_us();
+            while usb.ep1_conf().read().serial_in_ep_data_free().bit_is_clear()
+                && self.clock.now_us().saturating_sub(t0) < WRITE_WAIT_US
+            {}
+        }
+    }
+}
+
+#[cfg(feature = "esp-usb-serial-jtag")]
+pub use usb_serial_jtag_impl::UsbSerialJtag;
+
 #[cfg(feature = "esp-ws2812")]
 mod ws2812_impl {
     use esp_hal::{

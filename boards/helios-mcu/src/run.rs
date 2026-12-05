@@ -1,0 +1,687 @@
+//! The HeliOS MCU main loop. A board brings its hardware up, hands it over as a [`Board`] with its memory
+//! ([`Memory`]) and its vision setup ([`Vision`]), and calls [`run`]. The loop is the blocking poll loop the
+//! firmware has always had: read the host, run the vision pipeline, draw the dashboard, answer the host, pace.
+
+use alloc::boxed::Box;
+
+use daedalus_cpu::chip::{
+    CoreLoadTracker, DeviceStats, FpsMeter, RollingLogLinearHist, SampleRing,
+};
+use eidos_core::BandExecutor;
+use eidos_detectors::aruco::TrackedTagOutput;
+
+use crate::board::{Board, Screen};
+use crate::dashboard::{
+    DashboardSnapshot, StageBar, draw_chrome, draw_compact_telemetry_slice, draw_r8_live_frame,
+};
+use crate::node_proto::{
+    NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60,
+    emit_frame_r8_b64, execute_graph_r8,
+};
+use crate::vision::{BenchRow, BenchSuiteSpec, LiveStepReport, LiveTagRunner, run_bench_suite};
+use crate::{AtlasTelemetry, Clock};
+
+/// The most startup benchmark rows the dashboard shows.
+pub const MAX_BENCH_ROWS: usize = 4;
+
+/// The board's static buffers, claimed once at boot.
+pub struct Memory {
+    /// The screen's framebuffer, `CAPS.width * CAPS.height * 2` bytes.
+    pub fb: &'static mut [u8],
+    /// The scene: the startup benchmarks' frames, then the live frame (`live_w * live_h` bytes) followed by
+    /// the pipeline's three `80x60` buffers.
+    pub scene: &'static mut [u8],
+}
+
+impl Memory {
+    /// The scene bytes a live size needs: the live frame and the pipeline's three buffers.
+    pub const fn scene_bytes(live_w: usize, live_h: usize) -> usize {
+        live_w * live_h + 3 * STREAM_BYTES
+    }
+}
+
+/// What the board's vision runs.
+pub struct Vision {
+    /// The startup benchmarks, run once before the dashboard comes up (at most [`MAX_BENCH_ROWS`]).
+    pub bench: &'static [BenchSuiteSpec],
+    /// Makes the live tag runner. Called after the benchmarks, so they have the whole heap.
+    pub runner: fn() -> Box<LiveTagRunner>,
+    /// The live frame's size.
+    pub live_w: usize,
+    pub live_h: usize,
+    /// The camera's name in the pipeline config (`virtual` for the rendered scene).
+    pub camera: &'static str,
+    /// The frame stream's default and highest rate, frames a second.
+    pub stream_hz: (u32, u32),
+}
+
+/// Runs the board: the startup benchmarks and the dashboard's first paint, then the main loop, forever.
+pub fn run<B: Board, E: BandExecutor>(board: B, exec: E, mem: Memory, vision: Vision) -> ! {
+    let mut core = Core::start(board, exec, mem, vision);
+    loop {
+        core.tick();
+    }
+}
+
+/// The loop's state between two frames.
+pub struct Core<B: Board, E: BandExecutor> {
+    board: B,
+    exec: E,
+    clock: B::Clock,
+    fb: &'static mut [u8],
+    scene: &'static mut [u8],
+    raw_small: &'static mut [u8; STREAM_BYTES],
+    stream_buf: &'static mut [u8; STREAM_BYTES],
+    graph_scratch: &'static mut [u8; STREAM_BYTES],
+    live_w: usize,
+    live_h: usize,
+    runner: Box<LiveTagRunner>,
+    tag_out: Box<TrackedTagOutput>,
+    proto: NodeProto,
+    fps: FpsMeter,
+    hist: RollingLogLinearHist<16>,
+    cores: CoreLoadTracker<1>,
+    spark: SampleRing<u32, 48>,
+    spark_ordered: [u32; 48],
+    boot_us: u64,
+    last_frame_start_us: u64,
+    last_log_us: u64,
+    log_seq: u32,
+    frame_count: u32,
+    last_draw_us: u32,
+    last_blit_us: u32,
+    soc_temp_c_x10: i16,
+    prev_button: bool,
+    tel_slice: u8,
+}
+
+impl<B: Board, E: BandExecutor> Core<B, E> {
+    /// Runs the startup benchmarks, paints the dashboard, lights the screen and makes the live runner.
+    pub fn start(mut board: B, exec: E, mem: Memory, vision: Vision) -> Self {
+        let clock = board.clock();
+        let need = Memory::scene_bytes(vision.live_w, vision.live_h);
+        assert!(
+            mem.scene.len() >= need,
+            "the scene buffer has {} bytes; the live size needs {need}",
+            mem.scene.len()
+        );
+        assert!(
+            vision.bench.len() <= MAX_BENCH_ROWS,
+            "at most {MAX_BENCH_ROWS} startup benchmarks"
+        );
+        let soc_temp_c_x10 = board.soc_temp_c_x10();
+
+        let (scene, bench_rows) =
+            run_startup_benches(&mut board, &clock, &exec, vision.bench, mem.scene);
+        let fb = mem.fb;
+        draw_chrome(fb, &B::CAPS, &bench_rows[..vision.bench.len()]);
+        board.screen().blit_rows_sync(fb, 0, B::CAPS.height);
+        board.screen().set_backlight(true);
+        let heap = B::heap();
+        board.log(format_args!(
+            "Dashboard live (heap used={}B free={}B).",
+            heap.used, heap.free
+        ));
+
+        let runner = (vision.runner)();
+        let tag_out = alloc_tag_out();
+        let proto = NodeProto::new(B::ID, vision.camera, vision.stream_hz.0, vision.stream_hz.1);
+        let (scene, tail) = scene.split_at_mut(vision.live_w * vision.live_h);
+        let (raw_small, tail) = tail.split_at_mut(STREAM_BYTES);
+        let (stream_buf, tail) = tail.split_at_mut(STREAM_BYTES);
+        let graph_scratch = &mut tail[..STREAM_BYTES];
+        let heap = B::heap();
+        board.log(format_args!(
+            "[MCU-BOOT] board={} chip={} fw={} res={}x{} heap_used={}KiB heap_free={}KiB",
+            B::ID,
+            B::CHIP,
+            crate::FW_VERSION,
+            vision.live_w,
+            vision.live_h,
+            heap.used / 1024,
+            heap.free / 1024,
+        ));
+
+        let boot_us = clock.now_us();
+        let prev_button = board.button_pressed();
+        Self {
+            board,
+            exec,
+            clock,
+            fb,
+            scene,
+            raw_small: raw_small.try_into().expect("STREAM_BYTES"),
+            stream_buf: stream_buf.try_into().expect("STREAM_BYTES"),
+            graph_scratch: graph_scratch.try_into().expect("STREAM_BYTES"),
+            live_w: vision.live_w,
+            live_h: vision.live_h,
+            runner,
+            tag_out,
+            proto,
+            fps: FpsMeter::new(),
+            hist: RollingLogLinearHist::<16>::with_base_shift(30, 4),
+            cores: CoreLoadTracker::<1>::with_ema_shift(2),
+            spark: SampleRing::new(),
+            spark_ordered: [0; 48],
+            boot_us,
+            last_frame_start_us: boot_us,
+            last_log_us: boot_us,
+            log_seq: 0,
+            frame_count: 0,
+            last_draw_us: 0,
+            last_blit_us: 0,
+            soc_temp_c_x10,
+            prev_button,
+            tel_slice: 0,
+        }
+    }
+
+    /// The board, for a test to look at.
+    pub fn board(&self) -> &B {
+        &self.board
+    }
+
+    /// Frames run so far.
+    pub fn frame_count(&self) -> u32 {
+        self.frame_count
+    }
+
+    /// One frame: the host's commands, the pipeline, the LED, the dashboard, a frame to the host, pacing and
+    /// the stats, and the telemetry line once a second.
+    pub fn tick(&mut self) {
+        let clock = self.clock;
+        let frame_start_us = clock.now_us();
+        let period_us = frame_start_us.saturating_sub(self.last_frame_start_us) as u32;
+        self.last_frame_start_us = frame_start_us;
+
+        let actions = self.read_host();
+
+        let button = self.board.button_pressed();
+        let mut force_redraw = false;
+        if button && !self.prev_button {
+            self.hist.reset();
+            self.fps.reset();
+            self.cores.reset();
+            self.spark.clear();
+            force_redraw = true;
+            self.board
+                .log(format_args!("[MCU] board={} event=boot_btn_reset", B::ID));
+        }
+        self.prev_button = button;
+
+        let live_n = self.live_w * self.live_h;
+        let has_px = self.proto.graph.has_pixel_ops();
+        let step = self.run_pipeline(has_px);
+
+        let rgb = if self.proto.cfg.led_override {
+            self.proto.cfg.led
+        } else if step.detected_count >= 2 {
+            [0x00, 0xFF, 0x50]
+        } else if step.detected_count == 1 {
+            [0x00, 0xD8, 0xFF]
+        } else {
+            [0x40, 0x60, 0xFF]
+        };
+        self.board.set_led(rgb);
+
+        let draw_all_tel =
+            self.frame_count == 0 || force_redraw || actions.mode_changed || actions.family_changed;
+        let slice_now = if draw_all_tel {
+            Some(0xFFu8)
+        } else if !step.is_full_search {
+            let s = self.tel_slice;
+            self.tel_slice = (self.tel_slice + 1) & 3;
+            Some(s)
+        } else {
+            None
+        };
+        if draw_all_tel || slice_now == Some(0) {
+            self.soc_temp_c_x10 = self.board.soc_temp_c_x10();
+        }
+
+        let caps = &B::CAPS;
+        let sram_used_kb =
+            (B::STATIC_SRAM_KB + (B::heap().used / 1024) as u32).min(caps.sram_total_kb);
+        let spark_len = self.spark.copy_ordered_into(&mut self.spark_ordered);
+        let spark_max_us = self
+            .spark
+            .min_max()
+            .map_or(caps.target_budget_us, |(_, hi)| {
+                hi.max(caps.target_budget_us)
+            });
+        let stages = [
+            StageBar {
+                label: "DET",
+                us: step.detect_us,
+            },
+            StageBar {
+                label: "RND",
+                us: step.render_us.saturating_add(self.last_draw_us),
+            },
+            StageBar {
+                label: "BLT",
+                us: self.last_blit_us,
+            },
+        ];
+        let snap = DashboardSnapshot {
+            fps_x10: self.fps.fps_x10(),
+            avg_us: self.hist.avg_us(),
+            p50_us: self.hist.p50_us(),
+            p90_us: self.hist.p90_us(),
+            p99_us: self.hist.p99_us(),
+            max_us: self.hist.max_us(),
+            core_permille: [self.cores.core_permille(0).unwrap_or(0), 0],
+            soc_temp_c_x10: self.soc_temp_c_x10,
+            sensor_temp_c_x10: DeviceStats::TEMP_NA,
+            sram_used_kb,
+            psram_used_kb: 0,
+            stages: &stages,
+            spark_samples: &self.spark_ordered[..spark_len],
+            spark_max_us,
+            detected_count: step.detected_count,
+            detected_ids: step.detected_ids,
+            is_full_search: step.is_full_search,
+            uptime_s: (frame_start_us.saturating_sub(self.boot_us) / 1_000_000) as u32,
+            frame_count: self.frame_count,
+            drop_count: 0,
+            imu_roll_pitch_x10: None,
+            rtc_hms: None,
+            extra_line: Some(self.proto.graph.hud_label()),
+            redraw_telemetry: false,
+        };
+
+        let t_draw0 = clock.now_us();
+        let screen = self.board.screen();
+        screen.wait_pending();
+        let (disp, disp_w, disp_h): (&[u8], usize, usize) = if has_px {
+            (&self.stream_buf[..], STREAM_W, STREAM_H)
+        } else {
+            (&self.scene[..live_n], self.live_w, self.live_h)
+        };
+        let (dirty_y0, dirty_y1) =
+            draw_r8_live_frame(self.fb, caps, disp, disp_w, disp_h, &self.tag_out, &snap);
+        let tel_dirty = slice_now.map(|si| draw_compact_telemetry_slice(self.fb, caps, &snap, si));
+        let t_blit0 = clock.now_us();
+        if let Some((sy0, sy1)) = tel_dirty
+            && sy1 > sy0
+        {
+            screen.blit_rows_sync(self.fb, sy0, sy1);
+        }
+        if dirty_y1 > dirty_y0 {
+            screen.start_rows_async(self.fb, dirty_y0, dirty_y1);
+        }
+
+        // A frame for the host after `SNAP`, or at the stream's rate after `STREAM ON` (nothing when idle).
+        if self.proto.should_emit_frame(clock.now_us()) {
+            if !has_px {
+                downsample_r8_to_80x60(
+                    &self.scene[..live_n],
+                    self.live_w,
+                    self.live_h,
+                    self.stream_buf,
+                );
+            }
+            let board = &mut self.board;
+            emit_frame_r8_b64(self.stream_buf, |s| board.serial_write(s));
+            board.serial_flush();
+        }
+
+        let frame_end_us = clock.now_us();
+        self.last_draw_us = t_blit0.saturating_sub(t_draw0) as u32;
+        self.last_blit_us = frame_end_us.saturating_sub(t_blit0) as u32;
+        let active_us = frame_end_us.saturating_sub(frame_start_us) as u32;
+        let pace_us = self.proto.pacing_delay_us(active_us);
+        if pace_us > 0 {
+            self.board.delay_us(pace_us);
+        }
+        let effective_period = if self.frame_count > 0 && period_us > 0 {
+            period_us
+        } else {
+            active_us.max(1)
+        };
+        self.fps.tick_period(effective_period);
+        self.cores.record_core(0, active_us, effective_period);
+        self.hist.record(active_us);
+        self.spark.push(active_us);
+        self.frame_count = self.frame_count.wrapping_add(1);
+
+        if frame_end_us.saturating_sub(self.last_log_us) >= 1_000_000 {
+            self.last_log_us = frame_end_us;
+            self.log_seq = self.log_seq.wrapping_add(1);
+            let heap = B::heap();
+            let heap_free_kb = heap.free / 1024;
+            let tel = AtlasTelemetry {
+                board: B::ID,
+                chip: B::CHIP,
+                seq: self.log_seq,
+                fps_x10: self.fps.fps_x10(),
+                avg_us: self.hist.avg_us(),
+                p50_us: self.hist.p50_us(),
+                p90_us: self.hist.p90_us(),
+                p99_us: self.hist.p99_us(),
+                max_us: self.hist.max_us(),
+                tags: step.detected_count,
+                heap_used_kb: heap.used / 1024,
+                heap_free_kb,
+                sram_free_kb: Some(heap_free_kb),
+                psram_free_kb: None,
+                temp_c_x10: (self.soc_temp_c_x10 != DeviceStats::TEMP_NA)
+                    .then_some(self.soc_temp_c_x10),
+                imu_roll_pitch_x10: None,
+                uptime_s: (frame_end_us.saturating_sub(self.boot_us) / 1_000_000) as u32,
+                cam: None,
+            };
+            self.board.log(format_args!("{tel}"));
+        }
+    }
+
+    /// Reads the host's commands (`GET CFG`, `SET ...`, `SNAP`, `STREAM ON/OFF`) without waiting, and does
+    /// what they ask of the runner and the console.
+    fn read_host(&mut self) -> NodeActions {
+        let mut actions = NodeActions::default();
+        let mut rx = [0u8; 128];
+        let n = self.board.serial_read(&mut rx);
+        for &byte in &rx[..n] {
+            self.proto.push_rx_byte(byte, &mut actions);
+        }
+        if actions.family_changed {
+            self.runner
+                .set_dictionary(self.proto.cfg.family.dictionary(), false, 4);
+        }
+        if actions.mode_changed {
+            self.tag_out.validated.kept.items.clear();
+            self.tag_out.refined.items.clear();
+            self.runner.invalidate_bg();
+        }
+        if actions.emit_graph {
+            self.board.log(format_args!("{}", self.proto.graph_json()));
+        }
+        if actions.emit_cfg {
+            self.board.log(format_args!("{}", self.proto.cfg));
+        }
+        actions
+    }
+
+    /// The live scene through the pipeline: tag detection when the graph has it, its pixel stages on the
+    /// `80x60` copy when it has those.
+    fn run_pipeline(&mut self, has_px: bool) -> LiveStepReport {
+        let clock = self.clock;
+        let live_n = self.live_w * self.live_h;
+        if self.proto.graph.has_apriltag() {
+            let scene = core::mem::take(&mut self.scene);
+            let (scene, mut step) = self
+                .runner
+                .step(&clock, &self.exec, scene, &mut self.tag_out);
+            self.scene = scene;
+            if has_px {
+                let t0 = clock.now_us();
+                self.run_pixel_stages(live_n);
+                step.detect_us = step
+                    .detect_us
+                    .saturating_add(clock.now_us().saturating_sub(t0) as u32);
+            }
+            step
+        } else {
+            self.tag_out.validated.kept.items.clear();
+            self.tag_out.refined.items.clear();
+            let render_us = self
+                .runner
+                .step_scene_only(&clock, &mut self.scene[..live_n]);
+            let t0 = clock.now_us();
+            let features = if has_px {
+                self.run_pixel_stages(live_n)
+            } else {
+                0
+            };
+            LiveStepReport {
+                render_us,
+                detect_us: clock.now_us().saturating_sub(t0) as u32,
+                is_full_search: false,
+                detected_count: features,
+                detected_ids: [0; 4],
+            }
+        }
+    }
+
+    /// The graph's pixel stages on the `80x60` copy of the scene; gives the feature count.
+    fn run_pixel_stages(&mut self, live_n: usize) -> usize {
+        downsample_r8_to_80x60(
+            &self.scene[..live_n],
+            self.live_w,
+            self.live_h,
+            self.raw_small,
+        );
+        execute_graph_r8(
+            &self.proto.graph,
+            self.raw_small,
+            self.stream_buf,
+            self.graph_scratch,
+            STREAM_W,
+            STREAM_H,
+        )
+        .features
+    }
+}
+
+#[inline(never)]
+fn alloc_tag_out() -> Box<TrackedTagOutput> {
+    Box::new(TrackedTagOutput::default())
+}
+
+/// The startup benchmarks, each row logged; gives the scene buffer back.
+#[inline(never)]
+fn run_startup_benches<B: Board, E: BandExecutor>(
+    board: &mut B,
+    clock: &B::Clock,
+    exec: &E,
+    specs: &[BenchSuiteSpec],
+    mut scene: &'static mut [u8],
+) -> (&'static mut [u8], [BenchRow; MAX_BENCH_ROWS]) {
+    let mut rows = [BenchRow::EMPTY; MAX_BENCH_ROWS];
+    for (i, spec) in specs.iter().enumerate() {
+        let (back, row) = run_bench_suite(clock, exec, *spec, scene, || B::heap().used);
+        scene = back;
+        board.log(format_args!("{row}"));
+        rows[i] = row;
+    }
+    (scene, rows)
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use core::sync::atomic::{AtomicU64, Ordering};
+    use std::collections::VecDeque;
+    use std::string::{String, ToString};
+    use std::vec;
+    use std::vec::Vec;
+
+    use eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
+    use eidos_core::InlineExecutor;
+
+    use super::*;
+    use crate::board::HeapUse;
+    use crate::dashboard::{BoardCaps, PixelOrder};
+
+    /// The fake clock moves 50 ms on every read, so a few frames make a second.
+    static NOW_US: AtomicU64 = AtomicU64::new(0);
+
+    #[derive(Clone, Copy)]
+    struct FakeClock;
+
+    impl Clock for FakeClock {
+        fn now_us(&self) -> u64 {
+            NOW_US.fetch_add(50_000, Ordering::Relaxed)
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeScreen {
+        lit: bool,
+        sync_rows: Vec<(usize, usize)>,
+        async_sends: usize,
+    }
+
+    impl Screen for FakeScreen {
+        fn blit_rows_sync(&mut self, _fb: &[u8], y0: usize, y1: usize) {
+            self.sync_rows.push((y0, y1));
+        }
+        fn start_rows_async(&mut self, _fb: &[u8], _y0: usize, _y1: usize) {
+            self.async_sends += 1;
+        }
+        fn wait_pending(&mut self) {}
+        fn set_backlight(&mut self, on: bool) {
+            self.lit = on;
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeBoard {
+        screen: FakeScreen,
+        logs: Vec<String>,
+        host_in: VecDeque<u8>,
+        host_out: String,
+        led: Option<[u8; 3]>,
+        button: bool,
+    }
+
+    impl FakeBoard {
+        fn logged(&self, part: &str) -> bool {
+            self.logs.iter().any(|l| l.contains(part))
+        }
+    }
+
+    impl Board for FakeBoard {
+        const ID: &'static str = "fake-147";
+        const CHIP: &'static str = "fakechip";
+        const CAPS: BoardCaps = BoardCaps {
+            board_name: "FAKE 1.47",
+            chip_label: "TEST",
+            stream_label: "DET 160X120 LIVE",
+            width: 172,
+            height: 320,
+            order: PixelOrder::BigEndian,
+            core_count: 1,
+            sram_total_kb: 384,
+            psram_total_kb: 0,
+            target_budget_us: 33_333,
+        };
+        const STATIC_SRAM_KB: u32 = 160;
+        type Clock = FakeClock;
+        type Screen = FakeScreen;
+
+        fn clock(&self) -> FakeClock {
+            FakeClock
+        }
+        fn screen(&mut self) -> &mut FakeScreen {
+            &mut self.screen
+        }
+        fn delay_us(&mut self, _us: u32) {}
+        fn heap() -> HeapUse {
+            HeapUse {
+                used: 64 * 1024,
+                free: 100 * 1024,
+            }
+        }
+        fn log(&mut self, line: core::fmt::Arguments<'_>) {
+            self.logs.push(line.to_string());
+        }
+        fn serial_read(&mut self, buf: &mut [u8]) -> usize {
+            let n = buf.len().min(self.host_in.len());
+            for (slot, byte) in buf.iter_mut().zip(self.host_in.drain(..n)) {
+                *slot = byte;
+            }
+            n
+        }
+        fn serial_write(&mut self, text: &str) {
+            self.host_out.push_str(text);
+        }
+        fn set_led(&mut self, rgb: [u8; 3]) {
+            self.led = Some(rgb);
+        }
+        fn button_pressed(&mut self) -> bool {
+            self.button
+        }
+    }
+
+    fn runner() -> Box<LiveTagRunner> {
+        Box::new(LiveTagRunner::new(
+            &DICT_APRILTAG_16H5,
+            160,
+            120,
+            5,
+            [0, 7],
+            true,
+        ))
+    }
+
+    fn leak(len: usize) -> &'static mut [u8] {
+        Box::leak(vec![0u8; len].into_boxed_slice())
+    }
+
+    #[test]
+    fn the_loop_paints_answers_the_host_and_reports_once_a_second() {
+        let mem = Memory {
+            fb: leak(172 * 320 * 2),
+            scene: leak(40 * 1024),
+        };
+        let vision = Vision {
+            bench: &[],
+            runner,
+            live_w: 160,
+            live_h: 120,
+            camera: "virtual",
+            stream_hz: (4, 5),
+        };
+        let mut core = Core::start(FakeBoard::default(), InlineExecutor, mem, vision);
+        let board = core.board();
+        assert!(
+            board.screen.lit,
+            "the backlight comes on after the first paint"
+        );
+        assert_eq!(
+            board.screen.sync_rows,
+            [(0, 320)],
+            "the first paint is the whole screen"
+        );
+        assert!(board.logged("Dashboard live"));
+        assert!(board.logged("[MCU-BOOT] board=fake-147 chip=fakechip"));
+
+        for _ in 0..3 {
+            core.tick();
+        }
+        assert_eq!(core.frame_count(), 3);
+        let board = core.board();
+        assert!(board.screen.async_sends > 0, "frames reach the screen");
+        assert_eq!(
+            board.led,
+            Some([0x00, 0xFF, 0x50]),
+            "both tags of the rendered scene are found"
+        );
+        assert!(
+            board.logged("[MCU] board=fake-147 chip=fakechip"),
+            "a telemetry line once a second: {:?}",
+            board.logs
+        );
+
+        core.board
+            .host_in
+            .extend(b"SET led=255,64,0\nGET CFG\nSNAP\n");
+        core.tick();
+        let board = core.board();
+        assert_eq!(board.led, Some([255, 64, 0]), "the host's LED colour wins");
+        assert!(board.logged("[CFG] {\"board\":\"fake-147\",\"camera\":\"virtual\""));
+        assert!(
+            board.host_out.starts_with("[FRAME] w=80 h=60 fmt=r8 b64="),
+            "SNAP sends one frame"
+        );
+
+        core.board.button = true;
+        core.tick();
+        assert!(
+            core.board()
+                .logged("[MCU] board=fake-147 event=boot_btn_reset")
+        );
+    }
+}

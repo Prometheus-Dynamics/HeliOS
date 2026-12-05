@@ -28,6 +28,8 @@ download = "https://github.com/espressif/crosstool-NG/releases/download/esp-16.1
 [build]
 builder = "rust"
 source = "src"
+# The firmware's version (`helios_mcu::FW_VERSION`) is the image's firmware_version, the one its OTA manifest carries.
+env = { HELIOS_VERSION = "@setting:firmware_version@" }
 
 [build.settings]
 package = "esp32-s3-lcd-316"
