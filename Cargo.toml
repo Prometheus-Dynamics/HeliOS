@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/helios-api"]
+members = ["crates/helios-api", "crates/testing/orion-settings"]
 exclude = ["boards"]
 resolver = "3"
 

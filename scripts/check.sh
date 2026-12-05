@@ -4,7 +4,11 @@
 #
 #   scripts/check.sh                 api and devices (the default)
 #   scripts/check.sh api             crates/: format, clippy with warnings as errors, tests
-#   scripts/check.sh devices         devices/ and scripts/: scripts/check-devices.sh (Gaia at devices/gaia.lock)
+#   scripts/check.sh devices         devices/ and scripts/: scripts/check-devices.sh (Gaia at devices/gaia.lock), the
+#                                    rules on the descriptions (scripts/check-*.py, each with its self-test), the
+#                                    boot scripts, the Orion settings test, then every board's kernel and U-Boot
+#                                    configuration resolved and every product's config-only build. A cold cache
+#                                    fetches the pinned kernel and U-Boot trees and the LLVM tools (network, once)
 #   scripts/check.sh boards [CRATE]  boards/: `cargo check --release` of each firmware crate for its target
 #                                    and of the host tool `m3-bridge` (or the one named); needs the RISC-V
 #                                    targets and, for the S3 boards, the `esp` toolchain
@@ -28,8 +32,30 @@ lane_api() {
   run cargo test --workspace --locked -- --test-threads="$CARGO_BUILD_JOBS"
 }
 
+# The rules on the descriptions that run on their own, off the board. The first list self-tests inside its one run;
+# the second takes --self-test as a second run.
+DEVICES_RULES=(check-board-ids check-lemnos-gadget check-usb-ifname check-orion-link check-lemnos0-address)
+DEVICES_RULES_SELF_TEST=(check-health-sources check-runtime-hostname check-data-owners check-slots-files
+  check-wired-ethernet check-console-gate check-script-commands)
+
 lane_devices() {
+  local rule
   run "$repo/scripts/check-devices.sh"
+  for rule in "${DEVICES_RULES[@]}"; do
+    run python3 -I "$repo/scripts/$rule.py"
+  done
+  for rule in "${DEVICES_RULES_SELF_TEST[@]}"; do
+    run python3 -I "$repo/scripts/$rule.py"
+    run python3 -I "$repo/scripts/$rule.py" --self-test
+  done
+  run "$repo/scripts/check-boot-scripts.sh"
+  # Every setting an image gives Orion is one its pinned Orion reads (crates/testing/orion-settings).
+  run cargo test --locked -p helios-orion-settings -- --test-threads="$CARGO_BUILD_JOBS"
+  # Each board's kernel and U-Boot configuration, resolved with the cross compiler; then Gaia's own resolve of every
+  # product's Buildroot configuration, nothing compiled (it needs the Gaia check-devices.sh built above).
+  run "$repo/scripts/check-kernel-fragments.sh" --self-test
+  run "$repo/scripts/check-uboot-fragments.sh" --self-test
+  run "$repo/scripts/check-config-only.sh"
 }
 
 # crate, target, toolchain ("" = the pinned one, "esp" = the Xtensa toolchain)

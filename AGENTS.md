@@ -16,8 +16,10 @@ the one UI, and its web build is what a board serves; Daedalus runs graphs as a 
 ## Working here
 
 - `scripts/check.sh` is the check, by lane: `api` (format, clippy with warnings as errors, tests),
-  `devices` (`scripts/check-devices.sh`), `boards` (each firmware crate for its target). Run the
-  lanes your change touches; docs-only changes need none. A local pass is what a landing needs.
+  `devices` (`scripts/check-devices.sh`, the rules in `scripts/check-*.py`, the Orion settings
+  test, the kernel and U-Boot configurations and the config-only build), `boards` (each firmware
+  crate for its target). Run the lanes your change touches; docs-only changes need none. A local
+  pass is what a landing needs.
 - On the team's machine there is one tree, `/mnt/nvme-wd/agy/wt/helios`, on `next`: all edits,
   builds, commits and the push happen there, and no other worktree or clone is made. Every build
   and test goes through `/mnt/nvme-wd/coordinator/bin/run.sh helios <command>` from inside the

@@ -1,0 +1,18 @@
+[package]
+name = "helios-orion-settings"
+description = "The check that every setting an image gives Orion is one the Orion it pins reads: the image's orion.conf and each ORION_* variable of its orion-comm and orion-node units, read by the pinned Orion's own settings code. A test crate; nothing ships from it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# Orion's own settings readers, at the commit the image's `orion` component pins (the test holds the two revs equal,
+# and holds LINKED in src/lib.rs to the revs here).
+# comm-app with the features the image's binary has (Orion's crates/bins/orion: the defaults and the three links):
+# a key of a part that is not built in is unknown to the board, so it must be unknown here too.
+orion-comm-app = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d", features = ["link-serial", "link-can", "link-usb"] }
+orion-node-app = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
+orion-config = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
+toml = "0.8"

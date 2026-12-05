@@ -25,8 +25,11 @@ program HeliOS adds to a board.
   SystemCore), `flasher-bcm2712`, `flasher-rk35xx`, `waveshare-lab` (the ESP32 firmware, built from
   `boards/`), and bring-up images for other boards.
 - `scripts/`: `check.sh` (the local check, by lane), `check-devices.sh` (validates and plans every
-  product with Gaia at the commit `devices/gaia.lock` names), `build-product.sh` (a real build of
-  one product).
+  product with Gaia at the commit `devices/gaia.lock` names), the other rules of the `devices` lane
+  (`check-*.py`, the kernel and U-Boot configuration checks, the config-only build),
+  `build-product.sh` (a real build of one product).
+- `crates/testing/orion-settings`: a test crate of the `devices` lane. It reads every setting an
+  image gives Orion with the pinned Orion's own code.
 - `boards/`: the MCU firmware, one crate per board, its own Cargo workspace (`boards/README.md`).
 - `crates/helios-api/`: see below.
 - `docs/architecture.md`: how the parts fit and the decisions behind it.

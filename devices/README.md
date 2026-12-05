@@ -352,7 +352,7 @@ validate` and `lemnos-ctl tree` at that rev are the check for them (run from a b
 ## Running the check
 
 ```
-scripts/check-devices.sh                        # devices/, then the fixture self-check (the gate runs this)
+scripts/check-devices.sh                        # devices/, then the fixture self-check (scripts/check.sh devices runs this first)
 scripts/check-devices.sh --write-locks          # the network: update each product's gaia.lock, then check
 scripts/check-devices.sh --root DIR             # another tree, laid out the same way, no self-check
 scripts/check-devices.sh --write-locks --root DIR  # the same, for that tree
@@ -386,7 +386,7 @@ What it needs on the machine:
 
 One string per board: the directory under `devices/boards/`, the Gaia board `name` (its `board.toml`), the
 Lemnos `[board] id` of each Lemnos board file, and the one line of `/etc/usb-gadget.family` in a bring-up image.
-`scripts/check-board-ids.py` (in the gate) refuses any of them disagreeing. The id is frozen once an image has
+`scripts/check-board-ids.py` (in `scripts/check.sh devices`) refuses any of them disagreeing. The id is frozen once an image has
 shipped: changing it changes the board's USB addresses, its identity key and which slots it accepts. Nothing has
 shipped yet, so every id may still change; after the first shipped image it may not.
 
