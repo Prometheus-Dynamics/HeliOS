@@ -1197,6 +1197,10 @@ pub const SHAPES: &[Shape] = &[
                 name: "slots",
                 ty: "?json",
             },
+            Field {
+                name: "last_panic",
+                ty: "?string",
+            },
         ],
     },
     Shape {

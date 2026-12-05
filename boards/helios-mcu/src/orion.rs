@@ -24,6 +24,7 @@ use orion_device_topics::{Field, FieldType, Heard as TopicHeard, PublishError, T
 use crate::api::{self, Call, Module};
 use crate::json;
 use crate::log::{self, LogLine, Page, PageAsk};
+use crate::stored::SettingsStore;
 
 /// The longest frame the board takes, and the longest it sends.
 pub const RX: usize = 4608;
@@ -132,6 +133,15 @@ pub trait SerialPort {
     fn read(&mut self, buf: &mut [u8]) -> usize;
     /// Writes what the port takes now of `bytes`; gives the number taken.
     fn write(&mut self, bytes: &[u8]) -> usize;
+    /// Whether everything written has left the board. A port that buffers what it takes (rings behind an
+    /// interrupt) says so here, and a restart waits for it, so its answer is not cut off.
+    fn sent(&self) -> bool {
+        true
+    }
+    /// What the port has counted (bytes read past its FIFO's count, bytes lost), when it counts.
+    fn stats(&self) -> Option<crate::serial::UartStats> {
+        None
+    }
 }
 
 /// Who the board is, for its hello, its `board` topic and `controller.status`.
@@ -355,6 +365,9 @@ pub struct Calls {
     locate: bool,
     /// The longest answer the session carries now.
     answer_max: usize,
+    /// The text of the panic that ended the boot before, until a host has had it (the `board` topic's
+    /// `last_panic`).
+    last_panic: Option<String>,
 }
 
 impl Calls {
@@ -370,6 +383,7 @@ impl Calls {
             board_dirty: true,
             locate: false,
             answer_max: TX - ANSWER_OVERHEAD,
+            last_panic: None,
         }
     }
 
@@ -413,7 +427,12 @@ impl Calls {
             }
             json::push_str(&mut out, module.name());
         }
-        out.push_str("]}");
+        out.push(']');
+        if let Some(text) = &self.last_panic {
+            out.push_str(",\"last_panic\":");
+            json::push_str(&mut out, text);
+        }
+        out.push('}');
         out
     }
 
@@ -637,6 +656,83 @@ impl Calls {
     }
 }
 
+/// A gap between two link passes past this is a slow pass: the host's frames wait that long.
+const SLOW_PASS_MS: u32 = 200;
+/// Slow passes are told at most once in this long (with how many there were and the longest).
+const SLOW_PASS_NOTE_MS: u32 = 10_000;
+
+/// What the journal is told of the link's health: slow passes and what the pass before each answered, why a
+/// session ended, the port's own counts and the board's memory.
+#[derive(Default)]
+struct LinkHealth {
+    last_pass_ms: Option<u32>,
+    /// The calls this pass answered (the pass before's, when a pass starts).
+    calls: Vec<&'static str>,
+    /// Slow passes since the last note: how many, the longest, and the calls the pass before it answered.
+    slow: u32,
+    slowest_ms: u32,
+    slowest_after: Vec<&'static str>,
+    last_note_ms: Option<u32>,
+    /// Frames the decoder has taken, and when the newest came.
+    frames: u32,
+    last_frame_ms: u32,
+    memory: Option<fn() -> String>,
+}
+
+impl LinkHealth {
+    /// A pass starts at `now_ms`.
+    fn pass<P: SerialPort>(&mut self, now_ms: u32, port: &P) {
+        let calls = core::mem::take(&mut self.calls);
+        let Some(last) = self.last_pass_ms.replace(now_ms) else {
+            return;
+        };
+        let gap = now_ms.wrapping_sub(last);
+        if gap > SLOW_PASS_MS {
+            self.slow += 1;
+            if gap > self.slowest_ms {
+                self.slowest_ms = gap;
+                self.slowest_after = calls;
+            }
+        }
+        let due = self
+            .last_note_ms
+            .is_none_or(|at| now_ms.wrapping_sub(at) >= SLOW_PASS_NOTE_MS);
+        if self.slow > 0 && due {
+            let after = if self.slowest_after.is_empty() {
+                String::from("no call")
+            } else {
+                self.slowest_after.join(", ")
+            };
+            crate::log!(
+                "[orion] {} link pass(es) over {SLOW_PASS_MS} ms; the longest {} ms, after a pass that answered {after}{}",
+                self.slow,
+                self.slowest_ms,
+                self.notes(port)
+            );
+            self.slow = 0;
+            self.slowest_ms = 0;
+            self.slowest_after.clear();
+            self.last_note_ms = Some(now_ms);
+        }
+    }
+
+    /// The port's counts and the board's memory, for a line of the journal.
+    fn notes<P: SerialPort>(&self, port: &P) -> String {
+        let mut out = String::new();
+        if let Some(stats) = port.stats() {
+            out.push_str(&format!(
+                "; port: {} bytes read past the FIFO's count, {} lost",
+                stats.uncounted, stats.lost
+            ));
+        }
+        if let Some(memory) = self.memory {
+            out.push_str("; ");
+            out.push_str(&memory());
+        }
+        out
+    }
+}
+
 /// The device: its session on the port, its actions and topics, and the calls behind them.
 pub struct OrionLink {
     device: Box<StreamDevice<RX, TX>>,
@@ -653,6 +749,10 @@ pub struct OrionLink {
     #[cfg(feature = "bench-panic")]
     panic_sent: bool,
     connected: bool,
+    /// Where the user's settings are kept (`None`: the board keeps none).
+    settings: Option<Box<dyn SettingsStore>>,
+    /// What the journal is told of the link's health: see [`LinkHealth`].
+    health: LinkHealth,
     /// The most an answer carries, in place of what the session allows: lets a test hand the link an answer it
     /// cannot send.
     #[cfg(test)]
@@ -660,8 +760,11 @@ pub struct OrionLink {
 }
 
 impl OrionLink {
-    /// The device for `identity`; it says hello on the first [`OrionLink::service`].
-    pub fn new(identity: Identity) -> Self {
+    /// The device for `identity`; it says hello on the first [`OrionLink::service`]. It keeps the user's settings
+    /// in `settings` (`None`: the board keeps none): it takes what was kept now, before the link first speaks,
+    /// and keeps each change from then on. Every loop that serves the board serves this link, so none can miss
+    /// them.
+    pub fn new(identity: Identity, settings: Option<Box<dyn SettingsStore>>) -> Self {
         let calls = Calls::new(identity);
         let name: &'static str = Box::leak(calls.name().to_string().into_boxed_str());
         let served: Vec<&'static Call> = calls.served().collect();
@@ -688,7 +791,7 @@ impl OrionLink {
             "[orion] device {name}: {} actions, {TOPIC_COUNT} topics",
             served.len()
         );
-        Self {
+        let mut link = Self {
             device: Box::new(StreamDevice::new(DeviceConfig::new(name))),
             actions: Actions::from_slice(specs),
             topics: Topics::new(topics),
@@ -705,6 +808,57 @@ impl OrionLink {
             #[cfg(feature = "bench-panic")]
             panic_sent: false,
             connected: false,
+            settings: None,
+            health: LinkHealth::default(),
+        };
+        link.keep_settings_in(settings);
+        #[cfg(feature = "esp-memory")]
+        link.note_memory_with(crate::esp::memory::note);
+        #[cfg(feature = "esp-panic")]
+        if let Some(text) = crate::esp::panic::take() {
+            link.previous_boot_panicked(text);
+        }
+        link
+    }
+
+    /// The boot before ended in a panic, whose text is `text`: the journal says so, and the `board` topic serves it
+    /// as `last_panic` until a host has had it.
+    pub fn previous_boot_panicked(&mut self, text: String) {
+        crate::log!("[MCU] previous boot panicked: {text}");
+        self.calls.last_panic = Some(text);
+        self.calls.board_dirty = true;
+    }
+
+    /// Takes what `store` kept as the user's settings, and keeps them there from now on.
+    fn keep_settings_in(&mut self, store: Option<Box<dyn SettingsStore>>) {
+        let Some(mut store) = store else {
+            crate::log!("WARNING: no settings store (no `nvs` partition): settings are not kept across a restart");
+            return;
+        };
+        let mut buf = [0u8; crate::SETTINGS_STORED_MAX];
+        let n = store.load(&mut buf);
+        if n > 0 {
+            let taken = core::str::from_utf8(&buf[..n])
+                .map_err(|_| String::from("not UTF-8"))
+                .and_then(|text| self.calls.restore_settings(text));
+            match taken {
+                Ok(()) => crate::log!("[MCU] settings kept across the restart taken ({n} bytes)"),
+                Err(error) => crate::log!("WARNING: the kept settings were not taken: {error}"),
+            }
+        }
+        self.settings = Some(store);
+    }
+
+    /// Keeps the user's choices, once after each change.
+    fn store_settings(&mut self) {
+        let Some(chosen) = self.calls.take_settings_to_store() else {
+            return;
+        };
+        // A board without a store said so once, when the link started.
+        if let Some(store) = self.settings.as_mut()
+            && !store.store(chosen.as_bytes())
+        {
+            crate::log!("WARNING: settings not kept across a restart: the store's write failed");
         }
     }
 
@@ -718,6 +872,12 @@ impl OrionLink {
         self.connected
     }
 
+    /// What the board says of its memory (free bytes and the largest free block of each heap), for the
+    /// journal's lines on the link's health.
+    pub fn note_memory_with(&mut self, note: fn() -> String) {
+        self.health.memory = Some(note);
+    }
+
     /// The loop's newest telemetry, published on `board_fast` on the next pass.
     pub fn set_telemetry(&mut self, board_fast: String, readings: Vec<(&'static str, String)>) {
         self.calls.set_telemetry(board_fast, readings);
@@ -726,6 +886,7 @@ impl OrionLink {
 
     /// One pass: reads what came, answers calls, keeps the session, publishes and writes what fits. Never waits.
     pub fn service<P: SerialPort>(&mut self, port: &mut P, now_ms: u32) -> Requests {
+        self.health.pass(now_ms, port);
         let mut runs: Vec<(usize, u64, Vec<u8>)> = Vec::new();
         let mut rx = [0u8; 256];
         loop {
@@ -762,6 +923,11 @@ impl OrionLink {
             self.calls.board_dirty |= board_open;
             self.calls.settings_dirty |= settings_open;
         }
+        let frames = self.device.rx_stats().frames;
+        if frames != self.health.frames {
+            self.health.frames = frames;
+            self.health.last_frame_ms = now_ms;
+        }
 
         let mut requests = Requests::default();
         self.calls.answer_max = self
@@ -780,6 +946,7 @@ impl OrionLink {
                 continue;
             };
             let args = core::str::from_utf8(&args).unwrap_or("\u{FFFD}");
+            self.health.calls.push(spec.name);
             let result = self.calls.answer(spec.name, args);
             let then = match spec.name {
                 _ if result.is_err() => Then::Nothing,
@@ -811,6 +978,7 @@ impl OrionLink {
             });
         }
         requests.locate = core::mem::take(&mut self.calls.locate);
+        self.store_settings();
 
         self.device.link.poll(now_ms);
         while let Some(event) = self.device.link.next_event() {
@@ -825,7 +993,17 @@ impl OrionLink {
                 Event::Disconnected => {
                     self.connected = false;
                     self.answers.clear();
-                    crate::log!("[orion] disconnected");
+                    let rx = self.device.rx_stats();
+                    crate::log!(
+                        "[orion] disconnected: the last frame from the host came {} ms ago; {} frames in, {} CRC \
+                         errors, {} framing errors, {} overflows{}",
+                        now_ms.wrapping_sub(self.health.last_frame_ms),
+                        rx.frames,
+                        rx.crc_errors,
+                        rx.framing_errors,
+                        rx.overflows,
+                        self.health.notes(port)
+                    );
                 }
                 Event::Rejected(reason) => {
                     crate::log!("[orion] rejected: {reason:?}");
@@ -881,6 +1059,8 @@ impl OrionLink {
             && self.publish(TOPIC_BOARD, time_ns, self.calls.board_json(), port)
         {
             self.calls.board_dirty = false;
+            // A host has had the panic's text: it is served once.
+            self.calls.last_panic = None;
         }
         if self.calls.settings_dirty
             && self.publish(TOPIC_SETTINGS, time_ns, self.calls.settings_json(), port)
@@ -894,12 +1074,13 @@ impl OrionLink {
             };
         }
 
-        // The restart waits until its answer has left the port, and so does the bench build's panic.
-        if self.restart_sent && self.tx_pos == self.tx_len {
+        // The restart waits until its answer has left the board, and so does the bench build's panic.
+        let gone = self.tx_pos == self.tx_len && port.sent();
+        if self.restart_sent && gone {
             requests.restart = true;
         }
         #[cfg(feature = "bench-panic")]
-        if self.panic_sent && self.tx_pos == self.tx_len {
+        if self.panic_sent && gone {
             panic!("support.panic: a panic asked for on purpose (a bench build)");
         }
         requests
@@ -1277,7 +1458,18 @@ mod tests {
                         });
                         self.wire.to_board.extend(done);
                     }
-                    kind::HELLO | kind::PONG | kind::TOPIC_DECLARE => {}
+                    kind::TOPIC_DECLARE => {
+                        // The host takes every topic, as Atlas's board page does.
+                        let opened = self.host.frame(&orion_msg_topics::Opened {
+                            request_seq: sent.seq(),
+                            handle: u32::from(sent.seq()),
+                            shared_memory: false,
+                            ring_bytes: 0,
+                            boot: 0,
+                        });
+                        self.wire.to_board.extend(opened);
+                    }
+                    kind::HELLO | kind::PONG => {}
                     _ => rest.push(sent),
                 }
             }
@@ -1338,13 +1530,63 @@ mod tests {
         assert!(calls.answer("support.panic", "").is_err());
     }
 
+    /// A panic that ended the boot before is said in the journal and served once as the `board` topic's
+    /// `last_panic`: the first sample a host gets has it, the next ones do not.
+    #[test]
+    fn the_panic_before_the_restart_is_served_once_as_last_panic() {
+        let _log = crate::log::test_guard();
+        let mut link = OrionLink::new(ID, None);
+        link.previous_boot_panicked("panicked at src/orion.rs:42:9:\nsupport.panic\nbacktrace: 0x42001234".into());
+        let mut said = false;
+        crate::log::for_each_after(0, usize::MAX, |line| {
+            said |= line.text.contains("previous boot panicked: panicked at src/orion.rs:42:9:");
+        });
+        assert!(said, "the journal says it");
+
+        let mut host = TestHost {
+            host: orion_device_host::Host::default(),
+            wire: Wire::default(),
+            now: 0,
+            registered: 0,
+        };
+        host.pass(&mut link);
+        let welcome = host.host.welcome();
+        host.wire.to_board.extend(welcome);
+        let mut board_samples = Vec::new();
+        for i in 0..800 {
+            if i == 400 {
+                // Something that changes the board's entry: it is published again.
+                link.calls.board_dirty = true;
+            }
+            for sent in host.pass(&mut link).1 {
+                if sent.kind() == orion_wire::kind::TOPIC_SAMPLE {
+                    let sample: orion_msg_topics::Sample<'_> = sent.body();
+                    let data = String::from_utf8(sample.payload.0.to_vec()).expect("UTF-8");
+                    if data.contains("\"shown\"") {
+                        board_samples.push(data);
+                    }
+                }
+            }
+        }
+        assert!(board_samples.len() >= 2, "{board_samples:?}");
+        let text = json::member(&board_samples[0], "last_panic").and_then(json::as_str);
+        assert_eq!(
+            text.as_deref(),
+            Some("panicked at src/orion.rs:42:9:\nsupport.panic\nbacktrace: 0x42001234")
+        );
+        assert!(
+            board_samples[1..].iter().all(|data| !data.contains("last_panic")),
+            "served once: {board_samples:?}"
+        );
+    }
+
     /// A bench build's `support.panic` is served, answers, and panics once the answer is out.
     #[cfg(feature = "bench-panic")]
     #[test]
     fn support_panic_answers_then_panics_once_its_answer_is_out() {
         use std::panic::{AssertUnwindSafe, catch_unwind};
 
-        let mut link = OrionLink::new(ID);
+        let mut link = OrionLink::new(ID, None);
         assert!(link.served.iter().any(|call| call.name == "support.panic"));
         let mut host = TestHost {
             host: orion_device_host::Host::default(),
@@ -1398,9 +1640,25 @@ mod tests {
         );
     }
 
+    /// The link keeps the user's settings itself: a loop that serves nothing but the link (the P4's camera loop)
+    /// keeps a change, and the next link on the same store starts with it.
+    #[test]
+    fn the_link_keeps_the_settings_whatever_loop_serves_it() {
+        let store = crate::stored::MemoryStore::default();
+        let mut link = OrionLink::new(ID, Some(Box::new(store.clone())));
+        assert_eq!(link.calls.brightness(), 100);
+        assert!(link.calls.answer("settings.set", r#"{"brightness":20}"#).is_ok());
+        link.service(&mut Wire::default(), 10);
+        assert_eq!(store.bytes(), br#"{"brightness":20}"#);
+
+        let after_restart = OrionLink::new(ID, Some(Box::new(store.clone())));
+        assert_eq!(after_restart.calls.brightness(), 20);
+        assert!(after_restart.calls.settings_json().contains(r#""brightness":20"#));
+    }
+
     #[test]
     fn a_host_finds_the_board_registers_its_calls_and_runs_them_over_the_wire() {
-        let mut link = OrionLink::new(ID);
+        let mut link = OrionLink::new(ID, None);
         let mut host = TestHost {
             host: orion_device_host::Host::default(),
             wire: Wire::default(),
@@ -1480,5 +1738,426 @@ mod tests {
             restart |= host.pass(&mut link).0.restart;
         }
         assert!(restart, "the restart comes once its answer has gone");
+    }
+
+    /// A UART as the ESP32-P4's UART0 is, the host at its other end: 128-byte hardware FIFOs each way on a line
+    /// of 115200 baud (11.52 bytes a millisecond), and the receive FIFO's oldest byte waiting in an async FIFO its
+    /// count leaves out (`boards/P4-UART.md`). With `interrupt`, the board's port as it is now: the port's
+    /// interrupt and the loop pump the FIFOs through [`crate::serial::UartRings`]. Without, the port as it was:
+    /// the loop reads while the count says a byte is there, and fills the transmit FIFO, when it comes by.
+    struct Uart {
+        interrupt: bool,
+        /// The milliseconds the line has run.
+        now: u32,
+        /// What the host wrote and the line has not carried yet.
+        from_host: VecDeque<u8>,
+        hw: UartHw,
+        rings: Box<crate::serial::UartRings<8192, 8192>>,
+        rx_idle_ms: u32,
+        to_host: Vec<u8>,
+        /// Bytes from the host that found the receive FIFO full: gone.
+        lost: usize,
+        /// The line's credit each way, in hundredths of a byte.
+        credit_in: u32,
+        credit_out: u32,
+    }
+
+    /// The UART's hardware: the counted receive FIFO, the one-byte async FIFO after it, the transmit FIFO.
+    #[derive(Default)]
+    struct UartHw {
+        rx_fifo: VecDeque<u8>,
+        rx_async: Option<u8>,
+        tx_fifo: VecDeque<u8>,
+    }
+
+    impl UartHw {
+        /// The async FIFO takes the oldest byte when it is empty.
+        fn move_up(&mut self) {
+            if self.rx_async.is_none() {
+                self.rx_async = self.rx_fifo.pop_front();
+            }
+        }
+    }
+
+    impl crate::serial::UartFifos for UartHw {
+        fn rx_count(&self) -> usize {
+            self.rx_fifo.len()
+        }
+        fn rx_uncounted(&self) -> bool {
+            self.rx_async.is_some()
+        }
+        fn rx_take(&mut self) -> u8 {
+            let byte = self.rx_async.take().expect("a byte to take");
+            self.move_up();
+            byte
+        }
+        fn tx_queued(&self) -> usize {
+            self.tx_fifo.len()
+        }
+        fn tx_capacity(&self) -> usize {
+            UART_FIFO
+        }
+        fn tx_put(&mut self, byte: u8) {
+            self.tx_fifo.push_back(byte);
+        }
+    }
+
+    /// The UART's hardware FIFOs; the receive FIFO's interrupt threshold; the transmit FIFO's.
+    const UART_FIFO: usize = 128;
+    const UART_RX_FULL_AT: usize = 64;
+    const UART_TX_EMPTY_AT: usize = 32;
+    /// 115200 baud, ten bits a byte, in hundredths of a byte a millisecond.
+    const UART_CENTIBYTES_PER_MS: u32 = 1152;
+
+    impl Uart {
+        fn new(interrupt: bool) -> Self {
+            Self {
+                interrupt,
+                now: 0,
+                from_host: VecDeque::new(),
+                hw: UartHw::default(),
+                rings: Box::new(crate::serial::UartRings::new()),
+                rx_idle_ms: 0,
+                to_host: Vec::new(),
+                lost: 0,
+                credit_in: 0,
+                credit_out: 0,
+            }
+        }
+
+        /// A millisecond of the line, each way, and the interrupt when it is due.
+        fn millisecond(&mut self) {
+            self.now += 1;
+            self.credit_in += UART_CENTIBYTES_PER_MS;
+            let mut arrived = false;
+            while self.credit_in >= 100 {
+                let Some(byte) = self.from_host.pop_front() else {
+                    self.credit_in = self.credit_in.min(100);
+                    break;
+                };
+                self.credit_in -= 100;
+                arrived = true;
+                if self.hw.rx_fifo.len() < UART_FIFO {
+                    self.hw.rx_fifo.push_back(byte);
+                    self.hw.move_up();
+                } else {
+                    self.lost += 1;
+                }
+            }
+            self.credit_out += UART_CENTIBYTES_PER_MS;
+            while self.credit_out >= 100 {
+                let Some(byte) = self.hw.tx_fifo.pop_front() else {
+                    self.credit_out = self.credit_out.min(100);
+                    break;
+                };
+                self.credit_out -= 100;
+                self.to_host.push(byte);
+            }
+            if self.interrupt {
+                self.rx_idle_ms = if arrived { 0 } else { self.rx_idle_ms + 1 };
+                // `rxfifo_full` at the threshold, `rxfifo_tout` once the line has been quiet a while: both by the
+                // count, which leaves the async FIFO's byte out. `txfifo_empty` while bytes wait to go.
+                let rx_due = self.hw.rx_fifo.len() >= UART_RX_FULL_AT
+                    || (self.rx_idle_ms >= 1 && !self.hw.rx_fifo.is_empty());
+                let tx_due = self.hw.tx_fifo.len() < UART_TX_EMPTY_AT && !self.rings.sent(&self.hw);
+                if rx_due || tx_due {
+                    self.rings.pump(&mut self.hw);
+                }
+            }
+        }
+    }
+
+    impl SerialPort for Uart {
+        fn read(&mut self, buf: &mut [u8]) -> usize {
+            if self.interrupt {
+                self.rings.pump(&mut self.hw);
+                return self.rings.read(buf);
+            }
+            // The port as it was: while the count says a byte is there.
+            let mut n = 0;
+            while n < buf.len() && !self.hw.rx_fifo.is_empty() {
+                buf[n] = crate::serial::UartFifos::rx_take(&mut self.hw);
+                n += 1;
+            }
+            n
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> usize {
+            if self.interrupt {
+                let n = self.rings.write(bytes);
+                self.rings.pump(&mut self.hw);
+                return n;
+            }
+            let n = bytes.len().min(UART_FIFO - self.hw.tx_fifo.len());
+            self.hw.tx_fifo.extend(&bytes[..n]);
+            n
+        }
+
+        fn sent(&self) -> bool {
+            !self.interrupt || self.rings.sent(&self.hw)
+        }
+
+        fn stats(&self) -> Option<crate::serial::UartStats> {
+            self.interrupt.then(|| self.rings.stats())
+        }
+    }
+
+    /// The P4's camera loop as it serves the link, once a frame: its frames mostly 16 ms and now and then longer,
+    /// and a frame the camera does not deliver takes the capture's whole 250 ms wait.
+    const CAMERA_FRAMES_MS: [u32; 12] = [16, 16, 17, 16, 24, 16, 16, 33, 250, 250, 250, 16];
+
+    /// The camera loop's telemetry, as the P4 gives it once a second.
+    fn camera_telemetry(now_ms: u32) -> String {
+        crate::Telemetry {
+            seq: now_ms / 1000,
+            fps_x10: 637,
+            avg_us: 15_720,
+            p50_us: 15_770,
+            p90_us: 15_770,
+            p99_us: 16_100,
+            max_us: 33_000,
+            tags: 1,
+            heap_used_kb: 230,
+            heap_free_kb: 12_337,
+            sram_free_kb: Some(18),
+            psram_free_kb: Some(12_300),
+            temp_c_x10: Some(452),
+            imu_euler_x10: None,
+            uptime_s: now_ms / 1000,
+            camera: "ov5647",
+        }
+        .board_fast_json(u64::from(now_ms))
+    }
+
+    /// What came of `calls` calls run one after another through the camera loop's dispatch on `uart`: each call's
+    /// outcome (an `Err` of "no answer" when none came within 5 s) and how long it took in milliseconds, and
+    /// whether the session held throughout.
+    fn run_calls_through_the_camera_loop(
+        uart: &mut Uart,
+        calls: &[(&str, &str)],
+    ) -> (Vec<(Result<String, String>, u32)>, bool) {
+        use orion_wire::kind;
+        let mut link = OrionLink::new(ID, None);
+        // The host writes with the test host; it reads with a decoder that holds the board's longest frame, as
+        // Orion's does (the test host's reads 1 KiB).
+        let mut host = orion_device_host::Host::default();
+        let mut decoder = orion_wire::StreamDecoder::<8192>::default();
+        let mut next_frame = 0u32;
+        let mut frame = 0usize;
+        let mut next_ping = 2000u32;
+        let mut next_telemetry = 0u32;
+        let mut registered = 0usize;
+        let mut samples = 0usize;
+        let mut results: Vec<(u64, Result<String, String>)> = Vec::new();
+        let mut held = true;
+        let mut was_connected = false;
+        // A millisecond of everything: the line, the loop's frame when it is due, the host.
+        let mut step = |uart: &mut Uart,
+                        link: &mut OrionLink,
+                        host: &mut orion_device_host::Host,
+                        registered: &mut usize,
+                        samples: &mut usize,
+                        results: &mut Vec<(u64, Result<String, String>)>| {
+            uart.millisecond();
+            let now = uart.now;
+            if now >= next_frame {
+                link.service(uart, now);
+                if now >= next_telemetry {
+                    next_telemetry = now + 1000;
+                    link.set_telemetry(camera_telemetry(now), Vec::new());
+                }
+                next_frame = now + CAMERA_FRAMES_MS[frame % CAMERA_FRAMES_MS.len()];
+                frame += 1;
+                if was_connected && !link.connected() {
+                    held = false;
+                }
+                was_connected |= link.connected();
+            }
+            if now >= next_ping {
+                next_ping = now + 2000;
+                let ping = host.frame(&orion_msg_session::Ping {
+                    now_ms: u64::from(now),
+                });
+                uart.from_host.extend(ping);
+            }
+            let mut heard = Vec::new();
+            for byte in core::mem::take(&mut uart.to_host) {
+                if let Ok(Some(view)) = decoder.push(byte) {
+                    heard.push(orion_device_host::Sent::of(&view));
+                }
+            }
+            for sent in heard {
+                match sent.kind() {
+                    kind::PING => {
+                        let ping: orion_msg_session::Ping = sent.body();
+                        let pong = host.frame(&orion_msg_session::Pong {
+                            now_ms: ping.now_ms,
+                        });
+                        uart.from_host.extend(pong);
+                    }
+                    kind::ACTION_REGISTER => {
+                        *registered += 1;
+                        let done = host.frame(&orion_msg_actions::Registered {
+                            request_seq: sent.seq(),
+                        });
+                        uart.from_host.extend(done);
+                    }
+                    kind::TOPIC_SAMPLE => *samples += 1,
+                    kind::TOPIC_DECLARE => {
+                        // Atlas's board page and the bench take every topic.
+                        let opened = host.frame(&orion_msg_topics::Opened {
+                            request_seq: sent.seq(),
+                            handle: u32::from(sent.seq()),
+                            shared_memory: false,
+                            ring_bytes: 0,
+                            boot: 0,
+                        });
+                        uart.from_host.extend(opened);
+                    }
+                    kind::ACTION_RESULT => {
+                        let result: orion_msg_actions::ActionResult<'_> = sent.body();
+                        let outcome = match format!("{:?}", result.outcome).as_str() {
+                            "Succeeded" => {
+                                Ok(String::from_utf8(result.output.0.to_vec()).expect("UTF-8"))
+                            }
+                            _ => Err(result.detail.to_string()),
+                        };
+                        results.push((result.call, outcome));
+                    }
+                    _ => {}
+                }
+            }
+        };
+
+        // The host's welcome, as Orion gives it: a heartbeat of 2 s (so the board leaves a session it has not
+        // heard from in 6 s), and frames longer than the board's.
+        for _ in 0..50 {
+            step(uart, &mut link, &mut host, &mut registered, &mut samples, &mut results);
+        }
+        let welcome = host.frame(&orion_msg_session::Welcome {
+            node: "local-server".parse().expect("name"),
+            session: 7,
+            heartbeat_ms: 2000,
+            max_frame: 65_536,
+            revision: 1,
+            idle_ms: 0,
+            level: orion_wire::INTERFACE_LEVEL,
+        });
+        uart.from_host.extend(welcome);
+        for _ in 0..20_000 {
+            step(uart, &mut link, &mut host, &mut registered, &mut samples, &mut results);
+            if registered == link.served.len() {
+                break;
+            }
+        }
+        assert_eq!(registered, link.served.len(), "every call is registered");
+
+        let mut outcomes = Vec::new();
+        for (i, (name, args)) in calls.iter().enumerate() {
+            let call = 100 + i as u64;
+            let claim = host.frame(&orion_msg_actions::Claim {
+                call,
+                name: name.parse().expect("a name"),
+                target: orion_msg_actions::Target::Resource(link.name().parse().expect("a name")),
+                args: orion_wire::Bytes(args.as_bytes()),
+                deadline_ms: 15_000,
+                caller: "helios-api:atlas-board-page",
+                session: 1,
+                detached: false,
+                kept: false,
+            });
+            uart.from_host.extend(claim);
+            let sent_at = uart.now;
+            let mut outcome = Err("no answer".to_string());
+            for _ in 0..5000 {
+                step(uart, &mut link, &mut host, &mut registered, &mut samples, &mut results);
+                if let Some(at) = results.iter().position(|(id, _)| *id == call) {
+                    outcome = results.remove(at).1;
+                    break;
+                }
+            }
+            outcomes.push((outcome, uart.now - sent_at));
+        }
+        // The telemetry went on all along: a sample at least every other second.
+        assert!(
+            samples >= (uart.now / 2000) as usize,
+            "{samples} samples in {} ms",
+            uart.now
+        );
+        (outcomes, held)
+    }
+
+    /// The calls a board page and a bench run make, journal pages among them, over and over.
+    fn many_calls() -> Vec<(&'static str, &'static str)> {
+        let round = [
+            ("board.journal", r#"{"lines":300}"#),
+            ("board.locate", ""),
+            ("snapshot", "{}"),
+            ("board.logs.fetch", "{}"),
+            ("board.journal.units", ""),
+            ("support.logs", "{}"),
+            ("settings.set", r#"{"brightness":50}"#),
+            ("board.journal", r#"{"lines":2}"#),
+        ];
+        round.iter().copied().cycle().take(80).collect()
+    }
+
+    /// Through the camera loop's dispatch on the P4's UART, every call answers, journal pages and all, and the
+    /// session holds: the port's interrupt keeps up with the line however long the loop's frames are, and takes
+    /// the byte the receive FIFO's count leaves out, so no call waits for the host's next frame.
+    #[test]
+    fn the_camera_loop_answers_every_call_on_the_p4_uart() {
+        let _log = crate::log::test_guard();
+        for i in 0..(crate::log::LOG_BYTES / crate::log::LINE_MAX + 4) {
+            crate::log!("camera-loop {i:04} {}", "c".repeat(crate::log::LINE_MAX));
+        }
+        let calls = many_calls();
+        let mut uart = Uart::new(true);
+        let (outcomes, held) = run_calls_through_the_camera_loop(&mut uart, &calls);
+        for ((name, _), (outcome, ms)) in calls.iter().zip(&outcomes) {
+            if outcome.is_err() {
+                let mut said = Vec::new();
+                crate::log::for_each_after(0, usize::MAX, |line| {
+                    if line.text.contains("[orion]") || line.text.contains("WARN") {
+                        said.push(line.text.clone());
+                    }
+                });
+                panic!("{name}: {outcome:?} after {ms} ms; lost {}; board said {said:?}", uart.lost);
+            }
+            // The longest answers (a journal page of 4 KiB) take a third of a second on the line, and a pass can
+            // wait on the camera for a quarter: nothing waits on the host's next frame (2 s).
+            assert!(*ms < 1000, "{name} took {ms} ms");
+        }
+        assert!(held, "the session held");
+        assert_eq!(uart.lost, 0, "no byte from the host was lost");
+        assert_eq!(uart.rings.stats().lost, 0);
+        assert!(uart.rings.stats().uncounted > 0, "the async FIFO's bytes were taken");
+    }
+
+    /// The fault the bench found on the P4 (dev.1141): read by the receive FIFO's count alone, the last byte of each
+    /// host frame (its delimiter) waits in the async FIFO until the host sends again, so each call waits for the
+    /// host's next frame (its pings and its pongs to the board's, each 2 s apart). Through the interrupt and its
+    /// pump, the same calls answer in the loop's next pass: at most one camera frame, 250 ms when the camera
+    /// misses one.
+    #[test]
+    fn a_p4_uart_read_by_its_count_alone_holds_each_call_until_the_host_sends_again() {
+        let _log = crate::log::test_guard();
+        let calls: Vec<(&str, &str)> = core::iter::repeat_n(("board.locate", ""), 10).collect();
+        let took = |interrupt: bool| {
+            let mut uart = Uart::new(interrupt);
+            let (outcomes, _) = run_calls_through_the_camera_loop(&mut uart, &calls);
+            outcomes
+                .into_iter()
+                .map(|(outcome, ms)| {
+                    assert!(outcome.is_ok(), "{outcome:?}");
+                    ms
+                })
+                .collect::<Vec<u32>>()
+        };
+        let mut by_count = took(false);
+        by_count.sort_unstable();
+        assert!(by_count[by_count.len() / 2] > 500, "held back: {by_count:?}");
+        let pumped = took(true);
+        assert!(pumped.iter().all(|&ms| ms < 300), "in the next pass: {pumped:?}");
     }
 }

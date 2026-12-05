@@ -35,6 +35,12 @@ esp-ws2812 = ["dep:esp-hal", "dep:lemnos-driver-ws2812"]
 esp-usb-serial-jtag = ["dep:esp-hal"]
 # The chip's id (its factory MAC) and restart.
 esp-system = ["dep:esp-hal"]
+# The panic handler: the panic's text kept across the restart in RTC fast memory (`esp::panic`), printed on the
+# port, then a restart. The board crate's esp-backtrace and esp-println dependencies name the chip and the port.
+esp-panic = ["esp-system", "dep:esp-backtrace", "dep:esp-println"]
+# The heaps' free bytes and largest free block, for the journal (`esp::memory`). The board crate's esp-alloc
+# dependency names the chip.
+esp-memory = ["dep:esp-alloc"]
 # A screen backlight dimmed by the LEDC's PWM (`esp::PwmBacklight`), on chips whose esp-hal has the LEDC.
 esp-ledc = ["dep:esp-hal"]
 # The settings a user chose, kept in the image's `nvs` partition (`esp::settings_store`). The board crate's
@@ -52,8 +58,11 @@ eidos-aruco = { workspace = true }
 eidos-core = { workspace = true }
 eidos-detectors = { workspace = true }
 eidos-frame = { workspace = true }
+esp-alloc = { version = "0.11.0", optional = true }
+esp-backtrace = { version = "0.20.0", optional = true, default-features = false }
 esp-bootloader-esp-idf = { version = "0.6.0", optional = true }
 esp-hal = { version = "1.2.3", optional = true, features = ["unstable"] }
+esp-println = { version = "0.18.0", optional = true, default-features = false }
 esp-storage = { version = "0.10.0", optional = true }
 lemnos-contract-display = { workspace = true, optional = true }
 lemnos-driver-st7789 = { workspace = true, optional = true }
@@ -71,4 +80,5 @@ critical-section = { version = "1.2.0", features = ["std"] }
 orion-device-host = { workspace = true }
 orion-msg-actions = { workspace = true }
 orion-msg-session = { workspace = true }
+orion-msg-topics = { workspace = true }
 orion-wire = { workspace = true }

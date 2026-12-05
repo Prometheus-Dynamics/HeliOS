@@ -5,6 +5,7 @@ use embedded_hal::delay::DelayNs;
 use esp_alloc::MemoryCapability;
 use esp_hal::delay::Delay;
 use esp32p4::UART0;
+use helios_mcu::serial::{UartFifos, UartRings, UartStats};
 use helios_mcu::{
     Board, Clock, HeapUse, OrionLink, SerialPort, dashboard::BoardCaps, esp::EspClock,
 };
@@ -14,8 +15,6 @@ use crate::{BOARD_CAPS, L2_HEAP_BYTES, PSRAM_HEAP_BYTES, PSRAM_STATIC_BYTES, rea
 
 /// The drivers `main` brought up.
 pub struct P4Board<'d> {
-    /// The settings a user chose, kept in the `nvs` partition (`None`: the image has none).
-    pub settings: Option<helios_mcu::stored::Stored<helios_mcu::esp::EspFlash>>,
     pub screen: DsiScreen<'d>,
     pub delay: Delay,
 }
@@ -42,14 +41,6 @@ impl<'d> Board for P4Board<'d> {
 
     fn screen(&mut self) -> &mut DsiScreen<'d> {
         &mut self.screen
-    }
-
-    fn load_settings(&mut self, buf: &mut [u8]) -> usize {
-        self.settings.as_mut().map_or(0, |store| store.load(buf))
-    }
-
-    fn store_settings(&mut self, bytes: &[u8]) -> bool {
-        self.settings.as_mut().is_some_and(|store| store.store(bytes))
     }
 
     fn delay_us(&mut self, us: u32) {
@@ -84,6 +75,14 @@ impl<'d> Board for P4Board<'d> {
         Uart0.write(bytes)
     }
 
+    fn serial_sent(&self) -> bool {
+        Uart0.sent()
+    }
+
+    fn serial_stats(&self) -> Option<UartStats> {
+        Uart0.stats()
+    }
+
     fn restart(&mut self) {
         helios_mcu::esp::system::restart()
     }
@@ -93,36 +92,131 @@ impl<'d> Board for P4Board<'d> {
     }
 }
 
-/// UART0, the board's link to the computer through the CH343P on the Type-C port, polled through its FIFOs:
-/// reads what came, writes what the transmit FIFO has room for, never waiting. The camera loop serves the
-/// board's Orion link on it as the core loop does.
+/// UART0, the board's link to the computer through the CH343P on the Type-C port. Its interrupt moves the bytes
+/// between the 128-byte hardware FIFOs and two rings at the line's pace, so a long camera frame loses nothing and
+/// holds nothing back; the loop reads and writes the rings, and pumps too, so a byte that raised no interrupt
+/// still comes within a pass. Never waits. Bring it up with [`Uart0::start`] before the link first speaks.
 pub struct Uart0;
+
+/// The rings between UART0's FIFOs and the loop: room for the longest frame each way, and more.
+static UART0_RINGS: UartRings<8192, 8192> = UartRings::new();
 
 /// The transmit FIFO's size, in bytes.
 const UART0_TX_FIFO: usize = 128;
+/// The receive FIFO's interrupt: at this many bytes, or once the line has been quiet this many bit times.
+const UART0_RX_FULL_AT: u8 = 64;
+const UART0_RX_IDLE_BITS: u16 = 20;
+/// The transmit FIFO's interrupt: under this many bytes.
+const UART0_TX_EMPTY_AT: u8 = 32;
+
+/// UART0's FIFOs through its registers.
+struct Uart0Fifos;
+
+fn uart0() -> &'static esp32p4::uart0::RegisterBlock {
+    // SAFETY: UART0 is the link's alone; its interrupt and the loop touch it only inside `UartRings::pump_locked`
+    // (and `Uart0::start`, before the interrupt is on).
+    unsafe { &*UART0::ptr() }
+}
+
+impl UartFifos for Uart0Fifos {
+    fn rx_count(&self) -> usize {
+        usize::from(uart0().status().read().rxfifo_cnt().bits())
+    }
+
+    /// The P4's receive path ends in an async FIFO the count leaves out (`boards/P4-UART.md`): a byte waits there
+    /// while it is not empty.
+    fn rx_uncounted(&self) -> bool {
+        uart0().afifo_status().read().rx_afifo_empty().bit_is_clear()
+    }
+
+    fn rx_take(&mut self) -> u8 {
+        uart0().fifo().read().rxfifo_rd_byte().bits()
+    }
+
+    fn tx_queued(&self) -> usize {
+        usize::from(uart0().status().read().txfifo_cnt().bits())
+    }
+
+    fn tx_capacity(&self) -> usize {
+        UART0_TX_FIFO
+    }
+
+    fn tx_put(&mut self, byte: u8) {
+        // SAFETY: any byte is a valid value of the FIFO's data field.
+        uart0().fifo().write(|w| unsafe { w.rxfifo_rd_byte().bits(byte) });
+    }
+}
+
+/// Pumps, and asks for the transmit FIFO's interrupt while bytes wait to go.
+fn uart0_pump() {
+    critical_section::with(|_| {
+        let waiting = UART0_RINGS.pump(&mut Uart0Fifos);
+        uart0().int_ena().modify(|_, w| w.txfifo_empty().bit(waiting));
+    });
+}
+
+extern "C" fn uart0_interrupt() {
+    uart0_pump();
+    uart0().int_clr().write(|w| {
+        w.rxfifo_full().clear_bit_by_one();
+        w.rxfifo_tout().clear_bit_by_one();
+        w.rxfifo_ovf().clear_bit_by_one();
+        w.txfifo_empty().clear_bit_by_one()
+    });
+}
+
+impl Uart0 {
+    /// Sets the FIFOs' interrupts and binds UART0's interrupt on this core. The line's settings stay as the ROM
+    /// left them (115200 8N1), as the host expects.
+    pub fn start() {
+        let uart = uart0();
+        uart.conf1().modify(|_, w| unsafe {
+            w.rxfifo_full_thrhd().bits(UART0_RX_FULL_AT);
+            w.txfifo_empty_thrhd().bits(UART0_TX_EMPTY_AT)
+        });
+        uart.tout_conf().modify(|_, w| unsafe {
+            w.rx_tout_en().set_bit();
+            w.rx_tout_thrhd().bits(UART0_RX_IDLE_BITS)
+        });
+        // The UART's own clock takes register changes on an update.
+        uart.reg_update().write(|w| w.reg_update().set_bit());
+        while uart.reg_update().read().reg_update().bit_is_set() {}
+        uart.int_clr().write(|w| unsafe { w.bits(u32::MAX) });
+        uart.int_ena().modify(|_, w| {
+            w.rxfifo_full().set_bit();
+            w.rxfifo_tout().set_bit();
+            w.rxfifo_ovf().set_bit()
+        });
+        esp_hal::interrupt::bind_handler(
+            esp_hal::peripherals::Interrupt::UART0,
+            esp_hal::interrupt::InterruptHandler::new(uart0_interrupt, esp_hal::interrupt::Priority::Priority1),
+        );
+    }
+
+    /// Stops UART0's interrupt, for a panic's text: it is written to the FIFO directly from then on.
+    pub fn stop() {
+        uart0().int_ena().write(|w| unsafe { w.bits(0) });
+    }
+}
 
 impl SerialPort for Uart0 {
     fn read(&mut self, buf: &mut [u8]) -> usize {
-        // SAFETY: only the loop reads UART0's receive FIFO.
-        let uart = unsafe { &*UART0::ptr() };
-        let mut n = 0;
-        while n < buf.len() && uart.status().read().rxfifo_cnt().bits() != 0 {
-            buf[n] = uart.fifo().read().rxfifo_rd_byte().bits();
-            n += 1;
-        }
-        n
+        uart0_pump();
+        UART0_RINGS.read(buf)
     }
 
     fn write(&mut self, bytes: &[u8]) -> usize {
-        // SAFETY: only the loop writes UART0's transmit FIFO.
-        let uart = unsafe { &*UART0::ptr() };
-        let queued = usize::from(uart.status().read().txfifo_cnt().bits());
-        let n = bytes.len().min(UART0_TX_FIFO.saturating_sub(queued));
-        for &b in &bytes[..n] {
-            // SAFETY: any byte is a valid value of the FIFO's data field.
-            uart.fifo().write(|w| unsafe { w.rxfifo_rd_byte().bits(b) });
-        }
+        let n = UART0_RINGS.write(bytes);
+        uart0_pump();
         n
+    }
+
+    fn sent(&self) -> bool {
+        UART0_RINGS.sent(&Uart0Fifos)
+    }
+
+    fn stats(&self) -> Option<UartStats> {
+        Some(UART0_RINGS.stats())
     }
 }
 

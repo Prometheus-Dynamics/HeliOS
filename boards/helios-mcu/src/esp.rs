@@ -425,14 +425,124 @@ pub mod system {
         esp_hal::system::software_reset()
     }
 
-    /// What esp-backtrace's `custom-halt` calls once a panic's backtrace is printed on the port: the
-    /// board restarts instead of halting. Orion keeps the printed text as the port's `last_fault` and
-    /// takes the board up again when it says hello after the restart. The wait lets the text leave
-    /// the port's FIFO first.
-    #[unsafe(no_mangle)]
-    pub fn custom_halt() -> ! {
+}
+
+/// A panic: its text (the message, where, and the backtrace's addresses) goes in a record that the restart leaves
+/// in the chip's RTC fast memory, and out on the port the board prints on; then the board restarts. Orion keeps the
+/// printed text as the port's `last_fault`; the next boot takes the record ([`take`], in `OrionLink::new`), says
+/// it in the journal and serves it as the board's `last_panic`.
+#[cfg(feature = "esp-panic")]
+pub mod panic {
+    use core::fmt::Write;
+    use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+
+    use alloc::string::String;
+
+    use crate::panic_record::PanicRecord;
+
+    // SAFETY: a record is plain words and bytes; any bit pattern is a value, which `PanicRecord::take` checks.
+    unsafe impl esp_hal::Persistable for PanicRecord {}
+
+    #[esp_hal::ram(unstable(rtc_fast, persistent))]
+    static mut RECORD: PanicRecord = PanicRecord::empty();
+
+    /// What runs before the text is printed (the board's port stops its interrupt, so the text goes out alone).
+    static BEFORE_TEXT: AtomicPtr<()> = AtomicPtr::new(core::ptr::null_mut());
+    static PANICKING: AtomicBool = AtomicBool::new(false);
+
+    /// Runs `f` before a panic's text is printed.
+    pub fn before_text(f: fn()) {
+        BEFORE_TEXT.store(f as *mut (), Ordering::Release);
+    }
+
+    /// The text of the panic that ended the boot before, once; `None` after a power-on or a clean restart.
+    pub fn take() -> Option<String> {
+        // SAFETY: the record is touched by the boot's start (here, once, before the loops run) and by the
+        // panic handler, which ends the boot.
+        unsafe { (*core::ptr::addr_of_mut!(RECORD)).take() }
+    }
+
+    #[panic_handler]
+    fn panic(info: &core::panic::PanicInfo<'_>) -> ! {
+        // A panic while the text is made (or on the other core meanwhile) restarts at once. A load and a store: the
+        // C3 has no atomic swap, and two cores panicking in the same instant only print twice.
+        if PANICKING.load(Ordering::Acquire) {
+            super::system::restart();
+        }
+        PANICKING.store(true, Ordering::Release);
+        let before = BEFORE_TEXT.load(Ordering::Acquire);
+        if !before.is_null() {
+            // SAFETY: only `before_text` stores here, and only a `fn()`.
+            let f: fn() = unsafe { core::mem::transmute(before) };
+            f();
+        }
+        // SAFETY: the one panic that got here is the record's only user from now on.
+        let record = unsafe { &mut *core::ptr::addr_of_mut!(RECORD) };
+        let mut w = record.writer();
+        let _ = write!(w, "{info}\nbacktrace:");
+        for frame in esp_backtrace::Backtrace::capture().frames() {
+            let _ = write!(w, " 0x{:x}", frame.program_counter());
+        }
+        w.seal();
+        esp_println::println!("\n====================== PANIC ======================\n{}\n", record.text());
+        // esp-println waits for each write to leave the port; the wait lets the host read the last of it.
         esp_hal::delay::Delay::new().delay_millis(200);
-        restart()
+        super::system::restart()
+    }
+}
+
+/// The heaps as the journal tells them: each one's free bytes and its largest free block.
+#[cfg(feature = "esp-memory")]
+pub mod memory {
+    use alloc::format;
+    use alloc::string::String;
+    use core::alloc::{GlobalAlloc, Layout};
+
+    use esp_alloc::{HEAP, MemoryCapability};
+
+    /// The largest block of `caps` memory the heap gives now: found by asking for blocks, halving the step,
+    /// each one given back at once. For a journal line now and then, not for a loop.
+    fn largest_block(caps: MemoryCapability, free: usize) -> usize {
+        let (mut fits, mut step) = (0usize, free.next_power_of_two());
+        while step >= 16 {
+            let size = fits + step;
+            if size <= free
+                && let Ok(layout) = Layout::from_size_align(size, 4)
+            {
+                // SAFETY: a block asked for with `layout` is given back with the same `layout` at once.
+                let block = unsafe { HEAP.alloc_caps(caps.into(), layout) };
+                if !block.is_null() {
+                    unsafe { HEAP.dealloc(block, layout) };
+                    fits = size;
+                }
+            }
+            step /= 2;
+        }
+        fits
+    }
+
+    /// `internal 11 KiB free (largest 9 KiB), psram 12288 KiB free (largest 12280 KiB)`; a board without PSRAM
+    /// leaves it out.
+    pub fn note() -> String {
+        let mut out = String::new();
+        for (name, caps) in [
+            ("internal", MemoryCapability::Internal),
+            ("psram", MemoryCapability::External),
+        ] {
+            let free = HEAP.free_caps(caps.into());
+            if free == 0 && matches!(caps, MemoryCapability::External) {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push_str(", ");
+            }
+            out.push_str(&format!(
+                "{name} {} KiB free (largest {} KiB)",
+                free / 1024,
+                largest_block(caps, free) / 1024
+            ));
+        }
+        out
     }
 }
 
@@ -592,7 +702,10 @@ mod flash_impl {
     /// The settings store, in the first two sectors of the image's `nvs` data partition (nothing else on the board
     /// uses it). `flash` is the chip's flash, made to park the other core during a write on a dual-core chip
     /// (`FlashStorage::multicore_auto_park`). `None` when the partition table has no `nvs` of two sectors or more.
-    pub fn settings_store(mut flash: FlashStorage<'static>) -> Option<Stored<EspFlash>> {
+    /// The board gives it to its Orion link ([`crate::OrionLink::new`]).
+    pub fn settings_store(
+        mut flash: FlashStorage<'static>,
+    ) -> Option<alloc::boxed::Box<dyn crate::SettingsStore>> {
         let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
         let nvs = partitions::read_partition_table(&mut flash, &mut table)
             .ok()?
@@ -601,10 +714,10 @@ mod flash_impl {
         if nvs.len() < 2 * FlashStorage::SECTOR_SIZE {
             return None;
         }
-        Some(Stored::new(EspFlash {
+        Some(alloc::boxed::Box::new(Stored::new(EspFlash {
             base: nvs.offset(),
             flash,
-        }))
+        })))
     }
 }
 

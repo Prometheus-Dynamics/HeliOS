@@ -60,8 +60,6 @@ impl Screen for C3Screen<'_, '_> {
 
 /// The drivers `main` brought up.
 pub struct C3Board<'b, 'd> {
-    /// The settings a user chose, kept in the `nvs` partition (`None`: the image has none).
-    pub settings: Option<helios_mcu::stored::Stored<helios_mcu::esp::EspFlash>>,
     pub screen: C3Screen<'b, 'd>,
     pub tsens: Option<TemperatureSensor<'d>>,
     pub imu: Option<Qmi8658<I2cBus<'b, 'd>>>,
@@ -98,14 +96,6 @@ impl<'b, 'd> Board for C3Board<'b, 'd> {
 
     fn screen(&mut self) -> &mut C3Screen<'b, 'd> {
         &mut self.screen
-    }
-
-    fn load_settings(&mut self, buf: &mut [u8]) -> usize {
-        self.settings.as_mut().map_or(0, |store| store.load(buf))
-    }
-
-    fn store_settings(&mut self, bytes: &[u8]) -> bool {
-        self.settings.as_mut().is_some_and(|store| store.store(bytes))
     }
 
     fn delay_us(&mut self, us: u32) {

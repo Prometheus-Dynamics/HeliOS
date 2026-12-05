@@ -33,6 +33,7 @@ use crate::node_proto::{
     NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60, execute_graph_r8,
 };
 use crate::orion::{Identity, OrionLink, SerialPort};
+use crate::stored::SettingsStore;
 use crate::vision::LiveStepReport;
 #[cfg(any(feature = "vision", feature = "screen"))]
 use crate::vision::BenchRow;
@@ -71,6 +72,14 @@ impl<B: Board> SerialPort for BoardPort<'_, B> {
 
     fn write(&mut self, bytes: &[u8]) -> usize {
         self.0.serial_write(bytes)
+    }
+
+    fn sent(&self) -> bool {
+        self.0.serial_sent()
+    }
+
+    fn stats(&self) -> Option<crate::serial::UartStats> {
+        self.0.serial_stats()
     }
 }
 
@@ -159,48 +168,35 @@ pub struct Modules {
     pub vision: Vision,
 }
 
-/// Runs the board: the startup benchmarks and the dashboard's first paint, then the main loop, forever.
-pub fn run<B: Board, E: Executor>(board: B, exec: E, mem: Memory, modules: Modules) -> ! {
-    let mut core = Core::start(board, exec, mem, modules);
-    loop {
-        core.tick();
-    }
-}
-
-/// [`run`] on the Orion link the board started at boot, for a board whose boot takes longer than a host
-/// waits for its hello.
-pub fn run_with_link<B: Board, E: Executor>(
+/// Runs the board on the Orion link it started at boot ([`OrionLink::for_board`], or [`OrionLink::new`] for a
+/// board whose boot serves the link before its [`Board`] is whole): the startup benchmarks and the dashboard's
+/// first paint, then the main loop, forever.
+pub fn run<B: Board, E: Executor>(
     board: B,
     exec: E,
     mem: Memory,
     modules: Modules,
     link: OrionLink,
 ) -> ! {
-    let mut core = Core::start_with_link(board, exec, mem, modules, link);
+    let mut core = Core::start(board, exec, mem, modules, link);
     loop {
         core.tick();
+    }
+}
+
+impl OrionLink {
+    /// The link of `board`, keeping the user's settings in `settings` ([`OrionLink::new`]).
+    pub fn for_board<B: Board>(
+        board: &mut B,
+        settings: Option<alloc::boxed::Box<dyn SettingsStore>>,
+    ) -> Self {
+        Self::new(identity(board), settings)
     }
 }
 
 /// `rgb` at `percent` of its brightness.
 fn dimmed(rgb: [u8; 3], percent: u8) -> [u8; 3] {
     rgb.map(|c| (u16::from(c) * u16::from(percent.min(100)) / 100) as u8)
-}
-
-/// Takes the settings the board kept as the user's, before the link first speaks.
-fn restore_settings<B: Board>(board: &mut B, link: &mut OrionLink) {
-    let mut buf = [0u8; crate::SETTINGS_STORED_MAX];
-    let n = board.load_settings(&mut buf);
-    if n == 0 {
-        return;
-    }
-    let taken = core::str::from_utf8(&buf[..n])
-        .map_err(|_| alloc::string::String::from("not UTF-8"))
-        .and_then(|text| link.calls.restore_settings(text));
-    match taken {
-        Ok(()) => crate::log!("[MCU] settings kept across the restart taken ({n} bytes)"),
-        Err(error) => crate::log!("WARNING: the kept settings were not taken: {error}"),
-    }
 }
 
 /// The vision module's state: the scene, the pipeline's buffers, the live runner and the pipeline's settings.
@@ -266,24 +262,11 @@ pub struct Core<B: Board, E: Executor> {
 }
 
 impl<B: Board, E: Executor> Core<B, E> {
-    /// Starts the Orion link, runs the startup benchmarks (the link served between their frames), paints the
-    /// dashboard, lights the screen and makes the live runner.
-    pub fn start(mut board: B, exec: E, mem: Memory, modules: Modules) -> Self {
-        let link = OrionLink::new(identity(&mut board));
-        Self::start_with_link(board, exec, mem, modules, link)
-    }
-
-    /// [`Core::start`] on a link the board already started.
-    pub fn start_with_link(
-        mut board: B,
-        exec: E,
-        mem: Memory,
-        modules: Modules,
-        mut link: OrionLink,
-    ) -> Self {
+    /// Runs the startup benchmarks (the board's Orion link served between their frames), paints the dashboard,
+    /// lights the screen and makes the live runner.
+    pub fn start(mut board: B, exec: E, mem: Memory, modules: Modules, mut link: OrionLink) -> Self {
         let clock = board.clock();
         crate::log::set_now_ms(clock.now_us() / 1000);
-        restore_settings(&mut board, &mut link);
         let _ = link.service(&mut BoardPort(&mut board), link_ms(clock.now_us()));
         #[cfg(feature = "vision")]
         let vision = modules.vision;
@@ -470,11 +453,6 @@ impl<B: Board, E: Executor> Core<B, E> {
         if requests.restart {
             crate::log!("[MCU] board={} event=software_restart", B::ID);
             self.board.restart();
-        }
-        if let Some(chosen) = self.link.calls.take_settings_to_store()
-            && !self.board.store_settings(chosen.as_bytes())
-        {
-            crate::log!("WARNING: settings not kept across a restart (no store, or its write failed)");
         }
         if requests.locate {
             crate::log!("[MCU] board={} event=locate", B::ID);
@@ -1068,8 +1046,6 @@ mod tests {
         host_in: VecDeque<u8>,
         host_out: Vec<u8>,
         led: Option<[u8; 3]>,
-        /// The settings the board keeps (`None`: it keeps none).
-        kept: Option<Vec<u8>>,
         button: bool,
         imu: Option<Attitude>,
         imu_reads: Vec<u32>,
@@ -1154,20 +1130,6 @@ mod tests {
         fn set_led(&mut self, rgb: [u8; 3]) {
             self.led = Some(rgb);
         }
-        fn load_settings(&mut self, buf: &mut [u8]) -> usize {
-            let kept = self.kept.as_deref().unwrap_or_default();
-            buf[..kept.len()].copy_from_slice(kept);
-            kept.len()
-        }
-        fn store_settings(&mut self, bytes: &[u8]) -> bool {
-            match self.kept.as_mut() {
-                Some(kept) => {
-                    *kept = bytes.to_vec();
-                    true
-                }
-                None => false,
-            }
-        }
         fn button_pressed(&mut self) -> bool {
             self.button
         }
@@ -1196,6 +1158,23 @@ mod tests {
         Box::leak(vec![0u8; len].into_boxed_slice())
     }
 
+    /// The core on `board`, on a link that keeps no settings.
+    fn start<B: Board, E: Executor>(board: B, exec: E, mem: Memory, modules: Modules) -> Core<B, E> {
+        start_keeping(board, exec, mem, modules, None)
+    }
+
+    /// The core on `board`, on a link that keeps the settings in `store`.
+    fn start_keeping<B: Board, E: Executor>(
+        mut board: B,
+        exec: E,
+        mem: Memory,
+        modules: Modules,
+        store: Option<Box<dyn SettingsStore>>,
+    ) -> Core<B, E> {
+        let link = OrionLink::for_board(&mut board, store);
+        Core::start(board, exec, mem, modules, link)
+    }
+
     /// The modules the build has on: the vision on the rendered `160x120` scene.
     fn modules() -> Modules {
         Modules {
@@ -1219,7 +1198,7 @@ mod tests {
         let mem = Memory {
             scene: leak(40 * 1024),
         };
-        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
+        let mut core = start(CompactBoard::default(), InlineExecutor, mem, modules());
         let board = core.board();
         assert!(
             board.screen.level == 100,
@@ -1258,6 +1237,8 @@ mod tests {
             Some([0x00, 0xFF, 0x50]),
             "both tags of the rendered scene are found"
         );
+        // The fake clock is every test's: the telemetry's second comes after however many ticks it takes.
+        tick_until_telemetry(&mut core);
         let fast = board_fast(&core);
         assert!(fast.contains(r#""tags":2"#), "{fast}");
         assert!(fast.ends_with(r#""pipeline":{"camera":"virtual"}}"#), "{fast}");
@@ -1281,7 +1262,7 @@ mod tests {
         let mem = Memory {
             scene: leak(40 * 1024),
         };
-        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
+        let mut core = start(CompactBoard::default(), InlineExecutor, mem, modules());
         core.tick();
         assert_eq!(core.board().led, Some([0x00, 0xFF, 0x50]));
         assert!(core.link.calls.answer("board.locate", "").is_ok());
@@ -1304,17 +1285,21 @@ mod tests {
         assert_eq!(core.board().screen.level, 100, "the backlight is back on");
     }
 
-    /// The brightness setting dims the LED and the backlight, is kept, and is what the board starts with again.
+    /// The brightness setting dims the LED and the backlight, is kept, and is what the board starts with again,
+    /// whatever modules the build has on (the check runs these tests with each set).
     #[test]
     fn brightness_dims_the_lights_and_is_kept_across_a_restart() {
         let mem = || Memory {
             scene: leak(40 * 1024),
         };
-        let board = CompactBoard {
-            kept: Some(Vec::new()),
-            ..CompactBoard::default()
-        };
-        let mut core = Core::start(board, InlineExecutor, mem(), modules());
+        let kept = crate::stored::MemoryStore::default();
+        let mut core = start_keeping(
+            CompactBoard::default(),
+            InlineExecutor,
+            mem(),
+            modules(),
+            Some(Box::new(kept.clone())),
+        );
         core.tick();
         let full = core.board().led.expect("the LED is set");
         #[cfg(feature = "screen")]
@@ -1328,15 +1313,16 @@ mod tests {
         assert_eq!(core.board().led, Some(dimmed(full, 40)));
         #[cfg(feature = "screen")]
         assert_eq!(core.board().screen.level, 40);
-        let kept = core.board().kept.clone().expect("a board that keeps settings");
-        assert_eq!(kept, br#"{"brightness":40}"#);
+        assert_eq!(kept.bytes(), br#"{"brightness":40}"#);
 
         // A restart: the board starts with what it kept.
-        let board = CompactBoard {
-            kept: Some(kept),
-            ..CompactBoard::default()
-        };
-        let mut core = Core::start(board, InlineExecutor, mem(), modules());
+        let mut core = start_keeping(
+            CompactBoard::default(),
+            InlineExecutor,
+            mem(),
+            modules(),
+            Some(Box::new(kept.clone())),
+        );
         assert_eq!(core.link.calls.brightness(), 40);
         #[cfg(feature = "screen")]
         assert_eq!(core.board().screen.level, 40, "lit at the kept level from the first paint");
@@ -1361,7 +1347,7 @@ mod tests {
             }),
             ..CompactBoard::default()
         };
-        let mut core = Core::start(board, InlineExecutor, mem, modules());
+        let mut core = start(board, InlineExecutor, mem, modules());
         assert_eq!(
             core.board().imu_reads,
             [0],
@@ -1407,7 +1393,7 @@ mod tests {
             }),
             ..CompactBoard::default()
         };
-        let mut core = Core::start(board, TwoCores, mem, modules());
+        let mut core = start(board, TwoCores, mem, modules());
         tick_until_telemetry(&mut core);
         assert!(
             core.cores.core_permille(1).is_some_and(|p| p > 0),
@@ -1432,7 +1418,7 @@ mod tests {
         let mem = Memory {
             scene: leak(Memory::scene_bytes(160, 120) + telemetry_band_bytes(&TallDouble::CAPS)),
         };
-        let mut core = Core::start(FakeBoard::<TallDouble>::default(), TwoCores, mem, modules());
+        let mut core = start(FakeBoard::<TallDouble>::default(), TwoCores, mem, modules());
         let screen = &core.board().screen;
         assert_eq!(
             screen.presented,
@@ -1473,7 +1459,7 @@ mod tests {
     #[test]
     fn a_screen_without_vision_shows_the_chrome_and_the_telemetry() {
         let mem = Memory { scene: leak(0) };
-        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
+        let mut core = start(CompactBoard::default(), InlineExecutor, mem, modules());
         assert!(said_hello(core.board()));
         assert_eq!(core.board().screen.level, 100);
         assert_eq!(core.board().screen.presented, [(0, 0, 320)]);
@@ -1503,7 +1489,7 @@ mod tests {
         let mem = Memory {
             scene: leak(Memory::scene_bytes(160, 120)),
         };
-        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
+        let mut core = start(CompactBoard::default(), InlineExecutor, mem, modules());
         assert!(said_hello(core.board()));
         for _ in 0..3 {
             core.tick();
@@ -1513,6 +1499,8 @@ mod tests {
             Some([0x00, 0xFF, 0x50]),
             "both tags of the rendered scene are found"
         );
+        // The fake clock is every test's: the telemetry's second comes after however many ticks it takes.
+        tick_until_telemetry(&mut core);
         let fast = board_fast(&core);
         assert!(fast.contains(r#""tags":2"#), "{fast}");
         assert!(fast.ends_with(r#""pipeline":{"camera":"virtual"}}"#), "{fast}");
@@ -1522,7 +1510,7 @@ mod tests {
     #[test]
     fn with_neither_module_the_board_serves_its_link_and_its_telemetry() {
         let mem = Memory { scene: leak(0) };
-        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, modules());
+        let mut core = start(CompactBoard::default(), InlineExecutor, mem, modules());
         assert!(said_hello(core.board()));
         tick_until_telemetry(&mut core);
         assert!(core.link.calls.answer("board.locate", "").is_ok());

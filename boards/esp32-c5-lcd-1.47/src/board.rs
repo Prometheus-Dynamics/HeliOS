@@ -21,8 +21,6 @@ const SRAM_TOTAL_KB: u32 = 384;
 
 /// The drivers `main` brought up.
 pub struct C5Board<'d> {
-    /// The settings a user chose, kept in the `nvs` partition (`None`: the image has none).
-    pub settings: Option<helios_mcu::stored::Stored<helios_mcu::esp::EspFlash>>,
     pub screen: St7789Screen<'d>,
     pub led: Ws2812Rmt<'d>,
     pub tsens: C5Tsens<'d>,
@@ -59,14 +57,6 @@ impl<'d> Board for C5Board<'d> {
 
     fn screen(&mut self) -> &mut St7789Screen<'d> {
         &mut self.screen
-    }
-
-    fn load_settings(&mut self, buf: &mut [u8]) -> usize {
-        self.settings.as_mut().map_or(0, |store| store.load(buf))
-    }
-
-    fn store_settings(&mut self, bytes: &[u8]) -> bool {
-        self.settings.as_mut().is_some_and(|store| store.store(bytes))
     }
 
     fn delay_us(&mut self, us: u32) {

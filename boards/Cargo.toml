@@ -46,6 +46,7 @@ orion-device-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git"
 orion-device-host = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "51b190b18ed93654f32ba314942fce95aa3b46fc" }
 orion-msg-actions = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "51b190b18ed93654f32ba314942fce95aa3b46fc" }
 orion-msg-session = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "51b190b18ed93654f32ba314942fce95aa3b46fc" }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "51b190b18ed93654f32ba314942fce95aa3b46fc" }
 orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "51b190b18ed93654f32ba314942fce95aa3b46fc" }
 styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "aa7ea16930668d4f74bc461e5b6a7732970361c0", default-features = false }
 styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "aa7ea16930668d4f74bc461e5b6a7732970361c0", default-features = false }

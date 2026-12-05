@@ -25,12 +25,12 @@ eidos-core = { workspace = true }
 embedded-hal = "1.0.0"
 embedded-hal-bus = "0.3.0"
 esp-alloc = { version = "0.11.0", features = ["esp32s3"] }
-esp-backtrace = { version = "0.20.0", features = ["esp32s3", "panic-handler", "println", "custom-halt"] }  # print the backtrace, then restart (helios-mcu esp::system::custom_halt)
+esp-backtrace = { version = "0.20.0", default-features = false, features = ["esp32s3", "println"] }  # the backtrace for helios-mcu's panic handler (esp::panic)
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3"] }
 esp-hal = { version = "1.2.3", features = ["esp32s3", "unstable"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["esp32s3", "jtag-serial", "colors", "critical-section"] }
 # The modules this board has on (helios-mcu's `screen` and `vision`); the rest are its drivers.
-helios-mcu = { path = "../helios-mcu", features = ["screen", "vision", "esp-clock", "esp-usb-serial-jtag", "esp-system", "esp-flash", "esp-ledc"] }
+helios-mcu = { path = "../helios-mcu", features = ["screen", "vision", "esp-clock", "esp-usb-serial-jtag", "esp-system", "esp-flash", "esp-panic", "esp-memory", "esp-ledc"] }
 lemnos-driver-orientation = { workspace = true }
 lemnos-driver-pcf85063 = { workspace = true }
 lemnos-driver-qmi8658 = { workspace = true }

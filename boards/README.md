@@ -29,10 +29,13 @@ the module each needs. `scripts/api-gen` generates `helios-mcu/src/api.rs` from 
 
 ## A panic
 
-A board that panics prints its backtrace on its port (esp-backtrace) and restarts: never a halt. Each
-board's esp-backtrace has `custom-halt`, and `helios_mcu::esp::system::custom_halt` waits for the text to
-leave the port, then resets the chip. Orion keeps the printed text as the port's `last_fault` and takes
-the board up again when it says hello after the restart.
+A board that panics restarts: never a halt. `helios_mcu::esp::panic` (feature `esp-panic`, on in every board)
+is the panic handler. It writes the panic's text (the message, where, and the backtrace's addresses) to a record in
+the chip's RTC fast memory, which a restart keeps (magic, length, CRC-32, text). It prints the same text on the
+board's port, waits 200 ms for the host to read it, and resets the chip. Orion keeps the printed text as the port's
+`last_fault`. On the next boot the link takes the record once: the journal says "previous boot panicked: …", and
+the board's `board` entry carries the text as `last_panic` until a host has had it. A power-on or a clean restart
+leaves no record.
 
 To see it on the bench, build a board with the feature `bench-panic` (each board crate passes it to
 `helios-mcu`). That build serves one more call, `support.panic`, which answers and then panics. A shipping

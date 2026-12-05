@@ -31,7 +31,9 @@ pub mod json;
 pub mod log;
 pub mod node_proto;
 pub mod orion;
+pub mod panic_record;
 pub mod run;
+pub mod serial;
 pub mod stored;
 pub mod vision;
 
@@ -39,13 +41,14 @@ pub use board::{Attitude, Board, HeapUse, Screen};
 pub use orion::{Identity, OrionLink, SerialPort};
 #[cfg(feature = "vision")]
 pub use run::Vision;
-pub use run::{Executor, Memory, Modules, run, run_with_link};
+pub use run::{Executor, Memory, Modules, run};
+pub use stored::SettingsStore;
 
 /// The board API's modules this build serves, in the description's order: what `/v1/info` and the board's
 /// Orion resource report. The vision module's calls are not answered yet, so `vision` is not among them.
 pub const MODULES: &[api::Module] = &[api::Module::Core, api::Module::Board];
 
-/// The most bytes of settings a board keeps ([`Board::store_settings`]): a user's choices as JSON.
+/// The most bytes of settings a board keeps ([`SettingsStore::store`]): a user's choices as JSON.
 pub const SETTINGS_STORED_MAX: usize = 512;
 
 /// The firmware modules this build has on, for the boot log (`screen,vision`; `-` for none).

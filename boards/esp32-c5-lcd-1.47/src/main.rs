@@ -317,11 +317,7 @@ fn main() -> ! {
     let settings = helios_mcu::esp::settings_store(
         helios_mcu::esp::FlashStorage::new(peripherals.FLASH),
     );
-    if settings.is_none() {
-        helios_mcu::log!("WARNING: no `nvs` partition: settings are not kept across a restart");
-    }
-    let board = C5Board {
-        settings,
+    let mut board = C5Board {
         screen: St7789Screen {
             blitter,
             fb,
@@ -341,5 +337,7 @@ fn main() -> ! {
         camera: "virtual",
         stream_hz: (4, 5),
     };
-    helios_mcu::run(board, InlineExecutor, mem, Modules { vision })
+    // The board's Orion link keeps the settings, whichever loop serves it.
+    let link = helios_mcu::OrionLink::for_board(&mut board, settings);
+    helios_mcu::run(board, InlineExecutor, mem, Modules { vision }, link)
 }

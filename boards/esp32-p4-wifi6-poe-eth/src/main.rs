@@ -846,8 +846,17 @@ fn main() -> ! {
         esp_alloc::HEAP.free()
     );
 
+    // The settings a user chose, kept across a restart in the image's `nvs` partition. The link keeps them, so
+    // both loops (the camera's and the core's) keep them.
+    let settings = helios_mcu::esp::settings_store(
+        helios_mcu::esp::FlashStorage::new(peripherals.FLASH)
+        // The other core is parked while the flash is written.
+        .multicore_auto_park(),
+    );
     // The board's Orion link on UART0, from here on: Orion closes a port that says nothing for 3 s, so boot
-    // serves it between its steps, and whichever loop runs takes it over.
+    // serves it between its steps, and whichever loop runs takes it over. UART0's interrupt moves its bytes.
+    Uart0::start();
+    helios_mcu::esp::panic::before_text(Uart0::stop);
     let mut link = OrionLink::new(Identity {
         board: <P4Board as helios_mcu::Board>::ID,
         shown: BOARD_CAPS.board_name,
@@ -855,7 +864,7 @@ fn main() -> ! {
         chip_id: helios_mcu::esp::system::chip_id(),
         modules: helios_mcu::MODULES,
         can_restart: <P4Board as helios_mcu::Board>::CAN_RESTART,
-    });
+    }, settings);
     serve_link(&mut link);
 
     // 2. Scan shared I2C0 bus (SCL=GPIO8, SDA=GPIO7, 100 kHz, 20 ms transaction timeout so an I2C
@@ -2821,17 +2830,7 @@ fn main() -> ! {
 
     // Without the camera (absent, or its self-check failed) the board runs the HeliOS core loop on the
     // rendered 640x480 scene, in the PSRAM the benchmarks used.
-    // The settings a user chose, kept across a restart in the image's `nvs` partition.
-    let settings = helios_mcu::esp::settings_store(
-        helios_mcu::esp::FlashStorage::new(peripherals.FLASH)
-        // The other core is parked while the flash is written.
-        .multicore_auto_park(),
-    );
-    if settings.is_none() {
-        helios_mcu::log!("WARNING: no `nvs` partition: settings are not kept across a restart");
-    }
     let board = P4Board {
-        settings,
         screen: DsiScreen::new(dpi, dsi_mcu_present.then_some(i2c)),
         delay,
     };
@@ -2844,7 +2843,7 @@ fn main() -> ! {
         camera: "virtual",
         stream_hz: (1, 2),
     };
-    helios_mcu::run_with_link(board, dual_exec, mem, Modules { vision }, link)
+    helios_mcu::run(board, dual_exec, mem, Modules { vision }, link)
 }
 
 #[inline(never)]

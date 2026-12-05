@@ -63,6 +63,14 @@ pub trait Board {
     /// Writes what the USB serial port takes now of `bytes`, without waiting; gives the number taken. The port
     /// carries the board's Orion frames and nothing else.
     fn serial_write(&mut self, bytes: &[u8]) -> usize;
+    /// Whether everything written has left the board ([`crate::SerialPort::sent`]).
+    fn serial_sent(&self) -> bool {
+        true
+    }
+    /// What the port has counted ([`crate::SerialPort::stats`]).
+    fn serial_stats(&self) -> Option<crate::serial::UartStats> {
+        None
+    }
     /// Restarts the board, when [`Board::CAN_RESTART`].
     fn restart(&mut self) {}
     /// The status LED, red, green, blue (the core has scaled them to the brightness setting). A board without one
@@ -86,16 +94,6 @@ pub trait Board {
     /// The real-time clock's hour, minute and second; `None` without one, or when it did not answer.
     fn rtc_hms(&mut self) -> Option<(u8, u8, u8)> {
         None
-    }
-    /// The settings a user chose, as [`Board::store_settings`] last kept them: copied into `buf`, giving their
-    /// length; 0 when none are kept (or the board keeps none).
-    fn load_settings(&mut self, _buf: &mut [u8]) -> usize {
-        0
-    }
-    /// Keeps `bytes` (at most [`crate::SETTINGS_STORED_MAX`]) as the settings a user chose, across a restart and
-    /// a power cut; `false` if the board keeps none or the write failed.
-    fn store_settings(&mut self, _bytes: &[u8]) -> bool {
-        false
     }
 }
 

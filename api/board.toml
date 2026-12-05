@@ -770,6 +770,8 @@ fields = [
 # The board's entry (`board:<id>`), at least every second. Every board says who it is: `shown` (its name for people),
 # `version` (its software's), and `api` and `modules` as /v1/info gives them. An MCU board adds `board` (its crate) and
 # `chip`; a Linux board adds what it reads of itself: its hardware, health, cameras, LED ring, log, actions and slots.
+# An MCU board whose boot before ended in a panic says `last_panic` (the panic's message, where, and the backtrace's
+# addresses) in its first entry after the restart, and not again.
 [shape.board]
 fields = [
   { name = "id", type = "string" },
@@ -793,6 +795,7 @@ fields = [
   { name = "logs_missed", type = "?u64" },
   { name = "actions", type = "?[json]" },
   { name = "slots", type = "?json" },
+  { name = "last_panic", type = "?string" },
 ]
 
 # `status` is ok, degraded or unknown (nothing to judge by); `issues` are the readings that are not ok.

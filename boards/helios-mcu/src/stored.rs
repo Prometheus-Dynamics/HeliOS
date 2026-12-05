@@ -19,6 +19,53 @@ pub trait SectorFlash {
     fn rewrite_sector(&mut self, offset: u32, bytes: &[u8]) -> bool;
 }
 
+/// Where a board keeps the settings a user chose, across a restart and a power cut. The board's Orion link holds
+/// it ([`crate::OrionLink::new`]): it takes what was kept when it starts and keeps every change, whichever loop
+/// serves it.
+pub trait SettingsStore {
+    /// The bytes last kept, copied into `buf`; their length, 0 when none are kept.
+    fn load(&mut self, buf: &mut [u8]) -> usize;
+    /// Keeps `bytes` (at most [`SETTINGS_STORED_MAX`]); `false` if the write failed.
+    fn store(&mut self, bytes: &[u8]) -> bool;
+}
+
+impl<F: SectorFlash> SettingsStore for Stored<F> {
+    fn load(&mut self, buf: &mut [u8]) -> usize {
+        Stored::load(self, buf)
+    }
+
+    fn store(&mut self, bytes: &[u8]) -> bool {
+        Stored::store(self, bytes)
+    }
+}
+
+/// A store in memory, for tests: its clones share what it keeps.
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct MemoryStore(std::rc::Rc<core::cell::RefCell<std::vec::Vec<u8>>>);
+
+#[cfg(test)]
+impl MemoryStore {
+    /// What it keeps now.
+    pub(crate) fn bytes(&self) -> std::vec::Vec<u8> {
+        self.0.borrow().clone()
+    }
+}
+
+#[cfg(test)]
+impl SettingsStore for MemoryStore {
+    fn load(&mut self, buf: &mut [u8]) -> usize {
+        let kept = self.0.borrow();
+        buf[..kept.len()].copy_from_slice(&kept);
+        kept.len()
+    }
+
+    fn store(&mut self, bytes: &[u8]) -> bool {
+        *self.0.borrow_mut() = bytes.to_vec();
+        true
+    }
+}
+
 /// The two-sector store on a flash region.
 pub struct Stored<F> {
     flash: F,
@@ -101,7 +148,7 @@ impl<F: SectorFlash> Stored<F> {
 }
 
 /// CRC-32 (IEEE, reflected), bit by bit: records are small and rare.
-fn crc32(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
     for &byte in bytes {
         crc ^= u32::from(byte);

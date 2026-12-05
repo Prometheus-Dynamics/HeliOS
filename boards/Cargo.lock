@@ -1007,6 +1007,7 @@ dependencies = [
 name = "esp32-p4-wifi6-poe-eth"
 version = "0.1.0"
 dependencies = [
+ "critical-section",
  "daedalus-cpu",
  "eidos-aruco",
  "eidos-core",
@@ -1270,8 +1271,11 @@ dependencies = [
  "eidos-core",
  "eidos-detectors",
  "eidos-frame",
+ "esp-alloc",
+ "esp-backtrace",
  "esp-bootloader-esp-idf",
  "esp-hal",
+ "esp-println",
  "esp-storage",
  "lemnos-contract-display",
  "lemnos-driver-st7789",
@@ -1283,6 +1287,7 @@ dependencies = [
  "orion-device-topics",
  "orion-msg-actions",
  "orion-msg-session",
+ "orion-msg-topics",
  "orion-wire",
  "styx-format",
  "styx-frame",

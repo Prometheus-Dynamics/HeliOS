@@ -24,6 +24,7 @@ clip-capture = []
 clip-replay = []
 
 [dependencies]
+critical-section = "1.2.0"
 daedalus-cpu = { workspace = true, features = ["chip"] }
 eidos-aruco = { workspace = true }
 eidos-core = { workspace = true }
@@ -32,12 +33,12 @@ eidos-frame = { workspace = true }
 embedded-hal = "1.0.0"
 esp32p4 = "0.3.0"
 esp-alloc = { version = "0.11.0", features = ["esp32p4"] }
-esp-backtrace = { version = "0.20.0", features = ["esp32p4", "panic-handler", "println", "custom-halt"] }  # print the backtrace, then restart (helios-mcu esp::system::custom_halt)
+esp-backtrace = { version = "0.20.0", default-features = false, features = ["esp32p4", "println"] }  # the backtrace for helios-mcu's panic handler (esp::panic)
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32p4"] }
 esp-hal = { version = "1.2.3", features = ["esp32p4", "unstable"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["esp32p4", "uart", "colors"] }
 # The modules this board has on (helios-mcu's `screen` and `vision`); the rest are its drivers.
-helios-mcu = { path = "../helios-mcu", features = ["screen", "vision", "esp-clock", "esp-system", "esp-flash"] }
+helios-mcu = { path = "../helios-mcu", features = ["screen", "vision", "esp-clock", "esp-system", "esp-flash", "esp-panic", "esp-memory"] }
 lemnos-driver-gt911 = { workspace = true }
 lemnos-driver-ov5647 = { workspace = true }
 styx-format = { workspace = true }

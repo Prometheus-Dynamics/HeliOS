@@ -306,11 +306,7 @@ fn main() -> ! {
         // The other core is parked while the flash is written.
         .multicore_auto_park(),
     );
-    if settings.is_none() {
-        helios_mcu::log!("WARNING: no `nvs` partition: settings are not kept across a restart");
-    }
-    let board = S3Board {
-        settings,
+    let mut board = S3Board {
         screen: S3Screen::new(display, fb, backlight),
         led,
         imu,
@@ -327,5 +323,7 @@ fn main() -> ! {
         camera: "virtual",
         stream_hz: (4, 5),
     };
-    helios_mcu::run(board, exec, mem, Modules { vision })
+    // The board's Orion link keeps the settings, whichever loop serves it.
+    let link = helios_mcu::OrionLink::for_board(&mut board, settings);
+    helios_mcu::run(board, exec, mem, Modules { vision }, link)
 }
