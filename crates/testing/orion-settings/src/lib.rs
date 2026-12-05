@@ -31,7 +31,7 @@ use orion_config::{Source, Warning};
 use orion_node_app::NodeSettings;
 
 /// The Orion commit this crate links (its `Cargo.toml`): the settings code that does the reading.
-pub const LINKED: &str = "51b190b18ed93654f32ba314942fce95aa3b46fc";
+pub const LINKED: &str = "e007ecfe885a2c96cd28d0922a2a3e80e940b99a";
 
 const CONF: &str = "/etc/orion/orion.conf";
 const BINARY: &str = "/usr/bin/orion";

@@ -18,7 +18,7 @@ description = "lemnos.ko, built against the image's kernel by Gaia's kernel-modu
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "5f54787be90ae58ad23ac44a0dc9b47b47de1516"  # Lemnos next (coordinator, round 6, 2026-12-05); before: 81c061c1
+ref = "a70a733b7d662c660c9eb4a55aa0563d0b1ce0fd"  # Lemnos next, round 8 (coordinator, 2026-12-05); before: 5f54787b
 subdir = "kernel"
 
 [build]

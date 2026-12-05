@@ -7,7 +7,7 @@ description = "Eidos native Daedalus plugin (libeidos_daedalus_plugin.so, NEON, 
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Eidos.git"
-ref = "371af59d445fc59953fffd9f58505157b4b112df"  # Eidos next on Styx aa7ea169, Daedalus 169ee56d (coordinator, round 7, 2026-12-05); before: 8c433c10
+ref = "49da4a198ea94c23fe1ad203c339782a20b43815"  # Eidos next, round 8 (coordinator, 2026-12-05); before: 371af59d
 
 [sources.toolchain]
 rust = "1.100.1"
