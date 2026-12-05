@@ -96,7 +96,7 @@ use styx_simd::{
 };
 
 use crate::{
-    board::{P4Board, Uart0, serve_link},
+    board::{LinkDelay, P4Board, Uart0, serve_link},
     csi::{MipiCsiRx, cache_invalidate_psram, cache_writeback_psram, with_cache_sync_lock},
     dsi_screen::DsiScreen,
     dual_core::DualCoreExecutor,
@@ -517,7 +517,7 @@ fn scan_i2c_bus<I: EhI2c>(i2c: &mut I, delay: &mut Delay, label: &str) -> Vec<u8
 /// `PLL_CTRL2=0x60` -> `96.0 MHz` SCLK / `384 Mbps` 2-lane RAW8, `VTS=888` -> `60.06 Hz` with
 /// `3.15 ms` VBLANK, bench vertical crop `Y=404..=1859` preserving `BGGR` phase), leaving MIPI
 /// lanes cleanly in LP-11 `stream_off` idle.
-fn init_ov5647_live<I: EhI2c>(cam: &mut Ov5647<I>, delay: &mut Delay) -> bool {
+fn init_ov5647_live<I: EhI2c>(cam: &mut Ov5647<I>, delay: &mut impl DelayNs) -> bool {
     helios_mcu::log!("--- Lemnos `lemnos-driver-ov5647` live silicon init (I2C0 0x36) ---");
     let id = match cam.chip_id() {
         Ok(id) => id,
@@ -895,12 +895,14 @@ fn main() -> ! {
             "0x45 pre-init: 94={:02x?} 95={:02x?} 96={:02x?} 97={:02x?}",
             r94, r95, r96, r97
         );
+        // The waits serve the link (`LinkDelay`): boot holds it no longer than a frame anywhere.
+        let mut wait = LinkDelay::new(&mut link);
         let _ = i2c.write(0x45, &[0x96, 0x00]);
-        delay.delay_ms(10);
+        wait.delay_ms(10);
         let rst_lo = i2c.write(0x45, &[0x95, 0x11]).is_ok();
-        delay.delay_ms(20);
+        wait.delay_ms(20);
         let rst_hi = i2c.write(0x45, &[0x95, 0x17]).is_ok();
-        delay.delay_ms(120);
+        wait.delay_ms(120);
         helios_mcu::log!(
             "10.1-DSI-TOUCH-A 0x45 HW reset (0x95: 0x11->0x17) ack=({},{})",
             rst_lo, rst_hi
@@ -1064,6 +1066,8 @@ fn main() -> ! {
             0,
             tab_style,
         );
+        // A framebuffer is 2 MB of PSRAM: the link between them.
+        serve_link(&mut link);
     }
 
     // Seed the offscreen PSRAM Card 1 staging buffer (`y = 624..928`, reusing idle `bench_buf`)
@@ -1077,6 +1081,7 @@ fn main() -> ! {
         );
         cache_writeback_psram(card1_seed);
     }
+    serve_link(&mut link);
 
     // Use `MipiDsiConfig::default()` (`force_clock_lane_hs = false` = MIPI_DSI_CLOCK_NON_CONTINUOUS)
     // and default `vid_mode_cfg` (do NOT clear `lp_hbp_en` / `lp_hfp_en`), proven rock-solid on
@@ -1089,6 +1094,7 @@ fn main() -> ! {
             .with_lane_bit_rate_mbps(DSI_LANE_BIT_RATE_MBPS),
     )
     .expect("MIPI-DSI 2-lane 1200 Mbps init failed");
+    serve_link(&mut link);
 
     {
         let mut dbi = dsi.dbi(0);
@@ -1107,8 +1113,10 @@ fn main() -> ! {
             helios_mcu::log!("JD9365 DCS RDDID(0x04): {:02x?} ({} B)", &id[..n], n);
         }
         log_pm("pre-init");
-        init_10_1_dsi_touch_a_traced(&mut dbi, &mut delay, log_pm);
+        // The panel's init waits (its sleep-out among them) serve the link.
+        init_10_1_dsi_touch_a_traced(&mut dbi, &mut LinkDelay::new(&mut link), log_pm);
     }
+    serve_link(&mut link);
 
     // Phase 1 of MIPI-CSI (clocks + D-PHY + ISP RAW8 bypass + Bridge) AND Hardware `DMA2D + PPA`
     // SRM engine run BEFORE `dsi.dpi()` starts HS video scanout so zero clock/reset pulses ever
@@ -1124,6 +1132,7 @@ fn main() -> ! {
     } else {
         None
     };
+    serve_link(&mut link);
 
     cache_writeback_psram(fb_a);
     cache_writeback_psram(fb_b);
@@ -1134,6 +1143,7 @@ fn main() -> ! {
     cache_invalidate_psram(fb_a);
     cache_invalidate_psram(fb_b);
     cache_invalidate_psram(fb_c);
+    serve_link(&mut link);
     let fb_addrs: [u32; 3] = [
         fb_a.as_ptr() as u32,
         fb_b.as_ptr() as u32,
@@ -1143,7 +1153,9 @@ fn main() -> ! {
         .dpi(dpi_config_rgb565(), &[fb_a, fb_b, fb_c])
         .expect("MIPI-DSI DPI VDMA start failed");
     let _ = wait_fresh_vsync_bounded(&clock, 100_000);
+    serve_link(&mut link);
     let _ = wait_fresh_vsync_bounded(&clock, 100_000);
+    serve_link(&mut link);
     log_dsi_diag("post-dpi");
     // Without the camera the core lights the panel once its first frames are drawn.
     if dsi_mcu_present && ov5647_present {
@@ -1163,7 +1175,9 @@ fn main() -> ! {
 
     if let Some((csi_frame_bytes, csi_hs_freq_sel)) = csi_fe {
         let mut cam = Ov5647::new(&mut i2c, Ov5647Config::default()).expect("OV5647 cfg");
-        if init_ov5647_live(&mut cam, &mut delay) {
+        let cam_ok = init_ov5647_live(&mut cam, &mut LinkDelay::new(&mut link));
+        serve_link(&mut link);
+        if cam_ok {
             helios_mcu::log!(
                 "--- Bare-metal 2-lane MIPI-CSI RAW8 (1280x720 @ {} Mbps) attaching VDMA_CH1 ---",
                 OV5647_720P_RAW8_LANE_MBPS
@@ -1176,12 +1190,15 @@ fn main() -> ! {
                 csi.diag()
             );
             log_dsi_diag("post-csi-init");
+            serve_link(&mut link);
 
             const SENTINEL: u8 = 0x5A;
             csi_buf_a.fill(SENTINEL);
-            csi_buf_b.fill(SENTINEL);
             cache_writeback_psram(csi_buf_a);
+            serve_link(&mut link);
+            csi_buf_b.fill(SENTINEL);
             cache_writeback_psram(csi_buf_b);
+            serve_link(&mut link);
 
             // Quick 1280x720@60 RAW8 ColorBars pipeline self-check (zero D-PHY reset needed
             // afterwards when switching straight into inline silicon HW-ISP!).
@@ -1195,6 +1212,7 @@ fn main() -> ! {
             let cap_res = csi.finish_full_frame(&clock, csi_raw, 600_000);
             csi.stop();
             let cap_us = clock.now_us().saturating_sub(t_cap0);
+            serve_link(&mut link);
 
             match cap_res {
                 Ok((dma_st, qwords)) => {
@@ -1258,7 +1276,7 @@ fn main() -> ! {
                     let _ = cam.write_reg(0x4800, 0x24);
                     let _ = cam.write_reg(0x4202, 0x00);
                     let _ = cam.write_reg(ov5647_reg::PAD_OUT, 0x00);
-                    delay.delay_ms(60);
+                    LinkDelay::new(&mut link).delay_ms(60);
 
                     let srgb_gamma_16 = build_srgb_gamma_16();
                     let mut wb_gains_q8 = [256u16, 256u16, 256u16];
@@ -1270,7 +1288,7 @@ fn main() -> ! {
                     let mut ae_dec = AE_CFG.split_ev(16_000 * 4);
                     let exp_res = cam.set_exposure_us(ae_dec.exposure_us);
                     let gain_res = cam.set_gain_q8(ae_dec.gain_q8);
-                    delay.delay_ms(40);
+                    LinkDelay::new(&mut link).delay_ms(40);
 
                     csi.reset_isp_yuv422_only(
                         W_CAM as u32,

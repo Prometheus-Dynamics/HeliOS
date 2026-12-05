@@ -34,8 +34,13 @@ is the panic handler. It writes the panic's text (the message, where, and the ba
 the chip's RTC fast memory, which a restart keeps (magic, length, CRC-32, text). It prints the same text on the
 board's port, waits 200 ms for the host to read it, and resets the chip. Orion keeps the printed text as the port's
 `last_fault`. On the next boot the link takes the record once: the journal says "previous boot panicked: …", and
-the board's `board` entry carries the text as `last_panic` until a host has had it. A power-on or a clean restart
-leaves no record.
+every `board` entry of that boot carries the text as `last_panic`, so a host that subscribes late still sees it. The
+record is cleared once taken: the next clean boot, a power-on or a clean restart has no `last_panic`.
+
+The backtrace's addresses are return addresses less one instruction, and resolve against the firmware's ELF:
+`llvm-addr2line -e <elf> -f -C -i <address>…`. The RISC-V boards (C3, C5, P4) keep frame pointers for it
+(`boards/.cargo/config.toml`); without them the walk finds no frame and the text ends at "backtrace:". The S3s walk
+their register windows and need none.
 
 To see it on the bench, build a board with the feature `bench-panic` (each board crate passes it to
 `helios-mcu`). That build serves one more call, `support.panic`, which answers and then panics. A shipping

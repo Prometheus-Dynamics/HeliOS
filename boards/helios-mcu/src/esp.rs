@@ -430,7 +430,7 @@ pub mod system {
 /// A panic: its text (the message, where, and the backtrace's addresses) goes in a record that the restart leaves
 /// in the chip's RTC fast memory, and out on the port the board prints on; then the board restarts. Orion keeps the
 /// printed text as the port's `last_fault`; the next boot takes the record ([`take`], in `OrionLink::new`), says
-/// it in the journal and serves it as the board's `last_panic`.
+/// it in the journal and serves it as the board's `last_panic` for that whole boot.
 #[cfg(feature = "esp-panic")]
 pub mod panic {
     use core::fmt::Write;

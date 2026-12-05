@@ -227,3 +227,34 @@ pub fn serve_link(link: &mut OrionLink) {
     helios_mcu::log::set_now_ms(now_us / 1000);
     let _ = link.service(&mut Uart0, (now_us / 1000) as u32);
 }
+
+/// A delay that serves the Orion link while it waits, so a fixed wait of boot (a panel's sleep-out, a sensor
+/// settling) never holds the link: a pass at least every [`LinkDelay::STEP_NS`]. It waits at least as long as asked.
+pub struct LinkDelay<'a> {
+    link: &'a mut OrionLink,
+    delay: Delay,
+}
+
+impl<'a> LinkDelay<'a> {
+    /// The longest wait between two passes.
+    pub const STEP_NS: u32 = 5_000_000;
+
+    pub fn new(link: &'a mut OrionLink) -> Self {
+        Self {
+            link,
+            delay: Delay::new(),
+        }
+    }
+}
+
+impl DelayNs for LinkDelay<'_> {
+    fn delay_ns(&mut self, ns: u32) {
+        let mut left = ns;
+        while left > 0 {
+            serve_link(self.link);
+            let step = left.min(Self::STEP_NS);
+            self.delay.delay_ns(step);
+            left -= step;
+        }
+    }
+}

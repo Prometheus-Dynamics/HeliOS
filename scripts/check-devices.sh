@@ -3178,6 +3178,7 @@ STANDIN
   st "self-check: check-slot-mounts.sh no longer refuses a slot root without /data" "$repo/scripts/check-slot-mounts.sh" --self-test
   st "self-check: check-slot-seccomp.sh no longer refuses a slot whose filters systemd or the kernel would not enforce" "$repo/scripts/check-slot-seccomp.sh" --self-test
   st "self-check: check-slot-users.sh no longer refuses a slot root missing a unit's user or an enable link" "$repo/scripts/check-slot-users.sh" --self-test
+  st "self-check: check-built-version.sh no longer refuses a holder without the build's version, with the crate's or the fallback" "$repo/scripts/check-built-version.sh" --self-test
   st "self-check: the watchdog owner rule no longer refuses a product with two owners, none, or a build that disagrees with its inputs" wd_self_test_quiet
   st "self-check: a binary from another commit, or one that prints none, was not refused naming the pinned commit" version_gate_self_test
   [[ -z $lemnos_ctl ]] || st "self-check: lemnos-ctl validate no longer refuses a board file naming a bus its SoC has not, a [[hardware]] controller its SoC has not or a bus no [[hardware]] entry declares, or the checker no longer fails it (committed) or notes it (pending)" lemnos_validate_self_test

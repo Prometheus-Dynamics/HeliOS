@@ -338,6 +338,30 @@ for o in $outputs; do
   done
   echo "build-product: $o: no bench-only call (${bench_only[*]})"
 done
+# The version clients read is this build's (scripts/check-built-version.sh): each firmware image, each package that
+# holds helios-api, and the slot root when it holds helios-api. The SystemCore's helios-api said its crate's
+# version (dev.1147, 2026-12-05), so no client could tell which build ran.
+for o in $outputs; do
+  file=${object[$o]:-}
+  case $o in
+    *.image) kind=firmware ;;
+    *.ipk)
+      kind=ipk
+      data=$(ar t "$file" 2>/dev/null | grep -m1 -E '^data\.tar\.') || continue
+      case $data in *.gz) z=--gzip ;; *.xz) z=--xz ;; *) z=--zstd ;; esac
+      ar p "$file" "$data" | tar -t "$z" -f - 2>/dev/null | grep -qE '(^|/)usr/bin/helios-api$' || continue ;;
+    *) continue ;;
+  esac
+  [[ -f $file ]] || die "FAILED products/$pname: $o has no file in the store to check"
+  "$repo/scripts/check-built-version.sh" "$version" "$kind" "$file" \
+    || die "FAILED products/$pname: $o does not say this build's version $version (above)"
+done
+# (`dump.erofs` exits 0 for a path that is not there: what it reads out is the test.)
+if [[ -z $until_step && -n ${erofs:-} ]] \
+  && [[ -n $(dump.erofs --cat --path=/usr/bin/helios-api "$erofs" 2>/dev/null | head -c 4 | tr -d '\0') ]]; then
+  "$repo/scripts/check-built-version.sh" "$version" erofs "$erofs" \
+    || die "FAILED products/$pname: the slot root's helios-api does not say this build's version $version (above)"
+fi
 # The slot, read back out of each image this build made, as an install reads it (Atlas's atlas-image and atlas-bundle,
 # through scripts/image-readback, which pins Atlas), and compared with the build's own slot file member for member:
 # name, length and SHA-256. The images are the one OS image

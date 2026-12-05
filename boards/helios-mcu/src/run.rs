@@ -343,6 +343,8 @@ impl<B: Board, E: Executor> Core<B, E> {
                 }
                 screen.present(0, B::CAPS.height);
                 screen.wait_pending();
+                // A framebuffer is a whole screen's write (two on the 3.16's tall panel): the link between them.
+                serve_link_at_boot(&mut link, &mut board, &clock);
             }
             board.screen().set_backlight(link.calls.brightness());
             let heap = all_heap::<B>();
@@ -372,6 +374,8 @@ impl<B: Board, E: Executor> Core<B, E> {
             proto: NodeProto::new(B::ID, vision.camera, vision.stream_hz.0, vision.stream_hz.1),
             camera: vision.camera,
         };
+        #[cfg(feature = "vision")]
+        serve_link_at_boot(&mut link, &mut board, &clock);
         let heap = all_heap::<B>();
         crate::log!(
             "[MCU-BOOT] board={} chip={} fw={} name={} modules={} heap_used={}KiB heap_free={}KiB",
@@ -847,6 +851,15 @@ fn alloc_tag_out() -> Box<TrackedTagOutput> {
     Box::new(TrackedTagOutput::default())
 }
 
+/// One pass of the link while the board starts, between two pieces of its work: no piece may hold the link longer
+/// than a frame. Calls are answered now; a restart asked meanwhile is done by the loop's first pass, a locate
+/// dropped.
+fn serve_link_at_boot<B: Board>(link: &mut OrionLink, board: &mut B, clock: &B::Clock) {
+    let now_us = clock.now_us();
+    crate::log::set_now_ms(now_us / 1000);
+    let _ = link.service(&mut BoardPort(board), link_ms(now_us));
+}
+
 /// The startup benchmarks, each row logged, the Orion link served between their frames; gives the scene buffer
 /// back.
 #[cfg(feature = "vision")]
@@ -860,12 +873,7 @@ fn run_startup_benches<B: Board, E: Executor>(
     mut scene: &'static mut [u8],
 ) -> (&'static mut [u8], [BenchRow; MAX_BENCH_ROWS]) {
     let mut rows = [BenchRow::EMPTY; MAX_BENCH_ROWS];
-    let mut between = || {
-        let now_us = clock.now_us();
-        crate::log::set_now_ms(now_us / 1000);
-        // Calls are answered now; a restart asked meanwhile is done by the loop's first pass, a locate dropped.
-        let _ = link.service(&mut BoardPort(&mut *board), link_ms(now_us));
-    };
+    let mut between = || serve_link_at_boot(link, board, clock);
     for (i, spec) in specs.iter().enumerate() {
         let (back, row) =
             run_bench_suite_with(clock, exec, *spec, scene, all_heap_used::<B>, &mut between);

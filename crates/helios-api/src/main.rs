@@ -27,7 +27,14 @@ use crate::orion_bridge::Bridge;
 
 const DEFAULT_BIND: &str = "0.0.0.0:5800";
 const DEFAULT_WEB_DIR: &str = "/usr/share/helios-ui";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The build's version, as scripts/version-rule.sh gives it (`<release>-dev.<count>+<commit>`): what /v1/info,
+/// the health answer and the snapshot say, so a client can tell which build runs. Gaia passes it as `HELIOS_VERSION`
+/// (the image's `version` setting); a build given none says `unversioned`, never the crate's version, and
+/// scripts/check-built-version.sh refuses an image that carries that.
+const VERSION: &str = match option_env!("HELIOS_VERSION") {
+    Some(version) => version,
+    None => "unversioned",
+};
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_CONCURRENT_CONNS: usize = 64;

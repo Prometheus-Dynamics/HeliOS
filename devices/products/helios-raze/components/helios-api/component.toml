@@ -19,6 +19,8 @@ platform = "host"
 [build]
 builder = "rust"
 source = "src"
+# The build's version (the image's `version`, scripts/version-rule.sh) is what helios-api says it is.
+env = { HELIOS_VERSION = "@setting:version@" }
 
 [build.settings]
 package = "helios-api"

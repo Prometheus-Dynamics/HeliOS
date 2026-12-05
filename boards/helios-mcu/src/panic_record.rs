@@ -1,6 +1,6 @@
 //! The text of a panic, kept across the restart that follows it. The panic handler writes the record in memory a
 //! restart leaves as it was (the chip's RTC fast memory, `esp::panic`); the next boot takes it once, says it in the
-//! journal and serves it as the board's `last_panic`. A record is a magic number, the text's length, its CRC-32
+//! journal and serves it as the board's `last_panic` for that whole boot. A record is a magic number, the text's length, its CRC-32
 //! and the text: memory that never held one (a power-on) fails the check and is no record.
 
 use alloc::string::String;

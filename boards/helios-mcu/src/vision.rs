@@ -228,6 +228,22 @@ pub fn restore_tag_bg_rect(
     }
 }
 
+/// The bands [`paint_tag_bg_in_bands`] paints a background in.
+pub const BG_BANDS: usize = 8;
+
+/// Paints the whole background gradient of [`restore_tag_bg_rect`] in [`BG_BANDS`] horizontal bands, calling
+/// `between` after each: a 1080p frame is 2 MB, too long a write to hold the Orion link for.
+pub fn paint_tag_bg_in_bands(buf: &mut [u8], w: usize, h: usize, between: &mut dyn FnMut()) {
+    let band = h.div_ceil(BG_BANDS).max(1);
+    let mut y0 = 0;
+    while y0 < h {
+        let y1 = (y0 + band).min(h);
+        restore_tag_bg_rect(buf, w, h, 0, y0, w, y1);
+        between();
+        y0 = y1;
+    }
+}
+
 /// Fills a clean high-contrast mid-light background (`200..224`) and paints each marker with
 /// a 1-cell white quiet zone, 1-cell dark border (`14`), and exact payload bits (`244` / `14`).
 pub fn render_tag_scene(
@@ -278,8 +294,10 @@ pub fn run_bench_suite<C: Clock, E: BandExecutor>(
     run_bench_suite_inner(clock, exec, spec, buf, heap_used_fn, &mut || {})
 }
 
-/// As [`run_bench_suite`], calling `between` before each of its frames: the loop keeps its Orion link alive with
-/// it while a suite runs.
+/// As [`run_bench_suite`], calling `between` between its pieces of work: the loop serves its Orion link with it
+/// while a suite runs. No piece is longer than one detection: the background is painted once, a band at a time,
+/// and each frame after only moves the tags (as [`LiveTagRunner`] does), so a 1080p suite holds the link no longer
+/// than its full search.
 pub fn run_bench_suite_with<C: Clock, E: BandExecutor>(
     clock: &C,
     exec: &E,
@@ -373,6 +391,16 @@ fn run_bench_suite_inner<C: Clock, E: BandExecutor>(
     let mut trk_frames = 0usize;
     let mut last_n = 0usize;
 
+    // The background once, a band at a time; each frame then puts back the background where the tags were (their
+    // quiet zones included) and paints them where they are now: the same frame as a full repaint, without its
+    // writes.
+    {
+        // SAFETY: exclusive access to `buf_ptr..buf_ptr+frame_bytes`; no frame refers to it yet.
+        let slice = unsafe { core::slice::from_raw_parts_mut(buf_ptr, frame_bytes) };
+        paint_tag_bg_in_bands(slice, w, h, &mut *between);
+    }
+    let mut prev_boxes = [(0usize, 0usize, 0usize, 0usize); 2];
+
     for step in 0..6usize {
         between();
         let dx = step * step_dx;
@@ -394,7 +422,18 @@ fn run_bench_suite_inner<C: Clock, E: BandExecutor>(
         let active = &placements[..expected_n];
         // SAFETY: exclusive access to `buf_ptr..buf_ptr+frame_bytes` while `frame` is live.
         let slice = unsafe { core::slice::from_raw_parts_mut(buf_ptr, frame_bytes) };
-        render_tag_scene(slice, w, h, &lookup, marker_size, active);
+        for &(x0, y0, x1, y1) in &prev_boxes[..expected_n] {
+            restore_tag_bg_rect(slice, w, h, x0, y0, x1, y1);
+        }
+        render_tag_markers_only(slice, w, h, &lookup, marker_size, active);
+        for (slot, m) in prev_boxes.iter_mut().zip(active) {
+            *slot = (
+                m.x0.saturating_sub(cell_px),
+                m.y0.saturating_sub(cell_px),
+                (m.x0 + side + cell_px).min(w),
+                (m.y0 + side + cell_px).min(h),
+            );
+        }
         let frame = frame_in_memory(FourCc::R8, w as u32, h as u32, StaticMutMemory::new(slice))
             .expect("R8 bench frame");
 
@@ -1418,5 +1457,26 @@ pub fn hue_range_to_color_gate(hue_min: u8, hue_max: u8, sat_min: u8) -> styx_si
         cr_min,
         cr_max,
         sat_min,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+
+    /// A background painted in bands is the one painted at once, and the link is served after every band: no more
+    /// than an eighth of the frame between two calls.
+    #[test]
+    fn a_background_painted_in_bands_is_the_whole_one_with_the_link_served_between() {
+        let (w, h) = (64usize, 45usize);
+        let mut whole = std::vec![0u8; w * h];
+        restore_tag_bg_rect(&mut whole, w, h, 0, 0, w, h);
+        let mut banded = std::vec![0u8; w * h];
+        let mut calls = 0;
+        paint_tag_bg_in_bands(&mut banded, w, h, &mut || calls += 1);
+        assert_eq!(banded, whole);
+        assert_eq!(calls, BG_BANDS);
     }
 }

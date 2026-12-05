@@ -3,15 +3,23 @@
 # boards across riscv32imac (C5/C6), riscv32imc (C3), riscv32imafc (P4),
 # and xtensa-esp32s3-none-elf (S3). Pass --target explicitly or use the
 # commands in boards/README.md.
+#
+# The RISC-V boards keep frame pointers: a panic's backtrace (esp-backtrace, `helios_mcu::esp::panic`) walks the
+# stack by them, and without them it has no address at all. Xtensa (the S3s) walks by its register windows and needs
+# none. Gaia's firmware build keeps these: it adds its own flags through CARGO_TARGET_<triple>_RUSTFLAGS, which cargo
+# joins to these, where RUSTFLAGS would replace them.
 
 [target.riscv32imac-unknown-none-elf]
 runner = "espflash flash --monitor"
+rustflags = ["-C", "force-frame-pointers=yes"]
 
 [target.riscv32imc-unknown-none-elf]
 runner = "espflash flash --monitor"
+rustflags = ["-C", "force-frame-pointers=yes"]
 
 [target.riscv32imafc-unknown-none-elf]
 runner = "espflash flash --monitor"
+rustflags = ["-C", "force-frame-pointers=yes"]
 
 [target.xtensa-esp32s3-none-elf]
 runner = "espflash flash --monitor"

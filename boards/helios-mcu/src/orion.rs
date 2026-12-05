@@ -365,7 +365,7 @@ pub struct Calls {
     locate: bool,
     /// The longest answer the session carries now.
     answer_max: usize,
-    /// The text of the panic that ended the boot before, until a host has had it (the `board` topic's
+    /// The text of the panic that ended the boot before, for the whole of this boot (the `board` topic's
     /// `last_panic`).
     last_panic: Option<String>,
 }
@@ -668,9 +668,11 @@ struct LinkHealth {
     last_pass_ms: Option<u32>,
     /// The calls this pass answered (the pass before's, when a pass starts).
     calls: Vec<&'static str>,
-    /// Slow passes since the last note: how many, the longest, and the calls the pass before it answered.
+    /// Slow passes since the last note: how many, the longest (and when it started, on the journal's clock, so the
+    /// note lines up with what the board logged in it), and the calls the pass before it answered.
     slow: u32,
     slowest_ms: u32,
+    slowest_from_ms: u32,
     slowest_after: Vec<&'static str>,
     last_note_ms: Option<u32>,
     /// Frames the decoder has taken, and when the newest came.
@@ -691,6 +693,7 @@ impl LinkHealth {
             self.slow += 1;
             if gap > self.slowest_ms {
                 self.slowest_ms = gap;
+                self.slowest_from_ms = last;
                 self.slowest_after = calls;
             }
         }
@@ -704,9 +707,11 @@ impl LinkHealth {
                 self.slowest_after.join(", ")
             };
             crate::log!(
-                "[orion] {} link pass(es) over {SLOW_PASS_MS} ms; the longest {} ms, after a pass that answered {after}{}",
+                "[orion] {} link pass(es) over {SLOW_PASS_MS} ms; the longest {} ms (from {} to {} ms), after a pass that answered {after}{}",
                 self.slow,
                 self.slowest_ms,
+                self.slowest_from_ms,
+                self.slowest_from_ms.wrapping_add(self.slowest_ms),
                 self.notes(port)
             );
             self.slow = 0;
@@ -822,7 +827,8 @@ impl OrionLink {
     }
 
     /// The boot before ended in a panic, whose text is `text`: the journal says so, and the `board` topic serves it
-    /// as `last_panic` until a host has had it.
+    /// as `last_panic` in every sample of this boot. The record is gone once taken: a clean boot after this one
+    /// has none.
     pub fn previous_boot_panicked(&mut self, text: String) {
         crate::log!("[MCU] previous boot panicked: {text}");
         self.calls.last_panic = Some(text);
@@ -1059,8 +1065,6 @@ impl OrionLink {
             && self.publish(TOPIC_BOARD, time_ns, self.calls.board_json(), port)
         {
             self.calls.board_dirty = false;
-            // A host has had the panic's text: it is served once.
-            self.calls.last_panic = None;
         }
         if self.calls.settings_dirty
             && self.publish(TOPIC_SETTINGS, time_ns, self.calls.settings_json(), port)
@@ -1530,13 +1534,15 @@ mod tests {
         assert!(calls.answer("support.panic", "").is_err());
     }
 
-    /// A panic that ended the boot before is said in the journal and served once as the `board` topic's
-    /// `last_panic`: the first sample a host gets has it, the next ones do not.
+    /// A panic that ended the boot before is said in the journal and served as the `board` topic's `last_panic`
+    /// for the whole boot: a subscriber there from the start and one that comes late (it opens the board long
+    /// after, as Atlas's board page does) both see it, in every sample.
     #[test]
-    fn the_panic_before_the_restart_is_served_once_as_last_panic() {
+    fn the_panic_before_the_restart_is_in_every_board_sample_of_the_boot() {
+        const TEXT: &str = "panicked at src/orion.rs:42:9:\nsupport.panic\nbacktrace: 0x42001234";
         let _log = crate::log::test_guard();
         let mut link = OrionLink::new(ID, None);
-        link.previous_boot_panicked("panicked at src/orion.rs:42:9:\nsupport.panic\nbacktrace: 0x42001234".into());
+        link.previous_boot_panicked(TEXT.into());
         let mut said = false;
         crate::log::for_each_after(0, usize::MAX, |line| {
             said |= line.text.contains("previous boot panicked: panicked at src/orion.rs:42:9:");
@@ -1552,32 +1558,34 @@ mod tests {
         host.pass(&mut link);
         let welcome = host.host.welcome();
         host.wire.to_board.extend(welcome);
-        let mut board_samples = Vec::new();
+        // Each subscriber's board samples: the first takes every one from the start, the late one those after it
+        // opens the board.
+        let (mut first, mut late) = (Vec::new(), Vec::new());
         for i in 0..800 {
             if i == 400 {
-                // Something that changes the board's entry: it is published again.
-                link.calls.board_dirty = true;
+                assert!(!first.is_empty(), "the first subscriber had the board before the late one came");
+                link.calls.answer("board.open", "").expect("board.open answers");
             }
             for sent in host.pass(&mut link).1 {
                 if sent.kind() == orion_wire::kind::TOPIC_SAMPLE {
                     let sample: orion_msg_topics::Sample<'_> = sent.body();
                     let data = String::from_utf8(sample.payload.0.to_vec()).expect("UTF-8");
                     if data.contains("\"shown\"") {
-                        board_samples.push(data);
+                        if i >= 400 {
+                            late.push(data.clone());
+                        }
+                        first.push(data);
                     }
                 }
             }
         }
-        assert!(board_samples.len() >= 2, "{board_samples:?}");
-        let text = json::member(&board_samples[0], "last_panic").and_then(json::as_str);
-        assert_eq!(
-            text.as_deref(),
-            Some("panicked at src/orion.rs:42:9:\nsupport.panic\nbacktrace: 0x42001234")
-        );
-        assert!(
-            board_samples[1..].iter().all(|data| !data.contains("last_panic")),
-            "served once: {board_samples:?}"
-        );
+        assert!(first.len() >= 2 && !late.is_empty(), "first {first:?}, late {late:?}");
+        for (who, samples) in [("first", &first), ("late", &late)] {
+            for data in samples.iter() {
+                let text = json::member(data, "last_panic").and_then(json::as_str);
+                assert_eq!(text.as_deref(), Some(TEXT), "the {who} subscriber's sample {data}");
+            }
+        }
     }
 
     /// A bench build's `support.panic` is served, answers, and panics once the answer is out.
