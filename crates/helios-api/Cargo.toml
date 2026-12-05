@@ -11,8 +11,8 @@ name = "helios-api"
 path = "src/main.rs"
 
 [dependencies]
-daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5dbef890987f892b7751db7c67d7b978f7286e2f", features = ["json"] }
-daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5dbef890987f892b7751db7c67d7b978f7286e2f", default-features = false, features = ["alloc"] }
+daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", features = ["json"] }
+daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", default-features = false, features = ["alloc"] }
 orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95", features = ["provider", "topics", "records", "actions", "files"] }
 orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }
 orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eff90c72718fb2ec9bbedbb093959c7177844b95" }

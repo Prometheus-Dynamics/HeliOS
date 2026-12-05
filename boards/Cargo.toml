@@ -20,7 +20,7 @@ rust-version = "1.95"
 # Styx is at the rev Eidos at this pin names (765fe56a, not `next`'s c16a45d3), so the build holds one Styx:
 # its types cross into Eidos. It moves to `next` with Eidos's own Styx pin.
 [workspace.dependencies]
-daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "5dbef890987f892b7751db7c67d7b978f7286e2f", default-features = false }
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", default-features = false }
 eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
 eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
 eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "c7ef3ca7905c361b10eff9328671efa560e31252", default-features = false }
