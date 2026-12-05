@@ -27,7 +27,7 @@ version = 1
 
 # The modules a board can have. A board states its set (devices/boards/<board>/board.toml for an MCU; a Linux board
 # has all of them) and reports it in /v1/info.
-modules = ["core", "board", "files", "camera", "vision", "nt4", "hostname", "slots", "hardware"]
+modules = ["core", "board", "files", "camera", "vision", "calibration", "nt4", "hostname", "slots", "hardware"]
 
 # ---------------------------------------------------------------------------------------------------------- core
 [[call]]
@@ -163,6 +163,72 @@ module = "board"
 summary = "The units the board's journal has lines of, sorted"
 args = []
 ok = "journal_units"
+
+# --------------------------------------------------------------------------------------------------- calibration
+# Camera calibration: a session runs Eidos's calibration graph on one camera stream in daedalusd. One session at a
+# time; `session` may be left out to mean the one running.
+[[call]]
+name = "calibration.start"
+module = "calibration"
+summary = "Starts a calibration session on `camera` (a stream like `cam0.isp1`, or a camera, whose stream the tag graph uses is taken; empty: the first camera) for `target` (eidos:calibration_target: kind chessboard, charuco or tags, and its sizes); lens auto, pinhole or fisheye; capture manual or auto. Stops the session before"
+args = [{ name = "camera", type = "string", default = "" }, { name = "target", type = "json" }, { name = "lens", type = "string", default = "auto" }, { name = "capture", type = "string", default = "manual" }]
+ok = "calibration_session"
+
+[[call]]
+name = "calibration.frames"
+module = "calibration"
+summary = "The newest frame's state (timestamp, corners, detected, acceptable, accepted, reason, views, coverage, tilt spread, solving) and the last solve's result; ask again for the next"
+args = [{ name = "session", type = "string", default = "" }]
+ok = "calibration_frames"
+
+[[call]]
+name = "calibration.capture"
+module = "calibration"
+summary = "Keeps the next frame's views (capture manual): their first view id, or the reason none was kept"
+args = [{ name = "session", type = "string", default = "" }]
+ok = "calibration_view"
+
+[[call]]
+name = "calibration.drop_views"
+module = "calibration"
+summary = "Drops the kept views `ids`"
+args = [{ name = "session", type = "string", default = "" }, { name = "ids", type = "[u32]" }]
+ok = "calibration_dropped"
+
+[[call]]
+name = "calibration.reset"
+module = "calibration"
+summary = "Drops every kept view"
+args = [{ name = "session", type = "string", default = "" }]
+ok = "null"
+
+[[call]]
+name = "calibration.solve"
+module = "calibration"
+summary = "Solves the kept views and gives the result: the report (pass, reasons, lens, intrinsics, errors, coverage, tilt) and the calibration when it fitted"
+args = [{ name = "session", type = "string", default = "" }]
+ok = "json"
+
+[[call]]
+name = "calibration.save"
+module = "calibration"
+summary = "Saves the last solve's calibration (eidos:camera_calibration) on /data for its stream and resolution, and runs the tag graph again with it when it reads that stream; a solve that failed its checks only with `force`"
+args = [{ name = "session", type = "string", default = "" }, { name = "force", type = "bool", default = "false" }]
+ok = "calibration_saved"
+
+[[call]]
+name = "calibration.get"
+module = "calibration"
+summary = "A saved calibration of `camera` (a stream or a camera) at `resolution` (WIDTHxHEIGHT; empty: the newest)"
+args = [{ name = "camera", type = "string", default = "" }, { name = "resolution", type = "string", default = "" }]
+ok = "calibration_file"
+
+[[call]]
+name = "calibration.stop"
+module = "calibration"
+summary = "Ends the calibration session"
+args = [{ name = "session", type = "string", default = "" }]
+ok = "calibration_stopped"
 
 # ------------------------------------------------------------------------------------------------------ hardware
 [[call]]
@@ -509,6 +575,27 @@ fields = [{ name = "entries", type = "[journal_entry]" }, { name = "cursor", typ
 
 [shape.journal_units]
 fields = [{ name = "units", type = "[string]" }]
+
+[shape.calibration_session]
+fields = [{ name = "session", type = "string" }, { name = "camera", type = "string" }, { name = "socket", type = "string" }, { name = "lens", type = "string" }, { name = "capture", type = "string" }]
+
+[shape.calibration_frames]
+fields = [{ name = "session", type = "string" }, { name = "frame", type = "json" }, { name = "result", type = "json" }]
+
+[shape.calibration_view]
+fields = [{ name = "view_id", type = "?u32" }, { name = "views", type = "?u32" }]
+
+[shape.calibration_dropped]
+fields = [{ name = "dropped", type = "[u32]" }]
+
+[shape.calibration_saved]
+fields = [{ name = "camera", type = "string" }, { name = "path", type = "string" }, { name = "tag_graph", type = "string" }]
+
+[shape.calibration_file]
+fields = [{ name = "camera", type = "string" }, { name = "resolution", type = "string" }, { name = "calibration", type = "json" }]
+
+[shape.calibration_stopped]
+fields = [{ name = "stopped", type = "string" }, { name = "camera", type = "string" }, { name = "socket", type = "string" }]
 
 [shape.ring_set]
 fields = [{ name = "ok", type = "bool" }, { name = "resource", type = "string" }, { name = "count", type = "u64" }]

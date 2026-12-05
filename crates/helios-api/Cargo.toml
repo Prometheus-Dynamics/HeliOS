@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", features = ["json"] }
 daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", default-features = false, features = ["alloc"] }
+daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1" }
 orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda", features = ["provider", "topics", "records", "actions", "files"] }
 orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
 orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }

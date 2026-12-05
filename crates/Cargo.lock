@@ -779,6 +779,7 @@ version = "0.1.0-next"
 dependencies = [
  "daedalus-client",
  "daedalus-graph",
+ "daedalus-types",
  "orion",
  "orion-msg-topics",
  "orion-wire",

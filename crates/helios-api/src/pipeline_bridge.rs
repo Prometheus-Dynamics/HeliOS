@@ -24,7 +24,7 @@ use daedalus_graph::{
 use serde_json::{Value, json};
 
 const DEFAULT_DAEDALUS_SOCK: &str = "/run/daedalusd/daedalusd.sock";
-const STYX_CAMERA_DIR: &str = "/run/styx/cameras";
+pub(crate) const STYX_CAMERA_DIR: &str = "/run/styx/cameras";
 const DEFAULT_GRAPH_NAME: &str = "apriltag-live";
 
 #[derive(Clone, Debug)]
@@ -198,6 +198,7 @@ impl PipelineBridge {
             tracked,
             pyramid_level,
             tag_size_m,
+            camera_lit(socket),
         )?;
 
         if let Some(prev) = inner.active.take()
@@ -237,6 +238,30 @@ impl PipelineBridge {
         };
         inner.active = Some(active.clone());
         Ok(active)
+    }
+
+    /// After a calibration of `stream` is saved: runs the tag graph again when it reads that
+    /// stream, so it takes the calibration as its camera. Says which it did.
+    pub fn reload_for_stream(&self, stream: &str) -> &'static str {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(active) = guard.active.clone() else {
+            return "not running";
+        };
+        if crate::calibration::stream_of(&active.socket) != stream {
+            return "running on another camera";
+        }
+        match self.deploy_and_start_apriltag(
+            &mut guard,
+            &active.graph,
+            &active.family,
+            active.tracked,
+            active.pyramid_level,
+            active.tag_size_m,
+            &active.socket,
+        ) {
+            Ok(_) => "reloaded with the calibration",
+            Err(_) => "not reloaded",
+        }
     }
 
     fn cmd_list(&self, inner: &mut Inner) -> Result<Value, String> {
@@ -631,6 +656,17 @@ fn normalize_family(raw: &str) -> String {
     }
 }
 
+/// The tag detector's camera for `socket`: the newest calibration saved for its stream
+/// (calibration.rs), else the nominal one.
+fn camera_lit(socket: &str) -> Lit {
+    crate::calibration::newest(
+        &crate::calibration::dir(),
+        &crate::calibration::stream_of(socket),
+    )
+    .and_then(|saved| crate::calibration::calibration_lit(&saved))
+    .unwrap_or_else(|| default_camera_lit(socket))
+}
+
 fn default_camera_lit(socket: &str) -> Lit {
     // Nominal Raze OV9782 intrinsics (width=0, height=0 accepts any resolution);
     // scaled for 640x400 (isp1) vs 1280x800 (isp0) so 6-DOF poses work immediately
@@ -674,6 +710,7 @@ pub fn build_apriltag_graph_json(
     tracked: bool,
     pyramid_level: u8,
     tag_size_m: f64,
+    camera: Lit,
 ) -> Result<String, String> {
     let mut host = NodeDoc::new("host");
     host.kind = NodeKindDoc::HostBridge;
@@ -707,9 +744,7 @@ pub fn build_apriltag_graph_json(
     detector
         .consts
         .insert("draw_overlay".to_owned(), Lit::Bool(false));
-    detector
-        .consts
-        .insert("camera".to_owned(), default_camera_lit(socket));
+    detector.consts.insert("camera".to_owned(), camera);
 
     let mut exporter = NodeDoc::new("eidos:export.apriltag_json");
     exporter.label = Some("AprilTag JSON".to_owned());
@@ -783,6 +818,7 @@ mod tests {
             true,
             1,
             0.1651,
+            default_camera_lit("/run/styx/cameras/cam0.isp1.sock"),
         )
         .expect("graph json");
         let parsed = GraphDoc::parse(&json_str).expect("valid GraphDoc");

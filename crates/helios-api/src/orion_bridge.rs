@@ -198,6 +198,7 @@ pub struct Bridge {
     settings_path: PathBuf,
     local_tx: mpsc::Sender<WorkerCmd>,
     pipelines: Arc<PipelineBridge>,
+    calibration: crate::calibration::CalibrationBridge,
     shutdown: Arc<AtomicBool>,
 }
 
@@ -252,6 +253,13 @@ impl Bridge {
             settings_path,
             local_tx: local_tx.clone(),
             pipelines,
+            calibration: crate::calibration::CalibrationBridge::new(
+                env::var_os("DAEDALUS_SOCK").map_or_else(
+                    || PathBuf::from("/run/daedalusd/daedalusd.sock"),
+                    PathBuf::from,
+                ),
+                PathBuf::from(crate::pipeline_bridge::STYX_CAMERA_DIR),
+            ),
             shutdown: Arc::clone(&shutdown),
         });
 
@@ -596,6 +604,13 @@ impl Bridge {
             }
             "controller.status" => Ok(self.build_controller_status(target_id)),
             name if name.starts_with("board.pipeline.") => self.pipelines.handle_call(name, &args),
+            "calibration.save" => {
+                let saved = self.calibration.save(&args)?;
+                let mut answer = saved.answer;
+                answer["tag_graph"] = json!(self.pipelines.reload_for_stream(&saved.stream));
+                Ok(answer)
+            }
+            name if name.starts_with("calibration.") => self.calibration.handle_call(name, &args),
             "board.camera.frame" => {
                 let topic = args
                     .get("topic")
@@ -3097,10 +3112,13 @@ mod tests {
     fn every_described_call_is_dispatched() {
         let here = include_str!("orion_bridge.rs");
         let pipelines = include_str!("pipeline_bridge.rs");
+        let calibration = include_str!("calibration.rs");
         for call in api::CALLS {
             let quoted = format!("\"{}\"", call.name);
             let source = if call.name.starts_with("board.pipeline.") {
                 pipelines
+            } else if call.name.starts_with("calibration.") && call.name != "calibration.save" {
+                calibration
             } else {
                 here
             };

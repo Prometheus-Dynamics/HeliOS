@@ -14,6 +14,7 @@ pub enum Module {
     Files,
     Camera,
     Vision,
+    Calibration,
     Nt4,
     Hostname,
     Slots,
@@ -28,6 +29,7 @@ impl Module {
         Module::Files,
         Module::Camera,
         Module::Vision,
+        Module::Calibration,
         Module::Nt4,
         Module::Hostname,
         Module::Slots,
@@ -42,6 +44,7 @@ impl Module {
             Module::Files => "files",
             Module::Camera => "camera",
             Module::Vision => "vision",
+            Module::Calibration => "calibration",
             Module::Nt4 => "nt4",
             Module::Hostname => "hostname",
             Module::Slots => "slots",
@@ -294,6 +297,143 @@ pub const CALLS: &[Call] = &[
         summary: "The units the board's journal has lines of, sorted",
         args: &[],
         ok: "journal_units",
+    },
+    Call {
+        name: "calibration.start",
+        module: Module::Calibration,
+        summary: "Starts a calibration session on `camera` (a stream like `cam0.isp1`, or a camera, whose stream the tag graph uses is taken; empty: the first camera) for `target` (eidos:calibration_target: kind chessboard, charuco or tags, and its sizes); lens auto, pinhole or fisheye; capture manual or auto. Stops the session before",
+        args: &[
+            Arg {
+                name: "camera",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "target",
+                ty: "json",
+                default: None,
+            },
+            Arg {
+                name: "lens",
+                ty: "string",
+                default: Some("auto"),
+            },
+            Arg {
+                name: "capture",
+                ty: "string",
+                default: Some("manual"),
+            },
+        ],
+        ok: "calibration_session",
+    },
+    Call {
+        name: "calibration.frames",
+        module: Module::Calibration,
+        summary: "The newest frame's state (timestamp, corners, detected, acceptable, accepted, reason, views, coverage, tilt spread, solving) and the last solve's result; ask again for the next",
+        args: &[Arg {
+            name: "session",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "calibration_frames",
+    },
+    Call {
+        name: "calibration.capture",
+        module: Module::Calibration,
+        summary: "Keeps the next frame's views (capture manual): their first view id, or the reason none was kept",
+        args: &[Arg {
+            name: "session",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "calibration_view",
+    },
+    Call {
+        name: "calibration.drop_views",
+        module: Module::Calibration,
+        summary: "Drops the kept views `ids`",
+        args: &[
+            Arg {
+                name: "session",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "ids",
+                ty: "[u32]",
+                default: None,
+            },
+        ],
+        ok: "calibration_dropped",
+    },
+    Call {
+        name: "calibration.reset",
+        module: Module::Calibration,
+        summary: "Drops every kept view",
+        args: &[Arg {
+            name: "session",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "null",
+    },
+    Call {
+        name: "calibration.solve",
+        module: Module::Calibration,
+        summary: "Solves the kept views and gives the result: the report (pass, reasons, lens, intrinsics, errors, coverage, tilt) and the calibration when it fitted",
+        args: &[Arg {
+            name: "session",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "json",
+    },
+    Call {
+        name: "calibration.save",
+        module: Module::Calibration,
+        summary: "Saves the last solve's calibration (eidos:camera_calibration) on /data for its stream and resolution, and runs the tag graph again with it when it reads that stream; a solve that failed its checks only with `force`",
+        args: &[
+            Arg {
+                name: "session",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "force",
+                ty: "bool",
+                default: Some("false"),
+            },
+        ],
+        ok: "calibration_saved",
+    },
+    Call {
+        name: "calibration.get",
+        module: Module::Calibration,
+        summary: "A saved calibration of `camera` (a stream or a camera) at `resolution` (WIDTHxHEIGHT; empty: the newest)",
+        args: &[
+            Arg {
+                name: "camera",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "resolution",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "calibration_file",
+    },
+    Call {
+        name: "calibration.stop",
+        module: Module::Calibration,
+        summary: "Ends the calibration session",
+        args: &[Arg {
+            name: "session",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "calibration_stopped",
     },
     Call {
         name: "board.ring.set",
@@ -938,6 +1078,119 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "pipeline",
                 ty: "json",
+            },
+        ],
+    },
+    Shape {
+        name: "calibration_dropped",
+        fields: &[Field {
+            name: "dropped",
+            ty: "[u32]",
+        }],
+    },
+    Shape {
+        name: "calibration_file",
+        fields: &[
+            Field {
+                name: "camera",
+                ty: "string",
+            },
+            Field {
+                name: "resolution",
+                ty: "string",
+            },
+            Field {
+                name: "calibration",
+                ty: "json",
+            },
+        ],
+    },
+    Shape {
+        name: "calibration_frames",
+        fields: &[
+            Field {
+                name: "session",
+                ty: "string",
+            },
+            Field {
+                name: "frame",
+                ty: "json",
+            },
+            Field {
+                name: "result",
+                ty: "json",
+            },
+        ],
+    },
+    Shape {
+        name: "calibration_saved",
+        fields: &[
+            Field {
+                name: "camera",
+                ty: "string",
+            },
+            Field {
+                name: "path",
+                ty: "string",
+            },
+            Field {
+                name: "tag_graph",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "calibration_session",
+        fields: &[
+            Field {
+                name: "session",
+                ty: "string",
+            },
+            Field {
+                name: "camera",
+                ty: "string",
+            },
+            Field {
+                name: "socket",
+                ty: "string",
+            },
+            Field {
+                name: "lens",
+                ty: "string",
+            },
+            Field {
+                name: "capture",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "calibration_stopped",
+        fields: &[
+            Field {
+                name: "stopped",
+                ty: "string",
+            },
+            Field {
+                name: "camera",
+                ty: "string",
+            },
+            Field {
+                name: "socket",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "calibration_view",
+        fields: &[
+            Field {
+                name: "view_id",
+                ty: "?u32",
+            },
+            Field {
+                name: "views",
+                ty: "?u32",
             },
         ],
     },
