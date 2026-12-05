@@ -11,7 +11,3 @@ __pycache__/
 venv/
 *.img
 *.img.xz
-
-# Live UI prototype workspace (kept separate from the Rust workspace)
-ui-next/node_modules/
-ui-next/dist/

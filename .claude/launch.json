@@ -2,19 +2,6 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "helios-ui",
-      "runtimeExecutable": "env",
-      "runtimeArgs": [
-        "HELIOS_DEVICE=http://172.31.12.81:5800",
-        "bun",
-        "run",
-        "--cwd",
-        "ui",
-        "dev"
-      ],
-      "port": 5810
-    },
-    {
       "name": "pv-styx-ui",
       "runtimeExecutable": "env",
       "runtimeArgs": [
