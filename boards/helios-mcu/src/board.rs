@@ -89,7 +89,8 @@ pub trait Board {
 ///
 /// A single-buffered screen ([`Screen::BUFFERS`] 1, an SPI panel) has one framebuffer, and presenting sends rows
 /// of it. A double-buffered one (2, an RGB panel scanning PSRAM) shows one buffer while the loop draws into the
-/// other, and presenting swaps them at the panel's next refresh.
+/// other, and presenting swaps them at the panel's next refresh. A triple-buffered one (3, a MIPI-DSI panel) shows
+/// its buffers in turn, so the loop draws into one the panel stopped showing a refresh ago.
 pub trait Screen {
     /// How many framebuffers the screen shows in turn.
     const BUFFERS: usize = 1;

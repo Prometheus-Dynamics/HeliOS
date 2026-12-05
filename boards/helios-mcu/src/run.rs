@@ -23,8 +23,8 @@ use crate::node_proto::{
 use crate::vision::{BenchRow, BenchSuiteSpec, LiveStepReport, LiveTagRunner, run_bench_suite};
 use crate::{AtlasTelemetry, Clock};
 
-/// The most startup benchmark rows the dashboard shows.
-pub const MAX_BENCH_ROWS: usize = 4;
+/// The most startup benchmark rows a dashboard shows (a `Tablet`'s seven).
+pub const MAX_BENCH_ROWS: usize = 7;
 /// The IMU is read every this many frames.
 const IMU_EVERY: u32 = 8;
 /// The longest gap the IMU's filter is given, so a stall does not throw the heading.

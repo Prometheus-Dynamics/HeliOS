@@ -453,6 +453,12 @@ impl<'a> DualCoreExecutor<'a> {
     }
 }
 
+impl helios_mcu::Executor for DualCoreExecutor<'_> {
+    fn take_other_core_busy_us(&self) -> Option<u32> {
+        Some(self.take_core1_busy_us())
+    }
+}
+
 impl BandExecutor for DualCoreExecutor<'_> {
     #[inline]
     fn worker_count(&self) -> usize {

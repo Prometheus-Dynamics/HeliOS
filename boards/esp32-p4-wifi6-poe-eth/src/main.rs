@@ -3,6 +3,9 @@
 //! `helios_mcu::{dashboard, vision}` Device Stats & Stretch-Ladder Dashboard
 //! on Waveshare ESP32-P4-WIFI6-POE-ETH-D (`10.1-DSI-TOUCH-A` 800x1280 JD9365DA).
 //!
+//! Without the camera (absent, or its self-check failed) the board runs the HeliOS core loop
+//! (`helios_mcu::run`) on a rendered scene, as [`board::P4Board`] with a triple-buffered [`dsi_screen::DsiScreen`].
+//!
 //! Sources (see `coord/boards.md`):
 //! - Schematic: `ESP32-P4-WIFI6-POE-ETH-Schematic.pdf`
 //!   - Shared MIPI-DSI (`J1`) / MIPI-CSI (`J3`) / `ES8311` (`U10`) I2C0 bus:
@@ -24,7 +27,9 @@
 
 extern crate alloc;
 
+mod board;
 mod csi;
+mod dsi_screen;
 mod dual_core;
 #[cfg(any(feature = "hires-probe", feature = "clip-capture"))]
 mod hires_and_clip;
@@ -61,10 +66,10 @@ use esp_hal::{
 };
 use esp_println::{print, println};
 use helios_mcu::{
-    AtlasTelemetry, Clock,
+    AtlasTelemetry, Clock, Memory, Vision,
     dashboard::{
         AR_POSE_SMOOTHER_CONFIG, ArCubeScratch, ArPoseSmoother, BoardCaps, CachedCard1, PixelOrder,
-        ProjectedArCube, StageBar, blit_rgb565_rect_u32, draw_chrome, draw_r8_live_frame,
+        ProjectedArCube, StageBar, blit_rgb565_rect_u32, draw_chrome,
         draw_tablet_telemetry_slice_in_band, draw_viewport_ar_cube_lines_band_u16,
         draw_viewport_fault_banner, draw_viewport_tag_overlays_clipped,
         draw_viewport_triads_clipped, project_smoothed_ar_cubes_f32_with_scratch,
@@ -73,8 +78,8 @@ use helios_mcu::{
     },
     esp::EspClock,
     node_proto::{
-        NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60,
-        downsample_uyvy_to_80x60, emit_frame_r8_b64, execute_graph_r8,
+        NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_uyvy_to_80x60,
+        emit_frame_r8_b64, execute_graph_r8,
     },
     vision::{BenchRow, BenchSuiteSpec, LiveTagRunner, run_bench_suite},
 };
@@ -93,7 +98,9 @@ use styx_simd::{
 };
 
 use crate::{
+    board::P4Board,
     csi::{MipiCsiRx, cache_invalidate_psram, cache_writeback_psram, with_cache_sync_lock},
+    dsi_screen::DsiScreen,
     dual_core::DualCoreExecutor,
     jd9365::{
         DSI_LANE_BIT_RATE_MBPS, FRAME_BYTES, LCD_HEIGHT, LCD_WIDTH, dpi_config_rgb565,
@@ -112,6 +119,7 @@ const H_QVGA: usize = 240;
 
 const W_480P: usize = 640;
 const H_480P: usize = 480;
+#[cfg(feature = "clip-capture")]
 const BYTES_480P: usize = W_480P * H_480P;
 
 const H_960P: usize = 960;
@@ -291,6 +299,73 @@ fn uyvy_stats_band(
     }
     st
 }
+
+/// The startup benchmarks: 480p full searches, 720p and 1080p coarse.
+static BENCH: [BenchSuiteSpec; 7] = [
+    BenchSuiteSpec {
+        label: "480P 16H5",
+        dict: &DICT_APRILTAG_16H5,
+        ids: [0, 7],
+        width: W_480P,
+        height: H_480P,
+        cell_px: 13,
+        coarse: false,
+    },
+    BenchSuiteSpec {
+        label: "480P AR4",
+        dict: &DICT_4X4_50,
+        ids: [7, 22],
+        width: W_480P,
+        height: H_480P,
+        cell_px: 13,
+        coarse: false,
+    },
+    BenchSuiteSpec {
+        label: "480P 36H11",
+        dict: &DICT_APRILTAG_36H11,
+        ids: [3, 11],
+        width: W_480P,
+        height: H_480P,
+        cell_px: 11,
+        coarse: false,
+    },
+    BenchSuiteSpec {
+        label: "720P AR4",
+        dict: &DICT_4X4_50,
+        ids: [7, 22],
+        width: W_720P,
+        height: H_720P,
+        cell_px: 20,
+        coarse: true,
+    },
+    BenchSuiteSpec {
+        label: "720P 36H11",
+        dict: &DICT_APRILTAG_36H11,
+        ids: [3, 11],
+        width: W_720P,
+        height: H_720P,
+        cell_px: 18,
+        coarse: true,
+    },
+    BenchSuiteSpec {
+        label: "1080P AR4",
+        dict: &DICT_4X4_50,
+        ids: [7, 22],
+        width: W_1080P,
+        height: H_1080P,
+        cell_px: 30,
+        coarse: true,
+    },
+    BenchSuiteSpec {
+        label: "1080P 36H11",
+        dict: &DICT_APRILTAG_36H11,
+        ids: [3, 11],
+        width: W_1080P,
+        height: H_1080P,
+        cell_px: 26,
+        coarse: true,
+    },
+];
 
 const FULL_SEARCH_EVERY: u32 = 50;
 
@@ -854,123 +929,18 @@ fn main() -> ! {
         disp_fmt, disp_planes[0].len
     );
 
-    let bench_suites: [(BenchSuiteSpec, bool); 7] = [
-        (
-            BenchSuiteSpec {
-                label: "480P 16H5",
-                dict: &DICT_APRILTAG_16H5,
-                ids: [0, 7],
-                width: W_480P,
-                height: H_480P,
-                cell_px: 13,
-                coarse: false,
-            },
-            false,
-        ),
-        (
-            BenchSuiteSpec {
-                label: "480P AR4",
-                dict: &DICT_4X4_50,
-                ids: [7, 22],
-                width: W_480P,
-                height: H_480P,
-                cell_px: 13,
-                coarse: false,
-            },
-            false,
-        ),
-        (
-            BenchSuiteSpec {
-                label: "480P 36H11",
-                dict: &DICT_APRILTAG_36H11,
-                ids: [3, 11],
-                width: W_480P,
-                height: H_480P,
-                cell_px: 11,
-                coarse: false,
-            },
-            false,
-        ),
-        (
-            BenchSuiteSpec {
-                label: "720P AR4",
-                dict: &DICT_4X4_50,
-                ids: [7, 22],
-                width: W_720P,
-                height: H_720P,
-                cell_px: 20,
-                coarse: false,
-            },
-            true,
-        ),
-        (
-            BenchSuiteSpec {
-                label: "720P 36H11",
-                dict: &DICT_APRILTAG_36H11,
-                ids: [3, 11],
-                width: W_720P,
-                height: H_720P,
-                cell_px: 18,
-                coarse: false,
-            },
-            true,
-        ),
-        (
-            BenchSuiteSpec {
-                label: "1080P AR4",
-                dict: &DICT_4X4_50,
-                ids: [7, 22],
-                width: W_1080P,
-                height: H_1080P,
-                cell_px: 30,
-                coarse: false,
-            },
-            true,
-        ),
-        (
-            BenchSuiteSpec {
-                label: "1080P 36H11",
-                dict: &DICT_APRILTAG_36H11,
-                ids: [3, 11],
-                width: W_1080P,
-                height: H_1080P,
-                cell_px: 26,
-                coarse: false,
-            },
-            true,
-        ),
-    ];
-
+    // With the camera, its loop shows the benchmarks; without it, the core runs them.
     let mut bench_rows = [BenchRow::EMPTY; 7];
-    println!("--- Eidos Stretch-Ladder (Dual-Core 400 MHz + 32 MB 250 MHz Hex PSRAM) ---");
-    for (slot, (spec, coarse)) in bench_rows.iter_mut().zip(bench_suites) {
-        let spec = BenchSuiteSpec { coarse, ..spec };
-        let (buf_back, row) =
-            run_bench_suite(&clock, &dual_exec, spec, bench_buf, heap_used_bytes);
-        bench_buf = buf_back;
-        println!(
-            "BENCH {:<12} {}x{} [{}]: full={}us ({}.{} FPS) | trk AVG={}us ({}.{} FPS) P50={}us P90={}us P99={}us MAX={}us | err={}.{:02}px heap={}B",
-            row.label,
-            row.width,
-            row.height,
-            if row.ok { "PASS" } else { "FAIL" },
-            row.full_us,
-            row.full_fps_x10 / 10,
-            row.full_fps_x10 % 10,
-            row.trk_avg_us,
-            row.trk_fps_x10 / 10,
-            row.trk_fps_x10 % 10,
-            row.trk_p50_us,
-            row.trk_p90_us,
-            row.trk_p99_us,
-            row.trk_max_us,
-            row.err_x100 / 100,
-            row.err_x100 % 100,
-            row.heap_bytes,
-        );
-        *slot = row;
+    if ov5647_present {
+        for (slot, spec) in bench_rows.iter_mut().zip(BENCH) {
+            let (buf_back, row) =
+                run_bench_suite(&clock, &dual_exec, spec, bench_buf, heap_used_bytes);
+            bench_buf = buf_back;
+            println!("{row}");
+            *slot = row;
+        }
+        let _ = dual_exec.take_core1_busy_us();
     }
-    let _ = dual_exec.take_core1_busy_us();
 
     // Proof 2 (opt-in `--features clip-replay`): unthrottled real OV5647 BTC4X4 clip replay
     // (ZERO synthetic pixels!) verified against the CRC-32C fixtures packaged by Gaia.
@@ -978,9 +948,9 @@ fn main() -> ! {
     {
         use helios_mcu::vision::run_btc4_clip_replay;
         const CLIP_QVGA: &[u8] =
-            include_bytes!("../../../fixtures/clips/ov5647_wall_qvga_btc4/frames.bin");
+            include_bytes!("../../fixtures/clips/ov5647_wall_qvga_btc4/frames.bin");
         const CLIP_480P: &[u8] =
-            include_bytes!("../../../fixtures/clips/ov5647_wall_480p_btc4/frames.bin");
+            include_bytes!("../../fixtures/clips/ov5647_wall_480p_btc4/frames.bin");
         println!("=== PROOF 2: REAL OV5647 WALL-TAG BTC4 CLIP REPLAY (ZERO SYNTHETIC PIXELS) ===");
         let (b1, r_qvga) = run_btc4_clip_replay(
             &clock,
@@ -1149,7 +1119,8 @@ fn main() -> ! {
     let _ = wait_fresh_vsync_bounded(&clock, 100_000);
     let _ = wait_fresh_vsync_bounded(&clock, 100_000);
     log_dsi_diag("post-dpi");
-    if dsi_mcu_present {
+    // Without the camera the core lights the panel once its first frames are drawn.
+    if dsi_mcu_present && ov5647_present {
         let bl_ok = i2c.write(0x45, &[0x96, 0xD0]).is_ok();
         println!("10.1-DSI-TOUCH-A backlight ON @ 0xD0 (~80%, ack={}).", bl_ok);
     }
@@ -2859,178 +2830,32 @@ fn main() -> ! {
         }
     }
 
-    // Fallback: synthetic moving AprilTag16h5 dashboard via `LiveTagRunner` if OV5647 is absent
-    // or failed, keeping the exact same frozen double-buffer Card 1 sync.
-    let mut live_runner = LiveTagRunner::new(&DICT_APRILTAG_16H5, W_480P, H_480P, 14, [0, 7], true);
-    let mut scene_buf = bench_buf;
-    let mut frame_idx = 0u32;
-    let mut mcu_seq = 0u32;
-    let mut prev_t0 = clock.now_us();
-    let mut last_mcu_log_us = prev_t0;
-    let mut last_draw_us = 0u32;
-    let mut fallback_cached = CachedCard1::empty(BOARD_CAPS.target_budget_us * 2);
-    let mut proto = NodeProto::new("esp32-p4", "virtual", 1, 2);
-    let mut stream_buf = Box::new([0u8; STREAM_BYTES]);
+    // Without the camera (absent, or its self-check failed) the board runs the HeliOS core loop on the
+    // rendered 640x480 scene, in the PSRAM the benchmarks used.
+    let board = P4Board {
+        screen: DsiScreen::new(dpi, dsi_mcu_present.then_some(i2c)),
+        delay,
+    };
+    let mem = Memory { scene: bench_buf };
+    let vision = Vision {
+        bench: &BENCH,
+        runner: alloc_live_runner,
+        live_w: W_480P,
+        live_h: H_480P,
+        camera: "virtual",
+        stream_hz: (1, 2),
+    };
+    helios_mcu::run(board, dual_exec, mem, vision)
+}
 
-    println!(
-        "[MCU-BOOT] board=esp32-p4 chip=esp32p4 fw={} cam=synthetic res={}x{} heap_used={}KiB heap_free={}KiB",
-        helios_mcu::FW_VERSION,
+#[inline(never)]
+fn alloc_live_runner() -> Box<LiveTagRunner> {
+    Box::new(LiveTagRunner::new(
+        &DICT_APRILTAG_16H5,
         W_480P,
         H_480P,
-        esp_alloc::HEAP.used() / 1024,
-        esp_alloc::HEAP.free() / 1024,
-    );
-
-    loop {
-        let now = clock.now_us();
-        let period_us = now.saturating_sub(prev_t0) as u32;
-        prev_t0 = now;
-        frame_idx = frame_idx.wrapping_add(1);
-
-        let mut actions = NodeActions::default();
-        {
-            let uart = unsafe { &*UART0::ptr() };
-            for _ in 0..128 {
-                if uart.status().read().rxfifo_cnt().bits() == 0 {
-                    break;
-                }
-                let byte = uart.fifo().read().rxfifo_rd_byte().bits();
-                proto.push_rx_byte(byte, &mut actions);
-            }
-        }
-        if actions.family_changed {
-            live_runner.set_dictionary(proto.cfg.family.dictionary());
-        }
-        if actions.emit_graph {
-            println!("{}", proto.graph_json());
-        }
-        if actions.emit_cfg {
-            println!("{}", proto.cfg);
-        }
-
-        let (buf_back, step_rep) = live_runner.step(&clock, &dual_exec, scene_buf, &mut tag_out);
-        scene_buf = buf_back;
-
-        let c1_busy_us = dual_exec.take_core1_busy_us();
-        if frame_idx > 1 {
-            let _ = fps_meter.tick_period(period_us);
-            lat_hist.record(period_us);
-            spark_ring.push(period_us);
-            let c0_active_us = step_rep
-                .render_us
-                .saturating_add(step_rep.detect_us)
-                .saturating_add(last_draw_us);
-            let _ = core_load.record_core(0, c0_active_us, period_us);
-            let _ = core_load.record_core(1, c1_busy_us, period_us);
-        }
-
-        let l2_free = esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-        let ps_heap_free = esp_alloc::HEAP.free_caps(MemoryCapability::External.into());
-        let l2_used_kb = (L2_HEAP_BYTES.saturating_sub(l2_free) >> 10) as u32;
-        let psram_used_kb = (PSRAM_STATIC_BYTES
-            .saturating_add(PSRAM_HEAP_BYTES.saturating_sub(ps_heap_free))
-            >> 10) as u32;
-        let soc_temp_c_x10 = read_p4_temp_c_x10();
-
-        // Triple-buffer Card 1 sync: snapshot once every 24 frames and paint the EXACT SAME
-        // snapshot onto ALL THREE framebuffers (`fb_a`, `fb_b`, `fb_c`)!
-        let slot = frame_idx % 24;
-        let snapshot_now = frame_idx <= 1 || slot == 0;
-        let redraw_card1 = frame_idx <= 3 || slot < 3;
-        if snapshot_now {
-            let mut extra = StrBuf::<32>::new();
-            let _ = extra.push_str("MODE: SYNTHETIC 16H5");
-
-            fallback_cached.fps_x10 = fps_meter.fps_x10();
-            fallback_cached.avg_us = lat_hist.avg_us();
-            fallback_cached.p50_us = lat_hist.p50_us();
-            fallback_cached.p90_us = lat_hist.p90_us();
-            fallback_cached.p99_us = lat_hist.p99_us();
-            fallback_cached.max_us = lat_hist.max_us();
-            fallback_cached.core_permille = [
-                core_load.core_permille(0).unwrap_or(0),
-                core_load.core_permille(1).unwrap_or(0),
-            ];
-            fallback_cached.soc_temp_c_x10 = soc_temp_c_x10;
-            fallback_cached.sram_used_kb = l2_used_kb;
-            fallback_cached.psram_used_kb = psram_used_kb;
-            fallback_cached.stages = [
-                StageBar {
-                    label: "RND",
-                    us: step_rep.render_us,
-                },
-                StageBar {
-                    label: "DET",
-                    us: step_rep.detect_us,
-                },
-                StageBar {
-                    label: "HUD",
-                    us: last_draw_us,
-                },
-                StageBar { label: "", us: 0 },
-            ];
-            fallback_cached.stage_count = 3;
-            fallback_cached.spark_n = spark_ring.copy_ordered_into(&mut fallback_cached.spark_buf);
-            fallback_cached.spark_max_us = spark_ring
-                .min_max()
-                .map(|(_, hi)| hi)
-                .unwrap_or(0)
-                .max(BOARD_CAPS.target_budget_us * 2);
-            fallback_cached.detected_count = step_rep.detected_count;
-            fallback_cached.detected_ids = step_rep.detected_ids;
-            fallback_cached.is_full_search = step_rep.is_full_search;
-            fallback_cached.uptime_s = (now.saturating_sub(boot_us) / 1_000_000) as u32;
-            fallback_cached.frame_count = frame_idx;
-            fallback_cached.drop_count = 0;
-            fallback_cached.extra = extra;
-        }
-
-        let t_draw0 = clock.now_us();
-        let back = dpi.framebuffer_mut();
-        let snap = fallback_cached.as_snapshot(redraw_card1);
-        let _ = draw_r8_live_frame(
-            back,
-            &BOARD_CAPS,
-            &scene_buf[..BYTES_480P],
-            W_480P,
-            H_480P,
-            &tag_out,
-            &snap,
-        );
-        cache_writeback_psram(dpi.framebuffer_mut());
-        with_cache_sync_lock(|| dpi.commit());
-        last_draw_us = clock.now_us().saturating_sub(t_draw0) as u32;
-        let _ = wait_fresh_vsync_bounded(&clock, 50_000);
-
-        let now_end = clock.now_us();
-        if proto.should_emit_frame(now_end) {
-            downsample_r8_to_80x60(&scene_buf[..BYTES_480P], W_480P, H_480P, &mut stream_buf);
-            emit_frame_r8_b64(&stream_buf, |s| print!("{s}"));
-        }
-        if now_end.saturating_sub(last_mcu_log_us) >= 1_000_000 {
-            last_mcu_log_us = now_end;
-            mcu_seq = mcu_seq.wrapping_add(1);
-            let tel = AtlasTelemetry {
-                board: "esp32-p4",
-                chip: "esp32p4",
-                seq: mcu_seq,
-                fps_x10: fps_meter.fps_x10(),
-                avg_us: lat_hist.avg_us(),
-                p50_us: lat_hist.p50_us(),
-                p90_us: lat_hist.p90_us(),
-                p99_us: lat_hist.p99_us(),
-                max_us: lat_hist.max_us(),
-                tags: step_rep.detected_count,
-                heap_used_kb: esp_alloc::HEAP.used() / 1024,
-                heap_free_kb: esp_alloc::HEAP.free() / 1024,
-                sram_free_kb: Some(l2_free / 1024),
-                psram_free_kb: Some(ps_heap_free / 1024),
-                temp_c_x10: (soc_temp_c_x10 != DeviceStats::TEMP_NA).then_some(soc_temp_c_x10),
-                imu_roll_pitch_x10: None,
-                uptime_s: (now_end.saturating_sub(boot_us) / 1_000_000) as u32,
-                cam: Some("synthetic"),
-            };
-            println!("{tel}");
-        }
-    }
+        14,
+        [0, 7],
+        true,
+    ))
 }

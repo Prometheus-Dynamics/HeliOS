@@ -1,0 +1,113 @@
+//! The 10.1-DSI-TOUCH-A panel as the core's triple-buffered [`Screen`]: three RGB565-LE framebuffers in PSRAM,
+//! scanned in turn by `VDMA_CH0` through the MIPI-DSI bridge. A frame drawn into the back buffer is written
+//! back from the cache and committed; the bridge shows it from the next frame on.
+
+use esp_hal::{Blocking, i2c::master::I2c, mipi_dsi::dpi::DsiDpi, peripherals::MIPI_DSI_BRIDGE};
+use esp_println::println;
+use helios_mcu::{Clock, Screen, esp::EspClock};
+
+use crate::csi::{cache_writeback_psram, with_cache_sync_lock};
+use crate::jd9365::{LCD_HEIGHT, LCD_WIDTH};
+
+/// Bytes per RGB565 scanline.
+const ROW_BYTES: usize = LCD_WIDTH * 2;
+/// The longest wait for a vertical sync, so a stalled bridge never hangs the loop (a frame is ~16 ms).
+const VSYNC_TIMEOUT_US: u64 = 50_000;
+/// The panel's I2C controller, which holds the backlight.
+const PANEL_MCU_ADDR: u8 = 0x45;
+/// Its backlight register, and the level it is lit at (~80 %).
+const BACKLIGHT_REG: u8 = 0x96;
+const BACKLIGHT_ON: u8 = 0xD0;
+
+fn clear_vsync() {
+    MIPI_DSI_BRIDGE::regs()
+        .int_clr()
+        .write(|w| w.vsync().clear_bit_by_one());
+}
+
+/// The panel's framebuffers, the DMA that scans them, and the panel's I2C controller when it answered.
+pub struct DsiScreen<'d> {
+    dpi: DsiDpi<'d>,
+    panel_i2c: Option<I2c<'d, Blocking>>,
+    /// A commit no vertical sync has followed yet.
+    latch_pending: bool,
+    /// Vertical syncs that did not come in time.
+    vsync_timeouts: u32,
+}
+
+impl<'d> DsiScreen<'d> {
+    /// Takes the running DPI (three framebuffers) and the bus of the panel's controller, and turns the
+    /// backlight off until the first frames are drawn.
+    pub fn new(dpi: DsiDpi<'d>, panel_i2c: Option<I2c<'d, Blocking>>) -> Self {
+        let mut screen = Self {
+            dpi,
+            panel_i2c,
+            latch_pending: false,
+            vsync_timeouts: 0,
+        };
+        screen.set_backlight(false);
+        screen
+    }
+
+    fn writeback_rows(&mut self, y0: usize, y1: usize) {
+        let y0 = y0.min(LCD_HEIGHT);
+        let y1 = y1.min(LCD_HEIGHT);
+        if y0 < y1 {
+            cache_writeback_psram(&self.dpi.framebuffer_mut()[y0 * ROW_BYTES..y1 * ROW_BYTES]);
+        }
+    }
+}
+
+impl Screen for DsiScreen<'_> {
+    const BUFFERS: usize = 3;
+
+    fn back_buffer(&mut self) -> &mut [u8] {
+        self.dpi.framebuffer_mut()
+    }
+
+    fn blit_rows_sync(&mut self, y0: usize, y1: usize) {
+        self.writeback_rows(y0, y1);
+    }
+
+    fn present(&mut self, y0: usize, y1: usize) {
+        self.writeback_rows(y0, y1);
+        clear_vsync();
+        // `commit` writes the whole buffer back too; the lock keeps the VDMA interrupt off the ROM cache call.
+        with_cache_sync_lock(|| self.dpi.commit());
+        self.latch_pending = true;
+    }
+
+    fn wait_pending(&mut self) {
+        // With three buffers the back one was shown two commits ago: once a vertical sync follows the last
+        // commit, the bridge scans only the front one.
+        if !self.latch_pending {
+            return;
+        }
+        let clock = EspClock;
+        let t0 = clock.now_us();
+        let bridge = MIPI_DSI_BRIDGE::regs();
+        while !bridge.int_raw().read().vsync().bit_is_set() {
+            if clock.now_us().saturating_sub(t0) >= VSYNC_TIMEOUT_US {
+                // Logged the first time and every 1024th, so a stalled bridge shows without flooding.
+                if self.vsync_timeouts.is_multiple_of(1024) {
+                    println!(
+                        "[MCU] DSI: no vertical sync in {VSYNC_TIMEOUT_US} us (timeouts={})",
+                        self.vsync_timeouts + 1
+                    );
+                }
+                self.vsync_timeouts = self.vsync_timeouts.wrapping_add(1);
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        clear_vsync();
+        self.latch_pending = false;
+    }
+
+    fn set_backlight(&mut self, on: bool) {
+        if let Some(i2c) = self.panel_i2c.as_mut() {
+            let level = if on { BACKLIGHT_ON } else { 0x00 };
+            let _ = i2c.write(PANEL_MCU_ADDR, &[BACKLIGHT_REG, level]);
+        }
+    }
+}
