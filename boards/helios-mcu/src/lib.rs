@@ -13,7 +13,8 @@
 //!   it. A board crate brings its hardware up and calls [`run`].
 //!
 //! The optional modules are Cargo features a board crate turns on: `screen` (the dashboard on the board's
-//! screen) and `vision` (the pipeline). [`MODULES`] is the board API's modules a build serves.
+//! screen), `vision` (the pipeline) and `camera` (the board's camera, which the pipeline then runs on:
+//! [`camera`]). [`MODULES`] is the board API's modules a build serves.
 //! - [`orion`]: the board as an Orion device on its USB serial port, serving the board API's calls and topics;
 //!   [`log`]: the board's log, kept in memory and served through those calls ([`log!`]).
 
@@ -25,6 +26,8 @@ extern crate std;
 
 pub mod api;
 pub mod board;
+#[cfg(feature = "camera")]
+pub mod camera;
 pub mod dashboard;
 pub mod esp;
 pub mod json;
@@ -38,6 +41,8 @@ pub mod stored;
 pub mod vision;
 
 pub use board::{Attitude, Board, HeapUse, Screen};
+#[cfg(feature = "camera")]
+pub use camera::{Camera, FrameShape, Pixels};
 pub use orion::{Identity, OrionLink, SerialPort};
 #[cfg(feature = "vision")]
 pub use run::Vision;
@@ -46,18 +51,25 @@ pub use stored::SettingsStore;
 
 /// The board API's modules this build serves, in the description's order: what `/v1/info` and the board's
 /// Orion resource report. The vision module's calls are not answered yet, so `vision` is not among them.
+#[cfg(not(feature = "camera"))]
 pub const MODULES: &[api::Module] = &[api::Module::Core, api::Module::Board];
+/// The board API's modules this build serves, in the description's order: what `/v1/info` and the board's
+/// Orion resource report. The vision module's calls are not answered yet, so `vision` is not among them.
+#[cfg(feature = "camera")]
+pub const MODULES: &[api::Module] = &[api::Module::Core, api::Module::Board, api::Module::Camera];
 
 /// The most bytes of settings a board keeps ([`SettingsStore::store`]): a user's choices as JSON.
 pub const SETTINGS_STORED_MAX: usize = 512;
 
-/// The firmware modules this build has on, for the boot log (`screen,vision`; `-` for none).
+/// The firmware modules this build has on, for the boot log (`screen,vision,camera`; `-` for none).
 pub fn module_names() -> &'static str {
-    match (cfg!(feature = "screen"), cfg!(feature = "vision")) {
-        (true, true) => "screen,vision",
-        (true, false) => "screen",
-        (false, true) => "vision",
-        (false, false) => "-",
+    match (cfg!(feature = "screen"), cfg!(feature = "vision"), cfg!(feature = "camera")) {
+        (true, true, true) => "screen,vision,camera",
+        (false, true, true) => "vision,camera",
+        (true, true, false) => "screen,vision",
+        (true, false, _) => "screen",
+        (false, true, false) => "vision",
+        (false, false, _) => "-",
     }
 }
 

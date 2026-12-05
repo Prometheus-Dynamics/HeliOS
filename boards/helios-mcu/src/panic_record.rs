@@ -9,6 +9,14 @@ use core::fmt;
 /// The most text a record keeps: the message, where it was, and the backtrace's addresses.
 pub const PANIC_TEXT_MAX: usize = 1024;
 
+/// A backtrace's frames up to its entry frame. The walk follows frame pointers, and the entry frame's (`_start`'s)
+/// points at itself, so past it the walk gives the same return address (`pc`) again until its buffer is full: the
+/// frames end at the first one the next repeats.
+pub fn up_to_entry<T>(frames: &[T], pc: impl Fn(&T) -> usize) -> &[T] {
+    let end = frames.windows(2).position(|w| pc(&w[0]) == pc(&w[1])).map_or(frames.len(), |i| i + 1);
+    &frames[..end]
+}
+
 /// `HPNC`, little-endian.
 const MAGIC: u32 = u32::from_le_bytes(*b"HPNC");
 
@@ -90,6 +98,15 @@ mod tests {
     use core::fmt::Write;
 
     use super::*;
+
+    #[test]
+    fn a_backtrace_ends_at_the_entry_frame() {
+        let pcs = |frames: &[usize]| up_to_entry(frames, |&pc| pc).to_vec();
+        assert_eq!(pcs(&[1, 2, 3, 3, 3, 3]), [1, 2, 3]);
+        assert_eq!(pcs(&[1, 2, 3]), [1, 2, 3]);
+        assert_eq!(pcs(&[7, 7]), [7]);
+        assert!(pcs(&[]).is_empty());
+    }
 
     #[test]
     fn a_sealed_record_is_taken_once_and_memory_that_held_none_is_no_record() {

@@ -780,6 +780,53 @@ pub fn draw_r8_live_frame_parallel_rows<E: BandExecutor>(
     (vy + r0, vy + r1)
 }
 
+/// The viewport from a frame whose pixels are `bytes_per_px` bytes with the luma at `luma_offset` (a camera's
+/// UYVY: 2 and 1), read in place and scaled to the viewport (nearest pixel) as grey, across the executor's
+/// cores, then the tag overlays and the telemetry. One byte a pixel is [`draw_r8_live_frame_parallel`]'s.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_luma_live_frame_parallel<E: BandExecutor>(
+    exec: &E,
+    fb: &mut [u8],
+    caps: &BoardCaps,
+    src: &[u8],
+    src_w: usize,
+    src_h: usize,
+    bytes_per_px: usize,
+    luma_offset: usize,
+    out: &TrackedTagOutput,
+    snap: &DashboardSnapshot<'_>,
+) -> (usize, usize) {
+    if bytes_per_px == 1 && luma_offset == 0 {
+        return draw_r8_live_frame_parallel(exec, fb, caps, src, src_w, src_h, out, snap);
+    }
+    let stride = caps.width * 2;
+    let (vx, vy, vw, vh) = viewport_rect(caps);
+    if vw == 0 || vh == 0 || src_w == 0 || src_h == 0 || src.len() < src_w * src_h * bytes_per_px {
+        return (0, 0);
+    }
+    let band_start = (vy * caps.width + vx) * 2;
+    let band_end = band_start + vh * stride;
+    let order = caps.order;
+    exec.run_bands_mut(vh, stride, &mut fb[band_start..band_end], |_band, rows, dst| {
+        for (i, y) in rows.enumerate() {
+            let src_row = (y * src_h / vh) * src_w;
+            let Some(dst_row) = dst.get_mut(i * stride..i * stride + vw * 2) else {
+                break;
+            };
+            for (x, px) in dst_row.chunks_exact_mut(2).enumerate() {
+                let l = u16::from(src[(src_row + x * src_w / vw) * bytes_per_px + luma_offset]);
+                let grey = ((l >> 3) << 11) | ((l >> 2) << 5) | (l >> 3);
+                px.copy_from_slice(&match order {
+                    PixelOrder::LittleEndian => grey.to_le_bytes(),
+                    PixelOrder::BigEndian => grey.to_be_bytes(),
+                });
+            }
+        }
+    });
+    let _ = draw_overlays_and_telemetry(fb, caps, src_w, src_h, out, snap);
+    (vy, vy + vh)
+}
+
 /// Draws fiducial tag quad/ID overlays directly inside a custom pixel rectangle `(vx, vy, vw, vh)`
 /// (e.g., native 1:1 `256x144` fused-BTC4 frame centered at `(32, 70)` on `Tall 320x820`).
 #[allow(clippy::too_many_arguments)]

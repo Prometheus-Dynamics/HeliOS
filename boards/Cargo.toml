@@ -31,7 +31,6 @@ eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = 
 eidos-motion = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "2ee55ccd4ac071979a8ed31031600ac6180489db", default-features = false }
 eidos-reconstruction = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "2ee55ccd4ac071979a8ed31031600ac6180489db", default-features = false }
 lemnos-contract-display = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "1ac5bf97fdc941a7f063ae7829381890c8761e70", default-features = false }
-lemnos-driver-gt911 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "1ac5bf97fdc941a7f063ae7829381890c8761e70", default-features = false }
 lemnos-driver-orientation = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "1ac5bf97fdc941a7f063ae7829381890c8761e70", default-features = false }
 lemnos-driver-ov5647 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "1ac5bf97fdc941a7f063ae7829381890c8761e70", default-features = false }
 lemnos-driver-pcf85063 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "1ac5bf97fdc941a7f063ae7829381890c8761e70", default-features = false }

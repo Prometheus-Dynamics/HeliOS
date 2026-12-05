@@ -318,6 +318,33 @@ PY
   done < <(grep -oE "$GAIA_STORE/[^ ]+" <<<"$shown" | sort -u)
   [[ $n -gt 0 ]] || die "gaia show $o names no store object under $GAIA_STORE: nothing to copy"
 done
+# Each firmware's ELF beside its image (`<image>.elf`), so a backtrace a board prints resolves from the copied set
+# (boards/README.md, "A panic"). The recipe outputs no ELF; its size report names the one it measured (path in the
+# build's tree, SHA-256), which is found among this build's Rust build trees and copied when the digest matches.
+if [[ -n $out && -z $only ]]; then
+  for o in $outputs; do
+    case $o in *.size_report) ;; *) continue ;; esac
+    elf=$(python3 -I - "$run_rec" "$GAIA_STORE" "$out/$o" <<'PY'
+import hashlib, json, os, sys
+rec, store, report = sys.argv[1:]
+r = json.load(open(report))
+rel, want = r.get("elf", ""), r.get("elf_sha256", "")
+if not rel or not want: sys.exit(f"{report} names no ELF and digest")
+for s in json.load(open(rec))["steps"]:
+    if s["step"] != "gaia.build.rust": continue
+    for ref in s.get("outputs", {}).values():
+        kind, _, digest = ref.partition(":sha256:")
+        f = os.path.join(store, "objects", kind, digest[:2], digest, rel)
+        if os.path.isfile(f) and hashlib.sha256(open(f, "rb").read()).hexdigest() == want:
+            print(f); sys.exit(0)
+sys.exit(f"no Rust build tree of this build holds {rel} with SHA-256 {want}")
+PY
+    ) || die "FAILED products/$pname: the ELF $o measured was not found (above)"
+    rm -f -- "$out/${o%.size_report}.elf"
+    cp --reflink=auto "$elf" "$out/${o%.size_report}.elf"
+    echo "build-product: ${o%.size_report}.elf: the ELF $o measured"
+  done
+fi
 # Bench-only code never ships: a firmware image (`.image`) that holds a bench build's call fails the build.
 # `support.panic` is helios-mcu's `bench-panic` feature (boards/README.md), which only bench builds turn on.
 bench_only=("support.panic")

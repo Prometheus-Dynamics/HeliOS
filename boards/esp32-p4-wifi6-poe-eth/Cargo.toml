@@ -37,9 +37,9 @@ esp-backtrace = { version = "0.20.0", default-features = false, features = ["esp
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32p4"] }
 esp-hal = { version = "1.2.3", features = ["esp32p4", "unstable"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["esp32p4", "uart", "colors"] }
-# The modules this board has on (helios-mcu's `screen` and `vision`); the rest are its drivers.
-helios-mcu = { path = "../helios-mcu", features = ["screen", "vision", "esp-clock", "esp-system", "esp-flash", "esp-panic", "esp-memory"] }
-lemnos-driver-gt911 = { workspace = true }
+embedded-hal-bus = "0.3.0"  # I2C0 shared by the panel's controller and the camera
+# The modules this board has on (helios-mcu's `screen`, `vision` and `camera`); the rest are its drivers.
+helios-mcu = { path = "../helios-mcu", features = ["screen", "vision", "camera", "esp-clock", "esp-system", "esp-flash", "esp-panic", "esp-memory"] }
 lemnos-driver-ov5647 = { workspace = true }
 styx-format = { workspace = true }
 styx-simd = { workspace = true }

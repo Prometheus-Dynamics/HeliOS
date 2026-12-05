@@ -2,6 +2,8 @@
 //! scanned in turn by `VDMA_CH0` through the MIPI-DSI bridge. A frame drawn into the back buffer is written
 //! back from the cache and committed; the bridge shows it from the next frame on.
 
+use embedded_hal::i2c::I2c as _;
+use embedded_hal_bus::i2c::RefCellDevice;
 use esp_hal::{Blocking, i2c::master::I2c, mipi_dsi::dpi::DsiDpi, peripherals::MIPI_DSI_BRIDGE};
 use helios_mcu::{Clock, Screen, esp::EspClock};
 
@@ -24,10 +26,13 @@ fn clear_vsync() {
         .write(|w| w.vsync().clear_bit_by_one());
 }
 
+/// The panel's I2C controller's bus: I2C0, which the panel shares with the camera.
+pub type PanelBus<'d> = RefCellDevice<'d, I2c<'d, Blocking>>;
+
 /// The panel's framebuffers, the DMA that scans them, and the panel's I2C controller when it answered.
 pub struct DsiScreen<'d> {
     dpi: DsiDpi<'d>,
-    panel_i2c: Option<I2c<'d, Blocking>>,
+    panel_i2c: Option<PanelBus<'d>>,
     /// A commit no vertical sync has followed yet.
     latch_pending: bool,
     /// Vertical syncs that did not come in time.
@@ -37,7 +42,7 @@ pub struct DsiScreen<'d> {
 impl<'d> DsiScreen<'d> {
     /// Takes the running DPI (three framebuffers) and the bus of the panel's controller, and turns the
     /// backlight off until the first frames are drawn.
-    pub fn new(dpi: DsiDpi<'d>, panel_i2c: Option<I2c<'d, Blocking>>) -> Self {
+    pub fn new(dpi: DsiDpi<'d>, panel_i2c: Option<PanelBus<'d>>) -> Self {
         let mut screen = Self {
             dpi,
             panel_i2c,

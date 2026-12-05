@@ -1014,6 +1014,7 @@ dependencies = [
  "eidos-detectors",
  "eidos-frame",
  "embedded-hal 1.0.0",
+ "embedded-hal-bus",
  "esp-alloc",
  "esp-backtrace",
  "esp-bootloader-esp-idf",
@@ -1021,7 +1022,6 @@ dependencies = [
  "esp-println",
  "esp32p4",
  "helios-mcu",
- "lemnos-driver-gt911",
  "lemnos-driver-ov5647",
  "styx-format",
  "styx-simd",
@@ -1469,14 +1469,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lemnos-contract-touch"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1ac5bf97fdc941a7f063ae7829381890c8761e70#1ac5bf97fdc941a7f063ae7829381890c8761e70"
-dependencies = [
- "lemnos-core",
-]
-
-[[package]]
 name = "lemnos-core"
 version = "2.0.1-dev"
 source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1ac5bf97fdc941a7f063ae7829381890c8761e70#1ac5bf97fdc941a7f063ae7829381890c8761e70"
@@ -1484,16 +1476,6 @@ dependencies = [
  "lemnos-abi",
  "lemnos-hal",
  "lemnos-macros",
-]
-
-[[package]]
-name = "lemnos-driver-gt911"
-version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=1ac5bf97fdc941a7f063ae7829381890c8761e70#1ac5bf97fdc941a7f063ae7829381890c8761e70"
-dependencies = [
- "lemnos-contract-touch",
- "lemnos-core",
- "lemnos-hal",
 ]
 
 [[package]]

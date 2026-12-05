@@ -480,7 +480,8 @@ pub mod panic {
         let record = unsafe { &mut *core::ptr::addr_of_mut!(RECORD) };
         let mut w = record.writer();
         let _ = write!(w, "{info}\nbacktrace:");
-        for frame in esp_backtrace::Backtrace::capture().frames() {
+        let backtrace = esp_backtrace::Backtrace::capture();
+        for frame in crate::panic_record::up_to_entry(backtrace.frames(), |f| f.program_counter()) {
             let _ = write!(w, " 0x{:x}", frame.program_counter());
         }
         w.seal();

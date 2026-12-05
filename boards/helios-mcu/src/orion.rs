@@ -45,7 +45,11 @@ const TOPIC_SETTINGS: usize = 2;
 const TOPIC_COUNT: usize = 3;
 static TOPIC_FIELDS: [Field; 1] = [Field::new("json", FieldType::Text, "")];
 /// The modules whose calls this core answers.
+#[cfg(not(feature = "camera"))]
 const ANSWERED: &[Module] = &[Module::Core, Module::Board];
+/// The modules whose calls this core answers.
+#[cfg(feature = "camera")]
+const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Camera];
 /// The journal's one unit.
 const UNIT: &str = "helios-mcu";
 /// The journal of a unit this board does not have.
@@ -368,6 +372,12 @@ pub struct Calls {
     /// The text of the panic that ended the boot before, for the whole of this boot (the `board` topic's
     /// `last_panic`).
     last_panic: Option<String>,
+    /// The answer of `board.camera.frame`: the newest preview the loop made (with `camera`).
+    #[cfg(feature = "camera")]
+    camera_frame: Option<String>,
+    /// `board.camera.frame` was asked since the loop last made a preview.
+    #[cfg(feature = "camera")]
+    camera_frame_asked: bool,
 }
 
 impl Calls {
@@ -384,7 +394,24 @@ impl Calls {
             locate: false,
             answer_max: TX - ANSWER_OVERHEAD,
             last_panic: None,
+            #[cfg(feature = "camera")]
+            camera_frame: None,
+            #[cfg(feature = "camera")]
+            camera_frame_asked: false,
         }
+    }
+
+    /// Whether `board.camera.frame` was asked since the last call of this: the loop then makes a new preview,
+    /// so a client that keeps asking gets frames no older than its last ask.
+    #[cfg(feature = "camera")]
+    pub fn take_camera_frame_ask(&mut self) -> bool {
+        core::mem::take(&mut self.camera_frame_asked)
+    }
+
+    /// The newest preview, as `board.camera.frame` answers it ([`crate::camera::frame_json`]).
+    #[cfg(feature = "camera")]
+    pub fn set_camera_frame(&mut self, frame_json: String) {
+        self.camera_frame = Some(frame_json);
     }
 
     /// The longest answer (a call's JSON) the session carries now.
@@ -648,6 +675,12 @@ impl Calls {
             "board.software.restart" if self.identity.can_restart => Ok("null".to_string()),
             "board.software.restart" => {
                 Err("board.software.restart is not on this board".to_string())
+            }
+            // The board's one camera, whatever topic or field is named: null until the loop made a preview.
+            #[cfg(feature = "camera")]
+            "board.camera.frame" => {
+                self.camera_frame_asked = true;
+                Ok(self.camera_frame.clone().unwrap_or_else(|| "null".to_string()))
             }
             #[cfg(feature = "bench-panic")]
             "support.panic" => Ok("null".to_string()),

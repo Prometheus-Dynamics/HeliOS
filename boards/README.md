@@ -27,6 +27,17 @@ The calls, update topics and result shapes a board serves are described once in 
 the module each needs. `scripts/api-gen` generates `helios-mcu/src/api.rs` from it (the same file as
 `helios-api`'s); the `boards` lane fails when they differ.
 
+## Modules
+
+A board turns on the core's modules it has, as features of `helios-mcu`: `screen` (the dashboard), `vision`
+(the pipeline and the tag tracker, on a rendered scene) and `camera` (with `vision`). A board's camera is a
+`helios_mcu::Camera` handed to the core in `Vision::source`: it states its frame's layout and size and hands
+over each whole frame in its own buffer, which the core reads in place (the tracker wraps it as a Styx frame,
+the viewport and the preview read its luma). The loop is then paced by the camera's frames. `board.camera.frame`
+answers the newest frame as an `80x60` 4-bit grey BMP (base64), refreshed when asked and at most every 200 ms.
+A board whose camera is absent or fails its checks runs on the scene. The P4 has all three (`camera.rs`, the
+OV5647 at 1280x720 UYVY through the chip's inline ISP).
+
 ## A panic
 
 A board that panics restarts: never a halt. `helios_mcu::esp::panic` (feature `esp-panic`, on in every board)
@@ -37,8 +48,9 @@ board's port, waits 200 ms for the host to read it, and resets the chip. Orion k
 every `board` entry of that boot carries the text as `last_panic`, so a host that subscribes late still sees it. The
 record is cleared once taken: the next clean boot, a power-on or a clean restart has no `last_panic`.
 
-The backtrace's addresses are return addresses less one instruction, and resolve against the firmware's ELF:
-`llvm-addr2line -e <elf> -f -C -i <address>…`. The RISC-V boards (C3, C5, P4) keep frame pointers for it
+The backtrace's addresses are return addresses less one instruction, from the panic up to the entry frame
+(`_start`), and resolve against the firmware's ELF: `llvm-addr2line -e <elf> -f -C -i <address>…`.
+`scripts/build-product.sh --out` puts each image's ELF beside it (`<image>.elf`, the one its size report measured). The RISC-V boards (C3, C5, P4) keep frame pointers for it
 (`boards/.cargo/config.toml`); without them the walk finds no frame and the text ends at "backtrace:". The S3s walk
 their register windows and need none.
 

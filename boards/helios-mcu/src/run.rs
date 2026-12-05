@@ -3,10 +3,13 @@
 //! blocking poll loop: serve the board's Orion link, run the vision pipeline, draw the dashboard, pace; once a
 //! second it publishes the telemetry on the link.
 //!
-//! The screen and the vision are modules a board turns on in its crate (the `screen` and `vision` features of
-//! `helios-mcu`). Without `screen` the loop draws nothing and a board gives no [`crate::Screen`]; without `vision`
-//! it runs no pipeline, takes no scene memory and paces itself to the board's frame budget. The link, the stats,
-//! the IMU, the LED and the telemetry are always on.
+//! The screen, the vision and the camera are modules a board turns on in its crate (the `screen`, `vision` and
+//! `camera` features of `helios-mcu`). Without `screen` the loop draws nothing and a board gives no
+//! [`crate::Screen`]; without `vision` it runs no pipeline, takes no scene memory and paces itself to the board's
+//! frame budget. With `camera` and a camera that came up ([`Vision::camera`]), the pipeline runs on the camera's
+//! frames instead of the rendered scene, the loop's frame is the camera's (a pass with no new frame only serves
+//! the link), the viewport shows them, and `board.camera.frame` answers a preview of the newest. The link, the
+//! stats, the IMU, the LED and the telemetry are always on.
 
 #[cfg(feature = "vision")]
 use alloc::boxed::Box;
@@ -19,10 +22,12 @@ use eidos_core::BandExecutor;
 use eidos_detectors::aruco::TrackedTagOutput;
 
 use crate::board::{Attitude, Board, HeapUse};
+#[cfg(feature = "camera")]
+use crate::camera::{Camera, FrameShape, frame_json, preview_bmp};
 #[cfg(feature = "screen")]
 use crate::board::Screen;
 #[cfg(all(feature = "screen", feature = "vision"))]
-use crate::dashboard::draw_r8_live_frame_parallel;
+use crate::dashboard::draw_luma_live_frame_parallel;
 #[cfg(feature = "screen")]
 use crate::dashboard::{
     DashboardSnapshot, StageBar, draw_chrome, draw_compact_telemetry_slice,
@@ -61,6 +66,12 @@ const LED_IDLE: [u8; 3] = [0x40, 0x60, 0xFF];
 /// The camera the telemetry names on a board without vision.
 #[cfg(not(feature = "vision"))]
 const NO_CAMERA: &str = "none";
+/// How long a pass that found no new camera frame waits before the next, serving only the link.
+#[cfg(feature = "camera")]
+const CAMERA_IDLE_US: u32 = 500;
+/// The shortest time between two previews (`board.camera.frame`), whatever the asking rate.
+#[cfg(feature = "camera")]
+const PREVIEW_MIN_US: u64 = 200_000;
 
 /// A board's USB serial port, as the Orion link uses it.
 struct BoardPort<'a, B: Board>(&'a mut B);
@@ -155,10 +166,15 @@ pub struct Vision {
     /// The live frame's size.
     pub live_w: usize,
     pub live_h: usize,
-    /// The camera's name in the pipeline config (`virtual` for the rendered scene).
+    /// The camera's name in the pipeline config (`virtual` for the rendered scene). A camera that came up names
+    /// itself instead.
     pub camera: &'static str,
     /// The frame stream's default and highest rate, frames a second.
     pub stream_hz: (u32, u32),
+    /// The board's camera, when it came up at boot (with `camera`): the pipeline runs on its frames. None: on
+    /// the rendered scene, as a board without a camera.
+    #[cfg(feature = "camera")]
+    pub source: Option<alloc::boxed::Box<dyn Camera>>,
 }
 
 /// The setup of each optional module a board has on, one field per module that needs one. The screen needs
@@ -213,6 +229,22 @@ struct Pipeline {
     /// The pipeline's graph and settings, as the board starts them.
     proto: NodeProto,
     camera: &'static str,
+    /// The camera the pipeline runs on, when the board has one that came up.
+    #[cfg(feature = "camera")]
+    feed: Option<CameraFeed>,
+}
+
+/// The camera module's state: the camera, the frame the loop holds, and what was done with it.
+#[cfg(feature = "camera")]
+struct CameraFeed {
+    camera: Box<dyn Camera>,
+    shape: FrameShape,
+    /// The newest frame, the loop's until the camera's next.
+    frame: Option<&'static mut [u8]>,
+    /// The pipeline's report on it, given again by a pass that found no new frame.
+    last: LiveStepReport,
+    /// When the last preview was made.
+    preview_us: Option<u64>,
 }
 
 /// The screen module's state between two frames.
@@ -251,6 +283,8 @@ pub struct Core<B: Board, E: Executor> {
     cores: CoreLoadTracker<2>,
     boot_us: u64,
     last_frame_start_us: u64,
+    /// A redraw a button asked for on a pass with no new camera frame.
+    redraw_pending: bool,
     last_log_us: u64,
     log_seq: u32,
     frame_count: u32,
@@ -326,6 +360,16 @@ impl<B: Board, E: Executor> Core<B, E> {
         #[cfg(all(feature = "vision", not(feature = "screen")))]
         let _ = (arena, bench_rows, band_bytes);
 
+        // The chrome's caps: the viewport is labelled by the camera it shows, with one. Only the chrome draws the
+        // label; every frame after draws with the board's own `B::CAPS`, a constant the build folds into each
+        // drawing (a copy held at run time would keep every layout's code in every board).
+        #[cfg(all(feature = "screen", feature = "camera"))]
+        let caps = crate::dashboard::BoardCaps {
+            stream_label: vision.source.as_ref().map_or(B::CAPS.stream_label, |c| c.label()),
+            ..B::CAPS
+        };
+        #[cfg(all(feature = "screen", not(feature = "camera")))]
+        let caps = B::CAPS;
         #[cfg(feature = "screen")]
         let dashboard = {
             let band = &mut arena[..band_bytes];
@@ -335,7 +379,7 @@ impl<B: Board, E: Executor> Core<B, E> {
             for i in 0..B::Screen::BUFFERS {
                 let screen = board.screen();
                 let fb = screen.back_buffer();
-                draw_chrome(fb, &B::CAPS, &rows[..bench_len]);
+                draw_chrome(fb, &caps, &rows[..bench_len]);
                 if i == 0
                     && let Some((y0, y1)) = telemetry_band(&B::CAPS)
                 {
@@ -361,6 +405,18 @@ impl<B: Board, E: Executor> Core<B, E> {
             }
         };
 
+        #[cfg(feature = "camera")]
+        let feed = vision.source.map(|camera| CameraFeed {
+            shape: camera.shape(),
+            camera,
+            frame: None,
+            last: LiveStepReport::default(),
+            preview_us: None,
+        });
+        #[cfg(feature = "camera")]
+        let camera = feed.as_ref().map_or(vision.camera, |f| f.camera.name());
+        #[cfg(all(feature = "vision", not(feature = "camera")))]
+        let camera = vision.camera;
         #[cfg(feature = "vision")]
         let pipeline = Pipeline {
             scene,
@@ -371,8 +427,10 @@ impl<B: Board, E: Executor> Core<B, E> {
             live_h: vision.live_h,
             runner: (vision.runner)(),
             tag_out: alloc_tag_out(),
-            proto: NodeProto::new(B::ID, vision.camera, vision.stream_hz.0, vision.stream_hz.1),
-            camera: vision.camera,
+            proto: NodeProto::new(B::ID, camera, vision.stream_hz.0, vision.stream_hz.1),
+            camera,
+            #[cfg(feature = "camera")]
+            feed,
         };
         #[cfg(feature = "vision")]
         serve_link_at_boot(&mut link, &mut board, &clock);
@@ -394,6 +452,16 @@ impl<B: Board, E: Executor> Core<B, E> {
             pipeline.live_w,
             pipeline.live_h
         );
+        #[cfg(feature = "camera")]
+        if let Some(feed) = &pipeline.feed {
+            crate::log!(
+                "[MCU-BOOT] camera {} {}x{} {:?}: the pipeline runs on its frames",
+                feed.camera.name(),
+                feed.shape.width,
+                feed.shape.height,
+                feed.shape.pixels
+            );
+        }
 
         let boot_us = clock.now_us();
         let prev_button = board.button_pressed();
@@ -416,6 +484,7 @@ impl<B: Board, E: Executor> Core<B, E> {
             cores: CoreLoadTracker::<2>::with_ema_shift(2),
             boot_us,
             last_frame_start_us: boot_us,
+            redraw_pending: false,
             last_log_us: boot_us,
             log_seq: 0,
             frame_count: 0,
@@ -443,12 +512,11 @@ impl<B: Board, E: Executor> Core<B, E> {
     }
 
     /// One frame: the Orion link, the pipeline, the LED, the dashboard, pacing and the stats, and the telemetry
-    /// once a second.
+    /// once a second. On a camera, a pass that finds no new frame serves the link, the lights and the telemetry,
+    /// and waits a little: the loop's frames are the camera's.
     pub fn tick(&mut self) {
         let clock = self.clock;
         let frame_start_us = clock.now_us();
-        let period_us = frame_start_us.saturating_sub(self.last_frame_start_us) as u32;
-        self.last_frame_start_us = frame_start_us;
 
         crate::log::set_now_ms(frame_start_us / 1000);
         let requests = self
@@ -476,8 +544,14 @@ impl<B: Board, E: Executor> Core<B, E> {
             crate::log!("[MCU] board={} event=boot_btn_reset", B::ID);
         }
         self.prev_button = button;
+        force_redraw |= core::mem::take(&mut self.redraw_pending);
 
-        if self.frame_count.is_multiple_of(IMU_EVERY) {
+        #[cfg(feature = "vision")]
+        let (step, fresh) = self.pipeline.run(&clock, &self.exec);
+        #[cfg(not(feature = "vision"))]
+        let (step, fresh) = (LiveStepReport::default(), true);
+
+        if fresh && self.frame_count.is_multiple_of(IMU_EVERY) {
             let dt_us = frame_start_us
                 .saturating_sub(self.last_imu_us)
                 .min(IMU_MAX_DT_US) as u32;
@@ -486,17 +560,13 @@ impl<B: Board, E: Executor> Core<B, E> {
                 self.last_imu_us = frame_start_us;
             }
         }
-        if self.frame_count.is_multiple_of(RTC_EVERY)
+        if fresh
+            && self.frame_count.is_multiple_of(RTC_EVERY)
             && let Some(hms) = self.board.rtc_hms()
         {
             self.rtc_hms = Some(hms);
         }
         let sensor_temp_c_x10 = self.attitude.map_or(DeviceStats::TEMP_NA, |a| a.temp_c_x10);
-
-        #[cfg(feature = "vision")]
-        let step = self.pipeline.run(&clock, &self.exec);
-        #[cfg(not(feature = "vision"))]
-        let step = LiveStepReport::default();
 
         // The lights at the brightness setting; a locate flashes them at full, whatever it is.
         let brightness = self.link.calls.brightness();
@@ -524,31 +594,44 @@ impl<B: Board, E: Executor> Core<B, E> {
         };
         self.board.set_led(rgb);
 
-        #[cfg(feature = "screen")]
-        self.draw(&step, frame_start_us, force_redraw, sensor_temp_c_x10);
-        #[cfg(not(feature = "screen"))]
-        let _ = force_redraw;
+        let frame_end_us = if fresh {
+            let period_us = frame_start_us.saturating_sub(self.last_frame_start_us) as u32;
+            self.last_frame_start_us = frame_start_us;
+            #[cfg(feature = "screen")]
+            self.draw(&step, frame_start_us, force_redraw, sensor_temp_c_x10);
+            #[cfg(not(feature = "screen"))]
+            let _ = force_redraw;
 
-        let frame_end_us = clock.now_us();
-        let active_us = frame_end_us.saturating_sub(frame_start_us) as u32;
-        let pace_us = self.pacing_delay_us(active_us);
-        if pace_us > 0 {
-            self.board.delay_us(pace_us);
-        }
-        let effective_period = if self.frame_count > 0 && period_us > 0 {
-            period_us
+            let frame_end_us = clock.now_us();
+            let active_us = frame_end_us.saturating_sub(frame_start_us) as u32;
+            let pace_us = self.pacing_delay_us(active_us);
+            if pace_us > 0 {
+                self.board.delay_us(pace_us);
+            }
+            let effective_period = if self.frame_count > 0 && period_us > 0 {
+                period_us
+            } else {
+                active_us.max(1)
+            };
+            self.fps.tick_period(effective_period);
+            self.cores.record_core(0, active_us, effective_period);
+            if let Some(busy_us) = self.exec.take_other_core_busy_us() {
+                self.cores.record_core(1, busy_us, effective_period);
+            }
+            self.hist.record(active_us);
+            #[cfg(feature = "screen")]
+            self.dashboard.spark.push(active_us);
+            self.frame_count = self.frame_count.wrapping_add(1);
+            frame_end_us
         } else {
-            active_us.max(1)
+            // No new camera frame: the redraw a button asked for waits for the next one.
+            self.redraw_pending = force_redraw;
+            #[cfg(feature = "camera")]
+            self.board.delay_us(CAMERA_IDLE_US);
+            clock.now_us()
         };
-        self.fps.tick_period(effective_period);
-        self.cores.record_core(0, active_us, effective_period);
-        if let Some(busy_us) = self.exec.take_other_core_busy_us() {
-            self.cores.record_core(1, busy_us, effective_period);
-        }
-        self.hist.record(active_us);
-        #[cfg(feature = "screen")]
-        self.dashboard.spark.push(active_us);
-        self.frame_count = self.frame_count.wrapping_add(1);
+        #[cfg(feature = "camera")]
+        self.pipeline.refresh_preview(&mut self.link, frame_end_us);
 
         if frame_end_us.saturating_sub(self.last_log_us) >= 1_000_000 {
             self.last_log_us = frame_end_us;
@@ -715,12 +798,10 @@ impl<B: Board, E: Executor> Core<B, E> {
         #[cfg(feature = "vision")]
         let (dirty_y0, dirty_y1) = {
             let p = &self.pipeline;
-            let (disp, disp_w, disp_h): (&[u8], usize, usize) = if p.proto.graph.has_pixel_ops() {
-                (&p.stream_buf[..], STREAM_W, STREAM_H)
-            } else {
-                (&p.scene[..p.live_w * p.live_h], p.live_w, p.live_h)
-            };
-            draw_r8_live_frame_parallel(&self.exec, fb, caps, disp, disp_w, disp_h, &p.tag_out, &snap)
+            let (disp, disp_w, disp_h, px_bytes, luma_at) = p.viewport();
+            draw_luma_live_frame_parallel(
+                &self.exec, fb, caps, disp, disp_w, disp_h, px_bytes, luma_at, &p.tag_out, &snap,
+            )
         };
         // Without vision the viewport keeps the chrome.
         #[cfg(not(feature = "vision"))]
@@ -788,9 +869,113 @@ fn extra_line(
 
 #[cfg(feature = "vision")]
 impl Pipeline {
-    /// The live scene through the pipeline: tag detection when the graph has it, its pixel stages on the
-    /// `80x60` copy when it has those.
-    fn run<C: Clock, E: Executor>(&mut self, clock: &C, exec: &E) -> LiveStepReport {
+    /// The live frame through the pipeline: tag detection when the graph has it, its pixel stages on the `80x60`
+    /// copy when it has those. The frame is the camera's newest with one, else the next rendered scene. Gives
+    /// the report and whether there was a new frame (always, on the scene).
+    fn run<C: Clock, E: Executor>(&mut self, clock: &C, exec: &E) -> (LiveStepReport, bool) {
+        #[cfg(feature = "camera")]
+        if self.feed.is_some() {
+            return self.run_camera(clock, exec);
+        }
+        (self.run_scene(clock, exec), true)
+    }
+
+    /// The camera's newest frame through the pipeline, read where the camera wrote it.
+    #[cfg(feature = "camera")]
+    fn run_camera<C: Clock, E: Executor>(&mut self, clock: &C, exec: &E) -> (LiveStepReport, bool) {
+        let feed = self.feed.as_mut().expect("a camera");
+        if !feed.camera.poll(&mut feed.frame) {
+            let last = LiveStepReport {
+                render_us: 0,
+                detect_us: 0,
+                is_full_search: false,
+                ..feed.last
+            };
+            return (last, false);
+        }
+        let shape = feed.shape;
+        let frame: &mut [u8] = feed.frame.as_deref_mut().expect("the frame the camera gave");
+        let has_px = self.proto.graph.has_pixel_ops();
+        let mut step = if self.proto.graph.has_apriltag() {
+            self.runner.detect(
+                clock,
+                exec,
+                shape.pixels.fourcc(),
+                shape.width as u32,
+                shape.height as u32,
+                frame,
+                &mut self.tag_out,
+            )
+        } else {
+            self.tag_out.validated.kept.items.clear();
+            self.tag_out.refined.items.clear();
+            LiveStepReport::default()
+        };
+        if has_px {
+            let t0 = clock.now_us();
+            shape.luma_80x60(frame, self.raw_small);
+            let features = execute_graph_r8(
+                &self.proto.graph,
+                self.raw_small,
+                self.stream_buf,
+                self.graph_scratch,
+                STREAM_W,
+                STREAM_H,
+            )
+            .features;
+            step.detect_us = step
+                .detect_us
+                .saturating_add(clock.now_us().saturating_sub(t0) as u32);
+            if !self.proto.graph.has_apriltag() {
+                step.detected_count = features;
+            }
+        }
+        feed.last = step;
+        (step, true)
+    }
+
+    /// A new preview for `board.camera.frame` when it was asked since the last one, at most every
+    /// [`PREVIEW_MIN_US`]: the newest frame's luma at `80x60`, as a 4-bit grey BMP.
+    #[cfg(feature = "camera")]
+    fn refresh_preview(&mut self, link: &mut OrionLink, now_us: u64) {
+        let Some(feed) = self.feed.as_mut() else {
+            return;
+        };
+        let Some(frame) = feed.frame.as_deref() else {
+            return;
+        };
+        if feed.preview_us.is_some_and(|at| now_us.saturating_sub(at) < PREVIEW_MIN_US)
+            || !link.calls.take_camera_frame_ask()
+        {
+            return;
+        }
+        feed.preview_us = Some(now_us);
+        // The graph's scratch is free between two frames.
+        feed.shape.luma_80x60(frame, self.graph_scratch);
+        let bmp = preview_bmp(self.graph_scratch);
+        link.calls.set_camera_frame(frame_json(&bmp, now_us / 1000));
+    }
+
+    /// What the viewport shows: the pixel stages' `80x60` output when the graph has them, else the live frame
+    /// (the camera's, or the rendered scene). Gives the bytes, their size, the bytes of a pixel and where its
+    /// luma is.
+    #[cfg(feature = "screen")]
+    fn viewport(&self) -> (&[u8], usize, usize, usize, usize) {
+        if self.proto.graph.has_pixel_ops() {
+            return (&self.stream_buf[..], STREAM_W, STREAM_H, 1, 0);
+        }
+        #[cfg(feature = "camera")]
+        if let Some(feed) = &self.feed
+            && let Some(frame) = feed.frame.as_deref()
+        {
+            let shape = feed.shape;
+            return (frame, shape.width, shape.height, shape.pixels.bytes(), shape.pixels.luma_offset());
+        }
+        (&self.scene[..self.live_w * self.live_h], self.live_w, self.live_h, 1, 0)
+    }
+
+    /// The next rendered scene through the pipeline.
+    fn run_scene<C: Clock, E: Executor>(&mut self, clock: &C, exec: &E) -> LiveStepReport {
         let live_n = self.live_w * self.live_h;
         let has_px = self.proto.graph.has_pixel_ops();
         if self.proto.graph.has_apriltag() {
@@ -854,6 +1039,7 @@ fn alloc_tag_out() -> Box<TrackedTagOutput> {
 /// One pass of the link while the board starts, between two pieces of its work: no piece may hold the link longer
 /// than a frame. Calls are answered now; a restart asked meanwhile is done by the loop's first pass, a locate
 /// dropped.
+#[cfg(any(feature = "screen", feature = "vision"))]
 fn serve_link_at_boot<B: Board>(link: &mut OrionLink, board: &mut B, clock: &B::Clock) {
     let now_us = clock.now_us();
     crate::log::set_now_ms(now_us / 1000);
@@ -1194,8 +1380,78 @@ mod tests {
                 live_h: 120,
                 camera: "virtual",
                 stream_hz: (4, 5),
+                #[cfg(feature = "camera")]
+                source: None,
             },
         }
+    }
+
+    /// A camera whose frames are the rendered `160x120` scene as UYVY, a new one every `every` polls.
+    #[cfg(feature = "camera")]
+    struct FakeCamera {
+        spare: Vec<&'static mut [u8]>,
+        scene: Box<LiveTagRunner>,
+        r8: Vec<u8>,
+        every: u32,
+        polls: u32,
+    }
+
+    #[cfg(feature = "camera")]
+    impl FakeCamera {
+        fn new(every: u32) -> Self {
+            let shape = Self::SHAPE;
+            Self {
+                spare: vec![leak(shape.bytes()), leak(shape.bytes())],
+                scene: runner(),
+                r8: vec![0; shape.width * shape.height],
+                every,
+                polls: 0,
+            }
+        }
+
+        const SHAPE: FrameShape = FrameShape {
+            pixels: crate::camera::Pixels::Uyvy,
+            width: 160,
+            height: 120,
+        };
+    }
+
+    #[cfg(feature = "camera")]
+    impl Camera for FakeCamera {
+        fn name(&self) -> &'static str {
+            "fakecam"
+        }
+        fn label(&self) -> &'static str {
+            "CAM 160X120 UYVY"
+        }
+        fn shape(&self) -> FrameShape {
+            Self::SHAPE
+        }
+        fn poll(&mut self, held: &mut Option<&'static mut [u8]>) -> bool {
+            self.polls += 1;
+            if !self.polls.is_multiple_of(self.every) {
+                return false;
+            }
+            let buf = self.spare.pop().expect("the camera keeps a buffer to capture into");
+            self.scene.step_scene_only(&FakeClock, &mut self.r8);
+            for (px, &luma) in buf.chunks_exact_mut(2).zip(&self.r8) {
+                px[0] = 0x80;
+                px[1] = luma;
+            }
+            if let Some(old) = held.take() {
+                self.spare.push(old);
+            }
+            *held = Some(buf);
+            true
+        }
+    }
+
+    /// The modules with the camera on: the vision on the fake camera's frames.
+    #[cfg(feature = "camera")]
+    fn camera_modules(every: u32) -> Modules {
+        let mut modules = modules();
+        modules.vision.source = Some(Box::new(FakeCamera::new(every)));
+        modules
     }
 
     #[cfg(all(feature = "screen", feature = "vision"))]
@@ -1455,7 +1711,7 @@ mod tests {
     }
 
     /// The hello and the board's resource name went out on the port.
-    #[cfg(not(all(feature = "screen", feature = "vision")))]
+    #[cfg(any(feature = "camera", not(all(feature = "screen", feature = "vision"))))]
     fn said_hello<K: Kind>(board: &FakeBoard<K>) -> bool {
         let mut host = orion_device_host::Host::default();
         host.read(&board.host_out)
@@ -1512,6 +1768,68 @@ mod tests {
         let fast = board_fast(&core);
         assert!(fast.contains(r#""tags":2"#), "{fast}");
         assert!(fast.ends_with(r#""pipeline":{"camera":"virtual"}}"#), "{fast}");
+    }
+
+    #[cfg(feature = "camera")]
+    #[test]
+    fn the_pipeline_runs_on_the_camera_frames_and_its_preview_answers_board_camera_frame() {
+        let mem = Memory {
+            scene: leak(Memory::scene_bytes(160, 120) + 64 * 1024),
+        };
+        let mut core = start(CompactBoard::default(), InlineExecutor, mem, camera_modules(2));
+        assert!(said_hello(core.board()));
+        assert!(crate::MODULES.contains(&crate::api::Module::Camera));
+        assert!(core.link().calls.board_json().contains(r#""camera""#), "{}", core.link().calls.board_json());
+        // Before a preview was made the call answers null, and asks for one.
+        assert_eq!(core.link.calls.answer("board.camera.frame", "").as_deref(), Ok("null"));
+        // A frame every other pass: the loop's frames are the camera's.
+        for _ in 0..6 {
+            core.tick();
+        }
+        assert_eq!(core.frame_count(), 3, "three new frames in six passes");
+        assert_eq!(core.board().led, Some([0x00, 0xFF, 0x50]), "both tags found in the camera's frames");
+        let frame = core.link.calls.answer("board.camera.frame", "").expect("a preview");
+        assert!(frame.starts_with(r#"{"mime":"image/bmp","data_base64":"Qk"#), "{frame}");
+        assert!(frame.contains(&std::format!(r#""bytes":{}"#, crate::camera::PREVIEW_BYTES)), "{frame}");
+        tick_until_telemetry(&mut core);
+        let fast = board_fast(&core);
+        assert!(fast.contains(r#""tags":2"#), "{fast}");
+        assert!(fast.ends_with(r#""pipeline":{"camera":"fakecam"}}"#), "{fast}");
+    }
+
+    #[cfg(all(feature = "camera", feature = "screen"))]
+    #[test]
+    fn the_viewport_shows_the_camera_and_is_labelled_by_it() {
+        let mem = Memory {
+            scene: leak(Memory::scene_bytes(160, 120) + 64 * 1024),
+        };
+        let mut core = start(CompactBoard::default(), InlineExecutor, mem, camera_modules(1));
+        let before = core.board().screen.presented.len();
+        for _ in 0..3 {
+            core.tick();
+        }
+        assert_eq!(core.board().screen.presented.len(), before + 3, "a frame drawn for each camera frame");
+        // The viewport holds the camera's luma, not the chrome: some of it is not the background.
+        let caps = <CompactBoard as Board>::CAPS;
+        let (vx, vy, vw, vh) = crate::dashboard::viewport_rect(&caps);
+        let screen = &core.board().screen;
+        let fb = &screen.buffers[screen.presented.last().expect("a frame presented").0];
+        let w = caps.width;
+        let mut shades = std::collections::BTreeSet::new();
+        for y in vy..vy + vh {
+            for x in vx..vx + vw {
+                shades.insert([fb[(y * w + x) * 2], fb[(y * w + x) * 2 + 1]]);
+            }
+        }
+        assert!(shades.len() > 2, "the viewport shows the frame: {shades:?}");
+        // The header carries the camera's label: it is the chrome drawn with it, not the board's own.
+        let header = |label: &'static str| {
+            let mut chrome = std::vec![0u8; fb.len()];
+            draw_chrome(&mut chrome, &crate::dashboard::BoardCaps { stream_label: label, ..caps }, &[]);
+            chrome[..22 * w * 2].to_vec()
+        };
+        assert_eq!(&fb[..22 * w * 2], &header("CAM 160X120 UYVY")[..], "the header names the camera");
+        assert_ne!(header("CAM 160X120 UYVY"), header(caps.stream_label));
     }
 
     #[cfg(not(any(feature = "screen", feature = "vision")))]

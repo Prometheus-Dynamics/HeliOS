@@ -122,24 +122,28 @@ controller = "usb"
 controller = "watchdog"
 
 # RP1 lines the board gives to Lemnos. A line a device uses needs an entry; `boot` holds it from power-on.
+# USB-C port power: on from power-on (dev's gpio=16,20=op,dh; the state-at-boot entry replaces the config.txt line).
+# A held line's reason is its gpio-hog's line name, which the kernel keeps 31 characters of (check-hog-names.py).
 [[lines]]
 line = "gpio:pinctrl-rp1:16"
 boot = "high"
-reason = "USB-C port power: on from power-on (dev's gpio=16,20=op,dh; the state-at-boot entry replaces the config.txt line)"
+reason = "USB-C port power: on at boot"
 
+# USB-A port power: the same.
 [[lines]]
 line = "gpio:pinctrl-rp1:20"
 boot = "high"
-reason = "USB-A port power: on from power-on (dev's gpio=16,20=op,dh; the state-at-boot entry replaces the config.txt line)"
+reason = "USB-A port power: on at boot"
 
 [[lines]]
 line = "gpio:pinctrl-rp1:34"
 reason = "the camera power line: the base node /cam0_reg holds it (the reference's form); cam0-power drives it"
 
+# The fan header's line: held high, the fan at full speed (no PWM fan at this Lemnos rev: see the fan note).
 [[lines]]
 line = "gpio:pinctrl-rp1:45"
 boot = "high"
-reason = "the fan header's line: held high, the fan at full speed (no PWM fan at this Lemnos rev: see the fan note)"
+reason = "fan header: held high at boot"
 
 # The system: identity, the slot store, and reboot.
 # The identity: the board's serial from the device tree (both agree). name and revision are the Raze's own

@@ -118,6 +118,7 @@ impl<'a> DualCoreExecutor<'a> {
 
     /// Runs `f0` on HP Core 0 and `f1` on HP Core 1 in parallel, waiting for Core 1 to finish
     /// before returning (so borrowed stack/PSRAM slices remain 100% sound with zero caller unsafe).
+    #[cfg(feature = "hires-probe")]
     pub fn join<F0, F1>(&self, f0: F0, f1: F1)
     where
         F0: FnOnce(),

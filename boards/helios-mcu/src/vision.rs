@@ -606,6 +606,12 @@ impl LiveTagRunner {
         }
     }
 
+    /// Runs `tracker` in place of the one it was made with: a board tunes the detector for its camera's frames.
+    pub fn with_tracker(mut self, tracker: alloc::boxed::Box<TrackedTagDetector>) -> Self {
+        self.tracker = Some(tracker);
+        self
+    }
+
     /// Enables incremental band-sliced discovery (`slices >= 2`) to eliminate monolithic
     /// full-search latency spikes (`P50 ~= MAX`).
     pub fn with_discovery_slices(mut self, slices: u8) -> Self {
@@ -767,26 +773,41 @@ impl LiveTagRunner {
         out: &mut TrackedTagOutput,
     ) -> (&'static mut [u8], LiveStepReport) {
         let render_us = self.step_scene_only(clock, scene_buf);
-        let ptr = scene_buf.as_mut_ptr();
-        let len = scene_buf.len();
         let frame_bytes = self.width * self.height;
+        let (w, h) = (self.width as u32, self.height as u32);
+        let mut step = self.detect(clock, exec, FourCc::R8, w, h, &mut scene_buf[..frame_bytes], out);
+        step.render_us = render_us;
+        (scene_buf, step)
+    }
 
+    /// Runs the tracker on `frame`, a `width x height` frame of `fourcc` (`R8`, or a camera's `UYVY`, whose luma
+    /// the detector reads in place), populating `out`. The frame is wrapped where it lies, never copied.
+    #[allow(clippy::too_many_arguments)]
+    pub fn detect<C: Clock, E: BandExecutor>(
+        &mut self,
+        clock: &C,
+        exec: &E,
+        fourcc: FourCc,
+        width: u32,
+        height: u32,
+        frame: &mut [u8],
+        out: &mut TrackedTagOutput,
+    ) -> LiveStepReport {
+        let ptr = frame.as_mut_ptr();
+        let len = frame.len();
         let (detect_us, is_full_search) = {
-            // SAFETY: exclusive access to `ptr..ptr + frame_bytes` while `frame` is live.
-            let slice = unsafe { core::slice::from_raw_parts_mut(ptr, frame_bytes) };
+            // SAFETY: `frame` is borrowed mutably for this whole call, and the Styx frame made over it is dropped
+            // at the end of this block: no other access to the bytes while it lives. The detector needs a
+            // `'static` buffer; it keeps nothing of it past `apply_frame_into_with_executor`.
+            let slice: &'static mut [u8] = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
             let t1 = clock.now_us();
-            let frame = frame_in_memory(
-                FourCc::R8,
-                self.width as u32,
-                self.height as u32,
-                StaticMutMemory::new(slice),
-            )
-            .expect("live R8 frame");
+            let styx = frame_in_memory(fourcc, width, height, StaticMutMemory::new(slice))
+                .expect("a live frame of the size and format given");
             let rep = self
                 .tracker
                 .as_mut()
                 .expect("tracker initialized")
-                .apply_frame_into_with_executor(&frame, out, exec)
+                .apply_frame_into_with_executor(&styx, out, exec)
                 .expect("live TrackedTagDetector");
             let t2 = clock.now_us();
             (t2.saturating_sub(t1) as u32, rep.plan.full_search.is_some())
@@ -797,19 +818,13 @@ impl LiveTagRunner {
         for (i, d) in out.validated.kept.items.iter().take(4).enumerate() {
             detected_ids[i] = d.id;
         }
-
-        // SAFETY: `frame` has been dropped; exclusive access restored.
-        let recovered = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
-        (
-            recovered,
-            LiveStepReport {
-                render_us,
-                detect_us,
-                is_full_search,
-                detected_count,
-                detected_ids,
-            },
-        )
+        LiveStepReport {
+            render_us: 0,
+            detect_us,
+            is_full_search,
+            detected_count,
+            detected_ids,
+        }
     }
 }
 

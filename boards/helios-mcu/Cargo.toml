@@ -8,10 +8,12 @@ rust-version.workspace = true
 
 [features]
 default = []
-# The optional modules a board crate turns on (src/run.rs): the dashboard on the board's screen, and the vision
-# pipeline. The link, the stats, the IMU, the LED and the telemetry are always on.
+# The optional modules a board crate turns on (src/run.rs): the dashboard on the board's screen, the vision
+# pipeline, and the camera the pipeline then runs on (src/camera.rs). The link, the stats, the IMU, the LED and
+# the telemetry are always on.
 screen = []
 vision = []
+camera = ["vision"]
 # Enable on no-CAS targets whose HAL supplies the portable-atomic backend
 # (e.g. ESP32-C3 via esp-hal's `unsafe-assume-single-core`).
 portable-atomic = [

@@ -11,7 +11,7 @@
 #                                    configuration resolved and every product's config-only build. A cold cache
 #                                    fetches the pinned kernel and U-Boot trees and the LLVM tools (network, once)
 #   scripts/check.sh boards [CRATE]  boards/: `cargo check --release` of each firmware crate for its target
-#                                    and the core's host tests (`helios-mcu`)
+#                                    and the core's host tests (`helios-mcu`, each set of its modules)
 #                                    (or the one named), after the board API's tables are compared with
 #                                    api/board.toml; needs the RISC-V
 #                                    targets and, for the S3 boards, the `esp` toolchain. Then the release builds'
@@ -59,7 +59,8 @@ lane_api() {
 
 # The rules on the descriptions that run on their own, off the board. The first list self-tests inside its one run;
 # the second takes --self-test as a second run.
-DEVICES_RULES=(check-board-ids check-lemnos-gadget check-usb-ifname check-orion-link check-lemnos0-address)
+DEVICES_RULES=(check-board-ids check-lemnos-gadget check-usb-ifname check-orion-link check-lemnos0-address
+  check-hog-names)
 DEVICES_RULES_SELF_TEST=(check-health-sources check-runtime-hostname check-data-owners check-slots-files
   check-wired-ethernet check-console-gate check-script-commands check-journal-readers)
 
@@ -100,11 +101,12 @@ lane_boards() {
   local only=${1:-} found=0 crate target toolchain
   api_gen_check
   # The core's host tests (its main loop on a fake board, the pipeline protocol), a build for this machine: with
-  # both optional modules (screen, vision), with each alone and with neither, since a board turns on any set.
+  # every optional module (screen, vision, camera), with the camera and no screen, with screen and vision, with
+  # each alone and with none, since a board turns on any set (camera needs vision).
   if [[ -z $only || $only == helios-mcu ]]; then
     found=1
     local modules
-    for modules in screen,vision screen vision ""; do
+    for modules in screen,vision,camera vision,camera screen,vision screen vision ""; do
       ( cd "$repo/boards" && run cargo test --locked -p helios-mcu --features "$modules" -- --test-threads="$CARGO_BUILD_JOBS" )
     done
     # And as a bench build, with `support.panic` (feature bench-panic), which shipping images never have.

@@ -1,5 +1,5 @@
-//! The Waveshare ESP32-P4-WIFI6-POE-ETH with the 10.1-DSI-TOUCH-A panel as the HeliOS core sees it, when it
-//! runs without its camera: its facts and the drivers `main` brought up.
+//! The Waveshare ESP32-P4-WIFI6-POE-ETH with the 10.1-DSI-TOUCH-A panel as the HeliOS core sees it: its facts and
+//! the drivers `main` brought up. Its camera is the core's camera module (`Vision::source`), not part of the board.
 
 use embedded_hal::delay::DelayNs;
 use esp_alloc::MemoryCapability;
@@ -22,11 +22,8 @@ pub struct P4Board<'d> {
 impl<'d> Board for P4Board<'d> {
     const ID: &'static str = "esp32-p4";
     const CHIP: &'static str = "esp32p4";
-    // Without the camera the live frame is the rendered 640x480 scene.
-    const CAPS: BoardCaps = BoardCaps {
-        stream_label: "SYN 640X480 16H5",
-        ..BOARD_CAPS
-    };
+    // The viewport's label is the rendered 640x480 scene's; with the camera the dashboard takes the camera's own.
+    const CAPS: BoardCaps = BOARD_CAPS;
     // The dashboard's SRAM is the internal L2MEM heap: the static buffers are in PSRAM.
     const STATIC_SRAM_KB: u32 = 0;
     const STATIC_PSRAM_KB: u32 = (PSRAM_STATIC_BYTES / 1024) as u32;

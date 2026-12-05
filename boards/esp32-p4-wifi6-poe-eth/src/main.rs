@@ -1,10 +1,8 @@
-//! Bare-metal 2-lane MIPI-CSI OV5647 live camera + Styx closed-loop AE/AWB & dual-core SWAR ISP +
-//! Eidos `AprilTag16h5` `TrackedTagDetector` + IPPE 6-DOF pose triads + unified
-//! `helios_mcu::{dashboard, vision}` Device Stats & Stretch-Ladder Dashboard
-//! on Waveshare ESP32-P4-WIFI6-POE-ETH-D (`10.1-DSI-TOUCH-A` 800x1280 JD9365DA).
-//!
-//! Without the camera (absent, or its self-check failed) the board runs the HeliOS core loop
-//! (`helios_mcu::run`) on a rendered scene, as [`board::P4Board`] with a triple-buffered [`dsi_screen::DsiScreen`].
+//! The Waveshare ESP32-P4-WIFI6-POE-ETH with the `10.1-DSI-TOUCH-A` panel (800x1280 JD9365DA over 2-lane
+//! MIPI-DSI) and an OV5647 on its MIPI-CSI port, running the HeliOS core loop (`helios_mcu::run`) as
+//! [`board::P4Board`] with a triple-buffered [`dsi_screen::DsiScreen`] and all three modules: the screen, the
+//! vision, and the camera ([`camera::Ov5647Camera`], 1280x720 UYVY through the chip's inline ISP). Without the
+//! camera (absent, or its self-check failed) the pipeline runs on the rendered scene.
 //!
 //! Sources (see `coord/boards.md`):
 //! - Schematic: `ESP32-P4-WIFI6-POE-ETH-Schematic.pdf`
@@ -16,11 +14,8 @@
 //! - Camera sensor driver: `lemnos-driver-ov5647` (`no_std`, SCCB over I2C0 `0x36`, ID `0x5647`).
 //! - MIPI-CSI RX: `src/csi.rs` (upstream Espressif `esp-idf` v5.5 `mipi_csi_hal.c` +
 //!   `esp_cam_ctlr_csi.c` + `dw_gdma_ll.h` over `esp32p4` 0.3.0 PAC + `VDMA_CH1`).
-//! - Bayer8 SWAR ISP & AE/AWB: `styx_simd::isp::{ae_awb, bayer8}`.
-//! - Fiducial tracking & pose: `eidos-aruco` + `eidos-detectors` (`TrackedTagDetector`,
-//!   `AprilTag16h5`, `CameraCalibrationF32` IPPE 6-DOF).
-//! - Telemetry & Dashboard: `daedalus_cpu::chip::{CoreLoadTracker, DeviceStats, FpsMeter,
-//!   RollingLogLinearHist, SampleRing, StrBuf}` + `helios_mcu::{dashboard, vision}`.
+//! - Auto exposure and white balance: `styx_simd::isp::ae_awb`.
+//! - Fiducial tracking: `eidos-aruco` + `eidos-detectors` (`TrackedTagDetector`, `AprilTag16h5`).
 
 #![no_std]
 #![no_main]
@@ -28,34 +23,26 @@
 extern crate alloc;
 
 mod board;
+mod camera;
 mod csi;
 mod dsi_screen;
 mod dual_core;
 #[cfg(any(feature = "hires-probe", feature = "clip-capture"))]
 mod hires_and_clip;
 mod jd9365;
-mod ppa_srm;
 
-use alloc::{boxed::Box, vec, vec::Vec};
+use alloc::{boxed::Box, vec::Vec};
+use core::cell::RefCell;
 
-use daedalus_cpu::chip::{
-    CoreLoadTracker, DeviceStats, FpsMeter, RollingLogLinearHist, SampleRing, StrBuf,
-};
-use eidos_aruco::{
-    ArucoDictionary, CameraCalibrationF32, CornerRefinerConfig, MarkerValidationConfig,
-    MarkerValidator, OnlineFocalEstimatorF32, QuadDecodePolicy, QuadDetectionDecoder,
-    TagPoseSolutionF32,
-    dictionaries::{DICT_4X4_50, DICT_APRILTAG_16H5, DICT_APRILTAG_36H11},
-};
-use eidos_detectors::aruco::{
-    TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
-};
-use eidos_frame::{StaticMutMemory, frame_in_memory};
+use daedalus_cpu::chip::DeviceStats;
+use eidos_aruco::dictionaries::{DICT_4X4_50, DICT_APRILTAG_16H5, DICT_APRILTAG_36H11};
 use embedded_hal::{delay::DelayNs, i2c::I2c as EhI2c};
+use embedded_hal_bus::i2c::RefCellDevice;
 use esp32p4::{LP_PERI, LP_TSENS};
 use esp_alloc::{HeapRegion, MemoryCapability};
 use esp_backtrace as _;
 use esp_hal::{
+    Blocking,
     clock::CpuClock,
     delay::Delay,
     i2c::master::{Config as I2cConfig, I2c, SoftwareTimeout},
@@ -65,46 +52,24 @@ use esp_hal::{
     time::{Duration, Instant, Rate},
 };
 use helios_mcu::{
-    Clock, Identity, Memory, Modules, OrionLink, Telemetry, Vision,
-    dashboard::{
-        AR_POSE_SMOOTHER_CONFIG, ArCubeScratch, ArPoseSmoother, BoardCaps, CachedCard1, PixelOrder,
-        ProjectedArCube, StageBar, blit_rgb565_rect_u32, draw_chrome,
-        draw_tablet_telemetry_slice_in_band, draw_viewport_ar_cube_lines_band_u16,
-        draw_viewport_fault_banner, draw_viewport_tag_overlays_clipped,
-        draw_viewport_triads_clipped, project_smoothed_ar_cubes_f32_with_scratch,
-        render_det_speed_badge_rgb565, render_tag_card_to_l2, select_largest_tag_indices,
-        solve_projected_triads_f32, solve_raw_tag_poses_indexed_f32, viewport_rect,
-    },
+    Clock, Identity, Memory, Modules, OrionLink, Vision,
+    dashboard::{BoardCaps, PixelOrder, draw_chrome},
     esp::EspClock,
-    node_proto::{
-        NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_uyvy_to_80x60, execute_graph_r8,
-    },
-    vision::{BenchRow, BenchSuiteSpec, LiveTagRunner, run_bench_suite_with},
+    vision::{BenchSuiteSpec, LiveTagRunner},
 };
-use lemnos_driver_gt911::Gt911;
-use lemnos_driver_ov5647::{
-    CHIP_ID as OV5647_CHIP_ID, Mode as Ov5647Mode, Ov5647, SensorConfig as Ov5647Config,
-    TestPattern as Ov5647TestPattern, reg as ov5647_reg,
-};
+use lemnos_driver_ov5647::Ov5647;
 use styx_format::{FourCc, MediaFormat, Resolution, plane_sizes};
-use styx_simd::{
-    isp::ae_awb::{
-        AeConfig, BayerStats, FrameHealthVerdict, GammaCurve, GammaLut,
-        compute_gray_world_gains_q8, uyvy_frame_health_band,
-    },
-    mcu::{Rgb565Order, TabBarStyle, draw_tab_bar_rgb565, hit_test_tab_bar},
-};
 
 use crate::{
     board::{LinkDelay, P4Board, Uart0, serve_link},
-    csi::{MipiCsiRx, cache_invalidate_psram, cache_writeback_psram, with_cache_sync_lock},
+    camera::{BYTES_CAM_UYVY, CamBus, H_CAM, OV5647_720P_RAW8_LANE_MBPS, Ov5647Camera, W_CAM, camera_tracker},
+    csi::{MipiCsiRx, cache_invalidate_psram, cache_writeback_psram},
     dsi_screen::DsiScreen,
     dual_core::DualCoreExecutor,
     jd9365::{
         DSI_LANE_BIT_RATE_MBPS, FRAME_BYTES, LCD_HEIGHT, LCD_WIDTH, dpi_config_rgb565,
         init_10_1_dsi_touch_a_traced,
     },
-    ppa_srm::PpaSrm,
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -120,46 +85,12 @@ const H_480P: usize = 480;
 #[cfg(feature = "clip-capture")]
 const BYTES_480P: usize = W_480P * H_480P;
 
-const H_960P: usize = 960;
-
-/// Live high-FPS HD camera geometry: `1280x720` packed `YUV422 UYVY` (`2 B/px` = `1,843,200 B`,
-/// exact `3600 x 512 B` MIPI-CSI DMA bursts) scaled `0.5x` by PPA SRM to `640x360` centered
-/// inside the `640x480` viewport at `CAM_Y_OFF = 64` (16-px aligned).
-const W_CAM: usize = 1280;
-const H_CAM: usize = 720;
-const BYTES_CAM_UYVY: usize = W_CAM * H_CAM * 2;
-const W_VP_CAM: usize = 640;
-const H_VP_CAM: usize = 360; // Exact 0.5x vertical height of 1280x720 PPA SRM output
-const CAM_Y_OFF: usize = 64; // (480 - 360) / 2 rounded to 16-px PPA alignment
-/// Offscreen PSRAM buffer geometry for flicker-free atomic 3-FB Card 1 Hardware PPA 1x stamping
-/// (`y = 624..912`, 16-px aligned height `288`, exact 64B-aligned size `460,800 B`), stamped as
-/// 8 widget-aligned 16-px rects (`<= 61 KB`, `~0.45–0.60 ms` each — 100% hidden inside the `0.75 ms`
-/// 2-core AR cube wireframe draw!) across 3 consecutive FBs each: ZERO graph/bar flicker AND
-/// locked `63.6 FPS` (`15.87 ms` MAX, `0` SOF misses!).
-const CARD1_BUF_Y: usize = 624;
-const CARD1_BUF_H: usize = 288;
-const CARD1_BUF_BYTES: usize = LCD_WIDTH * CARD1_BUF_H * 2;
-/// `(src_x, src_y_rel, blk_w, blk_h)` — every widget (sparkline, DIE, latency stats, bars) sits
-/// wholly inside one rect (`<= 61,440 B`, all multiples of 16 px).
-const CARD1_WIDGET_RECTS: [(u32, u32, u32, u32); 8] = [
-    (400, 48, 384, 80),  // 0: ENTIRE 352x72 Sparkline (`y=672..752`, 61 KB, ~0.60 ms)
-    (400, 0, 384, 48),   // 1: DIE temp + bar (`y=624..672`, 37 KB, ~0.35 ms)
-    (400, 144, 384, 64), // 2: AVG/P50 + P90/P99 (`y=768..832`, 49 KB, ~0.48 ms)
-    (400, 208, 384, 80), // 3: MAX/DRP + UP/F + TAGS (`y=832..912`, 61 KB, ~0.60 ms)
-    (32, 0, 368, 80),    // 4: FPS + DET + C0/C1 (`y=624..704`, 59 KB, ~0.57 ms)
-    (32, 80, 368, 80),   // 5: L2/PS + AE extra (`y=704..784`, 59 KB, ~0.57 ms)
-    (32, 160, 368, 64),  // 6: Stage bars 0..1 (`y=784..848`, 47 KB, ~0.46 ms)
-    (32, 208, 368, 80),  // 7: Stage bars 2..3 (`y=832..912`, 59 KB, ~0.57 ms)
-];
-
 const W_720P: usize = 1280;
 const H_720P: usize = 720;
 
 const W_1080P: usize = 1920;
 const H_1080P: usize = 1080;
 const BYTES_1080P: usize = W_1080P * H_1080P;
-
-const LCD_STRIDE: usize = LCD_WIDTH * 2;
 
 const I2C_FREQ_KHZ: u32 = 100;
 /// `216 KiB` primary L2MEM heap + `64 KiB` bootloader-reclaimed `dram2_seg` (`0x4ffa_dfc0..0x4ffb_efc0`)
@@ -173,7 +104,7 @@ const PSRAM_TOTAL_KB: u32 = 32 * 1024;
 const BOARD_CAPS: BoardCaps = BoardCaps {
     board_name: "ESP32-P4 10.1",
     chip_label: "400M 2C 32M PS",
-    stream_label: "CAM 720P HW-ISP",
+    stream_label: "SYN 640X480 16H5",
     width: LCD_WIDTH,
     height: LCD_HEIGHT,
     order: PixelOrder::LittleEndian,
@@ -182,121 +113,6 @@ const BOARD_CAPS: BoardCaps = BoardCaps {
     psram_total_kb: PSRAM_TOTAL_KB,
     target_budget_us: 15_724,
 };
-
-/// Approximate pinhole intrinsics for shifted `1280x720` OV5647 (`2x2` binned 16:9 HD crop,
-/// `X_START=0, ISP_X_OFF=20` [+12 px], `Y_START=404` [+80 px] -> optical center `(628, 280)`).
-const OV5647_720P_CAL: CameraCalibrationF32 =
-    CameraCalibrationF32::pinhole(1256.0, 1256.0, 628.0, 280.0);
-
-/// OV5647 `Mode::Hd720pRaw8` (`BINNED_1296X972_10BPP` + `WINDOW_1280X720_60FPS_OVERRIDE` +
-/// `PLL_CTRL0 = 0x18` RAW8) with `0x3036 = 0x57` (`87.0 MHz` SCLK on the Waveshare module's
-/// 24 MHz crystal — strictly inside OV5647's Linux-verified `87.5 MHz` 5MP analog pixel-array/ADC
-/// ceiling; `87 MHz * 8 / 2 = 348 Mbps` per MIPI lane -> `hs_freq_sel = 0x05`, `330..359 Mbps`!).
-const OV5647_720P_RAW8_LANE_MBPS: u32 = 348;
-/// OV5647 `PLL_CTRL2` (`0x3036`) multiplier = `87` (`87.0 MHz` pixel rate, `20.6897 us/line` @ `HTS=1800`).
-const OV5647_720P_PLL_MULT: u8 = 0x57;
-/// `VTS = 760` (`0x02F8`) @ `87.0 MHz` / `HTS = 1800` -> `15.724 ms` = **`63.60 Hz`** with `40`
-/// lines (`828 us`) of VBLANK (>40x wider than `arm_capture`'s ~20 us re-arm window!).
-const OV5647_720P_VTS: u16 = 760;
-const BYTES_720P_RAW8: usize = W_CAM * H_CAM;
-
-/// Closed-loop AE policy for live `1280x720@63.6` OV5647 through ESP32-P4 inline silicon
-/// HW ISP (sRGB gamma already applied in silicon -> target `Y = 124` in `[0..255]`, `max_exposure_us`
-/// capped at `14_800 us` (`671 lines = 13.88 ms` actual @ `87 MHz`, strictly `< VTS - 4 = 756`!),
-/// with digital `disp_boost_q8` applied directly in `ISP::WBG` hardware at `0 us` CPU cost!).
-const AE_CFG: AeConfig = AeConfig {
-    max_exposure_us: 14_800,
-    target_luma: 124,
-    max_gain_q8: 8192,
-    max_disp_boost_q8: 512,
-    deadband: 12,
-    step_shift: 1,
-    ..AeConfig::low_noise_30fps()
-};
-
-const AWB_MIN_GAIN_Q8: u16 = 192; // 0.75x
-const AWB_MAX_GAIN_Q8: u16 = 512; // 2.00x
-
-fn heap_used_bytes() -> usize {
-    esp_alloc::HEAP.used()
-}
-
-/// ESP32-P4 hardware non-cacheable PSRAM virtual-address offset (`0x4800_0000 -> 0x8800_0000`,
-/// verified in `esp-hal-1.2.3/src/psram/esp32p4.rs:281`). Writing framebuffers through the
-/// non-cacheable alias eliminates 64-byte Write-Allocate RFO reads and L1/L2 cache eviction
-/// storms (cutting PSRAM traffic by >2x on streaming demosaic and >10x on sparse HUD overlays)
-/// while keeping L1+L2 caches 100% hot for `csi_buf`, `luma_qvga`, and Eidos!
-const PSRAM_NON_CACHEABLE_OFFSET: usize = 0x4000_0000;
-
-/// Returns a mutable slice to the hardware non-cacheable alias (`0x88xx_xxxx`) of a PSRAM
-/// framebuffer slice (`0x48xx_xxxx`).
-///
-/// # Safety
-/// The caller must guarantee that no cached (`0x48xx_xxxx`) lines for `fb` remain dirty or resident
-/// in L1/L2 cache (enforced once after startup `draw_chrome` via writeback + invalidate) and that
-/// all subsequent CPU writes use only this alias.
-#[inline]
-unsafe fn psram_fb_uncached_mut(fb: &mut [u8]) -> &mut [u8] {
-    let addr = fb.as_mut_ptr() as usize;
-    debug_assert!((0x4800_0000..0x4C00_0000).contains(&addr));
-    let nc_ptr = (addr | PSRAM_NON_CACHEABLE_OFFSET) as *mut u8;
-    unsafe { core::slice::from_raw_parts_mut(nc_ptr, fb.len()) }
-}
-
-/// Builds the 16 uniform sRGB gamma knee points (`x = 16, 32, ..., 240, 255`) for ESP32-P4's
-/// hardware `ISP::GAMMA` piecewise-linear block directly from `styx_simd::isp::ae_awb::GammaLut`.
-fn build_srgb_gamma_16() -> [u8; 16] {
-    let lut = GammaLut::from_curve(GammaCurve::Srgb);
-    let mut pts = [0u8; 16];
-    for (i, dst) in pts.iter_mut().enumerate() {
-        let x = ((i + 1) * 16).min(255);
-        *dst = lut.table[x];
-    }
-    pts
-}
-
-/// Subsampled AE/AWB metering over `1280x960` packed `YUV422 UYVY` (`[U, Y0, V, Y1]`, full-range
-/// BT.601) at stride `step` (~40 us for `step = 16`, 4,800 samples), producing a standard Styx
-/// [`BayerStats`] so `AeConfig::step_from_stats` & `compute_gray_world_gains_q8` drive the OV5647
-/// exposure/gain and ESP32-P4 hardware `ISP::WBG` cleanly in closed loop!
-fn uyvy_stats_band(
-    uyvy: &[u8],
-    width: usize,
-    height: usize,
-    step: usize,
-    clip_threshold: u8,
-) -> BayerStats {
-    let mut st = BayerStats::empty();
-    let row_bytes = width * 2;
-    let step_x = step.max(2) & !1; // even pixel offset so `x * 2` lands on `[U, Y0, V, Y1]`
-    let mut y = 0usize;
-    while y < height {
-        let row = &uyvy[y * row_bytes..(y + 1) * row_bytes];
-        let mut x = 0usize;
-        while x + 1 < width {
-            let o = x * 2;
-            let u = i32::from(row[o]) - 128;
-            let y0 = i32::from(row[o + 1]);
-            let v = i32::from(row[o + 2]) - 128;
-            let r = (y0 + ((359 * v) >> 8)).clamp(0, 255) as u8;
-            let g = (y0 - ((88 * u + 183 * v) >> 8)).clamp(0, 255) as u8;
-            let b = (y0 + ((454 * u) >> 8)).clamp(0, 255) as u8;
-            let luma = y0 as u8;
-            st.sum_r += u64::from(r);
-            st.sum_g += u64::from(g);
-            st.sum_b += u64::from(b);
-            st.count_r += 1;
-            st.count_g += 1;
-            st.count_b += 1;
-            st.clipped_high += u32::from(luma >= clip_threshold);
-            st.min_luma = core::hint::select_unpredictable(luma < st.min_luma, luma, st.min_luma);
-            st.max_luma = core::hint::select_unpredictable(luma > st.max_luma, luma, st.max_luma);
-            x += step_x;
-        }
-        y += step.max(1);
-    }
-    st
-}
 
 /// The startup benchmarks: 480p full searches, 720p and 1080p coarse.
 static BENCH: [BenchSuiteSpec; 7] = [
@@ -364,67 +180,6 @@ static BENCH: [BenchSuiteSpec; 7] = [
         coarse: true,
     },
 ];
-
-const FULL_SEARCH_EVERY: u32 = 50;
-
-/// Builds the live zero-copy `1280x960 UYVY` `TrackedTagDetector` on the heap so neither
-/// `main`'s prologue nor the caller keeps ~12 KiB of tracker state on Core 0's stack.
-#[inline(never)]
-fn build_live_tracker(dict: &'static ArucoDictionary) -> Box<TrackedTagDetector> {
-    let mut stages = TrackedTagStages::fast(dict);
-    stages.decoder = QuadDetectionDecoder::new_with_policy(
-        dict,
-        0,
-        QuadDecodePolicy {
-            validation: None,
-            ..QuadDecodePolicy::ADAPTIVE
-        },
-    )
-    .with_weak_decode_refine(Some(CornerRefinerConfig::FAST));
-    stages.validator = MarkerValidator::new(
-        dict,
-        MarkerValidationConfig {
-            min_perimeter_permille: 75,
-            min_distance_to_border: 4,
-            error_correction_percent: 0,
-            max_border_error_percent: 10,
-            min_contrast: 28,
-            ..MarkerValidationConfig::DEFAULT
-        },
-    );
-    let mut trk_cfg = TrackedTagConfig::FAST_TRACK;
-    trk_cfg.tracking.max_tracks = 64;
-    trk_cfg.tracking.full_search_every = FULL_SEARCH_EVERY;
-    Box::new(
-        TrackedTagDetector::new(stages, trk_cfg)
-            .with_level_shift(2)
-            .with_discovery_slices(16)
-            .with_max_discovery_quads_per_slice(16),
-    )
-}
-
-#[inline(never)]
-fn alloc_pose_smoother() -> Box<ArPoseSmoother<64>> {
-    Box::new(ArPoseSmoother::<64>::new(AR_POSE_SMOOTHER_CONFIG))
-}
-
-#[inline(never)]
-fn alloc_focal_est() -> Box<OnlineFocalEstimatorF32<64>> {
-    Box::new(OnlineFocalEstimatorF32::<64>::new(
-        OV5647_720P_CAL.cx,
-        OV5647_720P_CAL.cy,
-    ))
-}
-
-#[inline(never)]
-fn alloc_tag_out() -> Box<TrackedTagOutput> {
-    Box::new(TrackedTagOutput::default())
-}
-
-#[inline(never)]
-fn alloc_cached_card1() -> Box<CachedCard1> {
-    Box::new(CachedCard1::empty(BOARD_CAPS.target_budget_us * 2))
-}
 
 fn read_reg8<I: EhI2c>(i2c: &mut I, addr: u8, reg: u8) -> Option<u8> {
     let mut b = [0u8; 1];
@@ -511,82 +266,6 @@ fn scan_i2c_bus<I: EhI2c>(i2c: &mut I, delay: &mut Delay, label: &str) -> Vec<u8
         found_addrs
     );
     found_addrs
-}
-
-/// Initializes an `Ov5647` driver instance in `Hd720pRaw8` (`1280x720` 2x2 binned, `HTS=1800`,
-/// `PLL_CTRL2=0x60` -> `96.0 MHz` SCLK / `384 Mbps` 2-lane RAW8, `VTS=888` -> `60.06 Hz` with
-/// `3.15 ms` VBLANK, bench vertical crop `Y=404..=1859` preserving `BGGR` phase), leaving MIPI
-/// lanes cleanly in LP-11 `stream_off` idle.
-fn init_ov5647_live<I: EhI2c>(cam: &mut Ov5647<I>, delay: &mut impl DelayNs) -> bool {
-    helios_mcu::log!("--- Lemnos `lemnos-driver-ov5647` live silicon init (I2C0 0x36) ---");
-    let id = match cam.chip_id() {
-        Ok(id) => id,
-        Err(st) => {
-            helios_mcu::log!("OV5647 chip_id() failed: {:?}", st);
-            return false;
-        }
-    };
-    if id != OV5647_CHIP_ID || cam.probe().is_err() {
-        helios_mcu::log!("OV5647 probe mismatch: id={:#06x}", id);
-        return false;
-    }
-    if let Err(st) = cam.configure_mode(Ov5647Mode::Hd720pRaw8, delay) {
-        helios_mcu::log!("OV5647 configure_mode(Hd720pRaw8) failed: {:?}", st);
-        return false;
-    }
-    // Cap PLL multiplier to `0x60` (96 -> `96.0 MHz` SCLK, `384 Mbps` 2-lane RAW8) strictly inside
-    // OV5647 datasheet Section 5.1 `96 MHz` SCLK / `800 MHz` VCO limits, shift vertical crop to
-    // `Y=404..=1859` (even..odd -> BGGR preserved) for the bench wall AprilTags, and lock `VTS`.
-    let _ = cam.write_reg(0x3036, OV5647_720P_PLL_MULT);
-    let _ = cam.write_reg(0x3802, 0x01); // TIMING_Y_START = 404 (even -> BGGR preserved)
-    let _ = cam.write_reg(0x3803, 0x94);
-    let _ = cam.write_reg(0x3806, 0x07); // TIMING_Y_END = 1859 (1456 raw rows -> 728 binned rows)
-    let _ = cam.write_reg(0x3807, 0x43);
-    let _ = cam.set_vts(OV5647_720P_VTS);
-
-    let pll0 = cam.read_reg(ov5647_reg::PLL_CTRL0).unwrap_or(0);
-    let pll1 = cam.read_reg(0x3035).unwrap_or(0);
-    let pll2 = cam.read_reg(0x3036).unwrap_or(0);
-    let pll3 = cam.read_reg(0x3037).unwrap_or(0);
-    let sclk = cam.read_reg(0x3106).unwrap_or(0);
-    let vts_hi = cam.read_reg(ov5647_reg::VTS_HI).unwrap_or(0);
-    let vts_lo = cam.read_reg(ov5647_reg::VTS_LO).unwrap_or(0);
-    let vts = u16::from_be_bytes([vts_hi, vts_lo]);
-    let ok = pll0 == 0x18 && pll2 == OV5647_720P_PLL_MULT && vts == OV5647_720P_VTS;
-    helios_mcu::log!(
-        "OV5647 ready [{}]: id={:#06x} Hd720pRaw8 PLL[3034..3037]=[{:02x},{:02x},{:02x},{:02x}] 3106={:02x} VTS={:#06x}",
-        if ok { "PASS" } else { "FAIL" },
-        id,
-        pll0,
-        pll1,
-        pll2,
-        pll3,
-        sclk,
-        vts
-    );
-    ok
-}
-
-/// Computes `(min, max, mean, changed_from_sentinel)` over a `640x480` raw Bayer frame.
-fn raw8_stats(buf: &[u8], sentinel: u8) -> (u8, u8, u32, usize) {
-    let mut min_v = 255u8;
-    let mut max_v = 0u8;
-    let mut sum = 0u64;
-    let mut changed = 0usize;
-    for &b in buf {
-        if b < min_v {
-            min_v = b;
-        }
-        if b > max_v {
-            max_v = b;
-        }
-        sum += u64::from(b);
-        if b != sentinel {
-            changed += 1;
-        }
-    }
-    let mean = (sum / (buf.len().max(1) as u64)) as u32;
-    (min_v, max_v, mean, changed)
 }
 
 /// Timeout-bounded MIPI-DSI DCS BTA read (assumes `MipiDsi::dbi(0)` has set LP command mode).
@@ -761,12 +440,11 @@ fn main() -> ! {
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: 64 * 1024);
 
     let clock = EspClock;
-    let boot_us = clock.now_us();
     let mut delay = Delay::new();
     let dual_exec = DualCoreExecutor::start(peripherals.CPU_CTRL);
 
     helios_mcu::log!("================================================================");
-    helios_mcu::log!("esp32-p4-wifi6-poe-eth UNIFIED VISION NODE: OV5647 + STYX ISP + 16H5 + IPPE 6-DOF");
+    helios_mcu::log!("esp32-p4-wifi6-poe-eth: HeliOS core, screen + vision + camera (OV5647, inline ISP)");
     helios_mcu::log!("================================================================");
 
     // 1. Map 32 MB 16-line DDR Hex PSRAM via `PsramConfig::default()` (`MHZ_250` = MPLL 500/2).
@@ -792,33 +470,6 @@ fn main() -> ! {
     let psram_buf: &'static mut [u8] =
         unsafe { core::slice::from_raw_parts_mut(psram_ptr, psram_len) };
 
-    // Allocate 64B-aligned L2MEM HUD scratch buffers BEFORE registering external PSRAM heap so
-    // DMA2D+PPA always reads from fast 400 MHz internal SRAM:
-    // - Header DET speed badge (`384x32` cleanly in Header Bar `x=400, y=46`, zero video overlap!)
-    // - 6 non-overlapping AR tag cards (`6 x 96x32`) for Hardware PPA 1x DMA HUD blitting!
-    // (Inline silicon HW ISP + Hardware `PPA SRM 0.5x` scales `1280x960 UYVY -> 640x480 RGB565`
-    // directly from PSRAM CSI buffers to PSRAM FB, freeing 153.6 KiB of fast L2MEM!)
-    const BADGE_W: usize = 384;
-    const BADGE_H: usize = 32;
-    const BADGE_X: usize = 400;
-    const BADGE_Y: usize = 46;
-    const CARD_W: usize = 96;
-    const CARD_H: usize = 32;
-    const MAX_PPA_CARDS: usize = 4;
-    let alloc_l2_aligned64 = |bytes: usize| -> &'static mut [u8] {
-        let raw = Box::leak(vec![0u8; bytes + 64].into_boxed_slice());
-        let addr = raw.as_ptr() as usize;
-        let off = (64 - (addr & 63)) & 63;
-        &mut raw[off..off + bytes]
-    };
-    let badge_l2_bytes: &'static mut [u8] = alloc_l2_aligned64(BADGE_W * BADGE_H * 2);
-    let mut cards_l2: [&'static mut [u8]; MAX_PPA_CARDS] = [
-        alloc_l2_aligned64(CARD_W * CARD_H * 2),
-        alloc_l2_aligned64(CARD_W * CARD_H * 2),
-        alloc_l2_aligned64(CARD_W * CARD_H * 2),
-        alloc_l2_aligned64(CARD_W * CARD_H * 2),
-    ];
-
     // Triple-buffered 800x1280 RGB565 framebuffers (`fb_a`, `fb_b`, `fb_c`) + double-buffered
     // `1280x720` HD `YUV422 UYVY` inline HW-ISP buffers (`1,843,200 B` = exact 3600 x 512 B
     // MIPI-CSI DMA bursts!).
@@ -827,6 +478,7 @@ fn main() -> ! {
     let (fb_c, rest) = rest.split_at_mut(FRAME_BYTES);
     let (csi_buf_a, rest) = rest.split_at_mut(BYTES_CAM_UYVY);
     let (csi_buf_b, rest) = rest.split_at_mut(BYTES_CAM_UYVY);
+    #[cfg_attr(not(feature = "clip-replay"), allow(unused_mut))]
     let (mut bench_buf, rest) = rest.split_at_mut(BYTES_1080P);
     let (psram_heap, psram_tail) = rest.split_at_mut(PSRAM_HEAP_BYTES);
     let psram_hires = psram_tail;
@@ -846,8 +498,8 @@ fn main() -> ! {
         esp_alloc::HEAP.free()
     );
 
-    // The settings a user chose, kept across a restart in the image's `nvs` partition. The link keeps them, so
-    // both loops (the camera's and the core's) keep them.
+    // The settings a user chose, kept across a restart in the image's `nvs` partition. The link keeps them from
+    // here on, through the bring-up and into the core's loop.
     let settings = helios_mcu::esp::settings_store(
         helios_mcu::esp::FlashStorage::new(peripherals.FLASH)
         // The other core is parked while the flash is written.
@@ -909,34 +561,9 @@ fn main() -> ! {
         );
     }
 
-    // Probe Goodix GT911 / GT9271 capacitive touch controller on shared I2C0 (0x5D / 0x14) after
-    // `0x45` releases the panel/touch reset line!
-    let gt911_info: Option<(u8, u16, u16)> = match Gt911::probe(&mut i2c) {
-        Ok(mut gt) => {
-            let addr = gt.address();
-            let info = gt.read_info().ok();
-            let (xmax, ymax) = info
-                .map(|i| (i.x_max.max(1), i.y_max.max(1)))
-                .unwrap_or((LCD_WIDTH as u16, LCD_HEIGHT as u16));
-            helios_mcu::log!(
-                "GT911 touch ONLINE [PASS]: addr=0x{:02x} id={:?} fw={:#06x} res={}x{}",
-                addr,
-                info.as_ref().and_then(|i| i.product_id_str()),
-                info.map(|i| i.firmware_version).unwrap_or(0),
-                xmax,
-                ymax
-            );
-            Some((addr, xmax, ymax))
-        }
-        Err(st) => {
-            helios_mcu::log!("GT911 touch not detected on I2C0 (0x5D/0x14): {:?}", st);
-            None
-        }
-    };
-
     serve_link(&mut link);
 
-    // 3. Styx display format check + unified Eidos 480p / 720p / 1080p Stretch-Ladder benchmarks!
+    // 3. The panel's Styx format (the startup benchmarks run in the core, `Vision::bench`).
     let disp_res =
         Resolution::new(LCD_WIDTH as u32, LCD_HEIGHT as u32).expect("non-zero 800x1280");
     let disp_fmt = MediaFormat::with_defaults(FourCc::RGBP, disp_res);
@@ -952,21 +579,6 @@ fn main() -> ! {
         "Styx display fmt: {:?} ({} B/frame)",
         disp_fmt, disp_planes[0].len
     );
-
-    // With the camera, its loop shows the benchmarks; without it, the core runs them.
-    let mut bench_rows = [BenchRow::EMPTY; 7];
-    if ov5647_present {
-        for (slot, spec) in bench_rows.iter_mut().zip(BENCH) {
-            let (buf_back, row) =
-                run_bench_suite_with(&clock, &dual_exec, spec, bench_buf, heap_used_bytes, &mut || {
-                    serve_link(&mut link)
-                });
-            bench_buf = buf_back;
-            helios_mcu::log!("{row}");
-            *slot = row;
-        }
-        let _ = dual_exec.take_core1_busy_us();
-    }
 
     // Proof 2 (opt-in `--features clip-replay`): unthrottled real OV5647 BTC4X4 clip replay
     // (ZERO synthetic pixels!) verified against the CRC-32C fixtures packaged by Gaia.
@@ -1042,46 +654,14 @@ fn main() -> ! {
 
     serve_link(&mut link);
 
-    // 4. Paint unified Tablet Device Stats & Stretch-Ladder dashboard chrome + bottom interactive
-    //    GT911 touch tab bar on all 3 framebuffers and bring up 2-lane MIPI-DSI FIRST so `LDO_VO3`
-    //    (shared 2.5V MIPI D-PHY rail) and `VDMA` (`VDMA_CH0`) are active!
-    const TAB_X: usize = 20;
-    const TAB_Y: usize = 1220;
-    const TAB_W: usize = 760;
-    const TAB_H: usize = 48;
-    const TAB_LABELS: [&str; 4] = ["3D AR CUBE", "POSE+TAG", "CLEAN CAM", "RE-LOCK"];
-    let tab_style = TabBarStyle::default_for_order(Rgb565Order::Le).with_scale(2);
+    // 4. The dashboard's chrome on all 3 framebuffers before the DSI video starts, so the panel never shows what
+    //    the PSRAM held; the core paints them again with the benchmarks' rows. Then 2-lane MIPI-DSI, first, so
+    //    `LDO_VO3` (the shared 2.5 V MIPI D-PHY rail) and `VDMA_CH0` are on before the CSI front end.
     for fb in [&mut *fb_a, &mut *fb_b, &mut *fb_c] {
-        draw_chrome(fb, &BOARD_CAPS, &bench_rows);
-        draw_tab_bar_rgb565(
-            fb,
-            LCD_STRIDE,
-            LCD_WIDTH,
-            LCD_HEIGHT,
-            TAB_X,
-            TAB_Y,
-            TAB_W,
-            TAB_H,
-            &TAB_LABELS,
-            0,
-            tab_style,
-        );
+        draw_chrome(fb, &BOARD_CAPS, &[]);
         // A framebuffer is 2 MB of PSRAM: the link between them.
         serve_link(&mut link);
     }
-
-    // Seed the offscreen PSRAM Card 1 staging buffer (`y = 624..928`, reusing idle `bench_buf`)
-    // with the exact static Card 1 dark-slate background & borders so atomic 3-FB Hardware PPA 1x
-    // blits preserve chrome pixel-for-pixel with zero triple-buffer flicker! Kept CACHED for
-    // fast Core 0 slice draws, with a single `cache_writeback_psram` after slice 6 before PPA 1x.
-    {
-        let card1_seed = &mut bench_buf[..CARD1_BUF_BYTES];
-        card1_seed.copy_from_slice(
-            &fb_a[CARD1_BUF_Y * LCD_STRIDE..(CARD1_BUF_Y + CARD1_BUF_H) * LCD_STRIDE],
-        );
-        cache_writeback_psram(card1_seed);
-    }
-    serve_link(&mut link);
 
     // Use `MipiDsiConfig::default()` (`force_clock_lane_hs = false` = MIPI_DSI_CLOCK_NON_CONTINUOUS)
     // and default `vid_mode_cfg` (do NOT clear `lp_hbp_en` / `lp_hfp_en`), proven rock-solid on
@@ -1118,10 +698,8 @@ fn main() -> ! {
     }
     serve_link(&mut link);
 
-    // Phase 1 of MIPI-CSI (clocks + D-PHY + ISP RAW8 bypass + Bridge) AND Hardware `DMA2D + PPA`
-    // SRM engine run BEFORE `dsi.dpi()` starts HS video scanout so zero clock/reset pulses ever
-    // disturb active MIPI-DSI video!
-    let mut ppa = PpaSrm::init();
+    // Phase 1 of MIPI-CSI (clocks + D-PHY + ISP RAW8 bypass + Bridge) runs BEFORE `dsi.dpi()` starts HS video
+    // scanout so no clock or reset pulse ever disturbs active MIPI-DSI video.
     let csi_fe = if ov5647_present {
         Some(MipiCsiRx::init_front_end(
             2,
@@ -1137,19 +715,12 @@ fn main() -> ! {
     cache_writeback_psram(fb_a);
     cache_writeback_psram(fb_b);
     cache_writeback_psram(fb_c);
-    // Evict all static-chrome lines of `fb_a/fb_b/fb_c` from L1+L2 cache so all live rendering can
-    // write directly through the hardware non-cacheable PSRAM alias (`0x88xx_xxxx`) with zero
-    // cached-alias coherency hazard and zero Write-Allocate RFO traffic!
+    // And drop their lines from the caches: the screen writes back what it draws before each commit.
     cache_invalidate_psram(fb_a);
     cache_invalidate_psram(fb_b);
     cache_invalidate_psram(fb_c);
     serve_link(&mut link);
-    let fb_addrs: [u32; 3] = [
-        fb_a.as_ptr() as u32,
-        fb_b.as_ptr() as u32,
-        fb_c.as_ptr() as u32,
-    ];
-    let mut dpi = dsi
+    let dpi = dsi
         .dpi(dpi_config_rgb565(), &[fb_a, fb_b, fb_c])
         .expect("MIPI-DSI DPI VDMA start failed");
     let _ = wait_fresh_vsync_bounded(&clock, 100_000);
@@ -1157,1713 +728,53 @@ fn main() -> ! {
     let _ = wait_fresh_vsync_bounded(&clock, 100_000);
     serve_link(&mut link);
     log_dsi_diag("post-dpi");
-    // Without the camera the core lights the panel once its first frames are drawn.
-    if dsi_mcu_present && ov5647_present {
-        let bl_ok = i2c.write(0x45, &[0x96, 0xD0]).is_ok();
-        helios_mcu::log!("10.1-DSI-TOUCH-A backlight ON @ 0xD0 (~80%, ack={}).", bl_ok);
-    }
-
     serve_link(&mut link);
 
-    // 5. Power up ESP32-P4 LP_TSENS die temperature sensor & attach `VDMA_CH1` for live OV5647!
+    // 5. The die's temperature sensor, then the camera when the sensor answers and its checks pass: the core's
+    //    pipeline then runs on its frames. The panel's controller and the camera share I2C0 from here on.
     init_p4_tsens();
-    let mut tag_out = alloc_tag_out();
-    let mut fps_meter = FpsMeter::with_ema_shift(2);
-    let mut lat_hist = RollingLogLinearHist::<16>::with_base_shift(30, 4);
-    let mut core_load = CoreLoadTracker::<2>::with_ema_shift(2);
-    let mut spark_ring = SampleRing::<u32, 64>::new();
-
-    if let Some((csi_frame_bytes, csi_hs_freq_sel)) = csi_fe {
-        let mut cam = Ov5647::new(&mut i2c, Ov5647Config::default()).expect("OV5647 cfg");
-        let cam_ok = init_ov5647_live(&mut cam, &mut LinkDelay::new(&mut link));
-        serve_link(&mut link);
-        if cam_ok {
-            helios_mcu::log!(
-                "--- Bare-metal 2-lane MIPI-CSI RAW8 (1280x720 @ {} Mbps) attaching VDMA_CH1 ---",
-                OV5647_720P_RAW8_LANE_MBPS
-            );
-            let mut csi =
-                MipiCsiRx::attach_vdma(peripherals.VDMA_CH1, csi_frame_bytes, csi_hs_freq_sel);
-            helios_mcu::log!(
-                "CSI init complete: hs_freq_sel={:#04x}, pre-stream diag={:x?}",
-                csi.hs_freq_sel(),
-                csi.diag()
-            );
-            log_dsi_diag("post-csi-init");
-            serve_link(&mut link);
-
-            const SENTINEL: u8 = 0x5A;
-            csi_buf_a.fill(SENTINEL);
-            cache_writeback_psram(csi_buf_a);
-            serve_link(&mut link);
-            csi_buf_b.fill(SENTINEL);
-            cache_writeback_psram(csi_buf_b);
-            serve_link(&mut link);
-
-            // Quick 1280x720@60 RAW8 ColorBars pipeline self-check (zero D-PHY reset needed
-            // afterwards when switching straight into inline silicon HW-ISP!).
-            let _ = cam.set_test_pattern(Ov5647TestPattern::ColorBars);
-            let _ = cam.stream_on();
-            let csi_raw = &mut csi_buf_a[..BYTES_720P_RAW8];
-            csi_raw.fill(SENTINEL);
-            cache_writeback_psram(csi_raw);
-            csi.arm_capture(csi_raw);
-            let t_cap0 = clock.now_us();
-            let cap_res = csi.finish_full_frame(&clock, csi_raw, 600_000);
-            csi.stop();
-            let cap_us = clock.now_us().saturating_sub(t_cap0);
-            serve_link(&mut link);
-
-            match cap_res {
-                Ok((dma_st, qwords)) => {
-                    cache_invalidate_psram(csi_raw);
-                    let (min_v, max_v, mean_v, changed) = raw8_stats(csi_raw, SENTINEL);
-                    let r0 = &csi_raw[360 * W_CAM..361 * W_CAM];
-                    let r1 = &csi_raw[361 * W_CAM..362 * W_CAM];
-                    let mut bars_rgb = [(0u8, 0u8, 0u8); 8];
-                    for (i, slot) in bars_rgb.iter_mut().enumerate() {
-                        let x = 80 + i * 160;
-                        let b = r0[x];
-                        let g = ((u16::from(r0[x + 1]) + u16::from(r1[x])) / 2) as u8;
-                        let r = r1[x + 1];
-                        *slot = (r, g, b);
-                    }
-                    helios_mcu::log!(
-                        "CSI 720P ColorBars SELF-CHECK PASS! us={} dma_st={:#x} qwords={}/{} changed={}/{} min={} max={} mean={} bars_rgb={:?}",
-                        cap_us,
-                        dma_st,
-                        qwords,
-                        (BYTES_720P_RAW8 / 8) - 1,
-                        changed,
-                        csi_raw.len(),
-                        min_v,
-                        max_v,
-                        mean_v,
-                        bars_rgb
-                    );
-
-                    // Switch OV5647 + MIPI-CSI to LIVE `1280x720@60.0` through inline silicon HW-ISP!
-                    // Zero D-PHY reset needed — already locked at `384 Mbps` (`hs_freq_sel=0x15`)!
-                    let _ = cam.set_test_pattern(Ov5647TestPattern::Disabled);
-
-                    #[cfg(feature = "hires-probe")]
-                    hires_and_clip::run_hires_live_probe(
-                        &mut cam,
-                        &mut csi,
-                        &mut delay,
-                        &clock,
-                        &dual_exec,
-                        psram_hires,
-                    );
-
-                    #[cfg(feature = "clip-capture")]
-                    hires_and_clip::run_ov5647_clip_capture(
-                        &mut cam,
-                        &mut csi,
-                        &clock,
-                        &dual_exec,
-                        &mut csi_buf_a[..BYTES_480P],
-                    );
-
-                    let _ = cam.stream_off();
-                    csi.stop();
-                    let vts_res = cam.set_vts(OV5647_720P_VTS);
-
-                    // Start OV5647 cleanly with `0x4800 = 0x24` (`CLOCK_LANE_GATE | BUS_IDLE`, no
-                    // line-sync short packets) and `0x300D = 0x00` (`PAD_OUT`), and settle 60 ms
-                    // BEFORE resetting/enabling the inline ISP!
-                    let _ = cam.write_reg(0x0100, 0x01);
-                    let _ = cam.write_reg(0x4800, 0x24);
-                    let _ = cam.write_reg(0x4202, 0x00);
-                    let _ = cam.write_reg(ov5647_reg::PAD_OUT, 0x00);
-                    LinkDelay::new(&mut link).delay_ms(60);
-
-                    let srgb_gamma_16 = build_srgb_gamma_16();
-                    let mut wb_gains_q8 = [256u16, 256u16, 256u16];
-                    let mut hw_isp_wbg_gamma = true;
-
-                    // Quick 4-step startup verification (only ~120 ms total when green):
-                    // U0: bare HW-ISP (T2b exact) -> U1: +manual/exp/gain -> U2: +WBG/Gamma
-                    let man_res = cam.set_manual_controls(true, true);
-                    let mut ae_dec = AE_CFG.split_ev(16_000 * 4);
-                    let exp_res = cam.set_exposure_us(ae_dec.exposure_us);
-                    let gain_res = cam.set_gain_q8(ae_dec.gain_q8);
-                    LinkDelay::new(&mut link).delay_ms(40);
-
-                    csi.reset_isp_yuv422_only(
-                        W_CAM as u32,
-                        H_CAM as u32,
-                        2,
-                        &srgb_gamma_16,
-                        wb_gains_q8,
-                        hw_isp_wbg_gamma,
-                    );
-                    helios_mcu::log!(
-                        "OV5647 LIVE 1280x720@60.0 INLINE HW-ISP (YUV422 UYVY) armed: vts={:#06x}({:?}) hs_sel={:#04x} manual={:?} exp_us={}({:?}) gain_q8={}({:?}) isp_regs={:x?}",
-                        cam.vts(),
-                        vts_res,
-                        csi.hs_freq_sel(),
-                        man_res,
-                        ae_dec.exposure_us,
-                        exp_res,
-                        ae_dec.gain_q8,
-                        gain_res,
-                        csi.isp_reg_snapshot()
-                    );
-
-                    // Warm up 6 frames with closed-loop Styx AE over hardware-ISP UYVY so 1280x720
-                    // indoor exposure converges cleanly and confirm zero ISP error bits!
-                    let mut first_warmup_logged = false;
-                    for wi in 0..6u32 {
-                        serve_link(&mut link);
-                        csi.arm_capture(csi_buf_a);
-                        let cap_w = csi.finish_full_frame(&clock, csi_buf_a, 300_000);
-                        csi.stop();
-                        match cap_w {
-                            Ok((_, qw)) => {
-                                cache_invalidate_psram(csi_buf_a);
-                                let st = uyvy_stats_band(csi_buf_a, W_CAM, H_CAM, 32, 250);
-                                if !first_warmup_logged {
-                                    first_warmup_logged = true;
-                                    let isp_raw = csi.take_isp_int_raw();
-                                    helios_mcu::log!(
-                                        "HW-ISP 1280x720 UYVY FIRST FRAME [PASS]: wi={} qwords={}/230399 isp_int={:#x} wbg_gamma={} y_mean={} min={} max={}",
-                                        wi,
-                                        qw,
-                                        isp_raw,
-                                        hw_isp_wbg_gamma,
-                                        st.mean_luma(),
-                                        st.min_luma,
-                                        st.max_luma
-                                    );
-                                }
-                                let next = AE_CFG.step_from_stats(ae_dec.ev_units, &st);
-                                if next.exposure_us != ae_dec.exposure_us {
-                                    let _ = cam.set_exposure_us(next.exposure_us);
-                                }
-                                if next.gain_q8 != ae_dec.gain_q8 {
-                                    let _ = cam.set_gain_q8(next.gain_q8);
-                                }
-                                ae_dec = next;
-                            }
-                            Err(d) => {
-                                let raw = csi.take_isp_int_raw();
-                                helios_mcu::log!(
-                                    "FAULT warmup wi={} isp_int={:#x} wbg_gamma={} diag={:x?}",
-                                    wi, raw, hw_isp_wbg_gamma, d
-                                );
-                                if wi >= 2 && hw_isp_wbg_gamma {
-                                    hw_isp_wbg_gamma = false;
-                                    helios_mcu::log!("HW-ISP fallback: retrying without WBG/Gamma (exact T2b config 0x20000443)");
-                                }
-                                csi.reset_isp_yuv422_only(
-                                    W_CAM as u32,
-                                    H_CAM as u32,
-                                    2,
-                                    &srgb_gamma_16,
-                                    wb_gains_q8,
-                                    hw_isp_wbg_gamma,
-                                );
-                            }
-                        }
-                    }
-
-                    let init_combined = [
-                        ((u32::from(wb_gains_q8[0]) * u32::from(ae_dec.disp_boost_q8) + 128) >> 8)
-                            .min(0x0FFF) as u16,
-                        ((u32::from(wb_gains_q8[1]) * u32::from(ae_dec.disp_boost_q8) + 128) >> 8)
-                            .min(0x0FFF) as u16,
-                        ((u32::from(wb_gains_q8[2]) * u32::from(ae_dec.disp_boost_q8) + 128) >> 8)
-                            .min(0x0FFF) as u16,
-                    ];
-                    csi.set_isp_wb_gains_q8(init_combined);
-                    let mut mean_luma: u8 = 0;
-
-                    // Live detector: AprilTag16h5 ZERO-COPY on Full-FOV 1280x960 YUV422 UYVY!
-                    // Supports dense 30+ tag calibration boards (`max_tracks=64`,
-                    // `min_perimeter_permille=32`) while keeping strict 0-bit Hamming decode and
-                    // staggered `full_search_every=50` to eliminate periodic >33ms frame spikes!
-                    helios_mcu::log!(
-                        "Live Eidos TrackedTagDetector: AprilTag16h5 ({}x{}, {} tags, max_tracks=64, fs_every={}) + IPPE 6-DOF + Coplanar Consensus ZERO-COPY on 1280x720 UYVY + Inline Silicon HW-ISP + PPA SRM 0.5x",
-                        DICT_APRILTAG_16H5.marker_size,
-                        DICT_APRILTAG_16H5.marker_size,
-                        DICT_APRILTAG_16H5.marker_count,
-                        FULL_SEARCH_EVERY,
-                    );
-                    const MAX_AR_CUBES: usize = 64;
-                    const MAX_TRIADS: usize = 16;
-                    serve_link(&mut link);
-                    let mut tracker = build_live_tracker(&DICT_APRILTAG_16H5);
-                    let mut pose_smoother = alloc_pose_smoother();
-                    let mut ar_scratch = Box::new(ArCubeScratch::new());
-                    let mut last_badge_det_n: usize = usize::MAX;
-                    let mut last_cards_ids: [u16; MAX_PPA_CARDS] = [u16::MAX; MAX_PPA_CARDS];
-                    let mut last_cards_n: usize = 0;
-                    let mut mcu_raw_sols: Vec<Option<TagPoseSolutionF32>> =
-                        vec![None; MAX_AR_CUBES];
-                    let mut ar_cubes: Vec<Option<ProjectedArCube>> = vec![None; MAX_AR_CUBES];
-                    let mut focal_est = alloc_focal_est();
-                    let mut prior_board_normal: Option<[f32; 3]> = None;
-                    let mut zero_tag_streak: u8 = 0;
-                    let mut last_auto_fx_px: u32 = 0;
-                    let mut last_auto_fx_n: u16 = 0;
-                    let mut last_cubes_n: usize = 0;
-                    let mut last_sel_n: usize = 0;
-                    let mut active_cal = OV5647_720P_CAL;
-                    let active_tag_size_m: f32 = 0.10;
-                    let mut det_hist = RollingLogLinearHist::<16>::with_base_shift(30, 4);
-
-                    // Prime frame 0 into `csi_buf_a` and pre-warm `TrackedTagDetector` + `tag_out`
-                    // (1 full-search + 1 tracking pass) so all hot Eidos working buffers allocate
-                    // inside 400 MHz Internal L2MEM (`0x4ff...`).
-                    csi.arm_capture(csi_buf_a);
-                    let _ = csi.finish_full_frame(&clock, csi_buf_a, 500_000);
-                    csi.stop();
-                    // Clear any one-time PHY transition status latched during OV5647 mode switch.
-                    let _ = csi.diag();
-                    cache_invalidate_psram(csi_buf_a);
-
-                    let l2_free_before_warm =
-                        esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-                    let (warm_fs_us, warm_trk_us, warm_tags) = {
-                        let uyvy_slice = unsafe {
-                            core::slice::from_raw_parts_mut(csi_buf_a.as_mut_ptr(), csi_buf_a.len())
-                        };
-                        let frame0 = frame_in_memory(
-                            FourCc::UYVY,
-                            W_CAM as u32,
-                            H_CAM as u32,
-                            StaticMutMemory::new(uyvy_slice),
-                        )
-                        .expect("warm 1280x720 UYVY frame");
-                        let t0 = clock.now_us();
-                        let _ = tracker.apply_frame_into_with_executor(
-                            &frame0,
-                            &mut tag_out,
-                            &dual_exec,
-                        );
-                        let fs_us = clock.now_us().saturating_sub(t0) as u32;
-                        let t1 = clock.now_us();
-                        let _ = tracker.apply_frame_into_with_executor(
-                            &frame0,
-                            &mut tag_out,
-                            &dual_exec,
-                        );
-                        let trk_us = clock.now_us().saturating_sub(t1) as u32;
-                        (fs_us, trk_us, tag_out.validated.kept.items.len())
-                    };
-                    let l2_free_after_warm =
-                        esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-                    helios_mcu::log!(
-                        "L2MEM AUDIT: total={}B free_pre_warm={}B free_post_warm={}B | warm_fs={}us warm_trk={}us tags={} | ptrs: tag_out={:p} refined={:p} ar_cubes={:p}",
-                        L2_HEAP_BYTES,
-                        l2_free_before_warm,
-                        l2_free_after_warm,
-                        warm_fs_us,
-                        warm_trk_us,
-                        warm_tags,
-                        &*tag_out as *const TrackedTagOutput,
-                        tag_out.refined.items.as_ptr(),
-                        ar_cubes.as_ptr(),
-                    );
-                    let proto = NodeProto::new("esp32-p4", "ov5647", 1, 2);
-                    let mut raw_small = Box::new([0u8; STREAM_BYTES]);
-                    let mut stream_buf = Box::new([0u8; STREAM_BYTES]);
-                    let mut graph_scratch = Box::new([0u8; STREAM_BYTES]);
-                    helios_mcu::log!(
-                        "[MCU-BOOT] board=esp32-p4 chip=esp32p4 fw={} cam=ov5647 res={}x{} heap_used={}KiB heap_free={}KiB",
-                        helios_mcu::FW_VERSION,
-                        W_CAM,
-                        H_CAM,
-                        esp_alloc::HEAP.used() / 1024,
-                        esp_alloc::HEAP.free() / 1024,
-                    );
-
-                    let csi_bufs: [&mut [u8]; 2] = [csi_buf_a, csi_buf_b];
-                    let mut ready_idx = 0usize;
-                    let mut use_ppa_srm = true;
-                    let mut ppa_logged = false;
-                    let mut ui_mode: usize = 0; // 0=3D AR CUBE, 1=POSE+TAG, 2=CLEAN CAM
-                    let mut tab_dirty_mask: u8 = 0;
-                    let mut touch_was_down = false;
-
-                    // Arm `csi_bufs[1]` immediately so frame 1 captures in hardware while CPU
-                    // processes primed frame 0 (`csi_bufs[0]`)!
-                    csi.arm_capture(csi_bufs[1]);
-
-                    let mut frame_idx = 0u32;
-                    let mut mcu_seq = 0u32;
-                    let mut prev_t0 = clock.now_us();
-                    let mut last_mcu_log_us = prev_t0;
-                    let mut last_draw_us = 0u32;
-                    let mut last_csi_us = 0u32;
-                    let mut last_qwords = 307_199u32;
-                    let mut drop_count = 0u32;
-                    let mut csi_consec_errs = 0u32;
-                    let mut frame_health = FrameHealthVerdict::Healthy;
-                    let mut vsync_timeouts = 0u32;
-                    let mut commits_since_vsync: u8 = 0;
-                    let mut sticky_underrun_count = 0u32;
-                    let mut full_search_window = 0u32;
-                    let mut card1_next_slice: u8 = 7; // 0..=6 building offscreen `card1_buf`, 7 = idle
-                    let mut card1_rect_masks: [u8; CARD1_WIDGET_RECTS.len()] =
-                        [0; CARD1_WIDGET_RECTS.len()];
-                    let card1_buf_phys: u32 = bench_buf.as_ptr() as u32;
-                    let mut frames_since_card1: u32 = 45;
-                    let mut frames_since_card1_slice: u8 = 2;
-                    let mut badge_dirty_mask: u8 = 0b111;
-                    let mut cached_l2_free: usize = 0;
-                    let mut cached_ps_heap_free: usize = 0;
-                    let mut cached_soc_temp_c_x10: i16 = DeviceStats::TEMP_NA;
-                    let mut live_cached = alloc_cached_card1();
-                    let (vx, vy, _vw, _vh) = viewport_rect(&BOARD_CAPS);
-                    let vy_cam = vy + CAM_Y_OFF;
-                    // Steady-state 100-frame (`f = 200..300`) architectural profiler & zero-alloc
-                    // heap delta audit (`ARCH_PROF`).
-                    let mut prof_heap_f200: usize = 0;
-                    let mut prof_det_sum: u64 = 0;
-                    let mut prof_ppa_sum: u64 = 0;
-                    let mut prof_inv_sum: u64 = 0;
-                    let mut prof_com_sum: u64 = 0;
-                    let mut prof_com_cnt: u32 = 0;
-                    let mut prof_ip_sum: u64 = 0;
-                    let mut prof_ips_sum: u64 = 0;
-                    let mut prof_ipp_sum: u64 = 0;
-                    let mut prof_c1_sum: u64 = 0;
-                    let mut prof_c1_cnt: u32 = 0;
-                    let mut prof_c1_wb_last: u32 = 0;
-                    let mut csi_needs_invalidate = false;
-                    MIPI_DSI_BRIDGE::regs()
-                        .int_clr()
-                        .write(|w| w.vsync().clear_bit_by_one());
-
-                    loop {
-                        let now = clock.now_us();
-                        let frame_period_us = now.saturating_sub(prev_t0) as u32;
-                        prev_t0 = now;
-                        frame_idx = frame_idx.wrapping_add(1);
-
-                        // The Orion link: calls answered, topics published, never waiting.
-                        helios_mcu::log::set_now_ms(now / 1000);
-                        let requests = link.service(&mut Uart0, (now / 1000) as u32);
-                        if requests.restart {
-                            helios_mcu::log!("[MCU] board=esp32-p4 event=software_restart");
-                            helios_mcu::esp::system::restart();
-                        }
-                        if requests.locate {
-                            // The panel's backlight is on the I2C bus the camera holds: the locate is logged.
-                            helios_mcu::log!("[MCU] board=esp32-p4 event=locate");
-                        }
-
-                        {
-                            let brg_top = MIPI_DSI_BRIDGE::regs();
-                            if brg_top.int_raw().read().vsync().bit_is_set() {
-                                brg_top.int_clr().write(|w| w.vsync().clear_bit_by_one());
-                                commits_since_vsync = 0;
-                            }
-                        }
-                        let fb_cur_phys = dpi.framebuffer_mut().as_ptr() as u32;
-                        let fb_cur_bit: u8 = if fb_cur_phys == fb_addrs[0] {
-                            0b001
-                        } else if fb_cur_phys == fb_addrs[1] {
-                            0b010
-                        } else {
-                            0b100
-                        };
-
-                        let cap_idx = 1 - ready_idx;
-                        let has_px = proto.graph.has_pixel_ops();
-                        let has_tag = proto.graph.has_apriltag();
-
-                        // 0a. EARLY-KICK Hardware `PPA SRM 0.5x` (`1280x720 UYVY` PSRAM ->
-                        //     `640x360 RGB565` backbuffer centered at `(vx, vy + 64)`) when no
-                        //     pixel filter graph ops overwrite the viewport.
-                        let t_ppa_kick0 = clock.now_us();
-                        let ppa_kicked = use_ppa_srm && !has_px;
-                        if ppa_kicked {
-                            ppa.start_scale_half_yuv422_to_rgb565(
-                                csi_bufs[ready_idx].as_ptr() as u32,
-                                W_CAM as u32,
-                                H_CAM as u32,
-                                fb_cur_phys,
-                                LCD_WIDTH as u32,
-                                LCD_HEIGHT as u32,
-                                vx as u32,
-                                vy_cam as u32,
-                            );
-                        }
-                        let mut ppa_us = clock.now_us().saturating_sub(t_ppa_kick0) as u32;
-
-                        // 0a-bis. Invalidate CPU L1/L2 cache lines for the freshly captured UYVY
-                        //         buffer RIGHT AFTER kicking Hardware `PPA SRM 0.5x`!
-                        let mut inv_us = 0u32;
-                        if csi_needs_invalidate {
-                            let t_inv0 = clock.now_us();
-                            cache_invalidate_psram(csi_bufs[ready_idx]);
-                            inv_us = clock.now_us().saturating_sub(t_inv0) as u32;
-                            csi_needs_invalidate = false;
-                        }
-
-                        // 1. Styx AE + Gray-World AWB (`step=64`, ~0.5 ms on `f&31 == 7`),
-                        //    UYVY frame-health watchdog (`step=64`, ~0.3 ms on `f&31 == 23`),
-                        //    and GT911 capacitive touch poll (`f&15 == 6`).
-                        let t_isp0 = clock.now_us();
-                        if frame_idx == 1 || (frame_idx & 31) == 7 {
-                            let uyvy_stats =
-                                uyvy_stats_band(csi_bufs[ready_idx], W_CAM, H_CAM, 64, 250);
-                            mean_luma = uyvy_stats.mean_luma();
-                            let next_dec = AE_CFG.step_from_stats(ae_dec.ev_units, &uyvy_stats);
-                            let mut wbg_dirty = next_dec.disp_boost_q8 != ae_dec.disp_boost_q8;
-                            if next_dec.exposure_us != ae_dec.exposure_us {
-                                let _ = cam.set_exposure_us(next_dec.exposure_us);
-                            }
-                            if next_dec.gain_q8 != ae_dec.gain_q8 {
-                                let _ = cam.set_gain_q8(next_dec.gain_q8);
-                            }
-                            ae_dec = next_dec;
-
-                            let residual_wb = compute_gray_world_gains_q8(
-                                &uyvy_stats,
-                                192,
-                                340,
-                            );
-                            for (gain, &res) in wb_gains_q8.iter_mut().zip(&residual_wb) {
-                                let target = ((u32::from(*gain) * u32::from(res) + 128) >> 8)
-                                    .clamp(u32::from(AWB_MIN_GAIN_Q8), u32::from(AWB_MAX_GAIN_Q8));
-                                let smoothed = ((u32::from(*gain) * 3 + target + 2) >> 2) as u16;
-                                if smoothed != *gain {
-                                    *gain = smoothed;
-                                    wbg_dirty = true;
-                                }
-                            }
-                            if wbg_dirty {
-                                let boost = u32::from(ae_dec.disp_boost_q8);
-                                let combined = [
-                                    ((u32::from(wb_gains_q8[0]) * boost + 128) >> 8)
-                                        .min(0x0FFF) as u16,
-                                    ((u32::from(wb_gains_q8[1]) * boost + 128) >> 8)
-                                        .min(0x0FFF) as u16,
-                                    ((u32::from(wb_gains_q8[2]) * boost + 128) >> 8)
-                                        .min(0x0FFF) as u16,
-                                ];
-                                csi.set_isp_wb_gains_q8(combined);
-                            }
-                        } else if (frame_idx & 31) == 23 {
-                            let uyvy_u32 = unsafe {
-                                core::slice::from_raw_parts(
-                                    csi_bufs[ready_idx].as_ptr() as *const u32,
-                                    csi_bufs[ready_idx].len() / 4,
-                                )
-                            };
-                            let fh_stats = uyvy_frame_health_band(
-                                uyvy_u32,
-                                W_CAM / 2,
-                                W_CAM,
-                                H_CAM,
-                                0..H_CAM,
-                                64,
-                                16,
-                            );
-                            let next_fh = fh_stats.classify();
-                            if next_fh != FrameHealthVerdict::Healthy
-                                && (next_fh != frame_health || (frame_idx & 63) == 23)
-                            {
-                                helios_mcu::log!(
-                                    "CAM_HEALTH state={:?} span={} mean_y={} zero_pm={} green_pm={}",
-                                    next_fh,
-                                    fh_stats.luma_span(),
-                                    fh_stats.mean_luma(),
-                                    fh_stats.zero_word_permille(),
-                                    fh_stats.green_uv_permille(),
-                                );
-                            }
-                            frame_health = next_fh;
-                        } else if (frame_idx & 15) == 6
-                            && let Some((gt_addr, gt_xmax, gt_ymax)) = gt911_info
-                            && let Ok(mut gt) = Gt911::new(cam.bus_mut(), gt_addr)
-                            && let Ok(Some(rep)) = gt.poll()
-                        {
-                            if rep.is_empty() {
-                                touch_was_down = false;
-                            } else if !touch_was_down {
-                                touch_was_down = true;
-                                let pt = rep.points()[0];
-                                let tx = (u32::from(pt.x) * LCD_WIDTH as u32 / u32::from(gt_xmax))
-                                    as i32;
-                                let ty = (u32::from(pt.y) * LCD_HEIGHT as u32 / u32::from(gt_ymax))
-                                    as i32;
-                                if let Some(tab) =
-                                    hit_test_tab_bar(TAB_X, TAB_Y, TAB_W, TAB_H, 4, tx, ty)
-                                {
-                                    if tab == 3 {
-                                        tracker.request_full_search();
-                                        helios_mcu::log!("GT911 tap ({},{}) -> RE-LOCK full search", tx, ty);
-                                    } else if tab != ui_mode {
-                                        ui_mode = tab;
-                                        tab_dirty_mask = 0b111;
-                                        helios_mcu::log!(
-                                            "GT911 tap ({},{}) -> mode {} ({})",
-                                            tx, ty, ui_mode, TAB_LABELS[ui_mode]
-                                        );
-                                    }
-                                }
-                            }
-                        }
-
-                        // 2. Dual-core ZERO-COPY `1280x720 UYVY` Eidos tag detection (whenever
-                        //    `apriltag` is in `proto.graph`) + dynamic `[GraphStage; 8]` pixel ops.
-                        let mut cv_feature_count: usize = 0;
-                        let (
-                            mut isp_cpu_us,
-                            det_us,
-                            is_full_search,
-                            rep_relock,
-                            rep_rois,
-                            rep_rec_rois,
-                            rep_lpx,
-                            rep_cands,
-                            rep_slice,
-                        ) = {
-                            let t_det0 = clock.now_us();
-                            let isp_cpu = t_det0.saturating_sub(t_isp0) as u32;
-                            if has_px {
-                                downsample_uyvy_to_80x60(
-                                    csi_bufs[ready_idx],
-                                    W_CAM,
-                                    H_CAM,
-                                    &mut raw_small,
-                                );
-                                cv_feature_count = execute_graph_r8(
-                                    &proto.graph,
-                                    &*raw_small,
-                                    &mut *stream_buf,
-                                    &mut *graph_scratch,
-                                    STREAM_W,
-                                    STREAM_H,
-                                )
-                                .features;
-                            }
-                            if has_tag {
-                                let csi_ptr = csi_bufs[ready_idx].as_mut_ptr();
-                                let csi_len = csi_bufs[ready_idx].len();
-                                let uyvy_slice = unsafe {
-                                    core::slice::from_raw_parts_mut(csi_ptr, csi_len)
-                                };
-                                let frame = frame_in_memory(
-                                    FourCc::UYVY,
-                                    W_CAM as u32,
-                                    H_CAM as u32,
-                                    StaticMutMemory::new(uyvy_slice),
-                                )
-                                .expect("1280x720 UYVY frame");
-                                let rep = tracker
-                                    .apply_frame_into_with_executor(
-                                        &frame, &mut tag_out, &dual_exec,
-                                    )
-                                    .expect("live 1280x720 UYVY TrackedTagDetector");
-                                let d_us = clock.now_us().saturating_sub(t_det0) as u32;
-                                (
-                                    isp_cpu,
-                                    d_us,
-                                    rep.plan.full_search.is_some(),
-                                    rep.direct_relock_hits,
-                                    rep.rois,
-                                    rep.recovery_rois,
-                                    rep.level_pixels as u32,
-                                    rep.candidate_quads,
-                                    rep.discovery_slice.map_or(-1i8, |s| s as i8),
-                                )
-                            } else {
-                                tag_out.validated.kept.items.clear();
-                                tag_out.refined.items.clear();
-                                let d_us = clock.now_us().saturating_sub(t_det0) as u32;
-                                (isp_cpu, d_us, false, 0, 0, 0, (STREAM_W * STREAM_H) as u32, 0, -1i8)
-                            }
-                        };
-
-                        // 3. Collect decoded tag IDs + Daedalus telemetry!
-                        if is_full_search {
-                            full_search_window = full_search_window.saturating_add(1);
-                        }
-                        let mut det_ids = [0u32; 4];
-                        let det_n = if has_tag {
-                            tag_out.validated.kept.items.len()
-                        } else {
-                            cv_feature_count
-                        };
-                        for (i, d) in tag_out.validated.kept.items.iter().take(4).enumerate() {
-                            det_ids[i] = d.id;
-                        }
-
-                        let c1_busy_us = dual_exec.take_core1_busy_us();
-                        if frame_idx > 1 {
-                            let _ = fps_meter.tick_period(frame_period_us);
-                            lat_hist.record(frame_period_us);
-                            det_hist.record(det_us);
-                            spark_ring.push(frame_period_us);
-                            let c0_active_us = inv_us
-                                .saturating_add(isp_cpu_us)
-                                .saturating_add(det_us)
-                                .saturating_add(last_draw_us);
-                            let _ = core_load.record_core(0, c0_active_us, frame_period_us);
-                            let _ = core_load.record_core(1, c1_busy_us, frame_period_us);
-                        }
-
-                        if frame_idx == 1 || (frame_idx & 15) == 3 {
-                            cached_l2_free =
-                                esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-                            cached_ps_heap_free =
-                                esp_alloc::HEAP.free_caps(MemoryCapability::External.into());
-                            cached_soc_temp_c_x10 = read_p4_temp_c_x10();
-                        }
-                        let l2_free = cached_l2_free;
-                        let ps_heap_free = cached_ps_heap_free;
-                        let l2_used_kb = (L2_HEAP_BYTES.saturating_sub(l2_free) >> 10) as u32;
-                        let ps_total_used = PSRAM_STATIC_BYTES
-                            .saturating_add(PSRAM_HEAP_BYTES.saturating_sub(ps_heap_free));
-                        let psram_used_kb = (ps_total_used >> 10) as u32;
-                        let soc_temp_c_x10 = cached_soc_temp_c_x10;
-
-                        let brg_dsi = MIPI_DSI_BRIDGE::regs();
-                        if brg_dsi.int_raw().read().underrun().bit_is_set() {
-                            sticky_underrun_count = sticky_underrun_count.saturating_add(1);
-                            brg_dsi.int_clr().write(|w| w.underrun().clear_bit_by_one());
-                        }
-
-                        // Flicker-free 2-phase Card 1 sync across all 3 triple-buffered FBs:
-                        //   Phase 1: Build slices 0..=6 incrementally into offscreen PSRAM
-                        //            `card1_buf` (NEVER visible half-drawn; NEVER mutated while
-                        //            `card1_blit_mask != 0`!).
-                        //   Phase 2: Once slice 6 finishes (`card1_next_slice == 7`), set
-                        //            `card1_blit_mask = 0b111` and stamp the complete `800x304`
-                        //            `card1_buf` into all 3 FBs via Hardware PPA 1x across 3
-                        //            consecutive frames (zero CPU copy, zero triple-buffer strobe!).
-                        frames_since_card1 = frames_since_card1.saturating_add(1);
-                        let card1_blit_pending = card1_rect_masks.iter().any(|&m| m != 0);
-                        let card1_idle = card1_next_slice >= 7 && !card1_blit_pending;
-                        let snapshot_now = (frame_idx <= 1
-                            || (frames_since_card1 >= 36 && card1_idle))
-                            && !is_full_search;
-                        if snapshot_now {
-                            card1_next_slice = 0;
-                            frames_since_card1 = 0;
-                        }
-                        frames_since_card1_slice = frames_since_card1_slice.saturating_add(1);
-                        let mut card1_slice_now: Option<u8> = None;
-                        if frame_idx == 1 && card1_next_slice < 7 && !card1_blit_pending {
-                            card1_slice_now = Some(0xFF);
-                            card1_next_slice = 7;
-                            card1_rect_masks = [0b111; CARD1_WIDGET_RECTS.len()];
-                            frames_since_card1_slice = 0;
-                        } else if card1_next_slice < 7
-                            && !card1_blit_pending
-                            && !is_full_search
-                            && det_us <= 9_200
-                            && frames_since_card1_slice >= 2
-                            && (frame_idx & 3) != 1
-                            && (badge_dirty_mask & fb_cur_bit) == 0
-                            && (frame_idx & 7) != 0
-                            && (frame_idx & 7) != 3
-                            && (frame_idx & 15) != 6
-                            && (frame_idx & 31) != 7
-                        {
-                            card1_slice_now = Some(card1_next_slice);
-                            card1_next_slice = card1_next_slice.saturating_add(1);
-                            if card1_next_slice >= 7 {
-                                card1_rect_masks = [0b111; CARD1_WIDGET_RECTS.len()];
-                                frames_since_card1 = 0;
-                            }
-                            frames_since_card1_slice = 0;
-                        }
-                        let redraw_card1 = card1_slice_now.is_some();
-                        if snapshot_now {
-                            let mut extra = StrBuf::<32>::new();
-                            let _ = extra.push_str("AE:");
-                            let _ = extra.push_ms(ae_dec.exposure_us);
-                            let _ = extra.push_str("MS G:");
-                            let gain_x = (u32::from(ae_dec.gain_q8) + 128) >> 8;
-                            let _ = extra.push_u32(gain_x);
-                            let _ = extra.push_str("X Y:");
-                            let _ = extra.push_u32(u32::from(mean_luma));
-
-                            live_cached.fps_x10 = fps_meter.fps_x10();
-                            live_cached.avg_us = lat_hist.avg_us();
-                            live_cached.p50_us = lat_hist.p50_us();
-                            live_cached.p90_us = lat_hist.p90_us();
-                            live_cached.p99_us = lat_hist.p99_us();
-                            live_cached.max_us = lat_hist.max_us();
-                            live_cached.core_permille = [
-                                core_load.core_permille(0).unwrap_or(0),
-                                core_load.core_permille(1).unwrap_or(0),
-                            ];
-                            live_cached.soc_temp_c_x10 = soc_temp_c_x10;
-                            live_cached.sram_used_kb = l2_used_kb;
-                            live_cached.psram_used_kb = psram_used_kb;
-                            live_cached.stages = [
-                                StageBar {
-                                    label: "WAIT",
-                                    us: last_csi_us,
-                                },
-                                StageBar {
-                                    label: "PPA",
-                                    us: ppa_us,
-                                },
-                                StageBar {
-                                    label: "DET",
-                                    us: det_us,
-                                },
-                                StageBar {
-                                    label: "HUD",
-                                    us: last_draw_us,
-                                },
-                            ];
-                            live_cached.stage_count = 4;
-                            live_cached.spark_n =
-                                spark_ring.copy_ordered_into(&mut live_cached.spark_buf);
-                            live_cached.spark_max_us = spark_ring
-                                .min_max()
-                                .map(|(_, hi)| hi)
-                                .unwrap_or(0)
-                                .max(BOARD_CAPS.target_budget_us * 2);
-                            live_cached.detected_count = det_n;
-                            live_cached.detected_ids = det_ids;
-                            live_cached.is_full_search = is_full_search;
-                            live_cached.uptime_s = (now.saturating_sub(boot_us) / 1_000_000) as u32;
-                            live_cached.frame_count = frame_idx;
-                            live_cached.drop_count = drop_count;
-                            live_cached.extra = extra;
-                        }
-
-                        // 4. Online focal-length self-calibration (`OnlineFocalEstimatorF32<64>`)
-                        //    + persistent board-normal tracking + 2-core parallel IPPE & zero-lag
-                        //    0.0px-pinned 3D AR cubes for ALL detected tags up to 64 (top 4 cards)!
-                        let mut focal_sampled = false;
-                        if det_n == 0 {
-                            zero_tag_streak = zero_tag_streak.saturating_add(1);
-                            if zero_tag_streak >= 3 {
-                                prior_board_normal = None;
-                            }
-                        } else {
-                            zero_tag_streak = 0;
-                            // Sample focal length during initial 30-frame warmup, then throttle to
-                            // once every 60 frames (`~0.8 Hz`) on fast frames so near-frontal walls
-                            // (where `valid_quads` may stay `< 16`) NEVER run 4x homography/SVD on
-                            // every single frame or collide with BTC4/JPEG/Card1!
-                            let sample_focal_now = !redraw_card1
-                                && (frame_idx <= 30
-                                    || (frame_idx.is_multiple_of(60) && det_us <= 11_500));
-                            if sample_focal_now {
-                                let n_ref = tag_out.refined.items.len().min(det_n);
-                                for r in tag_out.refined.items.iter().take(n_ref) {
-                                    let sq = [
-                                        [r.corners[0].x, r.corners[0].y],
-                                        [r.corners[1].x, r.corners[1].y],
-                                        [r.corners[2].x, r.corners[2].y],
-                                        [r.corners[3].x, r.corners[3].y],
-                                    ];
-                                    let _ = focal_est.push_square(&sq);
-                                }
-                                if frame_idx.is_multiple_of(15) || focal_est.sample_count() == 12 {
-                                    if let Some(est) = focal_est.estimate() {
-                                        last_auto_fx_px =
-                                            (est.focal_px + 0.5).clamp(0.0, 9999.0) as u32;
-                                        last_auto_fx_n = est.valid_quads;
-                                        if est.valid_quads >= 12
-                                            && est.confident
-                                            && (350.0..=2200.0).contains(&est.focal_px)
-                                        {
-                                            active_cal = CameraCalibrationF32::pinhole(
-                                                est.focal_px,
-                                                est.focal_px,
-                                                OV5647_720P_CAL.cx,
-                                                OV5647_720P_CAL.cy,
-                                            );
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        let ovl_ip_us: u32;
-                        let mut ovl_dr_us: u32;
-                        let ovl_bl_us: u32;
-                        let dt_s = (frame_period_us.clamp(1_000, 250_000) as f32) * 1e-6;
-                        if last_sel_n > 0 {
-                            mcu_raw_sols[..last_sel_n].fill(None);
-                        }
-                        if last_cubes_n > 0 {
-                            ar_cubes[..last_cubes_n].fill(None);
-                        }
-                        let mut mcu_sel_idx: [usize; MAX_AR_CUBES] = [0; MAX_AR_CUBES];
-                        let mut mcu_sel_n: usize = 0;
-                        last_cubes_n = 0;
-                        last_sel_n = 0;
-
-                        let draw_ar_cubes = has_tag && !has_px && ui_mode == 0;
-                        let draw_pose_tags = has_tag && !has_px && ui_mode == 1;
-                        let hud_staged: bool;
-                        let mut ppa_card_coords = [(0usize, 0usize); MAX_PPA_CARDS];
-                        let mut ppa_card_count = 0usize;
-                        let mut solved_triads = ([None; MAX_TRIADS], 0usize);
-
-                        // Non-overlapping AABB helper for tag cards (prevents stacked/cluttered cards).
-                        let place_non_overlapping =
-                            |placed: &[(usize, usize)], n: usize, x: usize, y: usize| -> bool {
-                                for &(px, py) in &placed[..n] {
-                                    let ox = x < px + CARD_W + 4 && px < x + CARD_W + 4;
-                                    let oy = y < py + CARD_H + 4 && py < y + CARD_H + 4;
-                                    if ox && oy {
-                                        return false;
-                                    }
-                                }
-                                true
-                            };
-
-                        // 4a. Overlap 2-core IPPE + Coplanar + zero-alloc `ArCubeScratch` +
-                        //     L2MEM HUD card/badge staging WHILE Hardware PPA SRM 0.5x converts
-                        //     `1280x960 UYVY -> 640x480 RGB565` in PSRAM!
-                        let mut ip_solve_us = 0u32;
-                        let mut ip_proj_us = 0u32;
-                        let mut ip_cards_us = 0u32;
-                        let mut ip_badge_us = 0u32;
-                        {
-                            let t_ip0 = clock.now_us();
-                            let out_ref: &TrackedTagOutput = &tag_out;
-                            if draw_ar_cubes {
-                                let (sel_idx, sel_n) =
-                                    select_largest_tag_indices::<MAX_AR_CUBES>(out_ref);
-                                mcu_sel_idx = sel_idx;
-                                mcu_sel_n = sel_n;
-                                last_sel_n = sel_n;
-                                if sel_n > 0 {
-                                    let t_s0 = clock.now_us();
-                                    let mid = sel_n / 2;
-                                    let (s_left, s_right) = mcu_raw_sols[..sel_n].split_at_mut(mid);
-                                    let idx_left = &sel_idx[..mid];
-                                    let idx_right = &sel_idx[mid..sel_n];
-                                    dual_exec.join(
-                                        || {
-                                            let _ = solve_raw_tag_poses_indexed_f32(
-                                                out_ref,
-                                                idx_left,
-                                                active_cal,
-                                                active_tag_size_m,
-                                                s_left,
-                                            );
-                                        },
-                                        || {
-                                            let _ = solve_raw_tag_poses_indexed_f32(
-                                                out_ref,
-                                                idx_right,
-                                                active_cal,
-                                                active_tag_size_m,
-                                                s_right,
-                                            );
-                                        },
-                                    );
-                                    let t_p0 = clock.now_us();
-                                    ip_solve_us = t_p0.saturating_sub(t_s0) as u32;
-                                    let mut badge_done = false;
-                                    let want_badge = frame_idx <= 2
-                                        || (badge_dirty_mask == 0
-                                            && (((frame_idx & 15) == 0 && det_us <= 9_200)
-                                                || (det_n != last_badge_det_n
-                                                    && det_us <= 10_500)));
-                                    let mut n_cubes = 0usize;
-                                    if want_badge {
-                                        let sols_ref = &mcu_raw_sols[..sel_n];
-                                        let smoother_ref = &mut *pose_smoother;
-                                        let prior_ref = &mut prior_board_normal;
-                                        let scratch_ref = &mut ar_scratch;
-                                        let cubes_dst = &mut ar_cubes[..];
-                                        dual_exec.join(
-                                            || {
-                                                n_cubes =
-                                                    project_smoothed_ar_cubes_f32_with_scratch(
-                                                        &BOARD_CAPS,
-                                                        W_CAM,
-                                                        H_960P, // 480/960 = 0.5x exact PPA SRM scale!
-                                                        sols_ref,
-                                                        active_cal,
-                                                        active_tag_size_m,
-                                                        smoother_ref,
-                                                        dt_s,
-                                                        prior_ref,
-                                                        scratch_ref,
-                                                        cubes_dst,
-                                                    );
-                                            },
-                                            || {
-                                                render_det_speed_badge_rgb565(
-                                                    badge_l2_bytes,
-                                                    BADGE_W,
-                                                    BADGE_H,
-                                                    BOARD_CAPS.order,
-                                                    "720P",
-                                                    det_us,
-                                                    det_n,
-                                                );
-                                            },
-                                        );
-                                        last_badge_det_n = det_n;
-                                        badge_done = true;
-                                    } else {
-                                        n_cubes = project_smoothed_ar_cubes_f32_with_scratch(
-                                            &BOARD_CAPS,
-                                            W_CAM,
-                                            H_960P, // 480/960 = 0.5x exact PPA SRM scale!
-                                            &mcu_raw_sols[..sel_n],
-                                            active_cal,
-                                            active_tag_size_m,
-                                            &mut *pose_smoother,
-                                            dt_s,
-                                            &mut prior_board_normal,
-                                            &mut ar_scratch,
-                                            &mut ar_cubes[..],
-                                        );
-                                    }
-                                    let t_c0 = clock.now_us();
-                                    ip_proj_us = t_c0.saturating_sub(t_p0) as u32;
-                                    last_cubes_n = n_cubes;
-                                    // Offset projected `0.5x` 720p AR cubes down by `+CAM_Y_OFF`
-                                    // (`+64 px`) to match the centered `640x360` PPA viewport!
-                                    let mut card_cubes: [Option<&ProjectedArCube>; MAX_PPA_CARDS] =
-                                        [None; MAX_PPA_CARDS];
-                                    let mut cur_card_ids: [u16; MAX_PPA_CARDS] =
-                                        [u16::MAX; MAX_PPA_CARDS];
-                                    for cube in ar_cubes[..n_cubes].iter_mut().flatten() {
-                                        for v in &mut cube.verts {
-                                            v.1 = v.1.saturating_add(CAM_Y_OFF as i32);
-                                        }
-                                        // Clamp floating HUD cards strictly inside the PPA-refreshed
-                                        // `640x360` camera rect (`y = CAM_Y_OFF .. CAM_Y_OFF + H_VP_CAM`)
-                                        // so cards NEVER land in the unrefreshed black letterbox bars!
-                                        cube.card_y = (cube.card_y + CAM_Y_OFF)
-                                            .clamp(CAM_Y_OFF, CAM_Y_OFF + H_VP_CAM - CARD_H);
-                                        if ppa_card_count < MAX_PPA_CARDS {
-                                            let cx = vx + cube.card_x.min(W_VP_CAM - CARD_W);
-                                            let cy = vy + cube.card_y;
-                                            if place_non_overlapping(
-                                                &ppa_card_coords,
-                                                ppa_card_count,
-                                                cx,
-                                                cy,
-                                            ) {
-                                                ppa_card_coords[ppa_card_count] = (cx, cy);
-                                                cur_card_ids[ppa_card_count] = cube.tag_id;
-                                                ppa_card_count += 1;
-                                            }
-                                        }
-                                    }
-                                    let cards_changed = ppa_card_count != last_cards_n
-                                        || cur_card_ids[..ppa_card_count]
-                                            != last_cards_ids[..ppa_card_count];
-                                    if ppa_card_count > 0
-                                        && (frame_idx <= 2
-                                            || ((frame_idx & 15) == 3 && det_us <= 9_200)
-                                            || cards_changed)
-                                    {
-                                        // Collect references for 2-core parallel L2MEM card render.
-                                        let mut ci_fill = 0usize;
-                                        for cube in ar_cubes[..n_cubes].iter().flatten() {
-                                            if ci_fill >= ppa_card_count {
-                                                break;
-                                            }
-                                            if cube.tag_id == cur_card_ids[ci_fill] {
-                                                card_cubes[ci_fill] = Some(cube);
-                                                ci_fill += 1;
-                                            }
-                                        }
-                                        let mid_c = ppa_card_count.div_ceil(2);
-                                        let (c_left, c_right) =
-                                            cards_l2[..ppa_card_count].split_at_mut(mid_c);
-                                        let ref_left = &card_cubes[..mid_c];
-                                        let ref_right = &card_cubes[mid_c..ppa_card_count];
-                                        dual_exec.join(
-                                            || {
-                                                for (buf, cb) in c_left.iter_mut().zip(ref_left) {
-                                                    if let Some(cube) = cb {
-                                                        render_tag_card_to_l2(
-                                                            buf,
-                                                            CARD_W,
-                                                            CARD_H,
-                                                            BOARD_CAPS.order,
-                                                            cube,
-                                                        );
-                                                    }
-                                                }
-                                            },
-                                            || {
-                                                for (buf, cb) in c_right.iter_mut().zip(ref_right) {
-                                                    if let Some(cube) = cb {
-                                                        render_tag_card_to_l2(
-                                                            buf,
-                                                            CARD_W,
-                                                            CARD_H,
-                                                            BOARD_CAPS.order,
-                                                            cube,
-                                                        );
-                                                    }
-                                                }
-                                            },
-                                        );
-                                        last_cards_n = ppa_card_count;
-                                        last_cards_ids = cur_card_ids;
-                                        ip_cards_us = clock.now_us().saturating_sub(t_c0) as u32;
-                                    }
-                                    if badge_done {
-                                        // Rendered on Core 1 in parallel with `ip_proj`: 0 us serial cost!
-                                        ip_badge_us = 0;
-                                        badge_dirty_mask = 0b111;
-                                    }
-                                } else {
-                                    pose_smoother.begin_frame();
-                                }
-                            } else if draw_pose_tags {
-                                solved_triads = solve_projected_triads_f32::<MAX_TRIADS>(
-                                    &BOARD_CAPS,
-                                    W_CAM,
-                                    H_960P,
-                                    out_ref,
-                                    active_cal,
-                                    active_tag_size_m,
-                                );
-                            }
-                            if (frame_idx <= 2
-                                || (badge_dirty_mask == 0
-                                    && (((frame_idx & 15) == 0 && det_us <= 9_200)
-                                        || (det_n != last_badge_det_n && det_us <= 10_500))))
-                                && !(draw_ar_cubes && mcu_sel_n > 0)
-                            {
-                                let t_b0 = clock.now_us();
-                                render_det_speed_badge_rgb565(
-                                    badge_l2_bytes,
-                                    BADGE_W,
-                                    BADGE_H,
-                                    BOARD_CAPS.order,
-                                    "720P",
-                                    det_us,
-                                    det_n,
-                                );
-                                last_badge_det_n = det_n;
-                                badge_dirty_mask = 0b111;
-                                ip_badge_us = clock.now_us().saturating_sub(t_b0) as u32;
-                            }
-                            hud_staged = true;
-                            ovl_ip_us = clock.now_us().saturating_sub(t_ip0) as u32;
-                        }
-
-                        const CARD1_SPLIT_Y: usize = 600;
-                        let _ = focal_sampled;
-
-                        // 4a-bis. Render Card 1 slice `0..=6` CACHED into offscreen PSRAM
-                        //         `card1_buf` (`y = 624..928`) STRICTLY BEFORE `ppa.wait_done()`
-                        //         so it hides inside the Hardware `PPA 0.5x` tail!
-                        let mut card1_pre_us = 0u32;
-                        let mut card1_wb_us = 0u32;
-                        if let Some(c1_slice) = card1_slice_now {
-                            let t_c10 = clock.now_us();
-                            let card1_cached = &mut bench_buf[..CARD1_BUF_BYTES];
-                            let snap_pre = live_cached.as_snapshot(true);
-                            draw_tablet_telemetry_slice_in_band(
-                                card1_cached,
-                                CARD1_BUF_Y,
-                                &BOARD_CAPS,
-                                &snap_pre,
-                                c1_slice,
-                            );
-                            let t_c1_done = clock.now_us();
-                            card1_pre_us = t_c1_done.saturating_sub(t_c10) as u32;
-                            if card1_next_slice >= 7 {
-                                cache_writeback_psram(card1_cached);
-                                card1_wb_us = clock.now_us().saturating_sub(t_c1_done) as u32;
-                                prof_c1_wb_last = card1_wb_us;
-                                card1_pre_us = card1_pre_us.saturating_add(card1_wb_us);
-                            }
-                        }
-
-                        // 4b. Wait for Hardware `PPA SRM 0.5x` (`1280x720 UYVY -> 640x360 RGB565`)
-                        //     then draw 3D AR cubes / 6-DOF pose triads + HUD tag cards.
-                        if ppa_kicked {
-                            let tw0 = clock.now_us();
-                            if let Err(err) = ppa.wait_done(&clock, 25_000) {
-                                helios_mcu::log!(
-                                    "PPA 0.5x YUV422->RGB565 error={:x?}; disabling PPA",
-                                    err
-                                );
-                                use_ppa_srm = false;
-                            } else {
-                                let tail_w = clock.now_us().saturating_sub(tw0) as u32;
-                                ppa_us = ppa_us.saturating_add(tail_w);
-                                isp_cpu_us = isp_cpu_us.saturating_add(tail_w);
-                                if !ppa_logged {
-                                    helios_mcu::log!(
-                                        "1280x720 INLINE HW-ISP (UYVY) + 2X-STRIDE PPA 0.5x || EIDOS+IPPE [PASS]: ppa={}us (incl_ae={}us ppa_tail={}us) det={}us ippe={}us isp_int={:#x}",
-                                        ppa_us,
-                                        isp_cpu_us,
-                                        tail_w,
-                                        det_us,
-                                        ovl_ip_us,
-                                        csi.take_isp_int_raw()
-                                    );
-                                    ppa_logged = true;
-                                }
-                            }
-                        }
-                        let isp_fused_us = ppa_us;
-
-                        {
-                            let fb_phys = dpi.framebuffer_mut().as_ptr() as u32;
-                            let back = unsafe { psram_fb_uncached_mut(dpi.framebuffer_mut()) };
-                            let (fb_top, fb_bot) = back.split_at_mut(CARD1_SPLIT_Y * LCD_STRIDE);
-                            let redraw_tab = (tab_dirty_mask & fb_cur_bit) != 0;
-
-                            let t_dr0 = clock.now_us();
-                            let out_ref: &TrackedTagOutput = &tag_out;
-                            let cubes_slice = &ar_cubes[..last_cubes_n];
-                            let sel_slice = &mcu_sel_idx[..mcu_sel_n];
-                            let mut badge_ppa_kicked = false;
-                            let mut card1_rect_kicked: Option<usize> = None;
-                            // Select the first unfinished widget rect (finish each widget across
-                            // all 3 FBs in 3 consecutive frames before advancing to the next!).
-                            // Each rect is `<= 61 KB` (`~0.45–0.60 ms` Hardware PPA 1x), hiding
-                            // 100% inside the `0.75 ms` 2-core AR cube draw (`0` SOF misses!).
-                            let active_card1_rect: Option<usize> = if !redraw_card1 {
-                                let mut chosen = None;
-                                for (ri, &m) in card1_rect_masks.iter().enumerate() {
-                                    if m != 0 {
-                                        if (m & fb_cur_bit) != 0 {
-                                            chosen = Some(ri);
-                                        }
-                                        break;
-                                    }
-                                }
-                                chosen
-                            } else {
-                                None
-                            };
-                            if hud_staged && use_ppa_srm && (badge_dirty_mask & fb_cur_bit) != 0 {
-                                ppa.start_blit1x_rgb565(
-                                    badge_l2_bytes,
-                                    BADGE_W as u32,
-                                    BADGE_H as u32,
-                                    fb_phys,
-                                    LCD_WIDTH as u32,
-                                    LCD_HEIGHT as u32,
-                                    BADGE_X as u32,
-                                    BADGE_Y as u32,
-                                );
-                                badge_ppa_kicked = true;
-                            } else if use_ppa_srm
-                                && let Some(ri) = active_card1_rect
-                            {
-                                let (rx, ry_rel, rw, rh) = CARD1_WIDGET_RECTS[ri];
-                                ppa.start_blit1x_rgb565_psram_rect(
-                                    card1_buf_phys,
-                                    LCD_WIDTH as u32,
-                                    CARD1_BUF_H as u32,
-                                    rx,
-                                    ry_rel,
-                                    rw,
-                                    rh,
-                                    fb_phys,
-                                    LCD_WIDTH as u32,
-                                    LCD_HEIGHT as u32,
-                                    rx,
-                                    CARD1_BUF_Y as u32 + ry_rel,
-                                );
-                                card1_rect_kicked = Some(ri);
-                            }
-                            if has_px {
-                                // Render live `80x60` OV5647 dynamic graph output scaled 8x6
-                                // directly into the `640x360` camera rect on the 10.1" display.
-                                for sy in 0..STREAM_H {
-                                    let srow = &stream_buf[sy * STREAM_W..(sy + 1) * STREAM_W];
-                                    let mut line = [0u8; W_VP_CAM * 2];
-                                    for (sx, &g) in srow.iter().enumerate() {
-                                        let g16 = u16::from(g);
-                                        let px = ((g16 & 0xF8) << 8) | ((g16 & 0xFC) << 3) | (g16 >> 3);
-                                        let lo = px as u8;
-                                        let hi = (px >> 8) as u8;
-                                        let base = sx * 16;
-                                        for k in 0..8 {
-                                            line[base + k * 2] = lo;
-                                            line[base + k * 2 + 1] = hi;
-                                        }
-                                    }
-                                    for ry in 0..6 {
-                                        let dst_y = vy_cam + sy * 6 + ry;
-                                        let off = dst_y * LCD_STRIDE + vx * 2;
-                                        fb_top[off..off + W_VP_CAM * 2].copy_from_slice(&line);
-                                    }
-                                }
-                                if has_tag && !out_ref.validated.kept.items.is_empty() {
-                                    draw_viewport_tag_overlays_clipped(
-                                        fb_top,
-                                        &BOARD_CAPS,
-                                        W_CAM,
-                                        H_CAM,
-                                        out_ref,
-                                        &[],
-                                        CAM_Y_OFF,
-                                        H_VP_CAM,
-                                        None,
-                                    );
-                                }
-                            } else if draw_ar_cubes {
-                                if det_n > mcu_sel_n {
-                                    draw_viewport_tag_overlays_clipped(
-                                        fb_top,
-                                        &BOARD_CAPS,
-                                        W_CAM,
-                                        H_CAM,
-                                        out_ref,
-                                        sel_slice,
-                                        CAM_Y_OFF,
-                                        H_VP_CAM,
-                                        None,
-                                    );
-                                }
-                                // Strictly clip 3D AR cube wireframe lines to the EXACT
-                                // PPA-refreshed `640x360` camera rect (`y = CAM_Y_OFF..CAM_Y_OFF+360`)
-                                // so ZERO cube lines ever bleed into the unrefreshed black bars!
-                                let cam_bytes_start = (vy + CAM_Y_OFF) * LCD_STRIDE;
-                                let cam_bytes_end = (vy + CAM_Y_OFF + H_VP_CAM) * LCD_STRIDE;
-                                let half_h = H_VP_CAM / 2;
-                                let mid_y = CAM_Y_OFF + half_h;
-                                let (band_hi, band_lo) = fb_top[cam_bytes_start..cam_bytes_end]
-                                    .split_at_mut(half_h * LCD_STRIDE);
-                                dual_exec.join(
-                                    || {
-                                        draw_viewport_ar_cube_lines_band_u16(
-                                            band_hi,
-                                            &BOARD_CAPS,
-                                            CAM_Y_OFF,
-                                            mid_y,
-                                            cubes_slice,
-                                        );
-                                    },
-                                    || {
-                                        draw_viewport_ar_cube_lines_band_u16(
-                                            band_lo,
-                                            &BOARD_CAPS,
-                                            mid_y,
-                                            CAM_Y_OFF + H_VP_CAM,
-                                            cubes_slice,
-                                        );
-                                    },
-                                );
-                            } else if draw_pose_tags {
-                                draw_viewport_tag_overlays_clipped(
-                                    fb_top,
-                                    &BOARD_CAPS,
-                                    W_CAM,
-                                    H_CAM,
-                                    out_ref,
-                                    &[],
-                                    CAM_Y_OFF,
-                                    H_VP_CAM,
-                                    None,
-                                );
-                                draw_viewport_triads_clipped(
-                                    fb_top,
-                                    &BOARD_CAPS,
-                                    &solved_triads.0[..solved_triads.1],
-                                    CAM_Y_OFF,
-                                    H_VP_CAM,
-                                );
-                            }
-                            if redraw_tab {
-                                draw_tab_bar_rgb565(
-                                    fb_bot,
-                                    LCD_STRIDE,
-                                    LCD_WIDTH,
-                                    LCD_HEIGHT - CARD1_SPLIT_Y,
-                                    TAB_X,
-                                    TAB_Y - CARD1_SPLIT_Y,
-                                    TAB_W,
-                                    TAB_H,
-                                    &TAB_LABELS,
-                                    ui_mode,
-                                    tab_style,
-                                );
-                                tab_dirty_mask &= !fb_cur_bit;
-                            }
-                            if badge_ppa_kicked {
-                                if ppa.wait_done(&clock, 5_000).is_ok() {
-                                    badge_dirty_mask &= !fb_cur_bit;
-                                } else {
-                                    blit_rgb565_rect_u32(
-                                        fb_top,
-                                        LCD_STRIDE,
-                                        LCD_WIDTH,
-                                        CARD1_SPLIT_Y,
-                                        BADGE_X,
-                                        BADGE_Y,
-                                        badge_l2_bytes,
-                                        BADGE_W,
-                                        BADGE_H,
-                                    );
-                                    badge_dirty_mask &= !fb_cur_bit;
-                                }
-                            } else if let Some(ri) = card1_rect_kicked {
-                                if ppa.wait_done(&clock, 5_000).is_ok() {
-                                    card1_rect_masks[ri] &= !fb_cur_bit;
-                                }
-                            } else if hud_staged && (badge_dirty_mask & fb_cur_bit) != 0 {
-                                blit_rgb565_rect_u32(
-                                    fb_top,
-                                    LCD_STRIDE,
-                                    LCD_WIDTH,
-                                    CARD1_SPLIT_Y,
-                                    BADGE_X,
-                                    BADGE_Y,
-                                    badge_l2_bytes,
-                                    BADGE_W,
-                                    BADGE_H,
-                                );
-                                badge_dirty_mask &= !fb_cur_bit;
-                            }
-                            ovl_dr_us = clock.now_us().saturating_sub(t_dr0) as u32;
-
-                            // Blit staged L2MEM HUD tag cards via Hardware PPA 1x (fallback CPU).
-                            let t_bl0 = clock.now_us();
-                            let deferred_card1_rect =
-                                if !use_ppa_srm && card1_rect_kicked.is_none() {
-                                    active_card1_rect
-                                } else {
-                                    None
-                                };
-                            if hud_staged {
-                                let mut all_ok = use_ppa_srm;
-                                if all_ok {
-                                    for ci in 0..ppa_card_count {
-                                        let (cx, cy) = ppa_card_coords[ci];
-                                        ppa.start_blit1x_rgb565(
-                                            cards_l2[ci],
-                                            CARD_W as u32,
-                                            CARD_H as u32,
-                                            fb_phys,
-                                            LCD_WIDTH as u32,
-                                            LCD_HEIGHT as u32,
-                                            cx as u32,
-                                            cy as u32,
-                                        );
-                                        if ppa.wait_done(&clock, 5_000).is_err() {
-                                            all_ok = false;
-                                            break;
-                                        }
-                                    }
-                                }
-                                if !all_ok {
-                                    for ci in 0..ppa_card_count {
-                                        let (cx, cy) = ppa_card_coords[ci];
-                                        blit_rgb565_rect_u32(
-                                            fb_top,
-                                            LCD_STRIDE,
-                                            LCD_WIDTH,
-                                            CARD1_SPLIT_Y,
-                                            cx,
-                                            cy,
-                                            cards_l2[ci],
-                                            CARD_W,
-                                            CARD_H,
-                                        );
-                                    }
-                                }
-                            }
-                            if let Some(ri) = deferred_card1_rect {
-                                if !use_ppa_srm {
-                                    let card1_cached = &bench_buf[..CARD1_BUF_BYTES];
-                                    blit_rgb565_rect_u32(
-                                        fb_bot,
-                                        LCD_STRIDE,
-                                        LCD_WIDTH,
-                                        LCD_HEIGHT - CARD1_SPLIT_Y,
-                                        0,
-                                        CARD1_BUF_Y - CARD1_SPLIT_Y,
-                                        card1_cached,
-                                        LCD_WIDTH,
-                                        CARD1_BUF_H,
-                                    );
-                                    for m in &mut card1_rect_masks {
-                                        *m &= !fb_cur_bit;
-                                    }
-                                }
-                            }
-                            ovl_bl_us = clock.now_us().saturating_sub(t_bl0) as u32;
-
-                            if csi_consec_errs >= 2 || frame_health != FrameHealthVerdict::Healthy {
-                                let title = if csi_consec_errs >= 2 {
-                                    "CSI / ISP FAULT: NO CAMERA FRAME"
-                                } else {
-                                    match frame_health {
-                                        FrameHealthVerdict::BlankZero => "CAM FAULT: BLANK ZERO FRAME",
-                                        FrameHealthVerdict::GreenStall => "CAM FAULT: GREEN UYVY STALL",
-                                        FrameHealthVerdict::FlatConstant => "CAM FAULT: FLAT CONSTANT BUF",
-                                        FrameHealthVerdict::VerticalBarsStatic => "CAM FAULT: STATIC TEST BARS",
-                                        FrameHealthVerdict::Healthy => "CAM FAULT",
-                                    }
-                                };
-                                let mut detail = StrBuf::<48>::new();
-                                let _ = detail.push_str("CSI ");
-                                let _ = detail.push_u32(last_csi_us / 1000);
-                                let _ = detail.push_str("MS ERR=");
-                                let _ = detail.push_u32(csi_consec_errs.min(9999));
-                                let _ = detail.push_str(" DRP=");
-                                let _ = detail.push_u32(drop_count.min(9999));
-                                draw_viewport_fault_banner(
-                                    fb_top,
-                                    &BOARD_CAPS,
-                                    title,
-                                    detail.as_str(),
-                                );
-                            }
-                        }
-
-                        let cubes_dr_us = ovl_dr_us;
-                        ovl_dr_us = ovl_dr_us.saturating_add(card1_pre_us);
-                        let overlay_us = ovl_ip_us
-                            .saturating_add(ovl_dr_us)
-                            .saturating_add(ovl_bl_us);
-
-                        // 5. Decoupled non-blocking triple-buffer `dpi.commit()` BEFORE waiting on
-                        //    CSI EOF! With 3 framebuffers: if DSI VSYNC has fired since our last
-                        //    commit (`commits_since_vsync == 0`), commit the freshly rendered frame
-                        //    (`LLI -> fb_cur`, advancing `framebuffer_mut()` to the free 3rd buffer
-                        //    with 0 us VSYNC wait!). If DSI is still scanning the previous frame
-                        //    (e.g. camera > display Hz), skip `dpi.commit()` cleanly (0 us wait,
-                        //    zero tearing, zero 1.28 ms writeback!) and reuse the same free 3rd
-                        //    buffer on the next frame!
-                        let brg_vs = MIPI_DSI_BRIDGE::regs();
-                        if brg_vs.int_raw().read().vsync().bit_is_set() {
-                            brg_vs.int_clr().write(|w| w.vsync().clear_bit_by_one());
-                            commits_since_vsync = 0;
-                        }
-                        let commit_us = if commits_since_vsync == 0 {
-                            let t_com0 = clock.now_us();
-                            core::sync::atomic::fence(core::sync::atomic::Ordering::SeqCst);
-                            with_cache_sync_lock(|| dpi.commit());
-                            commits_since_vsync = 1;
-                            clock.now_us().saturating_sub(t_com0) as u32
-                        } else {
-                            vsync_timeouts = vsync_timeouts.saturating_add(1);
-                            0
-                        };
-                        last_draw_us = overlay_us.saturating_add(commit_us);
-                        let last_vsync_us: u32 = 0;
-
-                        // 6. Finish the overlapped frame N+1 capture, IMMEDIATELY re-arm `VDMA_CH1`
-                        //    into the disjoint finished buffer (`csi_bufs[ready_idx]`) right inside
-                        //    OV5647's VBLANK (BEFORE `cache_invalidate_psram`!) so we catch every
-                        //    single 60+ Hz sensor frame without skipping a SOF!
-                        let t_csi0 = clock.now_us();
-                        let cap_res = csi.finish_full_frame(&clock, csi_bufs[cap_idx], 250_000);
-                        csi.stop();
-                        let mut next_ready_idx = ready_idx;
-                        let mut rearmed_early = false;
-                        match cap_res {
-                            Ok((_, qw)) => {
-                                last_qwords = qw;
-                                csi_consec_errs = 0;
-                                next_ready_idx = cap_idx;
-                                // Arm capture into `csi_bufs[1 - next_ready_idx]` (`ready_idx`,
-                                // completely disjoint from `cap_idx` & `dpi`!) immediately, and
-                                // defer `cache_invalidate_psram` (`~505 us`) to step 0a-bis right
-                                // after kicking Hardware `PPA SRM 0.5x` on the next frame!
-                                csi.arm_capture(csi_bufs[1 - next_ready_idx]);
-                                rearmed_early = true;
-                                csi_needs_invalidate = true;
-                            }
-                            Err(d) => {
-                                drop_count = drop_count.saturating_add(1);
-                                csi_consec_errs = csi_consec_errs.saturating_add(1);
-                                let isp_err_int = csi.take_isp_int_raw();
-                                if csi_consec_errs <= 3 || csi_consec_errs.is_multiple_of(10) {
-                                    helios_mcu::log!(
-                                        "CAM_TIMEOUT wait={}us consec={} drp={} isp_int={:#x} diag={:x?}",
-                                        clock.now_us().saturating_sub(t_csi0),
-                                        csi_consec_errs,
-                                        drop_count,
-                                        isp_err_int,
-                                        d
-                                    );
-                                }
-                                let boost = u32::from(ae_dec.disp_boost_q8);
-                                let combined = [
-                                    ((u32::from(wb_gains_q8[0]) * boost + 128) >> 8).min(0x0FFF)
-                                        as u16,
-                                    ((u32::from(wb_gains_q8[1]) * boost + 128) >> 8).min(0x0FFF)
-                                        as u16,
-                                    ((u32::from(wb_gains_q8[2]) * boost + 128) >> 8).min(0x0FFF)
-                                        as u16,
-                                ];
-                                csi.reset_isp_yuv422_only(
-                                    W_CAM as u32,
-                                    H_CAM as u32,
-                                    2,
-                                    &srgb_gamma_16,
-                                    combined,
-                                    hw_isp_wbg_gamma,
-                                );
-                            }
-                        }
-                        last_csi_us = clock.now_us().saturating_sub(t_csi0) as u32;
-
-                        ready_idx = next_ready_idx;
-                        if !rearmed_early {
-                            csi.arm_capture(csi_bufs[1 - ready_idx]);
-                        }
-
-                        // The pipeline config's frame cap, if it has one.
-                        let loop_elapsed_us = clock.now_us().saturating_sub(now) as u32;
-                        let pace_us = proto.pacing_delay_us(loop_elapsed_us);
-                        if pace_us > 0 {
-                            delay.delay_us(pace_us);
-                        }
-
-                        // 7. The telemetry on the Orion link once a second, and the periodic `ARCH_PROF`.
-                        let now_end = clock.now_us();
-                        let _ = (
-                            cubes_dr_us,
-                            isp_fused_us,
-                            rep_relock,
-                            rep_rois,
-                            rep_rec_rois,
-                            rep_lpx,
-                            rep_cands,
-                            rep_slice,
-                            last_vsync_us,
-                            last_qwords,
-                            vsync_timeouts,
-                            sticky_underrun_count,
-                            full_search_window,
-                            last_auto_fx_px,
-                            last_auto_fx_n,
-                            ip_cards_us,
-                            ip_badge_us,
-                            &det_ids,
-                        );
-                        if frame_idx == 200 {
-                            prof_heap_f200 = esp_alloc::HEAP.used();
-                        } else if (201..=300).contains(&frame_idx) {
-                            prof_det_sum += u64::from(det_us);
-                            prof_ppa_sum += u64::from(ppa_us);
-                            prof_inv_sum += u64::from(inv_us);
-                            if commit_us > 0 {
-                                prof_com_sum += u64::from(commit_us);
-                                prof_com_cnt += 1;
-                            }
-                            prof_ip_sum += u64::from(ovl_ip_us);
-                            prof_ips_sum += u64::from(ip_solve_us);
-                            prof_ipp_sum += u64::from(ip_proj_us);
-                            if redraw_card1 {
-                                prof_c1_sum += u64::from(card1_pre_us.saturating_sub(card1_wb_us));
-                                prof_c1_cnt += 1;
-                            }
-                            if frame_idx == 300 {
-                                let heap_f300 = esp_alloc::HEAP.used();
-                                let heap_delta = heap_f300 as isize - prof_heap_f200 as isize;
-                                let d_avg = (prof_det_sum / 100) as u32;
-                                let p_avg = (prof_ppa_sum / 100) as u32;
-                                let inv_avg = (prof_inv_sum / 100) as u32;
-                                let com_avg = if prof_com_cnt > 0 {
-                                    (prof_com_sum / u64::from(prof_com_cnt)) as u32
-                                } else {
-                                    0
-                                };
-                                let ip_avg = (prof_ip_sum / 100) as u32;
-                                let ips_avg = (prof_ips_sum / 100) as u32;
-                                let ipp_avg = (prof_ipp_sum / 100) as u32;
-                                let c1_avg = if prof_c1_cnt > 0 {
-                                    (prof_c1_sum / u64::from(prof_c1_cnt)) as u32
-                                } else {
-                                    0
-                                };
-                                let c0_pm = core_load.core_permille(0).unwrap_or(0);
-                                let c1_pm = core_load.core_permille(1).unwrap_or(0);
-                                let l2_f =
-                                    esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into());
-                                helios_mcu::log!(
-                                    "ARCH_PROF f200..300: det={}us ppa={}us inv={}us com={}us(n={}) ip={}us(s={}+p={}) c1_draw={}us(n={}) c1_wb={}us | c0={}.{}% c1={}.{}% l2_free={}B heap_f200={}B heap_f300={}B heap_delta={}B",
-                                    d_avg,
-                                    p_avg,
-                                    inv_avg,
-                                    com_avg,
-                                    prof_com_cnt,
-                                    ip_avg,
-                                    ips_avg,
-                                    ipp_avg,
-                                    c1_avg,
-                                    prof_c1_cnt,
-                                    prof_c1_wb_last,
-                                    c0_pm / 10,
-                                    c0_pm % 10,
-                                    c1_pm / 10,
-                                    c1_pm % 10,
-                                    l2_f,
-                                    prof_heap_f200,
-                                    heap_f300,
-                                    heap_delta,
-                                );
-                            }
-                        }
-                        if now_end.saturating_sub(last_mcu_log_us) >= 1_000_000 {
-                            last_mcu_log_us = now_end;
-                            mcu_seq = mcu_seq.wrapping_add(1);
-                            let tel = Telemetry {
-                                seq: mcu_seq,
-                                fps_x10: fps_meter.fps_x10(),
-                                avg_us: lat_hist.avg_us(),
-                                p50_us: lat_hist.p50_us(),
-                                p90_us: lat_hist.p90_us(),
-                                p99_us: lat_hist.p99_us(),
-                                max_us: lat_hist.max_us(),
-                                tags: det_n,
-                                heap_used_kb: esp_alloc::HEAP.used() / 1024,
-                                heap_free_kb: esp_alloc::HEAP.free() / 1024,
-                                sram_free_kb: Some(l2_free / 1024),
-                                psram_free_kb: Some(ps_heap_free / 1024),
-                                temp_c_x10: (soc_temp_c_x10 != DeviceStats::TEMP_NA)
-                                    .then_some(soc_temp_c_x10),
-                                imu_euler_x10: None,
-                                uptime_s: (now_end.saturating_sub(boot_us) / 1_000_000) as u32,
-                                camera: "ov5647",
-                            };
-                            link.set_telemetry(tel.board_fast_json(now_end / 1000), tel.readings());
-                        }
-                    }
-                }
-                Err(diag_final) => {
-                    helios_mcu::log!(
-                        "CSI ColorBars FAILED (diag={:x?}). Falling back to synthetic dashboard.",
-                        diag_final
-                    );
-                    csi.stop();
-                    let _ = cam.stream_off();
-                }
-            }
-        }
+    let bus: &'static RefCell<I2c<'static, Blocking>> = Box::leak(Box::new(RefCell::new(i2c)));
+    let camera = csi_fe.and_then(|front_end| {
+        #[allow(unused_variables)]
+        let before_live = |cam: &mut Ov5647<CamBus>, csi: &mut MipiCsiRx<'static>, buf: &mut [u8]| {
+            #[cfg(feature = "hires-probe")]
+            hires_and_clip::run_hires_live_probe(cam, csi, &mut delay, &clock, &dual_exec, psram_hires);
+            #[cfg(feature = "clip-capture")]
+            hires_and_clip::run_ov5647_clip_capture(cam, csi, &clock, &dual_exec, &mut buf[..BYTES_480P]);
+        };
+        Ov5647Camera::bring_up(
+            bus,
+            peripherals.VDMA_CH1,
+            front_end,
+            [csi_buf_a, csi_buf_b],
+            &mut link,
+            before_live,
+        )
+    });
+    if camera.is_none() {
+        helios_mcu::log!("No camera: the pipeline runs on the rendered 640x480 scene");
     }
 
-    // Without the camera (absent, or its self-check failed) the board runs the HeliOS core loop on the
-    // rendered 640x480 scene, in the PSRAM the benchmarks used.
+    // The HeliOS core loop, the camera as its camera module (or the rendered scene in the PSRAM the benchmarks
+    // use, without one).
     let board = P4Board {
-        screen: DsiScreen::new(dpi, dsi_mcu_present.then_some(i2c)),
+        screen: DsiScreen::new(dpi, dsi_mcu_present.then(|| RefCellDevice::new(bus))),
         delay,
     };
     let mem = Memory { scene: bench_buf };
     let vision = Vision {
         bench: &BENCH,
-        runner: alloc_live_runner,
+        runner: if camera.is_some() { alloc_camera_runner } else { alloc_live_runner },
         live_w: W_480P,
         live_h: H_480P,
         camera: "virtual",
         stream_hz: (1, 2),
+        source: camera.map(|camera| Box::new(camera) as Box<dyn helios_mcu::Camera>),
     };
     helios_mcu::run(board, dual_exec, mem, Modules { vision }, link)
 }
 
+/// The live runner on the rendered scene.
 #[inline(never)]
 fn alloc_live_runner() -> Box<LiveTagRunner> {
     Box::new(LiveTagRunner::new(
@@ -2874,4 +785,10 @@ fn alloc_live_runner() -> Box<LiveTagRunner> {
         [0, 7],
         true,
     ))
+}
+
+/// The live runner on the camera's frames: the detector tuned for them ([`camera_tracker`]).
+#[inline(never)]
+fn alloc_camera_runner() -> Box<LiveTagRunner> {
+    Box::new(alloc_live_runner().with_tracker(camera_tracker(&DICT_APRILTAG_16H5)))
 }
