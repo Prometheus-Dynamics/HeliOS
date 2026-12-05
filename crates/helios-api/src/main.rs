@@ -1,6 +1,7 @@
 mod describe;
 mod orion_bridge;
 mod pipeline_bridge;
+mod settings_store;
 
 use std::env;
 use std::fs;

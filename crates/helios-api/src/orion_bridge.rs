@@ -192,6 +192,8 @@ pub struct Bridge {
     app_logs: Arc<Mutex<VecDeque<String>>>,
     orion_logs: Arc<Mutex<VecDeque<(u64, String)>>>,
     settings: Arc<Mutex<Value>>,
+    /// Where `settings` is kept across a restart (settings_store).
+    settings_path: PathBuf,
     local_tx: mpsc::Sender<WorkerCmd>,
     pipelines: Arc<PipelineBridge>,
     shutdown: Arc<AtomicBool>,
@@ -204,12 +206,18 @@ impl Bridge {
         let fleet = Arc::new(Mutex::new(FleetRegistry::default()));
         let app_logs = Arc::new(Mutex::new(VecDeque::new()));
         let orion_logs = Arc::new(Mutex::new(VecDeque::new()));
-        let settings = Arc::new(Mutex::new(json!({
+        let settings_path = crate::settings_store::path();
+        let defaults = match json!({
             "keep_last": 3,
             "security": false,
             "channel": "next",
             "theme": "dark",
-        })));
+        }) {
+            Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
+        let (stored, settings_said) = crate::settings_store::load(&settings_path, defaults);
+        let settings = Arc::new(Mutex::new(stored));
 
         {
             let mut map = topics.lock().unwrap_or_else(|e| e.into_inner());
@@ -238,10 +246,16 @@ impl Bridge {
             app_logs: Arc::clone(&app_logs),
             orion_logs: Arc::clone(&orion_logs),
             settings: Arc::clone(&settings),
+            settings_path,
             local_tx: local_tx.clone(),
             pipelines,
             shutdown: Arc::clone(&shutdown),
         });
+
+        if let Some(said) = settings_said {
+            eprintln!("helios-api: settings: {said}");
+            bridge.log_line(&format!("settings: {said}"));
+        }
 
         let primary_addr = match env::var("HELIOS_ORION_ADDR") {
             Ok(raw) if !raw.trim().is_empty() => raw
@@ -507,8 +521,16 @@ impl Bridge {
                         }
                     }
                     let next = cur.clone();
+                    // Stored while the lock is held, so two calls at once are written in the order they changed it.
+                    let stored = crate::settings_store::store(&self.settings_path, &next);
                     drop(cur);
                     self.publish("settings", next);
+                    stored.map_err(|e| {
+                        format!(
+                            "the settings changed but were not stored in {}: {e}",
+                            self.settings_path.display()
+                        )
+                    })?;
                 }
                 Ok(Value::Null)
             }

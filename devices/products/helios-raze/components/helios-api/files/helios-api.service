@@ -3,6 +3,7 @@
 [Unit]
 Description=HeliOS HTTP control API
 After=network.target lemnosd.service orion-comm.service styx-service.service daedalusd.socket
+RequiresMountsFor=/data
 Wants=lemnosd.service orion-comm.service styx-service.service daedalusd.socket
 StartLimitIntervalSec=0
 
@@ -12,6 +13,8 @@ User=helios
 Group=helios
 SupplementaryGroups=appdata orion styx daedalusd
 Environment=HELIOS_BIND=0.0.0.0:5800
+# The UI settings are kept in /data/helios/settings.json (made by tmpfiles, 00-helios-api.conf).
+ReadWritePaths=-/data/helios
 ExecStart=/usr/bin/helios-api
 Restart=always
 RestartSec=1

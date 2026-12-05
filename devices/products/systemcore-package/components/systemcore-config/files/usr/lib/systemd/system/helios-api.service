@@ -11,6 +11,10 @@ Group=helios
 SupplementaryGroups=orion
 Environment=HELIOS_BIND=0.0.0.0:5808
 Environment=HELIOS_WEB_DIR=/usr/share/helios-ui
+# The UI settings, kept across a restart in the service's state directory.
+StateDirectory=helios-api
+StateDirectoryMode=0750
+Environment=HELIOS_SETTINGS=/var/lib/helios-api/settings.json
 ExecStart=/usr/bin/helios-api
 Restart=always
 RestartSec=1
