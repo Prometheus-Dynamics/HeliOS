@@ -7,7 +7,7 @@ description = "the Lemnos bridge to Orion, lemnos-orion (service profile)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "553b481ccad9dc80d3da047a57df3d5704674313"  # Lemnos next after its round 1 (coordinator, 2026-12-04); before: 822f8609
+ref = "16b8e448df469ce7b24dde1207049ecc1ed646fb"  # Lemnos next with the indicator brightness ceiling and the MCU drivers (coordinator, round 3, 2026-12-05); before: 553b481c
 
 # The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
 # lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).

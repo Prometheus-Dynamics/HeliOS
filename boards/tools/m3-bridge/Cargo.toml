@@ -11,18 +11,18 @@ publish = false
 
 [dependencies]
 daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", features = ["std", "chip-params"] }
-orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
-orion-broker = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
-orion-broker-buffers = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
-orion-broker-proxy = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
-orion-device-gateway = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
-orion-link-serial = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
-orion-outbound = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
-orion-server = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
-orion-types = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
-orion-unix = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6dff3e2fc1e81de11a96123a9b6e67b0fb31e17d" }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "b62968881ed32a3474ae21a7cb5e9371cbf9d4db", features = ["std"] }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "b62968881ed32a3474ae21a7cb5e9371cbf9d4db", features = ["std"] }
-styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "b62968881ed32a3474ae21a7cb5e9371cbf9d4db" }
-styx-wire = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "b62968881ed32a3474ae21a7cb5e9371cbf9d4db", features = ["socket"] }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
+orion-broker = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
+orion-broker-buffers = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
+orion-broker-proxy = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
+orion-device-gateway = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
+orion-link-serial = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
+orion-outbound = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
+orion-server = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
+orion-types = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
+orion-unix = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "5412e8987c15b4c8e6c2684274158ea6131d9e4a", features = ["std"] }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "5412e8987c15b4c8e6c2684274158ea6131d9e4a", features = ["std"] }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "5412e8987c15b4c8e6c2684274158ea6131d9e4a" }
+styx-wire = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "5412e8987c15b4c8e6c2684274158ea6131d9e4a", features = ["socket"] }
 tokio = { version = "1", features = ["rt", "net", "time", "sync"] }

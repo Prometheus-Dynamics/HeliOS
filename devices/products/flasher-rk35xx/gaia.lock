@@ -4,8 +4,8 @@ version = 1
 [source."flasher-lemnos-busybox.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "553b481ccad9dc80d3da047a57df3d5704674313"
-commit = "553b481ccad9dc80d3da047a57df3d5704674313"
+ref = "16b8e448df469ce7b24dde1207049ecc1ed646fb"
+commit = "16b8e448df469ce7b24dde1207049ecc1ed646fb"
 
 [source."flasher-lemnos-orion.root"]
 kind = "image"
@@ -15,8 +15,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."flasher-lemnos-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "553b481ccad9dc80d3da047a57df3d5704674313"
-commit = "553b481ccad9dc80d3da047a57df3d5704674313"
+ref = "16b8e448df469ce7b24dde1207049ecc1ed646fb"
+commit = "16b8e448df469ce7b24dde1207049ecc1ed646fb"
 
 [source."flasher-lemnos-orion.toolchain.cargo"]
 kind = "download"
@@ -46,8 +46,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."flasher-lemnos-restart.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "553b481ccad9dc80d3da047a57df3d5704674313"
-commit = "553b481ccad9dc80d3da047a57df3d5704674313"
+ref = "16b8e448df469ce7b24dde1207049ecc1ed646fb"
+commit = "16b8e448df469ce7b24dde1207049ecc1ed646fb"
 
 [source."flasher-lemnos-restart.toolchain.cargo"]
 kind = "download"
@@ -77,8 +77,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."flasher-lemnosd.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "553b481ccad9dc80d3da047a57df3d5704674313"
-commit = "553b481ccad9dc80d3da047a57df3d5704674313"
+ref = "16b8e448df469ce7b24dde1207049ecc1ed646fb"
+commit = "16b8e448df469ce7b24dde1207049ecc1ed646fb"
 
 [source."flasher-lemnosd.toolchain.cargo"]
 kind = "download"
@@ -108,8 +108,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."flasher-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "0782b28cd9a0eae502f1f9e3e6be031be716bb2e"
-commit = "0782b28cd9a0eae502f1f9e3e6be031be716bb2e"
+ref = "1e566d566888507fb27bbca5cbd35bd30bbd5cda"
+commit = "1e566d566888507fb27bbca5cbd35bd30bbd5cda"
 
 [source."flasher-orion.toolchain.cargo"]
 kind = "download"
@@ -213,8 +213,8 @@ commit = "5508406582f6f7120dce0c4b3059819a41788db2"
 [source."zero-3e-flasher-board.lemnos"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "553b481ccad9dc80d3da047a57df3d5704674313"
-commit = "553b481ccad9dc80d3da047a57df3d5704674313"
+ref = "16b8e448df469ce7b24dde1207049ecc1ed646fb"
+commit = "16b8e448df469ce7b24dde1207049ecc1ed646fb"
 
 [source."zero-3e-flasher-board.root"]
 kind = "image"

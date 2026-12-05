@@ -13,8 +13,8 @@ path = "src/main.rs"
 [dependencies]
 daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", features = ["json"] }
 daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "826cbeca1d11f8189f074cf664eeaeb65c2e9ee1", default-features = false, features = ["alloc"] }
-orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "0782b28cd9a0eae502f1f9e3e6be031be716bb2e", features = ["provider", "topics", "records", "actions", "files"] }
-orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "0782b28cd9a0eae502f1f9e3e6be031be716bb2e" }
-orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "0782b28cd9a0eae502f1f9e3e6be031be716bb2e" }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda", features = ["provider", "topics", "records", "actions", "files"] }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "1e566d566888507fb27bbca5cbd35bd30bbd5cda" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
