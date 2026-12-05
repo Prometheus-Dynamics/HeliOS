@@ -15,6 +15,10 @@
 # honoured by preset-all (the unit is ignored and not linked). Nothing on the image orders on network-online.target
 # except that unit's own WantedBy= (checked on the extracted root and devices/components).
 #
+# DEBUGFS: the kernel has debugfs (boards/raze/kernel/raze.config) for one capture run that root mounts by hand.
+# systemd's sys-kernel-debug.mount would mount it at every boot (it waits only for /sys/kernel/debug to exist), so it
+# is masked: nothing mounts debugfs at boot.
+#
 # /data: the directory Lemnos slot-init moves the data partition onto before switch_root (c215f575,
 # service/slot-init/src/boot.rs:1432-1438); no Buildroot package makes it, and a root without it does not start (the D1
 # rehearsal on build 9). scripts/check-slot-mounts.sh holds every slot root to it after the build. An empty directory
@@ -27,5 +31,6 @@ T=$1
 [ -d "$T" ] || die "no target directory: $T"
 mkdir -p "$T/etc/systemd/system"
 ln -sfn /dev/null "$T/etc/systemd/system/systemd-networkd-wait-online.service"
+ln -sfn /dev/null "$T/etc/systemd/system/sys-kernel-debug.mount"
 mkdir -p "$T/data"
-echo "raze-base post-build: wait-online masked, /data made in $T"
+echo "raze-base post-build: wait-online and sys-kernel-debug.mount masked, /data made in $T"
