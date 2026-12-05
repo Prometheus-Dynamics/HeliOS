@@ -4,7 +4,7 @@ version = 1
 [source."systemcore-config.files"]
 kind = "tree"
 path = "components/systemcore-config/files"
-digest = "sha256:925cff123f084e6d7b7c21d135da81fc7ad2a49cb6509f293e2932f1923d4f40"
+digest = "sha256:7c83c25b2bdd6f5d4d28ab54ddff5116aa11930f7e85d48e584b6f1bd6fe42a6"
 
 [source."systemcore-helios-api.root"]
 kind = "image"
@@ -14,8 +14,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-helios-api.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/HeliOS.git"
-ref = "979b9c6c21986a8ff0ca3a298d58f06d2f806144"
-commit = "979b9c6c21986a8ff0ca3a298d58f06d2f806144"
+ref = "e668c2d8f3888d0e9bc4f446cc0846fff134e2f7"
+commit = "e668c2d8f3888d0e9bc4f446cc0846fff134e2f7"
 
 [source."systemcore-helios-api.toolchain.cargo"]
 kind = "download"

@@ -51,10 +51,48 @@ owner = "host"
 config = { interface = "usb0" }
 
 [[devices]]
-id = "can0"
+id = "net-usb1"
 driver = "linux-netdev"
 owner = "host"
-config = { interface = "can0" }
+config = { interface = "usb1" }
+
+[[devices]]
+id = "net-wlan0"
+driver = "linux-netdev"
+owner = "host"
+config = { interface = "wlan0" }
+
+# WPILib SystemCore exposes 5 hardware SPI CAN controllers: can_s0..can_s4
+# (verified live in /sys/class/net on 172.27.0.1: spi2.{0,1} and spi1.{0,1,2}).
+[[devices]]
+id = "can-s0"
+driver = "linux-netdev"
+owner = "host"
+config = { interface = "can_s0" }
+
+[[devices]]
+id = "can-s1"
+driver = "linux-netdev"
+owner = "host"
+config = { interface = "can_s1" }
+
+[[devices]]
+id = "can-s2"
+driver = "linux-netdev"
+owner = "host"
+config = { interface = "can_s2" }
+
+[[devices]]
+id = "can-s3"
+driver = "linux-netdev"
+owner = "host"
+config = { interface = "can_s3" }
+
+[[devices]]
+id = "can-s4"
+driver = "linux-netdev"
+owner = "host"
+config = { interface = "can_s4" }
 
 [[devices]]
 id = "usb"

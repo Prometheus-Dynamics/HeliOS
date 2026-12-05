@@ -9,7 +9,7 @@ path = "files"
 
 [package]
 name = "systemcore-config"
-version = "0.1.0"
+version = "0.1.1"
 architecture = "aarch64"
 maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
 description = """
