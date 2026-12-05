@@ -3,24 +3,38 @@
 //! listening on a socket of its own, and each answer it gives is checked against the call's `ok` type
 //! with [`crate::api_check::conforms`]. An answer that drifts from the description fails here, in the
 //! `api` lane, not on a board. The answers' paths with daedalusd down are checked too.
+//!
+//! The Daedalus host is built as daedalusd builds one: its values in their byte forms
+//! (`WireCodecs::byte_form`), and the plugins a board loads, opened from their cdylibs through a
+//! loader as daedalusd's (`daedalus_loader::PluginSet`): Eidos's and Styx's `styx.source`. A camera
+//! stand-in serves rendered chessboard views on a Styx frame socket, so a calibration session runs
+//! as on a board: `styx.source` reads the socket and gives `eidos:calibration.camera` each frame as
+//! a `styx:frame`, across the two plugins' boundaries.
 
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use daedalus::prelude::*;
+use daedalus_backend::Backend;
+use daedalus_client::protocol::PluginInfo;
 use daedalus_cpu::CpuBackend;
 use daedalus_graph::{
     EdgeDoc, EdgePolicyDoc, GraphBody, GraphDoc, NodeDoc, NodeKindDoc, PortRefDoc,
 };
-use daedalus_host::listen::{Listener, ServiceHost};
+use daedalus_host::listen::{Listener, PluginLoader, ServiceHost, WireCodecs};
+use daedalus_loader::{Loader, PluginSet};
 use daedalus_registry::{OwnedBody, OwnedDecl, OwnedPort, TypeRef};
 use daedalus_types::Scalar;
 use orion::topics::{Field, FieldId, FieldType, OnSubscribe, SampleTime, TopicDecl};
 use orion_test_board::{Options, TestBoard};
 use serde_json::{Value, json};
+use styx_format::{FourCc, MediaFormat, Resolution};
+use styx_frame::{FrameEntry, packed_layouts};
+use styx_socket::{Limits, Producer, ProducerConfig};
 
 use crate::api;
 use crate::api_check::conforms;
@@ -81,7 +95,73 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// A Daedalus host on a socket in `dir`: the doubling node on the CPU backend, and catalog nodes.
+/// Loads plugins into the host as daedalusd's loader does: the set joins each plugin's nodes and
+/// conversions, and adds its backends.
+struct Plugins {
+    loader: Loader,
+    set: PluginSet,
+}
+
+impl PluginLoader for Plugins {
+    fn load(
+        &mut self,
+        path: &str,
+        registry: &mut Registry,
+        backends: &mut Vec<Arc<dyn Backend>>,
+    ) -> Result<PluginInfo, String> {
+        let plugin = self.loader.open(path).map_err(|e| e.to_string())?;
+        let plugin = self.set.add(plugin, registry, backends)?;
+        Ok(PluginInfo {
+            name: plugin.name().to_owned(),
+            generation: u32::try_from(plugin.generation().number()).unwrap_or(u32::MAX),
+            nodes: plugin.nodes().iter().map(|node| node.id.clone()).collect(),
+            backends: plugin
+                .backends()
+                .iter()
+                .map(|backend| backend.id().to_owned())
+                .collect(),
+        })
+    }
+}
+
+/// Where cargo put the plugin library `lib<name>.so` it built with this test: beside the test, in
+/// `deps`, or in a build unit's `out`, the newest of them.
+fn cdylib(name: &str) -> PathBuf {
+    let file = format!(
+        "{}{name}{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let exe = std::env::current_exe().unwrap();
+    let mut found = Vec::new();
+    for dir in exe.ancestors().skip(1).take(6) {
+        found.push(dir.join(&file));
+        found.push(dir.join("deps").join(&file));
+        if let Ok(packages) = std::fs::read_dir(dir.join("build")) {
+            for unit in packages
+                .flatten()
+                .flat_map(|p| std::fs::read_dir(p.path()).into_iter().flatten().flatten())
+            {
+                found.push(unit.path().join("out").join(&file));
+            }
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
+        .unwrap_or_else(|| panic!("cargo built no {file} beside {}", exe.display()))
+}
+
+// Linked only so cargo builds its cdylib with the test; the host loads that.
+use styx_daedalus_source as _;
+
+/// The plugins a board's daedalusd loads, as their libraries.
+const PLUGINS: [&str; 2] = ["eidos_daedalus_plugin", "styx_daedalus_source"];
+
+/// A Daedalus host on a socket in `dir`, as daedalusd: the board's plugins loaded, and for the
+/// test the doubling node on the CPU backend and catalog nodes.
 fn daedalus_host(dir: &Path) -> (Arc<ServiceHost>, Listener, PathBuf) {
     let mut registry = Registry::new();
     registry.register_all(&[&DOUBLE_NODE]).unwrap();
@@ -103,7 +183,18 @@ fn daedalus_host(dir: &Path) -> (Arc<ServiceHost>, Listener, PathBuf) {
     }
     let host = ServiceHost::builder(registry)
         .backend(Arc::new(CpuBackend))
+        .plugins(Box::new(Plugins {
+            loader: Loader::new(),
+            set: PluginSet::new(),
+        }))
+        .codecs(WireCodecs::byte_form())
         .build();
+    for name in PLUGINS {
+        let path = cdylib(name);
+        if let Err(err) = host.load_plugin(&path.to_string_lossy()) {
+            panic!("{}: {}", path.display(), err.message);
+        }
+    }
     let sock = dir.join("daedalusd.sock");
     let listener = host.listen_unix(&sock).unwrap();
     (host, listener, sock)
@@ -137,6 +228,301 @@ fn doubling_graph() -> String {
     })
     .to_json()
     .unwrap()
+}
+
+/// The camera stand-in's frame size: the Raze's `isp1` stream's.
+const CAMERA: (u32, u32) = (640, 400);
+/// The rendered board: 9 x 6 inner corners, 25 mm squares.
+const BOARD_COLS: u32 = 9;
+const BOARD_ROWS: u32 = 6;
+const SQUARE_M: f64 = 0.025;
+/// The stand-in camera's intrinsics: focal length and principal point, in pixels.
+const FOCAL: f64 = 520.0;
+/// Each view's pose: rotations about x, y and z in degrees, then the board's centre in metres. The
+/// views cover the image, as a calibration's must for its lens to be found.
+const VIEWS: [[f64; 6]; 14] = [
+    [15.0, 15.0, 0.0, -0.12, -0.06, 0.47],
+    [-15.0, 0.0, 5.0, 0.0, -0.06, 0.47],
+    [15.0, -15.0, -5.0, 0.12, -0.06, 0.47],
+    [0.0, 20.0, 0.0, -0.12, 0.0, 0.47],
+    [0.0, 0.0, 0.0, 0.0, 0.0, 0.45],
+    [0.0, -20.0, 10.0, 0.12, 0.0, 0.47],
+    [-15.0, 15.0, 5.0, -0.12, 0.06, 0.47],
+    [20.0, 0.0, -5.0, 0.0, 0.06, 0.47],
+    [-15.0, -15.0, 0.0, 0.12, 0.06, 0.47],
+    [30.0, 0.0, 0.0, 0.0, 0.0, 0.5],
+    [-30.0, 0.0, 0.0, 0.04, 0.03, 0.42],
+    [0.0, 30.0, -10.0, 0.05, 0.0, 0.5],
+    [0.0, -30.0, 10.0, -0.06, -0.03, 0.42],
+    [10.0, -10.0, 20.0, 0.0, 0.0, 0.42],
+];
+/// The camera's view with no board in it.
+const NO_BOARD: usize = usize::MAX;
+
+/// The view `pose` gives of the chessboard, grey, as a pinhole camera of focal length [`FOCAL`] sees
+/// it: each pixel the board point it looks at (the homography's inverse), 2 x 2 samples a pixel.
+fn chessboard_view(pose: [f64; 6]) -> Vec<u8> {
+    let (w, h) = CAMERA;
+    let [ax, ay, az, tx, ty, tz] = pose;
+    let (sx, cx) = ax.to_radians().sin_cos();
+    let (sy, cy) = ay.to_radians().sin_cos();
+    let (sz, cz) = az.to_radians().sin_cos();
+    // R = Rx * Ry * Rz; its first two columns and t make the board plane's homography.
+    let r = [
+        [cy * cz, -cy * sz, sy],
+        [sx * sy * cz + cx * sz, -sx * sy * sz + cx * cz, -sx * cy],
+        [-cx * sy * cz + sx * sz, cx * sy * sz + sx * cz, cx * cy],
+    ];
+    let (px, py) = (f64::from(w) / 2.0, f64::from(h) / 2.0);
+    let k = |row: [f64; 3]| {
+        [
+            FOCAL * row[0] + px * row[2],
+            FOCAL * row[1] + py * row[2],
+            row[2],
+        ]
+    };
+    let col = |c: usize| k([r[0][c], r[1][c], r[2][c]]);
+    let (c0, c1, c2) = (col(0), col(1), k([tx, ty, tz]));
+    let m = [
+        [c0[0], c1[0], c2[0]],
+        [c0[1], c1[1], c2[1]],
+        [c0[2], c1[2], c2[2]],
+    ];
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let inv = [
+        [
+            (m[1][1] * m[2][2] - m[1][2] * m[2][1]) / det,
+            (m[0][2] * m[2][1] - m[0][1] * m[2][2]) / det,
+            (m[0][1] * m[1][2] - m[0][2] * m[1][1]) / det,
+        ],
+        [
+            (m[1][2] * m[2][0] - m[1][0] * m[2][2]) / det,
+            (m[0][0] * m[2][2] - m[0][2] * m[2][0]) / det,
+            (m[0][2] * m[1][0] - m[0][0] * m[1][2]) / det,
+        ],
+        [
+            (m[1][0] * m[2][1] - m[1][1] * m[2][0]) / det,
+            (m[0][1] * m[2][0] - m[0][0] * m[2][1]) / det,
+            (m[0][0] * m[1][1] - m[0][1] * m[1][0]) / det,
+        ],
+    ];
+    let (squares_x, squares_y) = (f64::from(BOARD_COLS + 1), f64::from(BOARD_ROWS + 1));
+    let shade = |u: f64, v: f64| -> f64 {
+        let z = inv[2][0] * u + inv[2][1] * v + inv[2][2];
+        let bx = (inv[0][0] * u + inv[0][1] * v + inv[0][2]) / z / SQUARE_M + squares_x / 2.0;
+        let by = (inv[1][0] * u + inv[1][1] * v + inv[1][2]) / z / SQUARE_M + squares_y / 2.0;
+        if z <= 0.0 || bx < 0.0 || by < 0.0 || bx >= squares_x || by >= squares_y {
+            200.0
+        } else if (bx.floor() as i64 + by.floor() as i64) % 2 == 0 {
+            35.0
+        } else {
+            225.0
+        }
+    };
+    let mut pixels = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = (f64::from(x), f64::from(y));
+            let sum: f64 = [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)]
+                .iter()
+                .map(|(du, dv)| shade(u + du, v + dv))
+                .sum();
+            pixels.push((sum / 4.0).round() as u8);
+        }
+    }
+    pixels
+}
+
+/// A camera on a Styx frame socket at `socket`, as Styx's service serves one: grey frames of the
+/// view `showing` names (a blank page past the last, [`NO_BOARD`]), about 30 a second, until
+/// `stop`.
+fn camera(
+    socket: PathBuf,
+    showing: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+) -> thread::JoinHandle<()> {
+    let views: Vec<Vec<u8>> = VIEWS.iter().map(|pose| chessboard_view(*pose)).collect();
+    let blank = vec![200_u8; (CAMERA.0 * CAMERA.1) as usize];
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    thread::spawn(move || {
+        let (w, h) = CAMERA;
+        let mut producer = Producer::new(ProducerConfig {
+            payload: (w * h) as usize,
+            buffers: 8,
+            history: 16,
+        })
+        .unwrap();
+        let format = MediaFormat::with_defaults(FourCc::GREY, Resolution::new(w, h).unwrap());
+        let mut id = 0_u64;
+        while !stop.load(Ordering::Relaxed) {
+            while let Ok((stream, _)) = listener.accept() {
+                let _ = producer.accept(
+                    stream,
+                    Limits {
+                        max_held: 4,
+                        max_hold: None,
+                    },
+                );
+            }
+            id += 1;
+            let layouts = packed_layouts(FourCc::GREY, w, h, None, None).unwrap();
+            let entry = FrameEntry::new(id, id * 33_333_333, format, layouts);
+            if let Ok(mut lease) = producer.begin(entry) {
+                let view = views.get(showing.load(Ordering::Relaxed)).unwrap_or(&blank);
+                lease.write().unwrap().bytes().copy_from_slice(view);
+                let _ = producer.publish(lease);
+            }
+            thread::sleep(Duration::from_millis(33));
+        }
+    })
+}
+
+/// What daedalusd says of the session's run, for a failure's message.
+fn run_state(sock: &Path, session: &str) -> String {
+    use daedalus_client::protocol::InspectTarget;
+    let Some(run) = session
+        .strip_prefix("cal-")
+        .and_then(|n| n.parse::<u64>().ok())
+    else {
+        return format!("no run in {session}");
+    };
+    let Ok(client) = daedalus_client::Client::connect(
+        daedalus_client::Endpoint::Unix(sock.to_owned()),
+        daedalus_client::Options::default(),
+    ) else {
+        return "daedalusd did not take a connection".to_owned();
+    };
+    [InspectTarget::Run(run), InspectTarget::Telemetry(run)]
+        .into_iter()
+        .map(|target| match client.inspect(target) {
+            Ok(found) => daedalus_client::json::inspection(&found).to_string(),
+            Err(err) => format!("inspect: {err}"),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A calibration session, as Atlas runs one: started on the camera, views captured as the board
+/// moves, two dropped, solved, saved and read back, reset and stopped. Every answer is checked.
+fn calibrate(bridge: &Bridge, showing: &AtomicUsize, sock: &Path, camera_socket: &Path) {
+    // The camera serves frames, as a reader of its socket sees them.
+    let stream = std::os::unix::net::UnixStream::connect(camera_socket).unwrap();
+    let mut reader = styx_socket::Reader::connect(stream).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if reader.latest().unwrap().is_some() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the camera stand-in served no frame"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    drop(reader);
+    let target = json!({
+        "kind": "chessboard",
+        "cols": BOARD_COLS,
+        "rows": BOARD_ROWS,
+        "square_m": SQUARE_M,
+    });
+
+    // No board in view: a capture says so in words, and the session still stops at once (on a
+    // board a capture once held every later call up, stop too).
+    showing.store(NO_BOARD, Ordering::Relaxed);
+    let started = answer(
+        bridge,
+        "calibration.start",
+        json!({ "camera": "cam0", "target": target }),
+    );
+    let session = started["session"].as_str().unwrap().to_owned();
+    let refused = bridge.call("calibration.capture", json!({ "session": session }));
+    let why = refused.expect_err("a capture with no board in view keeps nothing");
+    assert!(why.contains("no calibration target in view"), "{why}");
+    let stopping = Instant::now();
+    answer(bridge, "calibration.stop", json!({ "session": session }));
+    assert!(
+        stopping.elapsed() < Duration::from_secs(5),
+        "the stop took {:?}",
+        stopping.elapsed()
+    );
+    let gone = bridge.call("calibration.frames", json!({ "session": session }));
+    assert!(gone.is_err(), "a stopped session is gone: {gone:?}");
+
+    showing.store(0, Ordering::Relaxed);
+    thread::sleep(Duration::from_millis(200));
+    let started = answer(
+        bridge,
+        "calibration.start",
+        json!({ "camera": "cam0", "target": target }),
+    );
+    let session = started["session"].as_str().unwrap().to_owned();
+    // The graph's first frame: styx.source connects to the camera, then the node says each frame.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let frames = loop {
+        let frames = answer(bridge, "calibration.frames", json!({ "session": session }));
+        if !frames["frame"].is_null() {
+            break frames;
+        }
+        if Instant::now() >= deadline {
+            panic!(
+                "no frame from the calibration graph: {frames}\n{}",
+                run_state(sock, &session)
+            );
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(frames["frame"]["width"], CAMERA.0, "{frames}");
+
+    let mut kept = Vec::new();
+    for view in 0..VIEWS.len() {
+        showing.store(view, Ordering::Relaxed);
+        thread::sleep(Duration::from_millis(300));
+        let captured = answer(bridge, "calibration.capture", json!({ "session": session }));
+        assert_eq!(captured["accepted"], true, "view {view}: {captured}");
+        kept.push(captured["view_id"].as_i64().unwrap());
+    }
+    for id in [kept[1], kept[4]] {
+        let dropped = answer(
+            bridge,
+            "calibration.drop_views",
+            json!({ "session": session, "views": [id] }),
+        );
+        assert!(!dropped.to_string().contains("error"), "{dropped}");
+    }
+    // A solve needs 12 kept views: the two drops leave as many, once the graph has had them.
+    let left = VIEWS.len() - 2;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let frames = answer(bridge, "calibration.frames", json!({ "session": session }));
+        if frames["frame"]["views"] == left {
+            break;
+        }
+        assert!(Instant::now() < deadline, "both drops are kept: {frames}");
+        thread::sleep(Duration::from_millis(100));
+    }
+    let solved = answer(bridge, "calibration.solve", json!({ "session": session }));
+    assert!(
+        solved["calibration"].is_object(),
+        "the views fit a camera: {solved:#}"
+    );
+    let saved = answer(bridge, "calibration.save", json!({ "session": session }));
+    let camera = saved["camera"].as_str().unwrap().to_owned();
+    let got = answer(
+        bridge,
+        "calibration.get",
+        json!({ "camera": camera, "width": CAMERA.0, "height": CAMERA.1 }),
+    );
+    assert!(
+        !got.is_null(),
+        "the saved calibration is read back: {got}; solved {solved}"
+    );
+    answer(bridge, "calibration.reset", json!({ "session": session }));
+    answer(bridge, "calibration.frames", json!({ "session": session }));
+    answer(bridge, "calibration.stop", json!({ "session": session }));
 }
 
 /// Every call, against a board: its answers are what the description says.
@@ -175,12 +561,22 @@ fn every_answer_is_what_board_toml_says() {
         .unwrap();
 
     let shutdown = Arc::new(AtomicBool::new(false));
+    let styx_dir = dir.join("styx");
+    std::fs::create_dir_all(&styx_dir).unwrap();
+    let showing = Arc::new(AtomicUsize::new(0));
+    let camera_socket = styx_dir.join("cam0.isp1.sock");
+    let camera_thread = camera(
+        camera_socket.clone(),
+        Arc::clone(&showing),
+        Arc::clone(&shutdown),
+    );
     let bridge = Bridge::start_at(
         Places {
             orion: board.address(),
-            daedalus_sock: sock,
-            styx_dir: dir.join("styx"),
+            daedalus_sock: sock.clone(),
+            styx_dir,
             settings: dir.join("settings.json"),
+            calibrations: dir.join("calibrations"),
             peers: Vec::new(),
         },
         "0.0.0-test",
@@ -231,20 +627,39 @@ fn every_answer_is_what_board_toml_says() {
     }
 
     // daedalusd: the catalog page by page, then a graph stored, run, looked at, renamed and removed.
-    let mut listed = 0;
+    let mut listed: Vec<String> = Vec::new();
     let mut after = String::new();
     let mut pages = 0;
     loop {
         let page = answer(&bridge, "board.pipeline.catalog", json!({ "after": after }));
         assert!(serde_json::to_vec(&page).unwrap().len() < 48 * 1024);
-        listed += page["nodes"].as_array().unwrap().len();
+        listed.extend(
+            page["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|node| node["id"].as_str().unwrap().to_owned()),
+        );
         pages += 1;
         match page["next"].as_str() {
             Some(next) => after = next.to_owned(),
             None => break,
         }
     }
-    assert_eq!(listed, CATALOG_NODES + 1, "every node once");
+    let distinct: std::collections::BTreeSet<&String> = listed.iter().collect();
+    assert_eq!(distinct.len(), listed.len(), "every node once");
+    let catalog = listed
+        .iter()
+        .filter(|id| id.starts_with("test.catalog."))
+        .count();
+    assert_eq!(catalog, CATALOG_NODES, "every catalog node listed");
+    for id in [
+        "test.conformance.double",
+        "styx.source",
+        "eidos:calibration.camera",
+    ] {
+        assert!(listed.iter().any(|n| n == id), "{id} is listed");
+    }
     assert!(
         pages > 1,
         "the catalog fit in one page: make CATALOG_NODES larger"
@@ -289,7 +704,11 @@ fn every_answer_is_what_board_toml_says() {
         &bridge.call("board.journal.units", json!({})),
     );
 
+    // A camera calibration on the camera stand-in, through Eidos's node.
+    calibrate(&bridge, &showing, &sock, &camera_socket);
+
     shutdown.store(true, Ordering::Relaxed);
+    camera_thread.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -298,8 +717,8 @@ fn every_answer_is_what_board_toml_says() {
 fn answers_with_daedalusd_down_are_what_board_toml_says() {
     let dir = scratch("down");
     let gone = dir.join("no-daedalusd.sock");
-    let pipelines = PipelineBridge::at(gone.clone());
-    let calibration = CalibrationBridge::new(gone, dir.join("styx"));
+    let pipelines = PipelineBridge::at(gone.clone(), dir.join("calibrations"));
+    let calibration = CalibrationBridge::new(gone, dir.join("styx"), dir.join("calibrations"));
     for call in api::CALLS {
         let args = json!({});
         if call.name.starts_with("board.pipeline.") {

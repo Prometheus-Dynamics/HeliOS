@@ -12,7 +12,9 @@
 //!
 //! - The name is made once the board's id is known (the bridge waits for the board's serial fact), and
 //!   if the id changes, the session ends: the old resource's record is removed, so no Lost record is
-//!   left under a name the board no longer has, and the next session offers the new name.
+//!   left under a name the board no longer has, and the next session offers the new name. A session
+//!   also removes the records of names an earlier version or boot gave this board (`device`
+//!   resources on this node under its family's prefix), which nothing else would.
 //! - An output larger than a frame of the session fails that run (Orion finishes it as failed, with its
 //!   size and the limit, `Registration::max_output`), and the session goes on: a call whose answer can
 //!   be large pages it.
@@ -33,7 +35,7 @@ use orion::types::{HlcTimestamp, ResourceName};
 use orion::{Address, Options, Orion, Patience};
 use orion_msg_records::{Offered, ResourceDescription, ResourceRecord};
 use orion_wire::body::encode_fields;
-use orion_wire::{Bytes, List};
+use orion_wire::{Bytes, Decode, List};
 use serde_json::Value;
 
 use crate::api;
@@ -169,6 +171,11 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
         );
     }
     write_record(&orion, &resource, ResourceState::Ready, false)?;
+    for old in remove_old_names(&orion, &board_id, &resource) {
+        served.log_line(&format!(
+            "orion api: {old}, an old name of this board, is removed"
+        ));
+    }
     served.log_line(&format!(
         "orion api: {name}, {} actions, {} topics",
         api::CALLS.len(),
@@ -337,6 +344,44 @@ fn write_record(
         }])
         .map(|_| ())
         .map_err(|err| format!("record {name}: {err}"))
+}
+
+/// Removes the records of this board's old names: a `device` resource on this node under the
+/// board's family (`helios-raze-`) other than `current`, as an earlier version or boot named it,
+/// is left Lost by nothing else. Another family's names (an MCU board on this node's gateway)
+/// are not this board's and stay. The names removed; a store that cannot be read removes none.
+fn remove_old_names(orion: &Orion, board_id: &str, current: &ResourceName) -> Vec<String> {
+    let family = board_id
+        .split_once(':')
+        .map_or(board_id, |(family, _)| family);
+    let prefix = resource_name(&format!("{family}:"));
+    let node = orion.welcomed().node;
+    let Ok(records) = orion.records().get(RecordClass::Resource, &prefix) else {
+        return Vec::new();
+    };
+    let mut removed = Vec::new();
+    for record in records {
+        if record.deleted || record.key == current.as_str() || !record.key.starts_with(&prefix) {
+            continue;
+        }
+        let Ok(found) = ResourceRecord::decode(&record.value) else {
+            continue;
+        };
+        if found.kind != KIND || found.node != node {
+            continue;
+        }
+        let gone = orion.records().put(&[RecordEntry {
+            class: RecordClass::Resource,
+            key: &record.key,
+            stamp: HlcTimestamp::ZERO,
+            deleted: true,
+            value: Bytes(&record.value),
+        }]);
+        if gone.is_ok() {
+            removed.push(record.key);
+        }
+    }
+    removed
 }
 
 fn now_ns() -> u64 {
@@ -549,6 +594,42 @@ mod tests {
             );
             thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Names an earlier version or boot gave this board are removed when it starts; another family's
+    /// name on the same node (an MCU board's) stays.
+    #[test]
+    fn old_names_of_this_board_are_removed_at_start() {
+        let board = TestBoard::start("helios-api-old-names");
+        {
+            let earlier = board.connect("helios-api").unwrap();
+            for old in ["helios-raze-raze-T1", "helios-esp32-c5-147-T9"] {
+                write_record(&earlier, &old.parse().unwrap(), ResourceState::Lost, false).unwrap();
+            }
+        }
+        let atlas = board.connect("atlas").unwrap();
+        wait_for(
+            &atlas,
+            &[
+                ("helios-esp32-c5-147-T9", ResourceState::Lost),
+                ("helios-raze-raze-T1", ResourceState::Lost),
+            ],
+        );
+        let fake = Arc::new(Fake::new(Some(BOARD)));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        spawn(
+            Arc::clone(&fake) as Arc<dyn Served>,
+            board.address(),
+            Arc::clone(&shutdown),
+        );
+        wait_for(
+            &atlas,
+            &[
+                ("helios-esp32-c5-147-T9", ResourceState::Lost),
+                (RESOURCE, ResourceState::Ready),
+            ],
+        );
+        shutdown.store(true, Ordering::Relaxed);
     }
 
     /// The board's id comes late and then changes: nothing is offered before it, and the old name is

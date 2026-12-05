@@ -14,7 +14,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:b26c7e60d1242e5ff5a6b8660fdb092cedcee875663e0c18a7f8c1709d779861"
+digest = "sha256:6e58075a0be414d984fdfdfce1c54ce753da65c346f37051156aba1a99fbd482"
 
 [source."systemcore-helios-api.toolchain.cargo"]
 kind = "download"
@@ -158,8 +158,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "9ca5c35c3b56aeff5e8d3fa0b80b854f461b9d9d"
-commit = "9ca5c35c3b56aeff5e8d3fa0b80b854f461b9d9d"
+ref = "51b190b18ed93654f32ba314942fce95aa3b46fc"
+commit = "51b190b18ed93654f32ba314942fce95aa3b46fc"
 
 [source."systemcore-orion.toolchain.cargo"]
 kind = "download"

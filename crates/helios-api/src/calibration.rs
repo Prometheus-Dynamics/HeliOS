@@ -20,12 +20,12 @@ use std::env;
 use std::fs::{self, File};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use daedalus_client::protocol::{RunId, Severity, StartConfig, StopMode, TypedValue};
-use daedalus_client::{Client, Endpoint, Options, WireType, WireValue};
+use daedalus_client::protocol::{ErrorCode, RunId, Severity, StartConfig, StopMode, TypedValue};
+use daedalus_client::{Client, ClientError, Endpoint, Options, WireType, WireValue};
 use daedalus_graph::{
     EdgeDoc, EdgePolicyDoc, GraphBody, GraphDoc, HostInputPolicy, Lit, LitField, NodeDoc,
     NodeKindDoc, PortRefDoc,
@@ -39,6 +39,8 @@ pub const DEFAULT_DIR: &str = "/data/calibrations";
 const GRAPH_NAME: &str = "calibration";
 /// How long a capture waits for the frame that answers it.
 const CAPTURE_WAIT: Duration = Duration::from_secs(3);
+/// How long one call to daedalusd may take before the answer says it did not.
+const CALL_WAIT: Duration = Duration::from_secs(5);
 /// How long a solve is waited for before the call says it is still running.
 const SOLVE_WAIT: Duration = Duration::from_secs(30);
 
@@ -58,18 +60,26 @@ struct Session {
     capture: String,
     solve_count: u64,
     capture_count: u64,
-    reset_count: u64,
 }
 
+/// The two connections to daedalusd. daedalusd answers one connection's requests in order, and a
+/// feed waits for the run between two ticks, so a feed may wait long. Feeds go on `commands`;
+/// `control` carries only what never waits on the run (peeks, start, stop), so a stuck feed holds
+/// up no other call.
 #[derive(Default)]
 struct Inner {
-    client: Option<Client>,
+    control: Option<Arc<Client>>,
+    commands: Option<Arc<Client>>,
     session: Option<Session>,
 }
 
 pub struct CalibrationBridge {
     sock_path: PathBuf,
     styx_dir: PathBuf,
+    /// The saved calibrations' root ([`dir`] on a board).
+    root: PathBuf,
+    /// Only the session's state and the connections, each taken out and let go at once: no call to
+    /// daedalusd is made while it is held, so no call waits on another.
     inner: Mutex<Inner>,
 }
 
@@ -79,11 +89,19 @@ pub struct Saved {
     pub answer: Value,
 }
 
+/// Which connection a call goes on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Line {
+    Control,
+    Commands,
+}
+
 impl CalibrationBridge {
-    pub fn new(sock_path: PathBuf, styx_dir: PathBuf) -> Self {
+    pub fn new(sock_path: PathBuf, styx_dir: PathBuf, root: PathBuf) -> Self {
         Self {
             sock_path,
             styx_dir,
+            root,
             inner: Mutex::new(Inner::default()),
         }
     }
@@ -101,32 +119,131 @@ impl CalibrationBridge {
             "calibration.drop_views" => self.drop_views(args),
             "calibration.reset" => self.reset(args),
             "calibration.solve" => self.solve(args),
-            "calibration.get" => get(&dir(), &self.styx_dir, args),
+            "calibration.get" => get(&self.root, &self.styx_dir, args),
             "calibration.stop" => self.stop(args),
             _ => Err(format!("`{name}` is not on this board")),
         }
     }
 
-    fn client<'a>(&self, inner: &'a mut Inner) -> Result<&'a Client, String> {
-        if inner.client.is_none() {
-            if !self.sock_path.exists() {
+    /// The connection `line`, made when there is none.
+    fn client(&self, line: Line) -> Result<Arc<Client>, String> {
+        if let Some(client) = slot(&mut self.lock(), line) {
+            return Ok(Arc::clone(client));
+        }
+        if !self.sock_path.exists() {
+            return Err(format!(
+                "calibration needs daedalusd, and {} is not on this board",
+                self.sock_path.display()
+            ));
+        }
+        let opts = Options {
+            reconnect: true,
+            ..Options::default()
+        };
+        let client = Client::connect(Endpoint::Unix(self.sock_path.clone()), opts)
+            .map_err(|e| format!("cannot connect to daedalusd: {e}"))?;
+        let mut inner = self.lock();
+        Ok(Arc::clone(
+            slot(&mut inner, line).get_or_insert(Arc::new(client)),
+        ))
+    }
+
+    /// `call` on the connection `line`, answered within [`CALL_WAIT`]. A call that is not is left
+    /// to finish on its own, and its connection is let go, since what follows it there waits too.
+    fn call<T: Send + 'static>(
+        &self,
+        line: Line,
+        what: &str,
+        call: impl FnOnce(&Client) -> Result<T, String> + Send + 'static,
+    ) -> Result<T, String> {
+        let client = self.client(line)?;
+        let (tx, rx) = mpsc::channel();
+        let calling = Arc::clone(&client);
+        thread::Builder::new()
+            .name("calibration-call".into())
+            .spawn(move || {
+                let _ = tx.send(call(&calling));
+            })
+            .map_err(|e| format!("{what}: {e}"))?;
+        match rx.recv_timeout(CALL_WAIT) {
+            Ok(answer) => answer,
+            Err(_) => {
+                let mut inner = self.lock();
+                let held = slot(&mut inner, line);
+                if held.as_ref().is_some_and(|held| Arc::ptr_eq(held, &client)) {
+                    *held = None;
+                }
+                Err(format!(
+                    "daedalusd did not take {what} within {} s; the calibration graph may be too busy to take commands",
+                    CALL_WAIT.as_secs()
+                ))
+            }
+        }
+    }
+
+    /// A counter command (`solve`, `capture`), on the commands connection.
+    fn feed_counter(&self, run_id: RunId, port: &'static str, count: u64) -> Result<(), String> {
+        self.call(Line::Commands, &format!("`{port}`"), move |client| {
+            client
+                .feed(
+                    run_id,
+                    port,
+                    TypedValue::new(WireType::Scalar(Scalar::U64), WireValue::U64(count)),
+                )
+                .map(|_| ())
+                .map_err(|e| format!("`{port}` did not reach the calibration graph: {e}"))
+        })
+    }
+
+    /// A text output's newest value. A peek reads what the run last gave and never waits on it.
+    fn peek_text(&self, run_id: RunId, port: &str) -> Result<Option<String>, String> {
+        peek_text(&*self.client(Line::Control)?, run_id, port)
+    }
+
+    fn peek_json(&self, run_id: RunId, port: &str) -> Result<Value, String> {
+        Ok(self
+            .peek_text(run_id, port)?
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null))
+    }
+
+    /// Stores and starts the calibration graph: its run's id.
+    fn run_graph(&self, graph: String) -> Result<RunId, String> {
+        self.call(Line::Control, "the calibration graph", move |client| {
+            let diags = client
+                .put_graph(GRAPH_NAME, &graph)
+                .map_err(|e| format!("daedalusd did not take the calibration graph: {e}"))?;
+            if let Some(err) = diags.iter().find(|d| d.severity == Severity::Error) {
                 return Err(format!(
-                    "calibration needs daedalusd, and {} is not on this board",
-                    self.sock_path.display()
+                    "the calibration graph was refused: {}",
+                    err.message
                 ));
             }
-            let opts = Options {
-                reconnect: true,
-                ..Options::default()
-            };
-            let client = Client::connect(Endpoint::Unix(self.sock_path.clone()), opts)
-                .map_err(|e| format!("cannot connect to daedalusd: {e}"))?;
-            inner.client = Some(client);
-        }
-        inner
-            .client
-            .as_ref()
-            .ok_or_else(|| "not connected to daedalusd".into())
+            client
+                .start(
+                    GRAPH_NAME,
+                    StartConfig {
+                        auto_step: true,
+                        ..StartConfig::default()
+                    },
+                )
+                .map_err(|e| format!("the calibration graph did not start: {e}"))
+        })
+    }
+
+    /// Stops a run. One that is gone already is stopped.
+    fn stop_run(&self, run_id: RunId) -> Result<(), String> {
+        self.call(Line::Control, "the stop", move |client| {
+            match client.stop(run_id, StopMode::Immediate) {
+                Ok(_) => Ok(()),
+                Err(ClientError::Service(e))
+                    if matches!(e.code, ErrorCode::Stopped | ErrorCode::UnknownRun) =>
+                {
+                    Ok(())
+                }
+                Err(e) => Err(format!("the calibration graph did not stop: {e}")),
+            }
+        })
     }
 
     fn start(&self, args: &Value) -> Result<Value, String> {
@@ -144,103 +261,90 @@ impl CalibrationBridge {
         }
         let graph = build_calibration_graph_json(&socket, target, &lens, &capture)?;
 
-        let mut inner = self.lock();
-        if let Some(prev) = inner.session.take()
-            && let Some(client) = inner.client.as_ref()
-        {
-            let _ = client.stop(prev.run_id, StopMode::Immediate);
+        let previous = self.lock().session.take();
+        if let Some(prev) = previous {
+            let _ = self.stop_run(prev.run_id);
         }
-        let client = self.client(&mut inner)?;
-        let diags = client
-            .put_graph(GRAPH_NAME, &graph)
-            .map_err(|e| format!("daedalusd did not take the calibration graph: {e}"))?;
-        if let Some(err) = diags.iter().find(|d| d.severity == Severity::Error) {
-            return Err(format!(
-                "the calibration graph was refused: {}",
-                err.message
-            ));
-        }
-        let run_id = client
-            .start(
-                GRAPH_NAME,
-                StartConfig {
-                    auto_step: true,
-                    ..StartConfig::default()
-                },
-            )
-            .map_err(|e| format!("the calibration graph did not start: {e}"))?;
+        let run_id = self.run_graph(graph)?;
         let id = format!("cal-{run_id}");
-        let answer_id = id.clone();
-        let (answer_stream, answer_socket) = (stream.clone(), socket.clone());
-        let answer_lens_capture = (lens, capture.clone());
-        inner.session = Some(Session {
-            id,
+        self.lock().session = Some(Session {
+            id: id.clone(),
             run_id,
-            stream,
-            socket,
-            capture,
+            stream: stream.clone(),
+            socket: socket.clone(),
+            capture: capture.clone(),
             solve_count: 0,
             capture_count: 0,
-            reset_count: 0,
         });
-        drop(inner);
         // A calibration is for one frame size: the camera's, from its first frame.
         let first = self
             .next_frame(run_id, 0, CAPTURE_WAIT)
             .unwrap_or(Value::Null);
         Ok(json!({
-            "session": answer_id,
+            "session": id,
             "width": first["width"],
             "height": first["height"],
-            "camera": answer_stream,
-            "socket": answer_socket,
-            "lens": answer_lens_capture.0,
-            "capture": answer_lens_capture.1,
+            "camera": stream,
+            "socket": socket,
+            "lens": lens,
+            "capture": capture,
         }))
     }
 
     /// The newest frame's state (`eidos:calibration.camera`'s `frame_json`) and the last solve's
     /// result, if any. The UI asks again for the next.
     fn frames(&self, args: &Value) -> Result<Value, String> {
-        let mut inner = self.lock();
-        let (id, run_id) = session_of(&inner, args)?;
-        let client = self.client(&mut inner)?;
-        let frame = peek_json(client, run_id, "frame_json")?;
-        let result = peek_json(client, run_id, "result_json")?;
+        let (id, run_id) = session_of(&self.lock(), args)?;
+        let frame = self.peek_json(run_id, "frame_json")?;
+        let result = self.peek_json(run_id, "result_json")?;
         Ok(json!({ "session": id, "frame": frame, "result": result }))
     }
 
     fn capture(&self, args: &Value) -> Result<Value, String> {
-        let (run_id, before) = {
-            let mut inner = self.lock();
+        let run_id = {
+            let inner = self.lock();
             let (_, run_id) = session_of(&inner, args)?;
-            let session = inner.session.as_mut().expect("checked");
-            if session.capture == "auto" {
+            if inner.session.as_ref().expect("checked").capture == "auto" {
                 return Err("this session keeps views as they come (capture `auto`)".into());
             }
-            session.capture_count += 1;
-            let count = session.capture_count;
-            let client = self.client(&mut inner)?;
-            let before = frame_time(&peek_json(client, run_id, "frame_json")?);
-            feed_counter(client, run_id, "capture", count)?;
-            (run_id, before)
+            run_id
         };
-        // The answer is the next frame's message as the graph gives it: `accepted` with its
-        // `view_id`, or the `reason` none was kept.
-        self.next_frame(run_id, before, CAPTURE_WAIT)
+        // A capture keeps a view of the target, so with none in view there is nothing to keep.
+        let now = self.peek_json(run_id, "frame_json")?;
+        if now["detected"].as_bool() != Some(true) {
+            return Err(no_target(&now));
+        }
+        let count = {
+            let mut inner = self.lock();
+            session_of(&inner, args)?;
+            let session = inner.session.as_mut().expect("checked");
+            session.capture_count += 1;
+            session.capture_count
+        };
+        self.feed_counter(run_id, "capture", count)?;
+        let fed = frame_time(&self.peek_json(run_id, "frame_json")?);
+        // The answer is the message of a frame the capture reached, as the graph gives it:
+        // `accepted` with its `view_id`, or the `reason` none was kept. The first frame after
+        // the feed may be a tick's that read its inputs before it, so one that kept nothing is
+        // followed by the next, whose tick began once that one had ended and so had the capture.
+        let first = self.next_frame(run_id, fed, CAPTURE_WAIT)?;
+        if first["accepted"].as_bool() == Some(true) {
+            return Ok(first);
+        }
+        let answer = self.next_frame(run_id, frame_time(&first), CAPTURE_WAIT)?;
+        if answer["detected"].as_bool() != Some(true) {
+            return Err(no_target(&answer));
+        }
+        Ok(answer)
     }
 
     /// The first frame after `after` (its `timestamp_ns`), asked for until `wait` has passed.
     fn next_frame(&self, run_id: RunId, after: u64, wait: Duration) -> Result<Value, String> {
         let started = Instant::now();
         loop {
-            {
-                let mut inner = self.lock();
-                let client = self.client(&mut inner)?;
-                let frame = peek_json(client, run_id, "frame_json")?;
-                if frame_time(&frame) > after {
-                    return Ok(frame);
-                }
+            let frame = self.peek_json(run_id, "frame_json")?;
+            if frame_time(&frame) > after {
+                return Ok(frame);
             }
             if started.elapsed() >= wait {
                 return Err(format!(
@@ -261,9 +365,7 @@ impl CalibrationBridge {
         if ids.is_empty() {
             return Err("`views` names no view".into());
         }
-        let mut inner = self.lock();
-        let (_, run_id) = session_of(&inner, args)?;
-        let client = self.client(&mut inner)?;
+        let (_, run_id) = session_of(&self.lock(), args)?;
         let value = TypedValue::new(
             WireType::Struct(vec![(
                 "views".to_owned(),
@@ -273,36 +375,60 @@ impl CalibrationBridge {
                 ids.iter().map(|&id| WireValue::I64(id)).collect(),
             )]),
         );
-        client
-            .feed(run_id, "drop_views", value)
-            .map_err(|e| format!("the views were not dropped: {e}"))?;
+        self.call(Line::Commands, "the views to drop", move |client| {
+            client
+                .feed(run_id, "drop_views", value)
+                .map(|_| ())
+                .map_err(|e| format!("the views were not dropped: {e}"))
+        })?;
         Ok(json!({ "dropped": ids }))
     }
 
+    /// Starts the session over: its run is stopped and the graph started again, so its kept views
+    /// and solve are gone. Nothing is fed, so a reset is never held up by a command waiting on the
+    /// run. The session keeps its name.
     fn reset(&self, args: &Value) -> Result<Value, String> {
+        let (id, run_id) = session_of(&self.lock(), args)?;
+        self.stop_run(run_id)?;
+        let run = self.call(Line::Control, "the restart", move |client| {
+            client
+                .start(
+                    GRAPH_NAME,
+                    StartConfig {
+                        auto_step: true,
+                        ..StartConfig::default()
+                    },
+                )
+                .map_err(|e| format!("the calibration graph did not start again: {e}"))
+        })?;
         let mut inner = self.lock();
-        let (_, run_id) = session_of(&inner, args)?;
-        let session = inner.session.as_mut().expect("checked");
-        session.reset_count += 1;
-        let count = session.reset_count;
-        let client = self.client(&mut inner)?;
-        feed_counter(client, run_id, "reset", count)?;
-        Ok(Value::Null)
+        match inner.session.as_mut() {
+            Some(session) if session.id == id => {
+                session.run_id = run;
+                session.solve_count = 0;
+                session.capture_count = 0;
+                Ok(Value::Null)
+            }
+            // Stopped or started over while this reset ran: the new run is not the session's.
+            _ => {
+                drop(inner);
+                let _ = self.stop_run(run);
+                Err(format!("`{id}` ended while it was being reset"))
+            }
+        }
     }
 
     /// Asks for a solve and gives its result (the report, and the calibration when it fitted).
     fn solve(&self, args: &Value) -> Result<Value, String> {
-        let (run_id, before) = {
+        let (run_id, count) = {
             let mut inner = self.lock();
             let (_, run_id) = session_of(&inner, args)?;
             let session = inner.session.as_mut().expect("checked");
             session.solve_count += 1;
-            let count = session.solve_count;
-            let client = self.client(&mut inner)?;
-            let before = peek_text(client, run_id, "result_json")?;
-            feed_counter(client, run_id, "solve", count)?;
-            (run_id, before)
+            (run_id, session.solve_count)
         };
+        let before = self.peek_text(run_id, "result_json")?;
+        self.feed_counter(run_id, "solve", count)?;
         // The solve runs off the frame path: the frames say `solving` while it does, and the
         // result changes when it ends. A solve too short to be seen is over once frames go on
         // without it.
@@ -310,14 +436,8 @@ impl CalibrationBridge {
         let mut seen_solving = false;
         let mut quiet_since: Option<Instant> = None;
         loop {
-            let (frame, result) = {
-                let mut inner = self.lock();
-                let client = self.client(&mut inner)?;
-                (
-                    peek_json(client, run_id, "frame_json")?,
-                    peek_text(client, run_id, "result_json")?,
-                )
-            };
+            let frame = self.peek_json(run_id, "frame_json")?;
+            let result = self.peek_text(run_id, "result_json")?;
             let solving = frame["solving"].as_bool() == Some(true);
             seen_solving |= solving;
             if !solving {
@@ -344,32 +464,49 @@ impl CalibrationBridge {
 
     /// `calibration.save`: writes the last solve's calibration for its stream and resolution.
     pub fn save(&self, args: &Value) -> Result<Saved, String> {
-        let (result, stream) = {
-            let mut inner = self.lock();
+        let (run_id, stream) = {
+            let inner = self.lock();
             let (_, run_id) = session_of(&inner, args)?;
-            let stream = inner.session.as_ref().expect("checked").stream.clone();
-            let client = self.client(&mut inner)?;
-            (peek_json(client, run_id, "result_json")?, stream)
+            (
+                run_id,
+                inner.session.as_ref().expect("checked").stream.clone(),
+            )
         };
+        let result = self.peek_json(run_id, "result_json")?;
         let force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
-        let path = save_result(&dir(), &stream, &result, force)?;
+        let path = save_result(&self.root, &stream, &result, force)?;
         Ok(Saved {
             answer: json!({ "camera": stream, "path": path.display().to_string() }),
             stream,
         })
     }
 
+    /// Ends the session here at once, whatever else is running, then stops its run.
     fn stop(&self, args: &Value) -> Result<Value, String> {
-        let mut inner = self.lock();
-        session_of(&inner, args)?;
-        let session = inner.session.take().expect("checked");
-        if let Some(client) = inner.client.as_ref() {
-            client
-                .stop(session.run_id, StopMode::Immediate)
-                .map_err(|e| format!("the calibration graph did not stop: {e}"))?;
-        }
+        let session = {
+            let mut inner = self.lock();
+            session_of(&inner, args)?;
+            inner.session.take().expect("checked")
+        };
+        self.stop_run(session.run_id)?;
         Ok(json!({ "stopped": session.id, "camera": session.stream, "socket": session.socket }))
     }
+}
+
+/// The connection `line` is held in.
+fn slot(inner: &mut Inner, line: Line) -> &mut Option<Arc<Client>> {
+    match line {
+        Line::Control => &mut inner.control,
+        Line::Commands => &mut inner.commands,
+    }
+}
+
+/// A capture's refusal when the frame shows no target, in the frame's words.
+fn no_target(frame: &Value) -> String {
+    let why = frame["reason"].as_str().unwrap_or("not_detected");
+    format!(
+        "no calibration target in view (the frame says `{why}`): capture once calibration.frames shows it detected"
+    )
 }
 
 /// The session `args` names, checked against the one running.
@@ -566,9 +703,14 @@ pub fn build_calibration_graph_json(
     );
 
     let mut edges = vec![edge(1, "frame", 2, "frame")];
-    for command in ["solve", "capture", "reset", "drop_views"] {
+    for command in ["solve", "capture", "reset"] {
         edges.push(edge(0, command, 2, command));
     }
+    // Each drop is its own: two given within one tick both reach the node, a tick apart.
+    edges.push(EdgeDoc {
+        policy: EdgePolicyDoc::Fifo,
+        ..edge(0, "drop_views", 2, "drop_views")
+    });
     for out in ["frame_json", "result_json"] {
         edges.push(edge(2, out, 0, out));
     }
@@ -579,17 +721,6 @@ pub fn build_calibration_graph_json(
     })
     .to_json()
     .map_err(|e| format!("the calibration graph could not be written: {e}"))
-}
-
-fn feed_counter(client: &Client, run_id: RunId, port: &str, count: u64) -> Result<(), String> {
-    client
-        .feed(
-            run_id,
-            port,
-            TypedValue::new(WireType::Scalar(Scalar::U64), WireValue::U64(count)),
-        )
-        .map(|_| ())
-        .map_err(|e| format!("`{port}` did not reach the calibration graph: {e}"))
 }
 
 /// A text output's newest value (an optional text's, when it has one).
@@ -606,12 +737,6 @@ fn text_of(value: WireValue) -> Option<String> {
         WireValue::Optional(Some(inner)) => text_of(*inner),
         _ => None,
     }
-}
-
-fn peek_json(client: &Client, run_id: RunId, port: &str) -> Result<Value, String> {
-    Ok(peek_text(client, run_id, port)?
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or(Value::Null))
 }
 
 fn frame_time(frame: &Value) -> u64 {
@@ -853,7 +978,8 @@ mod tests {
 
     /// The calibration graph's `drop_views` input, as this module declares it, run on a Daedalus
     /// host with a stand-in for `eidos:calibration.camera` that counts the ids it is given: every
-    /// drop reaches the node. Held, the second drop never did (Eidos c573d4d7).
+    /// drop reaches the node. Held, the second drop never did (Eidos c573d4d7). Two given within
+    /// one tick (latest-only lost the first) are the conformance test's, over daedalusd.
     mod drop_views_reaches_the_node {
         use std::sync::Arc;
 
@@ -926,7 +1052,14 @@ mod tests {
                     EdgeDoc {
                         from: port(0, "drop_views"),
                         to: port(1, "drop_views"),
-                        policy: EdgePolicyDoc::LatestOnly,
+                        policy: built
+                            .graph
+                            .edges
+                            .iter()
+                            .find(|e| e.from.node == 0 && e.from.port == "drop_views")
+                            .unwrap()
+                            .policy
+                            .clone(),
                     },
                     EdgeDoc {
                         from: port(1, "dropped"),

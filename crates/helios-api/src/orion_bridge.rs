@@ -232,6 +232,8 @@ pub struct Places {
     pub styx_dir: PathBuf,
     /// Where the settings are kept.
     pub settings: PathBuf,
+    /// Where saved calibrations are kept.
+    pub calibrations: PathBuf,
     /// Other boards' Orion, to watch from the start.
     pub peers: Vec<String>,
 }
@@ -266,6 +268,7 @@ impl Places {
             daedalus_sock,
             styx_dir: PathBuf::from(crate::pipeline_bridge::STYX_CAMERA_DIR),
             settings: crate::settings_store::path(),
+            calibrations: crate::calibration::dir(),
             peers,
         }
     }
@@ -315,7 +318,11 @@ impl Bridge {
         }
 
         let (local_tx, local_rx) = mpsc::channel();
-        let pipelines = PipelineBridge::start(places.daedalus_sock.clone(), Arc::clone(&shutdown));
+        let pipelines = PipelineBridge::start(
+            places.daedalus_sock.clone(),
+            places.calibrations.clone(),
+            Arc::clone(&shutdown),
+        );
         let bridge = Arc::new(Self {
             version: version.to_owned(),
             feed: Arc::clone(&feed),
@@ -330,6 +337,7 @@ impl Bridge {
             calibration: crate::calibration::CalibrationBridge::new(
                 places.daedalus_sock,
                 places.styx_dir,
+                places.calibrations,
             ),
             shutdown: Arc::clone(&shutdown),
         });

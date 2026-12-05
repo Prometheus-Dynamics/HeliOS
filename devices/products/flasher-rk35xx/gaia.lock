@@ -108,8 +108,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."flasher-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "9ca5c35c3b56aeff5e8d3fa0b80b854f461b9d9d"
-commit = "9ca5c35c3b56aeff5e8d3fa0b80b854f461b9d9d"
+ref = "51b190b18ed93654f32ba314942fce95aa3b46fc"
+commit = "51b190b18ed93654f32ba314942fce95aa3b46fc"
 
 [source."flasher-orion.toolchain.cargo"]
 kind = "download"

@@ -8,7 +8,7 @@ description = "Styx native Daedalus source plugin (libstyx_daedalus_source.so, g
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "d9686537cb83d23c4cc124dc6c8f6e7b19fb9d8a"  # Styx next on Orion 9ca5c35c, Lemnos 5f54787b, Daedalus 567bbc52 (coordinator, round 6, 2026-12-05); before: abc3f957
+ref = "aa7ea16930668d4f74bc461e5b6a7732970361c0"  # Styx next on Orion 51b190b1, Lemnos 5f54787b, Daedalus 169ee56d (coordinator, round 7, 2026-12-05); before: d9686537
 
 [sources.toolchain]
 rust = "1.100.1"

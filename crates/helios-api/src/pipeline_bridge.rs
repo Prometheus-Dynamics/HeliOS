@@ -46,14 +46,20 @@ struct Inner {
 
 pub struct PipelineBridge {
     sock_path: PathBuf,
+    /// The saved calibrations' root: the tag graph takes its camera's newest.
+    calibrations: PathBuf,
     inner: Mutex<Inner>,
     cached_live: Mutex<Option<Value>>,
 }
 
 impl PipelineBridge {
     /// The bridge to daedalusd at `sock_path`, with its poller of the live tags.
-    pub fn start(sock_path: PathBuf, shutdown: Arc<AtomicBool>) -> Arc<Self> {
-        let bridge = Self::at(sock_path);
+    pub fn start(
+        sock_path: PathBuf,
+        calibrations: PathBuf,
+        shutdown: Arc<AtomicBool>,
+    ) -> Arc<Self> {
+        let bridge = Self::at(sock_path, calibrations);
         let poller = Arc::clone(&bridge);
         let _ = thread::Builder::new()
             .name("helios-daedalus-poller".into())
@@ -62,9 +68,10 @@ impl PipelineBridge {
     }
 
     /// The bridge to daedalusd at `sock_path`, without the poller.
-    pub fn at(sock_path: PathBuf) -> Arc<Self> {
+    pub fn at(sock_path: PathBuf, calibrations: PathBuf) -> Arc<Self> {
         Arc::new(Self {
             sock_path,
+            calibrations,
             inner: Mutex::new(Inner::default()),
             cached_live: Mutex::new(None),
         })
@@ -199,7 +206,7 @@ impl PipelineBridge {
             tracked,
             pyramid_level,
             tag_size_m,
-            camera_lit(socket),
+            camera_lit(&self.calibrations, socket),
         )?;
 
         if let Some(prev) = inner.active.take()
@@ -711,13 +718,10 @@ fn normalize_family(raw: &str) -> String {
 
 /// The tag detector's camera for `socket`: the newest calibration saved for its stream
 /// (calibration.rs), else the nominal one.
-fn camera_lit(socket: &str) -> Lit {
-    crate::calibration::newest(
-        &crate::calibration::dir(),
-        &crate::calibration::stream_of(socket),
-    )
-    .and_then(|saved| crate::calibration::calibration_lit(&saved))
-    .unwrap_or_else(|| default_camera_lit(socket))
+fn camera_lit(calibrations: &std::path::Path, socket: &str) -> Lit {
+    crate::calibration::newest(calibrations, &crate::calibration::stream_of(socket))
+        .and_then(|saved| crate::calibration::calibration_lit(&saved))
+        .unwrap_or_else(|| default_camera_lit(socket))
 }
 
 fn default_camera_lit(socket: &str) -> Lit {
