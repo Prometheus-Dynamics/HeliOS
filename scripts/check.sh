@@ -10,7 +10,8 @@
 #                                    the `esp` toolchain
 #
 # Builds go to $CARGO_TARGET_DIR when set, else to /mnt/nvme-wd/helios/target when that exists, else to
-# cargo's default. Everything runs at nice 10.
+# cargo's default. Everything runs at the lowest CPU and disk priority (nice 19, idle I/O class) with at
+# most 6 jobs ($CARGO_BUILD_JOBS to change it): the machine is shared.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -20,12 +21,13 @@ die() { echo "check: $*" >&2; exit 1; }
 if [[ -z ${CARGO_TARGET_DIR:-} && -d /mnt/nvme-wd/helios/target ]]; then
   export CARGO_TARGET_DIR=/mnt/nvme-wd/helios/target
 fi
-run() { echo "check: $*" >&2; nice -n 10 "$@"; }
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6}
+run() { echo "check: $*" >&2; nice -n 19 ionice -c 3 "$@"; }
 
 lane_api() {
   run cargo fmt --all --check
   run cargo clippy --workspace --all-targets --locked -- -D warnings
-  run cargo test --workspace --locked
+  run cargo test --workspace --locked -- --test-threads="$CARGO_BUILD_JOBS"
 }
 
 lane_devices() {

@@ -18,8 +18,10 @@ the one UI, and its web build is what a board serves; Daedalus runs graphs as a 
 - `scripts/check.sh` is the check, by lane: `api` (format, clippy with warnings as errors, tests),
   `devices` (`scripts/check-devices.sh`), `boards` (each firmware crate for its target). Run the
   lanes your change touches; docs-only changes need none. A local pass is what a landing needs.
-- Heavy work runs at nice 10 with its target under `/mnt/nvme-wd/helios/` (`scripts/check.sh` does
-  both). Never a shared `target/`.
+- Heavy work runs at the lowest priority (`nice -n 19 ionice -c 3`), with at most 6 jobs, one
+  build at a time, and its target under `/mnt/nvme-wd/helios/` (`scripts/check.sh` does all of
+  it). Never a shared `target/`. For `boards/`, check the firmware you changed
+  (`scripts/check.sh boards CRATE`), all of them only for shared code.
 - A dependency on another repo of the stack is a git pin, never a path outside this repository.
   `boards/Cargo.toml` holds the firmware's pins in one place; `devices/` holds each component's.
 - A change to `devices/` that alters what a product's lock holds needs
