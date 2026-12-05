@@ -134,6 +134,12 @@ impl CalibrationBridge {
         let target = target_lit(args.get("target").unwrap_or(&Value::Null))?;
         let lens = choice(args, "lens", "auto", &["auto", "pinhole", "fisheye"])?;
         let capture = choice(args, "capture", "manual", &["manual", "auto"])?;
+        if args.get("preview").and_then(Value::as_bool) == Some(true) {
+            return Err(
+                "this board does not stream the calibration preview frame yet; draw `boards` from calibration.frames"
+                    .into(),
+            );
+        }
         let graph = build_calibration_graph_json(&socket, target, &lens, &capture)?;
 
         let mut inner = self.lock();
@@ -162,13 +168,9 @@ impl CalibrationBridge {
             )
             .map_err(|e| format!("the calibration graph did not start: {e}"))?;
         let id = format!("cal-{run_id}");
-        let answer = json!({
-            "session": id,
-            "camera": stream,
-            "socket": socket,
-            "lens": lens,
-            "capture": capture,
-        });
+        let answer_id = id.clone();
+        let (answer_stream, answer_socket) = (stream.clone(), socket.clone());
+        let answer_lens_capture = (lens, capture.clone());
         inner.session = Some(Session {
             id,
             run_id,
@@ -179,7 +181,20 @@ impl CalibrationBridge {
             capture_count: 0,
             reset_count: 0,
         });
-        Ok(answer)
+        drop(inner);
+        // A calibration is for one frame size: the camera's, from its first frame.
+        let first = self
+            .next_frame(run_id, 0, CAPTURE_WAIT)
+            .unwrap_or(Value::Null);
+        Ok(json!({
+            "session": answer_id,
+            "width": first["width"],
+            "height": first["height"],
+            "camera": answer_stream,
+            "socket": answer_socket,
+            "lens": answer_lens_capture.0,
+            "capture": answer_lens_capture.1,
+        }))
     }
 
     /// The newest frame's state (`eidos:calibration.camera`'s `frame_json`) and the last solve's
@@ -208,13 +223,9 @@ impl CalibrationBridge {
             feed_counter(client, run_id, "capture", count)?;
             (run_id, before)
         };
-        let frame = self.next_frame(run_id, before, CAPTURE_WAIT)?;
-        if frame["accepted"].as_bool() == Some(true) {
-            Ok(json!({ "view_id": frame["view_id"], "views": frame["views"] }))
-        } else {
-            let reason = frame["reason"].as_str().unwrap_or("not acceptable");
-            Err(format!("no view was kept: {reason}"))
-        }
+        // The answer is the next frame's message as the graph gives it: `accepted` with its
+        // `view_id`, or the `reason` none was kept.
+        self.next_frame(run_id, before, CAPTURE_WAIT)
     }
 
     /// The first frame after `after` (its `timestamp_ns`), asked for until `wait` has passed.
@@ -241,12 +252,12 @@ impl CalibrationBridge {
 
     fn drop_views(&self, args: &Value) -> Result<Value, String> {
         let ids: Vec<i64> = args
-            .get("ids")
+            .get("views")
             .and_then(Value::as_array)
             .map(|ids| ids.iter().filter_map(Value::as_i64).collect())
             .unwrap_or_default();
         if ids.is_empty() {
-            return Err("`ids` names no view".into());
+            return Err("`views` names no view".into());
         }
         let mut inner = self.lock();
         let (_, run_id) = session_of(&inner, args)?;
@@ -677,7 +688,7 @@ pub fn newest(root: &Path, stream: &str) -> Option<Value> {
 }
 
 /// `calibration.get`: the saved calibration of a camera (a stream, or a camera whose stream is
-/// found as `calibration.start` finds it) at `resolution` (`640x400`), or its newest.
+/// found as `calibration.start` finds it) at `width` x `height`, or its newest when they are 0.
 fn get(root: &Path, styx_dir: &Path, args: &Value) -> Result<Value, String> {
     let camera = text(args, "camera");
     let stream = if !camera.is_empty() && root.join(&camera).is_dir() {
@@ -685,36 +696,28 @@ fn get(root: &Path, styx_dir: &Path, args: &Value) -> Result<Value, String> {
     } else {
         stream_of(&resolve_socket(styx_dir, &camera)?)
     };
-    let resolution = text(args, "resolution");
-    let calibration = if resolution.is_empty() {
+    let size = |key: &str| args.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let (width, height) = (size("width"), size("height"));
+    let calibration = if width == 0 && height == 0 {
         newest(root, &stream)
     } else {
-        if !resolution
-            .split_once('x')
-            .is_some_and(|(w, h)| w.parse::<u32>().is_ok() && h.parse::<u32>().is_ok())
-        {
-            return Err(format!("`{resolution}` is not WIDTHxHEIGHT"));
-        }
-        fs::read(root.join(&stream).join(format!("{resolution}.json")))
+        fs::read(root.join(&stream).join(format!("{width}x{height}.json")))
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
     };
     let calibration = calibration.ok_or_else(|| {
-        format!(
-            "no calibration is saved for `{stream}`{}",
-            if resolution.is_empty() {
-                String::new()
-            } else {
-                format!(" at {resolution}")
-            }
-        )
+        if width == 0 && height == 0 {
+            format!("no calibration is saved for `{stream}`")
+        } else {
+            format!("no calibration is saved for `{stream}` at {width}x{height}")
+        }
     })?;
-    let resolution = format!(
-        "{}x{}",
-        calibration["width"].as_u64().unwrap_or(0),
-        calibration["height"].as_u64().unwrap_or(0)
-    );
-    Ok(json!({ "camera": stream, "resolution": resolution, "calibration": calibration }))
+    Ok(json!({
+        "camera": stream,
+        "width": calibration["width"],
+        "height": calibration["height"],
+        "calibration": calibration,
+    }))
 }
 
 #[cfg(test)]
@@ -816,16 +819,19 @@ mod tests {
         let got = get(
             &root,
             &root,
-            &json!({ "camera": "cam0.isp1", "resolution": "640x400" }),
+            &json!({ "camera": "cam0.isp1", "width": 640, "height": 400 }),
         )
         .unwrap();
-        assert_eq!(got["resolution"], "640x400");
+        assert_eq!(
+            (got["width"].as_u64(), got["height"].as_u64()),
+            (Some(640), Some(400))
+        );
         assert_eq!(got["calibration"], calibration);
         assert!(
             get(
                 &root,
                 &root,
-                &json!({ "camera": "cam0.isp1", "resolution": "1280x800" })
+                &json!({ "camera": "cam0.isp1", "width": 1280, "height": 800 })
             )
             .is_err()
         );

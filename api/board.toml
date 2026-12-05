@@ -170,8 +170,8 @@ ok = "journal_units"
 [[call]]
 name = "calibration.start"
 module = "calibration"
-summary = "Starts a calibration session on `camera` (a stream like `cam0.isp1`, or a camera, whose stream the tag graph uses is taken; empty: the first camera) for `target` (eidos:calibration_target: kind chessboard, charuco or tags, and its sizes); lens auto, pinhole or fisheye; capture manual or auto. Stops the session before"
-args = [{ name = "camera", type = "string", default = "" }, { name = "target", type = "json" }, { name = "lens", type = "string", default = "auto" }, { name = "capture", type = "string", default = "manual" }]
+summary = "Starts a calibration session on `camera` (a stream like `cam0.isp1`, or a camera, whose stream the tag graph uses is taken; empty: the first camera) for `target` (eidos:calibration_target: kind chessboard, charuco or tags, and its sizes); lens auto, pinhole or fisheye; capture manual or auto. Stops the session before. Answers the camera's frame size (a calibration is for one size). Eidos docs/calibration-session.md has the payloads"
+args = [{ name = "camera", type = "string", default = "" }, { name = "target", type = "json" }, { name = "lens", type = "string", default = "auto" }, { name = "capture", type = "string", default = "manual" }, { name = "preview", type = "bool", default = "false" }]
 ok = "calibration_session"
 
 [[call]]
@@ -184,15 +184,15 @@ ok = "calibration_frames"
 [[call]]
 name = "calibration.capture"
 module = "calibration"
-summary = "Keeps the next frame's views (capture manual): their first view id, or the reason none was kept"
+summary = "Keeps the next frame's views (capture manual); the answer is that frame's message, as calibration.frames gives it: `accepted` with its `view_id`, or the `reason` none was kept"
 args = [{ name = "session", type = "string", default = "" }]
-ok = "calibration_view"
+ok = "json"
 
 [[call]]
 name = "calibration.drop_views"
 module = "calibration"
-summary = "Drops the kept views `ids`"
-args = [{ name = "session", type = "string", default = "" }, { name = "ids", type = "[u32]" }]
+summary = "Drops the kept views `views` (their ids)"
+args = [{ name = "session", type = "string", default = "" }, { name = "views", type = "[u32]" }]
 ok = "calibration_dropped"
 
 [[call]]
@@ -219,8 +219,8 @@ ok = "calibration_saved"
 [[call]]
 name = "calibration.get"
 module = "calibration"
-summary = "A saved calibration of `camera` (a stream or a camera) at `resolution` (WIDTHxHEIGHT; empty: the newest)"
-args = [{ name = "camera", type = "string", default = "" }, { name = "resolution", type = "string", default = "" }]
+summary = "A saved calibration (eidos:camera_calibration) of `camera` (a stream or a camera) at `width` x `height` (0 and 0: the newest)"
+args = [{ name = "camera", type = "string", default = "" }, { name = "width", type = "u32", default = "0" }, { name = "height", type = "u32", default = "0" }]
 ok = "calibration_file"
 
 [[call]]
@@ -577,13 +577,10 @@ fields = [{ name = "entries", type = "[journal_entry]" }, { name = "cursor", typ
 fields = [{ name = "units", type = "[string]" }]
 
 [shape.calibration_session]
-fields = [{ name = "session", type = "string" }, { name = "camera", type = "string" }, { name = "socket", type = "string" }, { name = "lens", type = "string" }, { name = "capture", type = "string" }]
+fields = [{ name = "session", type = "string" }, { name = "width", type = "?u32" }, { name = "height", type = "?u32" }, { name = "camera", type = "string" }, { name = "socket", type = "string" }, { name = "lens", type = "string" }, { name = "capture", type = "string" }]
 
 [shape.calibration_frames]
 fields = [{ name = "session", type = "string" }, { name = "frame", type = "json" }, { name = "result", type = "json" }]
-
-[shape.calibration_view]
-fields = [{ name = "view_id", type = "?u32" }, { name = "views", type = "?u32" }]
 
 [shape.calibration_dropped]
 fields = [{ name = "dropped", type = "[u32]" }]
@@ -592,7 +589,7 @@ fields = [{ name = "dropped", type = "[u32]" }]
 fields = [{ name = "camera", type = "string" }, { name = "path", type = "string" }, { name = "tag_graph", type = "string" }]
 
 [shape.calibration_file]
-fields = [{ name = "camera", type = "string" }, { name = "resolution", type = "string" }, { name = "calibration", type = "json" }]
+fields = [{ name = "camera", type = "string" }, { name = "width", type = "u32" }, { name = "height", type = "u32" }, { name = "calibration", type = "json" }]
 
 [shape.calibration_stopped]
 fields = [{ name = "stopped", type = "string" }, { name = "camera", type = "string" }, { name = "socket", type = "string" }]

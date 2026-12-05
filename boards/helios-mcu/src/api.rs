@@ -301,7 +301,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "calibration.start",
         module: Module::Calibration,
-        summary: "Starts a calibration session on `camera` (a stream like `cam0.isp1`, or a camera, whose stream the tag graph uses is taken; empty: the first camera) for `target` (eidos:calibration_target: kind chessboard, charuco or tags, and its sizes); lens auto, pinhole or fisheye; capture manual or auto. Stops the session before",
+        summary: "Starts a calibration session on `camera` (a stream like `cam0.isp1`, or a camera, whose stream the tag graph uses is taken; empty: the first camera) for `target` (eidos:calibration_target: kind chessboard, charuco or tags, and its sizes); lens auto, pinhole or fisheye; capture manual or auto. Stops the session before. Answers the camera's frame size (a calibration is for one size). Eidos docs/calibration-session.md has the payloads",
         args: &[
             Arg {
                 name: "camera",
@@ -323,6 +323,11 @@ pub const CALLS: &[Call] = &[
                 ty: "string",
                 default: Some("manual"),
             },
+            Arg {
+                name: "preview",
+                ty: "bool",
+                default: Some("false"),
+            },
         ],
         ok: "calibration_session",
     },
@@ -340,18 +345,18 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "calibration.capture",
         module: Module::Calibration,
-        summary: "Keeps the next frame's views (capture manual): their first view id, or the reason none was kept",
+        summary: "Keeps the next frame's views (capture manual); the answer is that frame's message, as calibration.frames gives it: `accepted` with its `view_id`, or the `reason` none was kept",
         args: &[Arg {
             name: "session",
             ty: "string",
             default: Some(""),
         }],
-        ok: "calibration_view",
+        ok: "json",
     },
     Call {
         name: "calibration.drop_views",
         module: Module::Calibration,
-        summary: "Drops the kept views `ids`",
+        summary: "Drops the kept views `views` (their ids)",
         args: &[
             Arg {
                 name: "session",
@@ -359,7 +364,7 @@ pub const CALLS: &[Call] = &[
                 default: Some(""),
             },
             Arg {
-                name: "ids",
+                name: "views",
                 ty: "[u32]",
                 default: None,
             },
@@ -409,7 +414,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "calibration.get",
         module: Module::Calibration,
-        summary: "A saved calibration of `camera` (a stream or a camera) at `resolution` (WIDTHxHEIGHT; empty: the newest)",
+        summary: "A saved calibration (eidos:camera_calibration) of `camera` (a stream or a camera) at `width` x `height` (0 and 0: the newest)",
         args: &[
             Arg {
                 name: "camera",
@@ -417,9 +422,14 @@ pub const CALLS: &[Call] = &[
                 default: Some(""),
             },
             Arg {
-                name: "resolution",
-                ty: "string",
-                default: Some(""),
+                name: "width",
+                ty: "u32",
+                default: Some("0"),
+            },
+            Arg {
+                name: "height",
+                ty: "u32",
+                default: Some("0"),
             },
         ],
         ok: "calibration_file",
@@ -1096,8 +1106,12 @@ pub const SHAPES: &[Shape] = &[
                 ty: "string",
             },
             Field {
-                name: "resolution",
-                ty: "string",
+                name: "width",
+                ty: "u32",
+            },
+            Field {
+                name: "height",
+                ty: "u32",
             },
             Field {
                 name: "calibration",
@@ -1147,6 +1161,14 @@ pub const SHAPES: &[Shape] = &[
                 ty: "string",
             },
             Field {
+                name: "width",
+                ty: "?u32",
+            },
+            Field {
+                name: "height",
+                ty: "?u32",
+            },
+            Field {
                 name: "camera",
                 ty: "string",
             },
@@ -1178,19 +1200,6 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "socket",
                 ty: "string",
-            },
-        ],
-    },
-    Shape {
-        name: "calibration_view",
-        fields: &[
-            Field {
-                name: "view_id",
-                ty: "?u32",
-            },
-            Field {
-                name: "views",
-                ty: "?u32",
             },
         ],
     },
