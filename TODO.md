@@ -1,34 +1,51 @@
-# HeliOS `next` Roadmap
+# HeliOS `next`
 
-Ground-up rebuild checklist for `HeliOS next` (legacy reference preserved on `archive/pre-groundup-next`).
+What is done, and what is next. An item marked done on a board was run there by the team that
+built it.
 
-## Wave 0 — OS & Firmware Home Consolidation + Baseline Raze Image
-- [x] Reset `next` to a clean Cargo workspace (`edition = "2024"`, `resolver = "3"`)
-- [x] Implement zero-dependency `helios-api` shell (`/`, `/health`, `/v1/info`, `404`, clean `SIGTERM`/`SIGINT`)
-- [x] Verify static `aarch64-unknown-linux-musl` release binary build and footprint
-- [x] Consolidate all Gaia Linux OS & flasher recipes (`devices/`) and standalone recipe validation/build scripts (`scripts/`) into HeliOS
-- [x] Consolidate Waveshare ESP32 bare-metal board firmwares (`boards/`, `QIO 80MHz` `espflash.toml`) cleanly isolated from the Linux Cargo workspace
-- [x] Package `helios-api` alongside Lemnos, Orion, Styx, Daedalus, and Eidos in `devices/products/helios-raze`
-- [ ] Boot `helios-raze` baseline image on Raze hardware and verify `/health` and `/v1/info` on `:5800`
+## Wave 0: the OS and firmware home, and a baseline Raze image
+- [x] A clean Cargo workspace with `helios-api` as its only crate
+- [x] `helios-api` shell: `/`, `/health`, `/v1/info`, clean `SIGTERM`/`SIGINT`
+- [x] Static `aarch64-unknown-linux-musl` release binary
+- [x] All Gaia recipes (`devices/`) and their check and build scripts (`scripts/`) in HeliOS
+- [x] The MCU firmware (`boards/`) in HeliOS, outside the Linux workspace
+- [x] `helios-api` packaged with Lemnos, Orion, Styx, Daedalus and Eidos in `helios-raze`
+- [x] `helios-raze` booted on a Raze, `/health` and `/v1/info` answering on `:5800`
 
-## Wave 1 — Seam 1 Execution (Option A: Pure `daedalusd` + `foreign_types` Plugins)
-- [x] Finalize **Seam 1 = Option A** (pure `daedalusd` + `foreign_types` `cdylib` plugins; no separate `helios-visiond`) in `docs/architecture.md`
-- [ ] Wire live Styx camera capture -> `daedalusd` graph -> Eidos `cdylib` plugin (Seam 2) with zero-copy `styx:frame` handles
-- [ ] Validate end-to-end `daedalus.*` and `styx.*` control & telemetry over Orion on Raze
+## Wave 1: `daedalusd` hosts the vision graphs
+- [x] `daedalusd` with plugins is the vision host; no HeliOS vision daemon (`docs/architecture.md`)
+- [x] Live Styx capture into a `daedalusd` graph into the Eidos plugin, on a Raze
+- [x] Styx control and telemetry over Orion (`styx.*`: preview to 120 fps, live `styx.set_preview`, camera controls)
+- [ ] `daedalusd` control over Orion (`daedalus.*`); `helios-api` uses `daedalusd`'s own socket today
 
-## Wave 2 — Orion-Native Vision Domain Glue & Robot Integration
-- [ ] Camera & pipeline CRUD backed by versioned Daedalus `GraphDoc` documents (`requires` validated) over Orion (`daedalus.*`, `helios.*`)
-- [ ] Connect `helios-api` thin domain glue to the universal Orion bus (`lemnos.*`, `styx.*`, `daedalus.*`, `orion.*`, `helios.*`)
-- [ ] Wire live runtime NT4 telemetry & pose publishing through Orion (Seam 4)
-- [ ] Support both client-side overlay metadata and burned-in overlay streams (Seam 5)
-- [ ] Calibration workflow (camera intrinsics, extrinsics, IMU)
+## Wave 2: the vision glue and the robot
+- [x] `helios-api` on the Orion bus: board info, telemetry at 30 Hz, actions, slots, LED ring and locate, files, logs
+- [x] Live NT4 and hostname settings through Orion (`board.nt4.*`, `board.hostname.*`)
+- [x] Several boards in one page (peers found through Orion) and SystemCore support
+- [x] AprilTag pipeline on `daedalusd` started and tuned from the UI (`board.pipeline.*`), detections and poses to the UI
+- [ ] Pipelines as stored, versioned graph documents: `requires` filled and checked, more than the one AprilTag graph
+- [ ] Poses published to NT4 through Orion
+- [ ] Burned-in overlay stream (the UI already draws its own from the detections)
+- [ ] Calibration: intrinsics, extrinsics, IMU; the AprilTag graph uses nominal lens numbers until then
 
-## Wave 3 — Atlas Unified Web UI Hosting
-- [ ] Host the shared Atlas Web UI static bundle from `helios-api` (`:5800`), talking directly to Orion WS (Seam 3)
-- [ ] Live camera stream view with client-side & burned-in overlay toggle
-- [ ] Pipeline graph editor & node profiler powered by Daedalus `explain_plan`
-- [ ] Static asset packaging into the `helios-raze` Gaia OS image
+## Wave 3: Atlas's web UI on the board
+- [x] `helios-api` serves the Atlas web UI (`:5800`; `:5808` on a SystemCore)
+- [x] Live camera view (`GET /stream`)
+- [x] Per-node timing, the plan and the node catalog for the pipeline view (`board.pipeline.heatmap`, `board.pipeline.catalog`)
+- [x] The web UI's files in the `helios-raze` image and the SystemCore package
+- [ ] The web UI built by Gaia from a pinned Atlas commit, in place of the copied files
 
-## Wave 4 — `#![no_std]` MCU Shared Crate & Firmware Integration
-- [ ] Add `crates/helios-mcu` `#![no_std]` crate for ESP32 / companion microcontrollers and wire `boards/` to it
-- [ ] Share Orion/HeliOS wire and telemetry types cleanly across Linux and `#![no_std]` ESP32 firmwares
+## Wave 4: MCU firmware
+- [x] Firmware for the five Waveshare ESP32 boards (`full-v3`: vision node, pipeline graph over USB serial), dependencies as git pins
+- [ ] The `waveshare-lab` Gaia product in `devices/`, with Gaia building the firmware from `boards/`
+- [ ] The vision-node protocol and wire types shared between Linux and the firmware (today in `boards/demo-common`)
+
+## SystemCore
+- [x] `systemcore-package`: Orion, Lemnos (`lemnosd`, `lemnos-ctl`, `lemnos-orion`), `helios-api`, the web UI and config (five CAN buses) as `.ipk` packages
+
+## Housekeeping
+- [x] One local check, by lane (`scripts/check.sh`)
+- [ ] `devices/` is HeliOS's alone: Atlas reads it at a pinned HeliOS commit
+- [ ] `helios-api` in `devices/` built from this checkout's own commit, not a pinned earlier one
+- [ ] `devices/gaia.lock` moved to Gaia's current `next`
+- [ ] A fresh `helios-raze` image on a Raze, with the board check

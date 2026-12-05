@@ -1,57 +1,73 @@
 # HeliOS (`next`)
 
-HeliOS `next` is the **OS & Firmware Home** for the Prometheus Dynamics robotics vision and smart-sensor platform—housing all Gaia Linux OS & flasher recipes, bare-metal ESP32 / smart-sensor firmwares, and thin Orion-native vision domain glue + static UI host, rather than re-implementing the stack in a monolith.
+HeliOS is the home of the OS and the firmware for the Prometheus Dynamics vision and sensor
+boards: the device recipes every image is built from, the MCU firmware, and `helios-api`, the one
+program HeliOS adds to a board.
 
-## Architecture & Stack Roles
+## The stack
 
-| Layer / Repo | Role |
+| Repo | Role |
 |---|---|
-| **HeliOS** *(this repo)* | **The OS & Firmware Home**: Gaia Linux OS & flasher recipes (`devices/`), bare-metal ESP32 / smart-sensor firmwares (`boards/`), and thin Orion-native vision domain glue + static UI host (`crates/`). |
-| **Atlas** | **The Unified UI & Device Manager**: Desktop Tauri app + shared Web UI bundle for cameras, SystemCores, ESP32s, and non-camera sensors (discovery, flashing, fleet ops, live UI). |
-| **Orion** | **The Universal Control/Comms/NT4 API Bus**: Single IPC, telemetry, WebSocket, and live NetworkTables 4 control bus (`lemnos.*`, `styx.*`, `daedalus.*`, `orion.*`, `helios.*`). |
-| **Lemnos** | Board hardware abstraction, peripherals, IMU, A/B slot boot & storage, sensor drivers. |
-| **Styx** | Zero-copy `styx:frame` camera capture, ISP/tuning, DMA-BUF leases, and recording (`styx-service`, `styx-record`). |
-| **Daedalus** | Graph planning, execution (`daedalusd`), and dynamic `cdylib` plugin hosting (**Seam 1 = Option A**: pure `daedalusd` + `foreign_types` `cdylib` plugins). |
-| **Eidos** | Full computer vision operator catalog loaded as a Daedalus `cdylib` plugin (`libeidos_daedalus_plugin.so`) plus `#![no_std]` CV crates for MCUs. |
-| **Gaia** | Reproducible OS, flasher, and package image builder consuming `devices/`. |
+| **HeliOS** (this repo) | The OS and firmware: `devices/` (Gaia recipes for every image and flasher), `boards/` (MCU firmware), `crates/helios-api` (serves the web UI on a board and gives it the board over HTTP). |
+| **Atlas** | The one UI, desktop and web, and the device manager: discovery, flashing, fleet, live views. Its web build is what a board serves. |
+| **Orion** | The API everything talks over: IPC, network, WebSocket and live NetworkTables 4 (`lemnos.*`, `styx.*`, `daedalus.*`, `orion.*`). |
+| **Lemnos** | Board hardware: peripherals, IMU, A/B slots and storage, sensor drivers. |
+| **Styx** | Camera capture, ISP and tuning, zero-copy `styx:frame`, preview and recording. |
+| **Daedalus** | Graphs: planning and the `daedalusd` daemon, which loads plugins. |
+| **Eidos** | The vision operators, loaded by `daedalusd` as a plugin, and `no_std` CV crates for MCUs. |
+| **Gaia** | Builds every image, flasher, package and firmware from `devices/`. |
 
-## Repository Layout
+## Layout
 
-- `devices/` — All Gaia Linux OS & flasher recipes (`families/`, `boards/`, `components/`, `products/`, `tests/`, `gaia.lock`), including `raze-base`, `raze-bench`, `helios-raze`, `flasher-bcm2712`, `flasher-rk35xx`, `systemcore-package`, and `zero-3e-bench`.
-- `scripts/` — Standalone Gaia recipe validation (`scripts/check-devices.sh`, slot/setid/mount/seccomp/user/script checks) and image build driver (`scripts/build-product.sh`).
-- `boards/` — Isolated Waveshare ESP32 bare-metal firmware workspace (`esp32-c3-lcd-1.47`, `esp32-c5-lcd-1.47`, `esp32-s3-lcd-1.47b`, `esp32-s3-lcd-3.16`, `esp32-p4-wifi6-poe-eth`, `esp32-p4-cv-bench`, `demo-common`, and `espflash.toml` enforcing `QIO 80MHz`). Excluded from the root Linux Cargo workspace so host Linux builds stay fast and zero-bloat.
-- `crates/helios-api/` — Zero-dependency HTTP control API & static UI host shell (default bind `0.0.0.0:5800`, override via `HELIOS_BIND`):
-  - `GET /` — Minimal HTML status page / static UI entry
-  - `GET /health` — Health probe JSON
-  - `GET /v1/info` — Product, version, architecture, and stack metadata JSON
-- `docs/architecture.md` — Layered architecture diagram and the finalized five seam decisions (including **Seam 1 = Option A**).
-- `TODO.md` — Ground-up wave checklist.
-- `AGENTS.md` — Daedalus `next` / Styx frame boundary rules.
+- `devices/`: families, boards, components and products (`devices/README.md`). The products:
+  `raze-base`, `raze-bench`, `raze-dev`, `helios-raze` (raze-base plus Styx, `daedalusd`, the Eidos
+  plugin, `helios-api` and the web UI), `systemcore-package` (seven `.ipk` packages for a
+  SystemCore), `flasher-bcm2712`, `flasher-rk35xx`, and bring-up images for other boards.
+- `scripts/`: `check.sh` (the local check, by lane), `check-devices.sh` (validates and plans every
+  product with Gaia at the commit `devices/gaia.lock` names), `build-product.sh` (a real build of
+  one product).
+- `boards/`: the MCU firmware, one crate per board, its own Cargo workspace (`boards/README.md`).
+- `crates/helios-api/`: see below.
+- `docs/architecture.md`: how the parts fit and the decisions behind it.
+- `TODO.md`: what is done and what is next. `AGENTS.md`: the rules for working here.
 
-## Building & Testing
+## `helios-api`
 
-Linux workspace checks:
+One static binary on the board, port 5800 (`HELIOS_BIND`; 5808 on a SystemCore, where WPILib holds
+5800 to 5805). It is an Orion client and a `daedalusd` client; it holds no vision code.
+
+| Route | What it does |
+|---|---|
+| `GET /` and static paths | Atlas's web UI from `HELIOS_WEB_DIR` (default `/usr/share/helios-ui`), with a status page when no UI is installed |
+| `GET /health`, `GET /v1/info` | Health probe; product, version, architecture, whether a UI and the bridge are present |
+| `POST /call` | One named call, `{"name": ..., "args": ...}`: board info and telemetry, NT4 and hostname settings, slots, LED ring and locate, power switches, files, logs (`board.*`), and pipelines on `daedalusd` (`board.pipeline.*`: list, catalog, activate, deploy, patch, rename, delete, stop, heatmap, detections) |
+| `GET /updates?after=N` | Long poll: the topics that changed since `N` |
+| `GET /stream` | MJPEG of a camera's preview topic (`?topic=`, default `styx.cam0.preview`) |
+
+Other boards on the network are found through Orion and shown in the same page (`HELIOS_PEERS`
+adds fixed ones).
+
+## Check and build
+
 ```bash
-cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+scripts/check.sh
+```
+
+runs the `api` and `devices` lanes; `scripts/check.sh boards` checks the firmware
+(`AGENTS.md`, "Working here").
+
+```bash
 cargo build --release --target aarch64-unknown-linux-musl -p helios-api
 ```
 
-Gaia OS & flasher recipe verification and builds:
 ```bash
-./scripts/check-devices.sh
-./scripts/build-product.sh helios-raze --plan
+scripts/build-product.sh helios-raze --plan
 ```
 
-Waveshare ESP32 MCU firmwares (see `boards/README.md` for per-board target flags and Xtensa `+esp` commands):
-```bash
-cargo build --manifest-path boards/Cargo.toml -p esp32-c5-lcd-147 --target riscv32imac-unknown-none-elf --release
-```
+## History
 
-## Legacy Reference
-
-The previous `dev`-era monolith is preserved intact on branch `archive/pre-groundup-next` for reference.
+The line before the ground-up `next` is in this branch's own history, up to commit `2bb5bb05`.
 
 ## License
 
-GPL-2.0-only. See `COPYING` and `LICENSE`.
+GPL-2.0-or-later. See `LICENSE`.

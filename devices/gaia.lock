@@ -1,5 +1,5 @@
 # The Gaia `next` commit the descriptions in devices/ are checked with, read by
-# scripts/check-devices.sh. This is Atlas's pin, written by hand. It is not Gaia's
+# scripts/check-devices.sh. This is HeliOS's pin, written by hand. It is not Gaia's
 # lock: each product's own gaia.lock is written by `gaia lock`.
 # Moved to 2c9ff1c8 (2026-12-03, coordinator Layer 4 final convergence): Gaia next pinned to Daedalus fda2541a
 # (Lemnos 8ddd1693) and zeroed tree mtimes in qemu-riscv64-virt.sh initramfs packing. Before: bd397226.

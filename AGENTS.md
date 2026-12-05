@@ -1,13 +1,43 @@
-# Agent Notes (Daedalus Graphs, Frames, Types)
+# Agent Notes
 
-HeliOS runs Daedalus graphs, and dynamically loaded plugins, in
-performance-critical frame paths. Most past regressions came from wrong
+## This repo
+
+HeliOS is the home of the OS and the firmware. Orion is the API everything talks over; Atlas is
+the one UI, and its web build is what a board serves; Daedalus runs graphs as a daemon
+(`daedalusd`) with Eidos and Styx as plugins; Gaia builds every image, the MCU firmware included.
+
+- `devices/`: the Gaia descriptions of every image (families, boards, components, products) and
+  `scripts/`, which check and build them. `devices/README.md` is the reference for the format.
+- `boards/`: the MCU firmware, its own Cargo workspace (`boards/README.md`).
+- `crates/helios-api`: the one program HeliOS adds to a board. It serves Atlas's web UI and gives
+  it the board over HTTP (`POST /call`, `GET /updates`, `GET /stream`), by way of Orion and
+  `daedalusd`. It holds no vision code and no UI code. UI work goes into Atlas.
+
+## Working here
+
+- `scripts/check.sh` is the check, by lane: `api` (format, clippy with warnings as errors, tests),
+  `devices` (`scripts/check-devices.sh`), `boards` (each firmware crate for its target). Run the
+  lanes your change touches; docs-only changes need none. A local pass is what a landing needs.
+- Heavy work runs at nice 10 with its target under `/mnt/nvme-wd/helios/` (`scripts/check.sh` does
+  both). Never a shared `target/`.
+- A dependency on another repo of the stack is a git pin, never a path outside this repository.
+  `boards/Cargo.toml` holds the firmware's pins in one place; `devices/` holds each component's.
+- A change to `devices/` that alters what a product's lock holds needs
+  `scripts/check-devices.sh --write-locks`.
+- Board and product names in code are allowed. What is not wanted is solving something for one
+  named product when it could be built generally: prefer a fact the board states (an Orion fact,
+  a Lemnos contract, a field in `devices/`) over a name in `helios-api`.
+- Never drop the Orion recovery binary from an image. One OS image per product. CPU only.
+- Releases, tags and version bumps are the user's. Boards are flashed only through Atlas.
+
+## Daedalus graphs, frames, types
+
+`helios-api` deploys graphs to `daedalusd`, and the images ship `daedalusd` with the Eidos and
+Styx plugins in performance-critical frame paths. Most past regressions came from wrong
 assumptions about types, transport, and CPU/GPU transfers.
 
-These notes target Daedalus `next` (Prometheus-Dynamics/Daedalus, branch
-`next`). `next` was built from nothing against its `docs/design.md`; it keeps
-no `dev` API. The backend still pins Daedalus `dev` (`backend/Cargo.toml`);
-new work follows `next`, and code still on `dev` names is moving off them.
+These notes target Daedalus `next` (Prometheus-Dynamics/Daedalus, branch `next`). `next` was
+built from nothing against its `docs/design.md`; it keeps no `dev` API.
 
 Daedalus documents its own mechanics. Read these instead of guessing, and don't
 restate them here (`docs/README.md` maps the rest):
@@ -41,9 +71,6 @@ at a time; the host's and plugin's rustc need not match. A plugin's node
 declares only its id, ports (name, type key, optional) and backend: no
 labels, defaults, config struct, fan-in, state, or metrics. Rust nodes that
 need those belong in a linked crate.
-
-The former `backend/src/libs/lib-cv` crate and the in-repo CV/AI/NT4 plugins
-have been removed. Apply these rules to their replacements.
 
 ## HeliOS Rules
 

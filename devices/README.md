@@ -1,10 +1,10 @@
 # devices/
 
-Board descriptions as data. Gaia `next` reads them; the app embeds only what it needs to recognise a
-board (a small generated catalog). Nothing here is code.
+The descriptions every image is built from, as data: families, boards, components and products.
+Gaia `next` reads them and builds the images, flashers, packages and firmware. Atlas reads the same
+descriptions to recognise a board. Nothing here is code.
 
-This directory holds no real boards yet. B2 and B3 add them. The fixtures under `tests/fixtures/`
-are examples for the check only; they are not devices.
+The fixtures under `tests/fixtures/` are examples for the check only; they are not devices.
 
 ## Layout
 
@@ -279,19 +279,10 @@ Nothing names a Lemnos file by its path under a component any more (PR B26; befo
 
 ## The Gaia pin
 
-`gaia.lock` is Atlas's, written by hand: a Gaia URL and a full commit. It is not Gaia's lock. The
-commit is `c0d084fa73a137cb0c3e9b51e7c900a123dbf25d` (Gaia `next`'s head at PR G12: #150 the rk35xx env (`uboot-env`, `ENV_MMC_DEVICE_INDEX=1`, `ENV_MMC_USE_DT=y`, two copies) checked against the disk by `gaia.disk`, #151 the config directory, #152 the slot disk's first flash carries the bootloader areas; before it `d8441c9d4d86ec537b9ac20d602739a1db29d50a` (PR G11: #146 `@firmware@`, #147 builder make, #148 `@tool:NAME@`); before it `b8585a049326ed29ef6eb37a7afde56a3acfda8c` (Gaia `next`'s head at PR L2d, its recipes equal `b3fa40f`'s: the `slot-boot` recipe with `[generate.bundle]` and `[generate.image]`, the lzma default for slots, and the rule that every product making a slot names `BR2_PACKAGE_HOST_EROFS_UTILS=y` and `BR2_PACKAGE_HOST_CRYPTSETUP=y`; before it `c6a3d102467f11a86ecc7fb53965cbaca9a09725` (PR B32's pin); before that `3f6e561016752b60c50a9b8731fa28b37e48da81` (Gaia `next`'s head at PR B32: #115 an image's `initramfs` key, #116 what an image names that its recipe does not take is refused by name, #112 `[sources.tools]`, #113 generator roles and the `slot-boot` recipe, #114 failed-step logs; before it `7177d72e27fdcada74a8ade7b282e343542dc9f6` (Gaia `next`'s head at PR B27: #100 the `[generate]` tool runs in the sandbox, in the image its tool was built in; #99 the slot directory step, `gaia.tree.by-role` at layout version 2 (no pinned recipe uses it yet); before it `e1cc2951c726d21ce300e68fa1560d0ba77bacc6` (Gaia `next`'s head at PR B26: #98 `[generate]` (a component's
-tool writes files from the board's description; no product uses it yet), #97 board `[descriptions]` and the install
-that names one, #94 the gadget identity 1d6b:0103 with bcdDevice 0x0b00, #95 the slot kernel check, #96 Daedalus; before it
-`4509f6b74247f56594cb2667e701c5d1f7566498` (Gaia `next`'s head: #91 the usb-gadget-network component in its configfs NCM form, #89 flash-xz, #90 verified-on-put, #92 the check fix; before it `7db227f6648917434b14da4117150ad6ab007530` (Gaia `next`: PR #85 `gaia lock` resolves nothing a
-lock already holds and works offline for full-commit refs, #86 `gaia --version` prints the commit it was
-built from, #87 `--input NAME=PATH`, #88 the OS build split into kernel, bootloader and root filesystem
-builds with `gaia.tree.under`, and the `system` input). Before it: `f5a32f9fe242a7fb2686e48037b6e2fe23553646`,
-`aa987ccc54f13d415bc42623da30805243746ed6` (PR 52), `4abf626316a8d3f8c2bb9561e1895a0e89745f9b` and
-`10beed87d9591175305997a2ebf1f88e3f5e4b2b`. To move it: change `commit`, build Gaia at the new commit,
+`gaia.lock` is this repository's, written by hand: a Gaia URL and a full commit. It is not Gaia's lock.
+To move it: change `commit`, build Gaia at the new commit,
 and run `scripts/check-devices.sh --write-locks` with that binary (`GAIA_BIN=...`); the check refuses a
 binary that prints another commit or none. Commit the pin and every changed `gaia.lock` together.
-(The binary PR G12 used: `/mnt/ssd-samsung/atlas-next-scratch-gaia/bin-c0d084f/gaia`; PR G11 used `bin-d8441c9`; PR B32 used `bin-3f6e561`; PR B27 used `bin-7177d72`; PR B26 used `bin-e1cc295`.)
 
 ## Product locks
 
