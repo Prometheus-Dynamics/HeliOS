@@ -321,6 +321,15 @@ driver = "ws2812"
 bus = "pio-out:gpio=13"
 config = { count = 16, wire = "rgb", offset = 5, brightness = 255 }
 
+# Layered status indicator over the 16-LED ring: exposes `indicator/1` (locate override + live frame
+# readback on `lemnos.lights.values`) and `pixels/1` (application layer so PhotonVision / HeliOS app
+# animations never fight `locate`).
+[[devices]]
+id = "lights"
+driver = "indicator"
+uses = { pixels = "ring" }
+config = { brightness = 255 }
+
 # The IMU on the PIO block's I2C bus, SDA GPIO8 and SCL GPIO7 at 400 kHz (dev's hardware bus note). Addresses
 # are dev's: the accelerometer at 0x18 and the gyroscope at 0x68, verified on a board by chip-id reads.
 [[devices]]
