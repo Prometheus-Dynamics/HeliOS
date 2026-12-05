@@ -15,7 +15,11 @@
 # RAM budget is capped at the chip's RAM. Static RAM is what Gaia counts: .data and every writable section with no
 # file bytes. The Xtensa linker scripts add two such sections that hold no data of ours, the stack and a placeholder
 # for the flash-mapped code (.rotext_dummy), so the two S3 images leave them out (`ram_exclude`); .rwdata_dummy stays
-# in, since its bytes are the code loaded into RAM. The fleet totals are the sums of the per-board budgets.
+# in, since its bytes are the code loaded into RAM. The RISC-V images leave out their stack too: lld gives the empty
+# `.stack` the flags of the section before it, and since the panic record (`.rtc_fast.persistent`) is writable,
+# Gaia counts the stack as static RAM (it did not at 9854579b). Every image leaves out `.rtc_fast.persistent`, the
+# panic record's 1 KiB: it is in the chip's RTC memory, not the RAM these budgets cap. The fleet totals are the sums
+# of the per-board budgets.
 # Re-measured since: the P4's .rodata at HeliOS b2cdc90a (95,040 B, with the Orion device's call table and topics).
 #
 # The firmware depends on Eidos, a private repository: a real build gives Gaia a clone of it,
@@ -54,6 +58,7 @@ xtal_freq = "48mhz"
 skip_padding = true
 max_bytes = 696320
 max_flash_bytes = 626688
+ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 360448
 section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=500K,.rodata=76K,.data=4K,.bss=280K,.dram2_uninit=72K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
@@ -77,6 +82,7 @@ xtal_freq = "40mhz"
 skip_padding = true
 max_bytes = 753664
 max_flash_bytes = 643072
+ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 368640
 section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=524K,.rodata=80K,.data=4K,.bss=288K,.dram2_uninit=72K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
@@ -99,7 +105,7 @@ xtal_freq = "40mhz"
 skip_padding = true
 max_bytes = 880640
 max_flash_bytes = 770048
-ram_exclude = ".stack,.rotext_dummy"
+ram_exclude = ".stack,.rotext_dummy,.rtc_fast.persistent"
 max_ram_bytes = 258048
 section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=648K,.rodata=84K,.data=12K,.bss=232K,.stack=120K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
@@ -122,7 +128,7 @@ xtal_freq = "40mhz"
 skip_padding = true
 max_bytes = 860160
 max_flash_bytes = 786432
-ram_exclude = ".stack,.rotext_dummy"
+ram_exclude = ".stack,.rotext_dummy,.rtc_fast.persistent"
 max_ram_bytes = 405504
 section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=588K,.rodata=84K,.data=12K,.bss=224K,.stack=48K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
@@ -146,6 +152,7 @@ xtal_freq = "40mhz"
 skip_padding = true
 max_bytes = 905216
 max_flash_bytes = 831488
+ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 360448
 section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=4K,.text=624K,.rodata=104K,.data=12K,.bss=276K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,__addsf3,__subsf3,__mulsf3,__divsf3,malloc,printf,std::"
