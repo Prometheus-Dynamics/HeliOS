@@ -780,6 +780,7 @@ impl Bridge {
             }
             "board.journal" => crate::journal::read(&crate::journal::Ask::from_args(&args)?),
             "board.journal.units" => crate::journal::units(),
+            "board.software.restart" => software_restart(Path::new(SOFTWARE_RESTART_DIR)),
             "board.files.roots" => Ok(local_file_roots()),
             "board.files.list" => {
                 let root = args.get("root").and_then(Value::as_str).unwrap_or("");
@@ -951,6 +952,28 @@ impl Bridge {
             "files_read": files_read,
         })
     }
+}
+
+/// Where a board that can restart its applications alone takes the ask (raze-base's raze-apps-restart.path).
+const SOFTWARE_RESTART_DIR: &str = "/run/raze-apps";
+
+/// Asks the board to restart its applications, helios-api among them, by writing `restart` in `dir`; the board waits a
+/// second before it restarts them, so this answer goes out first. Orion and Lemnos stay up. A board without `dir` has
+/// no such restart.
+fn software_restart(dir: &Path) -> Result<Value, String> {
+    if !dir.is_dir() {
+        return Err(format!(
+            "`board.software.restart` is not on this board (it has no {})",
+            dir.display()
+        ));
+    }
+    let ask = dir.join("restart");
+    let at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    fs::write(&ask, format!("{at_ms}\n"))
+        .map_err(|e| format!("the restart was not asked for: {}: {e}", ask.display()))?;
+    Ok(Value::Null)
 }
 
 /// What `board.nt4.set` asks Orion for; a field left out is left as it is.
@@ -2941,6 +2964,22 @@ fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_software_restart_writes_the_ask_or_says_the_board_has_none() {
+        let dir = std::env::temp_dir().join(format!("helios-restart-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let refused = software_restart(&dir).unwrap_err();
+        assert!(refused.contains("is not on this board"), "{refused}");
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(software_restart(&dir).unwrap(), Value::Null);
+        assert!(
+            fs::read_to_string(dir.join("restart"))
+                .unwrap()
+                .ends_with('\n')
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn an_nt4_set_is_checked_before_it_goes_to_orion() {

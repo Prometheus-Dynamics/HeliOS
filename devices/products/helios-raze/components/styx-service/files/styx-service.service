@@ -6,6 +6,8 @@ Description=Styx camera service
 After=lemnosd.service orion-comm.service
 Wants=lemnosd.service orion-comm.service
 StartLimitIntervalSec=0
+# One of the board's applications: "restart software" restarts it (raze-apps.target, raze-base-files).
+PartOf=raze-apps.target
 
 [Service]
 Type=simple

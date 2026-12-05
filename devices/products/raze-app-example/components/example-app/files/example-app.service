@@ -4,6 +4,8 @@
 Description=Example app: a counter in /data/app
 Wants=orion-comm.service
 After=orion-comm.service
+# One of the board's applications: "restart software" restarts it (raze-apps.target, raze-base-files).
+PartOf=raze-apps.target
 
 [Service]
 User=example-app

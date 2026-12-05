@@ -113,3 +113,38 @@ gid = 904
 from = { file = "files/00-raze-appdata.conf" }
 to = "/usr/lib/tmpfiles.d/00-raze-appdata.conf"
 mode = "0644"
+
+# "Restart software": raze-apps.target groups the board's applications (each joins it with PartOf=), and a write to
+# /run/raze-apps/restart by a member of apprestart restarts them through raze-apps-restart.path. Orion and Lemnos
+# are not part of it. The group's id is fixed as every declared group's is (os/data-owners).
+[[groups]]
+name = "apprestart"
+gid = 909
+
+[[install]]
+from = { file = "files/raze-apps.target" }
+to = "/usr/lib/systemd/system/raze-apps.target"
+mode = "0644"
+
+[[install]]
+from = { file = "files/raze-apps-restart.path" }
+to = "/usr/lib/systemd/system/raze-apps-restart.path"
+mode = "0644"
+
+[[install]]
+from = { file = "files/raze-apps-restart.service" }
+to = "/usr/lib/systemd/system/raze-apps-restart.service"
+mode = "0644"
+
+[[install]]
+from = { file = "files/00-raze-apps.conf" }
+to = "/usr/lib/tmpfiles.d/00-raze-apps.conf"
+mode = "0644"
+
+[[services]]
+unit = "raze-apps.target"
+enable = true
+
+[[services]]
+unit = "raze-apps-restart.path"
+enable = true

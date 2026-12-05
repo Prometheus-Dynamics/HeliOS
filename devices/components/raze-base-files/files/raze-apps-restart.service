@@ -1,0 +1,10 @@
+# Restarts raze-apps.target, which restarts every application service that is PartOf it. Started by
+# raze-apps-restart.path. It waits a second first, so the program that asked has sent its answer before it is
+# restarted itself. Not PartOf the target, so it is not stopped by the restart it runs.
+[Unit]
+Description=Restart the board's applications
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/sleep 1
+ExecStart=/usr/bin/systemctl restart raze-apps.target

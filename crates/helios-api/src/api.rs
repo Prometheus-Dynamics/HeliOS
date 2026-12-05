@@ -282,6 +282,13 @@ pub const CALLS: &[Call] = &[
         ok: "journal",
     },
     Call {
+        name: "board.software.restart",
+        module: Module::Board,
+        summary: "Restarts the board's applications (helios-api among them) and leaves Orion, Lemnos and the OS running; the answer goes out before the restart, and a board that cannot restart them alone says the call is not on it",
+        args: &[],
+        ok: "null",
+    },
+    Call {
         name: "board.journal.units",
         module: Module::Board,
         summary: "The units the board's journal has lines of, sorted",

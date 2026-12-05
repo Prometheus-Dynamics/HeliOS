@@ -58,6 +58,11 @@ to = "/usr/lib/tmpfiles.d/daedalusd.conf"
 mode = "0644"
 
 [[install]]
+from = { file = "files/50-raze-apps.conf" }
+to = "/usr/lib/systemd/system/daedalusd.service.d/50-raze-apps.conf"
+mode = "0644"
+
+[[install]]
 from = { file = "files/daedalusd.sysusers" }
 to = "/usr/lib/sysusers.d/daedalusd.conf"
 mode = "0644"

@@ -52,7 +52,7 @@ gid = 907
 name = "helios"
 uid = 907
 group = "helios"
-groups = ["appdata", "orion", "styx", "daedalusd"]
+groups = ["appdata", "orion", "styx", "daedalusd", "apprestart"]
 home = "/data/app"
 
 [[services]]

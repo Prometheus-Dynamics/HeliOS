@@ -112,7 +112,7 @@ digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f9323
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:18307a7cb0a29c0edafb147870bc6c5a3de2aa77300338f25a6a8932b4886e20"
+digest = "sha256:faef8d90a83b93d8fdead6a20c41b8b5cffbe2e6408fe1cb7b653751df18d554"
 
 [source."helios-api.root"]
 kind = "image"
@@ -122,7 +122,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:cdb3e6eb552017c0a1b1cc31b109347befe025483aa3702438c85c31c1d0c8cd"
+digest = "sha256:f7683afe3f9828d6336e411583d9a26114621bf2b43f10eb7ee80c23d32b5354"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"

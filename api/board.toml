@@ -151,6 +151,13 @@ args = [{ name = "unit", type = "string", default = "" }, { name = "lines", type
 ok = "journal"
 
 [[call]]
+name = "board.software.restart"
+module = "board"
+summary = "Restarts the board's applications (helios-api among them) and leaves Orion, Lemnos and the OS running; the answer goes out before the restart, and a board that cannot restart them alone says the call is not on it"
+args = []
+ok = "null"
+
+[[call]]
 name = "board.journal.units"
 module = "board"
 summary = "The units the board's journal has lines of, sorted"

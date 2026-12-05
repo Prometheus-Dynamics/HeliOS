@@ -5,6 +5,7 @@ orion        901 orion        901  orion-node runs as it and owns /data/orion/no
 orion-comm   902 orion-comm   902  the comm core runs as it and owns /data/orion (components/orion); Orion's sysusers fixes 902
 lemnos-orion 903 lemnos-orion 903  lemnos-orion's bridge (components/lemnos); Atlas's choice, 902 being Orion's orion-comm
 -              - appdata      904  the application's data, /data/app and /data/calibrations, root:appdata 2770 (components/raze-base-files)
+-              - apprestart   909  asks for "restart software" by writing /run/raze-apps/restart, root:apprestart 0770 (components/raze-base-files); not a /data owner, fixed as every declared group is; the next id after 908 (raze-app-example's example-app)
 styx         905 styx         905  styx-service and styx-orion-bridge run as it; styx-service serves /run/styx sockets; the account is raze-base's (components/styx-orion-bridge)
 daedalusd    906 daedalusd    906  daedalusd runs as it and serves /run/daedalusd sockets (components/daedalusd)
 helios       907 helios       907  helios-api runs as it and writes app state under /data/app (components/helios-api)

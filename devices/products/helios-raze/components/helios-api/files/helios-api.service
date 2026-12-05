@@ -6,15 +6,19 @@ After=network.target lemnosd.service orion-comm.service styx-service.service dae
 RequiresMountsFor=/data
 Wants=lemnosd.service orion-comm.service styx-service.service daedalusd.socket
 StartLimitIntervalSec=0
+# One of the board's applications: "restart software" restarts it (raze-apps.target, raze-base-files).
+PartOf=raze-apps.target
 
 [Service]
 Type=simple
 User=helios
 Group=helios
-SupplementaryGroups=appdata orion styx daedalusd systemd-journal
+SupplementaryGroups=appdata orion styx daedalusd systemd-journal apprestart
 Environment=HELIOS_BIND=0.0.0.0:5800
 # The UI settings are kept in /data/helios/settings.json (made by tmpfiles, 00-helios-api.conf).
 ReadWritePaths=-/data/helios
+# board.software.restart writes /run/raze-apps/restart (raze-apps-restart.path).
+ReadWritePaths=-/run/raze-apps
 ExecStart=/usr/bin/helios-api
 Restart=always
 RestartSec=1

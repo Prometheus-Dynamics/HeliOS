@@ -5,6 +5,8 @@ Description=Styx Orion control bridge
 After=styx-service.service orion-comm.service
 Wants=orion-comm.service
 StartLimitIntervalSec=0
+# One of the board's applications: "restart software" restarts it (raze-apps.target, raze-base-files).
+PartOf=raze-apps.target
 
 [Service]
 Type=simple
