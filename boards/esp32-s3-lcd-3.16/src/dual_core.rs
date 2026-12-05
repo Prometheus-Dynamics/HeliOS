@@ -107,48 +107,6 @@ impl<'a> DualCoreExecutor<'a> {
     pub fn take_core1_busy_us(&self) -> u32 {
         CORE1_BUSY_US.swap(0, Ordering::AcqRel)
     }
-
-    /// Runs `fa` on Core 0 and `fb` on Core 1 concurrently, returning once both complete.
-    pub fn join<A, B>(&self, fa: A, fb: B)
-    where
-        A: FnOnce(),
-        B: FnOnce() + Send,
-    {
-        unsafe fn trampoline<B: FnOnce() + Send>(
-            env: *const (),
-            _y0: usize,
-            _y1: usize,
-            _dst: *mut u8,
-            _dst_len: usize,
-        ) {
-            let slot = unsafe { &mut *env.cast::<Option<B>>().cast_mut() };
-            if let Some(func) = slot.take() {
-                func();
-            }
-        }
-
-        let mut slot = Some(fb);
-        debug_assert_eq!(MAILBOX.state.load(Ordering::Relaxed), STATE_IDLE);
-
-        // SAFETY: `slot` lives on Core 0's stack until Core 1 publishes `STATE_DONE` below, and
-        // `B: Send` is moved exclusively into Core 1 via `slot.take()`.
-        unsafe {
-            *MAILBOX.trampoline.get() = Some(trampoline::<B>);
-            *MAILBOX.env_ptr.get() = (&raw mut slot).cast::<()>();
-            *MAILBOX.row_start.get() = 0;
-            *MAILBOX.row_end.get() = 0;
-            *MAILBOX.dst_ptr.get() = null_mut();
-            *MAILBOX.dst_len.get() = 0;
-        }
-        MAILBOX.state.store(STATE_READY, Ordering::Release);
-
-        fa();
-
-        while MAILBOX.state.load(Ordering::Acquire) != STATE_DONE {
-            core::hint::spin_loop();
-        }
-        MAILBOX.state.store(STATE_IDLE, Ordering::Relaxed);
-    }
 }
 
 impl BandExecutor for DualCoreExecutor<'_> {
@@ -252,5 +210,11 @@ impl BandExecutor for DualCoreExecutor<'_> {
             core::hint::spin_loop();
         }
         MAILBOX.state.store(STATE_IDLE, Ordering::Relaxed);
+    }
+}
+
+impl helios_mcu::Executor for DualCoreExecutor<'_> {
+    fn take_other_core_busy_us(&self) -> Option<u32> {
+        Some(self.take_core1_busy_us())
     }
 }

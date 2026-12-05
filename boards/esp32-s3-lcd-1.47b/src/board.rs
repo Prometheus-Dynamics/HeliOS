@@ -32,18 +32,20 @@ use crate::{FB_STRIDE, PSRAM_HEAP_BYTES, PSRAM_STATIC_BYTES, PSRAM_TOTAL_KB, SRA
 pub type PanelBus<'d> =
     SpiCommandBus<ExclusiveDevice<Spi<'d, Blocking>, Output<'d>, NoDelay>, Output<'d>>;
 
-/// The ST7789T on SPI2 and its backlight on GPIO46. The framebuffer is in PSRAM, which the SPI DMA blitter
-/// does not read, so the CPU sends the rows and a send is done when it returns.
+/// The ST7789T on SPI2, its framebuffer and its backlight on GPIO46. The framebuffer is in PSRAM, which the SPI
+/// DMA blitter does not read, so the CPU sends the rows and a send is done when it returns.
 pub struct S3Screen<'d> {
     display: St7789<PanelBus<'d>>,
+    fb: &'static mut [u8],
     backlight: Output<'d>,
     failed_sends: u32,
 }
 
 impl<'d> S3Screen<'d> {
-    pub fn new(display: St7789<PanelBus<'d>>, backlight: Output<'d>) -> Self {
+    pub fn new(display: St7789<PanelBus<'d>>, fb: &'static mut [u8], backlight: Output<'d>) -> Self {
         Self {
             display,
+            fb,
             backlight,
             failed_sends: 0,
         }
@@ -51,13 +53,21 @@ impl<'d> S3Screen<'d> {
 }
 
 impl Screen for S3Screen<'_> {
-    fn blit_rows_sync(&mut self, fb: &[u8], y0: usize, y1: usize) {
+    fn back_buffer(&mut self) -> &mut [u8] {
+        self.fb
+    }
+
+    fn blit_rows_sync(&mut self, y0: usize, y1: usize) {
         let y1 = y1.min(usize::from(LCD_HEIGHT));
         if y1 <= y0 {
             return;
         }
         let window = Window::new(0, y0 as u16, LCD_WIDTH, (y1 - y0) as u16);
-        if self.display.blit_window_strided(window, fb, FB_STRIDE).is_err() {
+        if self
+            .display
+            .blit_window_strided(window, self.fb, FB_STRIDE)
+            .is_err()
+        {
             // The first failure and every 1024th after it, so a broken panel is seen without flooding the log.
             if self.failed_sends.is_multiple_of(1024) {
                 println!(
@@ -69,8 +79,8 @@ impl Screen for S3Screen<'_> {
         }
     }
 
-    fn start_rows_async(&mut self, fb: &[u8], y0: usize, y1: usize) {
-        self.blit_rows_sync(fb, y0, y1);
+    fn present(&mut self, y0: usize, y1: usize) {
+        self.blit_rows_sync(y0, y1);
     }
 
     fn wait_pending(&mut self) {}

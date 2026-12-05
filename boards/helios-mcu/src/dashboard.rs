@@ -218,6 +218,53 @@ pub const fn viewport_rect(caps: &BoardCaps) -> (usize, usize, usize, usize) {
     }
 }
 
+/// The rows `(y0, y1)` of the telemetry card when the layout draws it into a band of its own (`Tall`, `Tablet`):
+/// drawn once a slice at a time and copied whole into each framebuffer, so a double-buffered screen shows it
+/// complete in every buffer. `None` for `Compact`, which draws it straight into the framebuffer.
+pub const fn telemetry_band(caps: &BoardCaps) -> Option<(usize, usize)> {
+    match layout_of(caps) {
+        LayoutKind::Compact => None,
+        LayoutKind::Tall => Some((256, 626)),
+        LayoutKind::Tablet => Some((624, 912)),
+    }
+}
+
+/// The bytes of the telemetry card's band ([`telemetry_band`]), 0 for a layout without one.
+pub const fn telemetry_band_bytes(caps: &BoardCaps) -> usize {
+    match telemetry_band(caps) {
+        Some((y0, y1)) => (y1 - y0) * caps.width * 2,
+        None => 0,
+    }
+}
+
+/// How many slices the telemetry card is drawn in, one a frame (`0xFF` draws them all).
+pub const fn telemetry_slices(caps: &BoardCaps) -> u8 {
+    match layout_of(caps) {
+        LayoutKind::Compact | LayoutKind::Tall => 4,
+        LayoutKind::Tablet => 7,
+    }
+}
+
+/// Draws slice `slice` (`0xFF`: all) of the telemetry card into its band, `band` being rows
+/// [`telemetry_band`] of a framebuffer. Draws nothing for a layout without a band.
+pub fn draw_telemetry_slice_in_band(
+    band: &mut [u8],
+    caps: &BoardCaps,
+    snap: &DashboardSnapshot<'_>,
+    slice: u8,
+) {
+    let Some((y0, _)) = telemetry_band(caps) else {
+        return;
+    };
+    match layout_of(caps) {
+        LayoutKind::Tall => {
+            let _ = draw_tall_telemetry_slice_in_band(band, y0, caps, snap, slice);
+        }
+        LayoutKind::Tablet => draw_tablet_telemetry_slice_in_band(band, y0, caps, snap, slice),
+        LayoutKind::Compact => {}
+    }
+}
+
 const STRETCH_TIERS: [PerfTier; 15] = [
     PerfTier::new(160, 120, 15),
     PerfTier::new(160, 120, 30),

@@ -2899,7 +2899,7 @@ fn main() -> ! {
             }
         }
         if actions.family_changed {
-            live_runner.set_dictionary(proto.cfg.family.dictionary(), false, 4);
+            live_runner.set_dictionary(proto.cfg.family.dictionary());
         }
         if actions.emit_graph {
             println!("{}", proto.graph_json());

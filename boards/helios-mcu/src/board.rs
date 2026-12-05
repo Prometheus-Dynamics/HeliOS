@@ -77,15 +77,31 @@ pub trait Board {
     fn read_attitude(&mut self, _dt_us: u32) -> Option<Attitude> {
         None
     }
+    /// The real-time clock's hour, minute and second; `None` without one, or when it did not answer.
+    fn rtc_hms(&mut self) -> Option<(u8, u8, u8)> {
+        None
+    }
 }
 
-/// A screen the loop draws into: rows of the framebuffer sent to the panel, and its backlight.
+/// A screen and the framebuffers it shows. The loop draws a frame into the back buffer, sends the rows it
+/// changed, and presents it; before it draws the next one it waits until the screen is done with what it may
+/// still be reading.
+///
+/// A single-buffered screen ([`Screen::BUFFERS`] 1, an SPI panel) has one framebuffer, and presenting sends rows
+/// of it. A double-buffered one (2, an RGB panel scanning PSRAM) shows one buffer while the loop draws into the
+/// other, and presenting swaps them at the panel's next refresh.
 pub trait Screen {
-    /// Sends rows `y0..y1` of `fb` and waits until they are out.
-    fn blit_rows_sync(&mut self, fb: &[u8], y0: usize, y1: usize);
-    /// Starts sending rows `y0..y1` of `fb`; [`Screen::wait_pending`] waits for them.
-    fn start_rows_async(&mut self, fb: &[u8], y0: usize, y1: usize);
-    /// Waits until a started send is out.
+    /// How many framebuffers the screen shows in turn.
+    const BUFFERS: usize = 1;
+    /// The framebuffer the next frame is drawn into (`CAPS.width * CAPS.height * 2` bytes).
+    fn back_buffer(&mut self) -> &mut [u8];
+    /// Rows `y0..y1` of the back buffer are drawn: makes them reach the panel and returns when they have (sent,
+    /// or written back from the cache to the memory the panel scans).
+    fn blit_rows_sync(&mut self, y0: usize, y1: usize);
+    /// The back buffer's frame is drawn, rows `y0..y1` changed besides those sent with
+    /// [`Screen::blit_rows_sync`]: starts showing it. [`Screen::wait_pending`] waits until it is shown.
+    fn present(&mut self, y0: usize, y1: usize);
+    /// Waits until the last presented frame is shown, so the back buffer can be drawn into.
     fn wait_pending(&mut self);
     fn set_backlight(&mut self, on: bool);
 }

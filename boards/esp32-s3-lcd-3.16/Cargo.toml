@@ -18,10 +18,8 @@ default = []
 clip-replay = []
 
 [dependencies]
-daedalus-cpu = { workspace = true, features = ["chip"] }
 eidos-aruco = { workspace = true }
 eidos-core = { workspace = true }
-eidos-detectors = { workspace = true }
 embedded-hal = "1.0.0"
 embedded-hal-bus = "0.3.0"
 esp-alloc = { version = "0.11.0", features = ["esp32s3"] }
@@ -29,8 +27,7 @@ esp-backtrace = { version = "0.20.0", features = ["esp32s3", "panic-handler", "p
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3"] }
 esp-hal = { version = "1.2.3", features = ["esp32s3", "unstable"] }
 esp-println = { version = "0.18.0", default-features = false, features = ["esp32s3", "jtag-serial", "colors", "critical-section"] }
-helios-mcu = { path = "../helios-mcu", features = ["esp-clock"] }
+helios-mcu = { path = "../helios-mcu", features = ["esp-clock", "esp-usb-serial-jtag"] }
 lemnos-driver-orientation = { workspace = true }
 lemnos-driver-pcf85063 = { workspace = true }
 lemnos-driver-qmi8658 = { workspace = true }
-styx-format = { workspace = true }

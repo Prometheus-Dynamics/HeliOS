@@ -162,17 +162,20 @@ impl<S: SpiBus<u8>, CS: embedded_hal::digital::OutputPin> SpiDevice for Borrowed
     }
 }
 
-fn take_static_buffers() -> Memory {
+/// The framebuffer and the scene.
+fn take_static_buffers() -> (&'static mut [u8], Memory) {
     assert!(
         !BUFS_TAKEN.swap(true, Ordering::AcqRel),
         "static buffers already claimed"
     );
     // SAFETY: guarded by `BUFS_TAKEN`, executed once on single-core boot.
     unsafe {
-        Memory {
-            fb: core::slice::from_raw_parts_mut(FB_BUF.0.get().cast::<u8>(), FB_BYTES),
-            scene: core::slice::from_raw_parts_mut(SCENE_BUF.0.get().cast::<u8>(), SCENE_BYTES),
-        }
+        (
+            core::slice::from_raw_parts_mut(FB_BUF.0.get().cast::<u8>(), FB_BYTES),
+            Memory {
+                scene: core::slice::from_raw_parts_mut(SCENE_BUF.0.get().cast::<u8>(), SCENE_BYTES),
+            },
+        )
     }
 }
 
@@ -206,7 +209,7 @@ fn main() -> ! {
     );
 
     let mut delay = Delay::new();
-    let mem = take_static_buffers();
+    let (fb, mem) = take_static_buffers();
 
     // 1. WS2812B-0807 status LED on GPIO8 via RMT ch0 (80 MHz PLL_F80M / 2 = 40 MHz = 25 ns/tick).
     let rmt = Rmt::new(peripherals.RMT, Rate::from_mhz(80)).expect("RMT 80 MHz init failed");
@@ -312,7 +315,11 @@ fn main() -> ! {
     );
 
     let board = C5Board {
-        screen: St7789Screen { blitter, backlight },
+        screen: St7789Screen {
+            blitter,
+            fb,
+            backlight,
+        },
         led: rgb_led,
         tsens,
         boot_btn,

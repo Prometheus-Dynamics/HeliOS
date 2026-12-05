@@ -221,7 +221,7 @@ fn main() -> ! {
             MemoryCapability::External.into(),
         ));
     }
-    let mem = Memory { fb, scene };
+    let mem = Memory { scene };
 
     // 2. Core 1 (APP_CPU) takes half of each of Eidos's band runs.
     let exec = DualCoreExecutor::start(peripherals.CPU_CTRL);
@@ -301,7 +301,7 @@ fn main() -> ! {
     );
 
     let board = S3Board {
-        screen: S3Screen::new(display, backlight),
+        screen: S3Screen::new(display, fb, backlight),
         led,
         imu,
         fusion: ComplementaryFixed::default(),

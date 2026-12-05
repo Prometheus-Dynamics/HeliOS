@@ -290,19 +290,24 @@ mod st7789_screen_impl {
     use super::St7789DmaBlitter;
     use crate::board::Screen;
 
-    /// An ST7789 panel on the DMA blitter with its backlight on a GPIO: the core's [`Screen`].
+    /// An ST7789 panel on the DMA blitter, its framebuffer and its backlight on a GPIO: the core's [`Screen`].
     pub struct St7789Screen<'d> {
         pub blitter: St7789DmaBlitter<'d>,
+        pub fb: &'static mut [u8],
         pub backlight: Output<'d>,
     }
 
     impl Screen for St7789Screen<'_> {
-        fn blit_rows_sync(&mut self, fb: &[u8], y0: usize, y1: usize) {
-            self.blitter.blit_rows_sync(fb, y0, y1);
+        fn back_buffer(&mut self) -> &mut [u8] {
+            self.fb
         }
 
-        fn start_rows_async(&mut self, fb: &[u8], y0: usize, y1: usize) {
-            self.blitter.start_rows_async(fb, y0, y1);
+        fn blit_rows_sync(&mut self, y0: usize, y1: usize) {
+            self.blitter.blit_rows_sync(self.fb, y0, y1);
+        }
+
+        fn present(&mut self, y0: usize, y1: usize) {
+            self.blitter.start_rows_async(self.fb, y0, y1);
         }
 
         fn wait_pending(&mut self) {

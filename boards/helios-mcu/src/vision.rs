@@ -482,6 +482,9 @@ pub struct LiveTagRunner {
     ids: [u32; 2],
     two_tags: bool,
     tracker: Option<alloc::boxed::Box<TrackedTagDetector>>,
+    /// The tracker's search, kept for a change of dictionary: coarse, and its discovery slices (0 or 1 for none).
+    coarse: bool,
+    discovery_slices: u8,
     step: u32,
     bg_initialized: bool,
     prev_boxes: [(usize, usize, usize, usize); 2],
@@ -506,6 +509,8 @@ impl LiveTagRunner {
             ids,
             two_tags,
             tracker: Some(alloc::boxed::Box::new(TrackedTagDetector::new_fast(dict))),
+            coarse: false,
+            discovery_slices: 0,
             step: 0,
             bg_initialized: false,
             prev_boxes: [(0, 0, 0, 0); 2],
@@ -538,6 +543,8 @@ impl LiveTagRunner {
             ids,
             two_tags,
             tracker: Some(alloc::boxed::Box::new(tracker)),
+            coarse: true,
+            discovery_slices,
             step: 0,
             bg_initialized: false,
             prev_boxes: [(0, 0, 0, 0); 2],
@@ -548,6 +555,7 @@ impl LiveTagRunner {
     /// Enables incremental band-sliced discovery (`slices >= 2`) to eliminate monolithic
     /// full-search latency spikes (`P50 ~= MAX`).
     pub fn with_discovery_slices(mut self, slices: u8) -> Self {
+        self.discovery_slices = slices;
         if slices >= 2
             && let Some(t) = self.tracker.take()
         {
@@ -565,13 +573,10 @@ impl LiveTagRunner {
 
     /// Hot-swaps the active fiducial dictionary at runtime (`SET family=16h5|25h9|36h11|aruco4x4`),
     /// explicitly freeing the old tracker & lookup table BEFORE allocating the new ones so
-    /// zero-PSRAM boards (`ESP32-C3`/`ESP32-C5`) never spike heap during a `36h11` swap.
-    pub fn set_dictionary(
-        &mut self,
-        dict: &'static ArucoDictionary,
-        coarse: bool,
-        discovery_slices: u8,
-    ) {
+    /// zero-PSRAM boards (`ESP32-C3`/`ESP32-C5`) never spike heap during a `36h11` swap. The new
+    /// tracker searches as the old one did (coarse or not, the same discovery slices).
+    pub fn set_dictionary(&mut self, dict: &'static ArucoDictionary) {
+        let (coarse, discovery_slices) = (self.coarse, self.discovery_slices);
         // Free old tracker & lookup table BEFORE allocating the new dictionary tables!
         self.tracker = None;
         self.lookup = None;

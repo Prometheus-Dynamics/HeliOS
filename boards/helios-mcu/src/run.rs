@@ -12,7 +12,9 @@ use eidos_detectors::aruco::TrackedTagOutput;
 
 use crate::board::{Attitude, Board, HeapUse, Screen};
 use crate::dashboard::{
-    DashboardSnapshot, StageBar, draw_chrome, draw_compact_telemetry_slice, draw_r8_live_frame,
+    DashboardSnapshot, StageBar, draw_chrome, draw_compact_telemetry_slice,
+    draw_r8_live_frame_parallel, draw_telemetry_slice_in_band, telemetry_band,
+    telemetry_band_bytes, telemetry_slices,
 };
 use crate::node_proto::{
     NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60,
@@ -27,6 +29,11 @@ pub const MAX_BENCH_ROWS: usize = 4;
 const IMU_EVERY: u32 = 8;
 /// The longest gap the IMU's filter is given, so a stall does not throw the heading.
 const IMU_MAX_DT_US: u64 = 250_000;
+/// The real-time clock is read every this many frames.
+const RTC_EVERY: u32 = 30;
+/// A layout with a telemetry band starts drawing it again every this many frames: each round ends in a copy
+/// of the whole band into every framebuffer.
+const BAND_ROUND_FRAMES: u32 = 12;
 
 /// What the loop runs the vision on: an Eidos band executor that can also say how long its other cores worked,
 /// so the dashboard shows each core's load.
@@ -54,17 +61,17 @@ fn all_heap_used<B: Board>() -> usize {
     all_heap::<B>().used
 }
 
-/// The board's static buffers, claimed once at boot.
+/// The board's static buffers, claimed once at boot. The framebuffers are the screen's.
 pub struct Memory {
-    /// The screen's framebuffer, `CAPS.width * CAPS.height * 2` bytes.
-    pub fb: &'static mut [u8],
     /// The scene: the startup benchmarks' frames, then the live frame (`live_w * live_h` bytes) followed by
-    /// the pipeline's three `80x60` buffers.
+    /// the pipeline's three `80x60` buffers and, on a layout with one, the telemetry card's band
+    /// ([`telemetry_band_bytes`]).
     pub scene: &'static mut [u8],
 }
 
 impl Memory {
-    /// The scene bytes a live size needs: the live frame and the pipeline's three buffers.
+    /// The scene bytes a live size needs: the live frame and the pipeline's three buffers. A layout with a
+    /// telemetry band needs [`telemetry_band_bytes`] more.
     pub const fn scene_bytes(live_w: usize, live_h: usize) -> usize {
         live_w * live_h + 3 * STREAM_BYTES
     }
@@ -98,11 +105,16 @@ pub struct Core<B: Board, E: Executor> {
     board: B,
     exec: E,
     clock: B::Clock,
-    fb: &'static mut [u8],
     scene: &'static mut [u8],
     raw_small: &'static mut [u8; STREAM_BYTES],
     stream_buf: &'static mut [u8; STREAM_BYTES],
     graph_scratch: &'static mut [u8; STREAM_BYTES],
+    /// The telemetry card's band, drawn here and copied into each framebuffer (empty for `Compact`).
+    band: &'static mut [u8],
+    /// Which framebuffers still need the band's last finished round, a bit each.
+    band_copy_mask: u8,
+    /// Frames presented, so the loop knows which buffer of a double-buffered screen it draws into.
+    presents: usize,
     live_w: usize,
     live_h: usize,
     runner: Box<LiveTagRunner>,
@@ -125,13 +137,23 @@ pub struct Core<B: Board, E: Executor> {
     tel_slice: u8,
     attitude: Option<Attitude>,
     last_imu_us: u64,
+    rtc_hms: Option<(u8, u8, u8)>,
 }
 
 impl<B: Board, E: Executor> Core<B, E> {
     /// Runs the startup benchmarks, paints the dashboard, lights the screen and makes the live runner.
     pub fn start(mut board: B, exec: E, mem: Memory, vision: Vision) -> Self {
         let clock = board.clock();
-        let need = Memory::scene_bytes(vision.live_w, vision.live_h);
+        let band_bytes = telemetry_band_bytes(&B::CAPS);
+        let need = Memory::scene_bytes(vision.live_w, vision.live_h) + band_bytes;
+        assert!(
+            B::Screen::BUFFERS == 1 || telemetry_band(&B::CAPS).is_some(),
+            "a double-buffered screen needs a layout with a telemetry band"
+        );
+        assert!(
+            (1..=8).contains(&B::Screen::BUFFERS),
+            "one to eight framebuffers"
+        );
         assert!(
             mem.scene.len() >= need,
             "the scene buffer has {} bytes; the live size needs {need}",
@@ -147,9 +169,26 @@ impl<B: Board, E: Executor> Core<B, E> {
             run_startup_benches(&mut board, &clock, &exec, vision.bench, mem.scene);
         // The benchmarks' work is not the loop's.
         let _ = exec.take_other_core_busy_us();
-        let fb = mem.fb;
-        draw_chrome(fb, &B::CAPS, &bench_rows[..vision.bench.len()]);
-        board.screen().blit_rows_sync(fb, 0, B::CAPS.height);
+        let (scene, tail) = scene.split_at_mut(vision.live_w * vision.live_h);
+        let (raw_small, tail) = tail.split_at_mut(STREAM_BYTES);
+        let (stream_buf, tail) = tail.split_at_mut(STREAM_BYTES);
+        let (graph_scratch, tail) = tail.split_at_mut(STREAM_BYTES);
+        let band = &mut tail[..band_bytes];
+
+        // The chrome in every framebuffer; the band starts as the chrome's rows.
+        let stride = B::CAPS.width * 2;
+        for i in 0..B::Screen::BUFFERS {
+            let screen = board.screen();
+            let fb = screen.back_buffer();
+            draw_chrome(fb, &B::CAPS, &bench_rows[..vision.bench.len()]);
+            if i == 0
+                && let Some((y0, y1)) = telemetry_band(&B::CAPS)
+            {
+                band.copy_from_slice(&fb[y0 * stride..y1 * stride]);
+            }
+            screen.present(0, B::CAPS.height);
+            screen.wait_pending();
+        }
         board.screen().set_backlight(true);
         let heap = all_heap::<B>();
         board.log(format_args!(
@@ -160,10 +199,6 @@ impl<B: Board, E: Executor> Core<B, E> {
         let runner = (vision.runner)();
         let tag_out = alloc_tag_out();
         let proto = NodeProto::new(B::ID, vision.camera, vision.stream_hz.0, vision.stream_hz.1);
-        let (scene, tail) = scene.split_at_mut(vision.live_w * vision.live_h);
-        let (raw_small, tail) = tail.split_at_mut(STREAM_BYTES);
-        let (stream_buf, tail) = tail.split_at_mut(STREAM_BYTES);
-        let graph_scratch = &mut tail[..STREAM_BYTES];
         let heap = all_heap::<B>();
         board.log(format_args!(
             "[MCU-BOOT] board={} chip={} fw={} res={}x{} heap_used={}KiB heap_free={}KiB",
@@ -179,15 +214,18 @@ impl<B: Board, E: Executor> Core<B, E> {
         let boot_us = clock.now_us();
         let prev_button = board.button_pressed();
         let attitude = board.read_attitude(0);
+        let rtc_hms = board.rtc_hms();
         Self {
             board,
             exec,
             clock,
-            fb,
             scene,
             raw_small: raw_small.try_into().expect("STREAM_BYTES"),
             stream_buf: stream_buf.try_into().expect("STREAM_BYTES"),
             graph_scratch: graph_scratch.try_into().expect("STREAM_BYTES"),
+            band,
+            band_copy_mask: 0,
+            presents: B::Screen::BUFFERS,
             live_w: vision.live_w,
             live_h: vision.live_h,
             runner,
@@ -210,6 +248,7 @@ impl<B: Board, E: Executor> Core<B, E> {
             tel_slice: 0,
             attitude,
             last_imu_us: boot_us,
+            rtc_hms,
         }
     }
 
@@ -256,6 +295,11 @@ impl<B: Board, E: Executor> Core<B, E> {
                 self.last_imu_us = frame_start_us;
             }
         }
+        if self.frame_count.is_multiple_of(RTC_EVERY)
+            && let Some(hms) = self.board.rtc_hms()
+        {
+            self.rtc_hms = Some(hms);
+        }
         let imu_roll_pitch_x10 = self.attitude.map(|a| (a.roll_x10, a.pitch_x10));
         let sensor_temp_c_x10 = self.attitude.map_or(DeviceStats::TEMP_NA, |a| a.temp_c_x10);
 
@@ -274,13 +318,20 @@ impl<B: Board, E: Executor> Core<B, E> {
         };
         self.board.set_led(rgb);
 
+        let caps = &B::CAPS;
+        let band_rows = telemetry_band(caps);
+        let slices = telemetry_slices(caps);
         let draw_all_tel =
             self.frame_count == 0 || force_redraw || actions.mode_changed || actions.family_changed;
+        // A band's round starts only every `BAND_ROUND_FRAMES`, since it ends in a copy of the whole band.
+        let round_may_start = band_rows.is_none()
+            || self.tel_slice != 0
+            || self.frame_count.is_multiple_of(BAND_ROUND_FRAMES);
         let slice_now = if draw_all_tel {
             Some(0xFFu8)
-        } else if !step.is_full_search {
+        } else if !step.is_full_search && round_may_start {
             let s = self.tel_slice;
-            self.tel_slice = (self.tel_slice + 1) & 3;
+            self.tel_slice = (self.tel_slice + 1) % slices;
             Some(s)
         } else {
             None
@@ -289,7 +340,6 @@ impl<B: Board, E: Executor> Core<B, E> {
             self.soc_temp_c_x10 = self.board.soc_temp_c_x10();
         }
 
-        let caps = &B::CAPS;
         let sram_used_kb =
             (B::STATIC_SRAM_KB + (B::heap().used / 1024) as u32).min(caps.sram_total_kb);
         let psram_used_kb = (B::STATIC_PSRAM_KB
@@ -342,7 +392,7 @@ impl<B: Board, E: Executor> Core<B, E> {
             frame_count: self.frame_count,
             drop_count: 0,
             imu_roll_pitch_x10,
-            rtc_hms: None,
+            rtc_hms: self.rtc_hms,
             extra_line: Some(extra.as_str()),
             redraw_telemetry: false,
         };
@@ -350,23 +400,50 @@ impl<B: Board, E: Executor> Core<B, E> {
         let t_draw0 = clock.now_us();
         let screen = self.board.screen();
         screen.wait_pending();
+        let fb = screen.back_buffer();
         let (disp, disp_w, disp_h): (&[u8], usize, usize) = if has_px {
             (&self.stream_buf[..], STREAM_W, STREAM_H)
         } else {
             (&self.scene[..live_n], self.live_w, self.live_h)
         };
-        let (dirty_y0, dirty_y1) =
-            draw_r8_live_frame(self.fb, caps, disp, disp_w, disp_h, &self.tag_out, &snap);
-        let tel_dirty = slice_now.map(|si| draw_compact_telemetry_slice(self.fb, caps, &snap, si));
+        let (dirty_y0, dirty_y1) = draw_r8_live_frame_parallel(
+            &self.exec,
+            fb,
+            caps,
+            disp,
+            disp_w,
+            disp_h,
+            &self.tag_out,
+            &snap,
+        );
+        let tel_dirty = match band_rows {
+            None => slice_now.map(|si| draw_compact_telemetry_slice(fb, caps, &snap, si)),
+            Some((y0, y1)) => {
+                if let Some(si) = slice_now {
+                    draw_telemetry_slice_in_band(self.band, caps, &snap, si);
+                    if si == 0xFF || si + 1 == slices {
+                        self.band_copy_mask = ((1u16 << B::Screen::BUFFERS) - 1) as u8;
+                    }
+                }
+                let back_bit = 1u8 << (self.presents % B::Screen::BUFFERS);
+                if self.band_copy_mask & back_bit != 0 {
+                    self.band_copy_mask &= !back_bit;
+                    let stride = caps.width * 2;
+                    fb[y0 * stride..y1 * stride].copy_from_slice(self.band);
+                    Some((y0, y1))
+                } else {
+                    None
+                }
+            }
+        };
         let t_blit0 = clock.now_us();
         if let Some((sy0, sy1)) = tel_dirty
             && sy1 > sy0
         {
-            screen.blit_rows_sync(self.fb, sy0, sy1);
+            screen.blit_rows_sync(sy0, sy1);
         }
-        if dirty_y1 > dirty_y0 {
-            screen.start_rows_async(self.fb, dirty_y0, dirty_y1);
-        }
+        screen.present(dirty_y0, dirty_y1);
+        self.presents = self.presents.wrapping_add(1);
 
         // A frame for the host after `SNAP`, or at the stream's rate after `STREAM ON` (nothing when idle).
         if self.proto.should_emit_frame(clock.now_us()) {
@@ -474,7 +551,7 @@ impl<B: Board, E: Executor> Core<B, E> {
         }
         if actions.family_changed {
             self.runner
-                .set_dictionary(self.proto.cfg.family.dictionary(), false, 4);
+                .set_dictionary(self.proto.cfg.family.dictionary());
         }
         if actions.mode_changed {
             self.tag_out.validated.kept.items.clear();
@@ -580,6 +657,7 @@ mod tests {
     extern crate std;
 
     use core::cell::Cell;
+    use core::marker::PhantomData;
     use core::ops::Range;
     use core::sync::atomic::{AtomicU64, Ordering};
     use std::collections::VecDeque;
@@ -638,48 +716,17 @@ mod tests {
         }
     }
 
+    /// What a fake board is: its dashboard facts and how many framebuffers its screen has.
+    trait Kind: Default {
+        const CAPS: BoardCaps;
+        const BUFFERS: usize;
+    }
+
+    /// The compact `172x320` SPI panel, one framebuffer.
     #[derive(Default)]
-    struct FakeScreen {
-        lit: bool,
-        sync_rows: Vec<(usize, usize)>,
-        async_sends: usize,
-    }
+    struct Compact;
 
-    impl Screen for FakeScreen {
-        fn blit_rows_sync(&mut self, _fb: &[u8], y0: usize, y1: usize) {
-            self.sync_rows.push((y0, y1));
-        }
-        fn start_rows_async(&mut self, _fb: &[u8], _y0: usize, _y1: usize) {
-            self.async_sends += 1;
-        }
-        fn wait_pending(&mut self) {}
-        fn set_backlight(&mut self, on: bool) {
-            self.lit = on;
-        }
-    }
-
-    #[derive(Default)]
-    struct FakeBoard {
-        screen: FakeScreen,
-        logs: Vec<String>,
-        host_in: VecDeque<u8>,
-        host_out: String,
-        led: Option<[u8; 3]>,
-        button: bool,
-        imu: Option<Attitude>,
-        imu_reads: Vec<u32>,
-        heading_resets: usize,
-    }
-
-    impl FakeBoard {
-        fn logged(&self, part: &str) -> bool {
-            self.logs.iter().any(|l| l.contains(part))
-        }
-    }
-
-    impl Board for FakeBoard {
-        const ID: &'static str = "fake-147";
-        const CHIP: &'static str = "fakechip";
+    impl Kind for Compact {
         const CAPS: BoardCaps = BoardCaps {
             board_name: "FAKE 1.47",
             chip_label: "TEST",
@@ -692,14 +739,103 @@ mod tests {
             psram_total_kb: 0,
             target_budget_us: 33_333,
         };
+        const BUFFERS: usize = 1;
+    }
+
+    /// The tall `320x820` RGB panel, two framebuffers.
+    #[derive(Default)]
+    struct TallDouble;
+
+    impl Kind for TallDouble {
+        const CAPS: BoardCaps = BoardCaps {
+            board_name: "FAKE 3.16",
+            chip_label: "TEST",
+            stream_label: "DET 160X120 LIVE",
+            width: 320,
+            height: 820,
+            order: PixelOrder::LittleEndian,
+            core_count: 2,
+            sram_total_kb: 248,
+            psram_total_kb: 8192,
+            target_budget_us: 33_333,
+        };
+        const BUFFERS: usize = 2;
+    }
+
+    struct FakeScreen<K: Kind> {
+        buffers: Vec<Vec<u8>>,
+        back: usize,
+        lit: bool,
+        /// `(buffer, y0, y1)` of each row send and each present.
+        sync_rows: Vec<(usize, usize, usize)>,
+        presented: Vec<(usize, usize, usize)>,
+        kind: PhantomData<K>,
+    }
+
+    impl<K: Kind> Default for FakeScreen<K> {
+        fn default() -> Self {
+            Self {
+                buffers: vec![vec![0u8; K::CAPS.width * K::CAPS.height * 2]; K::BUFFERS],
+                back: K::BUFFERS - 1,
+                lit: false,
+                sync_rows: Vec::new(),
+                presented: Vec::new(),
+                kind: PhantomData,
+            }
+        }
+    }
+
+    impl<K: Kind> Screen for FakeScreen<K> {
+        const BUFFERS: usize = K::BUFFERS;
+        fn back_buffer(&mut self) -> &mut [u8] {
+            &mut self.buffers[self.back]
+        }
+        fn blit_rows_sync(&mut self, y0: usize, y1: usize) {
+            self.sync_rows.push((self.back, y0, y1));
+        }
+        fn present(&mut self, y0: usize, y1: usize) {
+            self.presented.push((self.back, y0, y1));
+            self.back = (self.back + 1) % K::BUFFERS;
+        }
+        fn wait_pending(&mut self) {}
+        fn set_backlight(&mut self, on: bool) {
+            self.lit = on;
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeBoard<K: Kind> {
+        screen: FakeScreen<K>,
+        logs: Vec<String>,
+        host_in: VecDeque<u8>,
+        host_out: String,
+        led: Option<[u8; 3]>,
+        button: bool,
+        imu: Option<Attitude>,
+        imu_reads: Vec<u32>,
+        heading_resets: usize,
+    }
+
+    type CompactBoard = FakeBoard<Compact>;
+
+    impl<K: Kind> FakeBoard<K> {
+        fn logged(&self, part: &str) -> bool {
+            self.logs.iter().any(|l| l.contains(part))
+        }
+    }
+
+    impl<K: Kind> Board for FakeBoard<K> {
+        const ID: &'static str = "fake-147";
+        const CHIP: &'static str = "fakechip";
+        const CAPS: BoardCaps = K::CAPS;
         const STATIC_SRAM_KB: u32 = 160;
         type Clock = FakeClock;
-        type Screen = FakeScreen;
+        type Screen = FakeScreen<K>;
 
         fn clock(&self) -> FakeClock {
             FakeClock
         }
-        fn screen(&mut self) -> &mut FakeScreen {
+        fn screen(&mut self) -> &mut FakeScreen<K> {
             &mut self.screen
         }
         fn delay_us(&mut self, _us: u32) {}
@@ -758,7 +894,6 @@ mod tests {
     #[test]
     fn the_loop_paints_answers_the_host_and_reports_once_a_second() {
         let mem = Memory {
-            fb: leak(172 * 320 * 2),
             scene: leak(40 * 1024),
         };
         let vision = Vision {
@@ -769,15 +904,15 @@ mod tests {
             camera: "virtual",
             stream_hz: (4, 5),
         };
-        let mut core = Core::start(FakeBoard::default(), InlineExecutor, mem, vision);
+        let mut core = Core::start(CompactBoard::default(), InlineExecutor, mem, vision);
         let board = core.board();
         assert!(
             board.screen.lit,
             "the backlight comes on after the first paint"
         );
         assert_eq!(
-            board.screen.sync_rows,
-            [(0, 320)],
+            board.screen.presented,
+            [(0, 0, 320)],
             "the first paint is the whole screen"
         );
         assert!(board.logged("Dashboard live"));
@@ -788,7 +923,10 @@ mod tests {
         }
         assert_eq!(core.frame_count(), 3);
         let board = core.board();
-        assert!(board.screen.async_sends > 0, "frames reach the screen");
+        assert!(
+            board.screen.presented.len() > 1,
+            "frames reach the screen"
+        );
         assert_eq!(
             board.led,
             Some([0x00, 0xFF, 0x50]),
@@ -828,7 +966,6 @@ mod tests {
     #[test]
     fn an_imu_is_read_every_few_frames_and_reaches_the_telemetry() {
         let mem = Memory {
-            fb: leak(172 * 320 * 2),
             scene: leak(40 * 1024),
         };
         let vision = Vision {
@@ -839,14 +976,14 @@ mod tests {
             camera: "virtual",
             stream_hz: (4, 5),
         };
-        let board = FakeBoard {
+        let board = CompactBoard {
             imu: Some(Attitude {
                 roll_x10: 15,
                 pitch_x10: -32,
                 yaw_x10: 900,
                 temp_c_x10: 312,
             }),
-            ..FakeBoard::default()
+            ..CompactBoard::default()
         };
         let mut core = Core::start(board, InlineExecutor, mem, vision);
         assert_eq!(
@@ -888,7 +1025,6 @@ mod tests {
             }))
         });
         let mem = Memory {
-            fb: leak(172 * 320 * 2),
             scene: leak(40 * 1024),
         };
         let vision = Vision {
@@ -899,12 +1035,12 @@ mod tests {
             camera: "virtual",
             stream_hz: (4, 5),
         };
-        let board = FakeBoard {
+        let board = CompactBoard {
             imu: Some(Attitude {
                 temp_c_x10: 287,
                 ..Attitude::default()
             }),
-            ..FakeBoard::default()
+            ..CompactBoard::default()
         };
         let mut core = Core::start(board, TwoCores, mem, vision);
         for _ in 0..4 {
@@ -929,5 +1065,47 @@ mod tests {
         ] {
             assert!(line.contains(part), "{part} in {line}");
         }
+    }
+
+    #[test]
+    fn a_double_buffered_screen_gets_the_chrome_and_the_telemetry_in_both_buffers() {
+        let (band_y0, band_y1) = telemetry_band(&TallDouble::CAPS).expect("Tall has a band");
+        let mem = Memory {
+            scene: leak(Memory::scene_bytes(160, 120) + telemetry_band_bytes(&TallDouble::CAPS)),
+        };
+        let vision = Vision {
+            bench: &[],
+            runner,
+            live_w: 160,
+            live_h: 120,
+            camera: "virtual",
+            stream_hz: (4, 5),
+        };
+        let mut core = Core::start(FakeBoard::<TallDouble>::default(), TwoCores, mem, vision);
+        let screen = &core.board().screen;
+        assert_eq!(
+            screen.presented,
+            [(1, 0, 820), (0, 0, 820)],
+            "the chrome is painted into each buffer"
+        );
+        assert_eq!(screen.buffers[0], screen.buffers[1]);
+
+        core.tick();
+        core.tick();
+        let screen = &core.board().screen;
+        assert_eq!(
+            screen.sync_rows,
+            [(1, band_y0, band_y1), (0, band_y0, band_y1)],
+            "the first frame's card reaches each buffer once"
+        );
+        let stride = 320 * 2;
+        let band = band_y0 * stride..band_y1 * stride;
+        assert_eq!(screen.buffers[0][band.clone()], screen.buffers[1][band.clone()]);
+        assert_eq!(&screen.buffers[0][band], &core.band[..]);
+        assert_eq!(
+            screen.presented[2..],
+            [(1, 52, 232), (0, 52, 232)],
+            "each frame presents the viewport, the buffers in turn"
+        );
     }
 }

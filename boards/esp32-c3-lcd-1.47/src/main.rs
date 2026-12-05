@@ -137,7 +137,8 @@ static SCENE_MEM: StaticBytes<SCENE_MAX_BYTES> =
     StaticBytes(UnsafeCell::new([0u8; SCENE_MAX_BYTES]));
 static BUFS_TAKEN: AtomicBool = AtomicBool::new(false);
 
-fn take_static_buffers() -> Memory {
+/// The framebuffer and the scene.
+fn take_static_buffers() -> (&'static mut [u8], Memory) {
     // The C3 (riscv32imc) has no atomic swap; boot is single-core, so a load and a store do.
     assert!(
         !BUFS_TAKEN.load(Ordering::Acquire),
@@ -146,10 +147,15 @@ fn take_static_buffers() -> Memory {
     BUFS_TAKEN.store(true, Ordering::Release);
     // SAFETY: guarded by `BUFS_TAKEN`, executed once on single-core boot.
     unsafe {
-        Memory {
-            fb: core::slice::from_raw_parts_mut(FB_MEM.0.get().cast::<u8>(), FB_BYTES),
-            scene: core::slice::from_raw_parts_mut(SCENE_MEM.0.get().cast::<u8>(), SCENE_MAX_BYTES),
-        }
+        (
+            core::slice::from_raw_parts_mut(FB_MEM.0.get().cast::<u8>(), FB_BYTES),
+            Memory {
+                scene: core::slice::from_raw_parts_mut(
+                    SCENE_MEM.0.get().cast::<u8>(),
+                    SCENE_MAX_BYTES,
+                ),
+            },
+        )
     }
 }
 
@@ -289,7 +295,7 @@ fn main() -> ! {
     );
 
     let mut delay = Delay::new();
-    let mem = take_static_buffers();
+    let (fb, mem) = take_static_buffers();
 
     // 1. Onboard ESP32-C3 die temperature sensor (`TSENS`).
     let tsens = TemperatureSensor::new(peripherals.TSENS, TsensConfig::default()).ok();
@@ -442,6 +448,7 @@ fn main() -> ! {
     let mut board = C3Board {
         screen: C3Screen {
             blitter,
+            fb,
             expander,
             delay: Delay::new(),
         },

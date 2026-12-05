@@ -1043,10 +1043,8 @@ dependencies = [
 name = "esp32-s3-lcd-316"
 version = "0.1.0"
 dependencies = [
- "daedalus-cpu",
  "eidos-aruco",
  "eidos-core",
- "eidos-detectors",
  "embedded-hal 1.0.0",
  "embedded-hal-bus",
  "esp-alloc",
@@ -1058,7 +1056,6 @@ dependencies = [
  "lemnos-driver-orientation",
  "lemnos-driver-pcf85063",
  "lemnos-driver-qmi8658",
- "styx-format",
 ]
 
 [[package]]
