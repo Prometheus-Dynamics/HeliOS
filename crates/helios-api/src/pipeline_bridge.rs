@@ -32,6 +32,8 @@ use serde_json::{Value, json};
 
 pub(crate) const STYX_CAMERA_DIR: &str = "/run/styx/cameras";
 const DEFAULT_GRAPH_NAME: &str = "apriltag-live";
+const MAPPING_3D_GRAPH_NAME: &str = "mapping-3d-live";
+const STEREO_DEPTH_GRAPH_NAME: &str = "stereo-depth-live";
 /// How long the result watcher waits for the next result before it looks again at which run is
 /// active (a deploy or a stop changes it).
 const WATCH_WAIT: Duration = Duration::from_millis(500);
@@ -329,16 +331,34 @@ impl PipelineBridge {
         socket: &str,
     ) -> Result<ActivePipeline, String> {
         let canonical_family = normalize_family(family);
-        let graph_json = build_apriltag_graph_json(
-            socket,
-            &canonical_family,
-            tracked,
-            pyramid_level,
-            tag_size_m,
-            camera_lit(&self.calibrations, socket),
+        let cam_lit = camera_lit(&self.calibrations, socket);
+        let ext_lit =
             crate::calibration::mount(&self.calibrations, &crate::calibration::stream_of(socket))
-                .and_then(|transform| crate::calibration::extrinsics_lit(&transform)),
-        )?;
+                .and_then(|transform| crate::calibration::extrinsics_lit(&transform));
+        let graph_json = match graph_name {
+            MAPPING_3D_GRAPH_NAME => build_mapping_3d_graph_json(
+                socket,
+                &canonical_family,
+                tracked,
+                pyramid_level,
+                tag_size_m,
+                cam_lit,
+                ext_lit,
+            )?,
+            STEREO_DEPTH_GRAPH_NAME => {
+                let (left_sock, right_sock) = discover_styx_stereo_sockets(socket)?;
+                build_stereo_depth_graph_json(&left_sock, &right_sock, cam_lit)?
+            }
+            _ => build_apriltag_graph_json(
+                socket,
+                &canonical_family,
+                tracked,
+                pyramid_level,
+                tag_size_m,
+                cam_lit,
+                ext_lit,
+            )?,
+        };
 
         if let Some(prev) = inner.active.take()
             && let Some(c) = inner.client.as_ref()
@@ -436,11 +456,21 @@ impl PipelineBridge {
                 "socket": a.socket,
             })
         });
-        // The host's stored graphs, its runs and its plugins, each as board.toml has it.
+        // The host's stored graphs (plus built-in live 3D mapping & stereo depth presets), runs, and plugins.
         let part = |key: &str| host_json.get(key).cloned().unwrap_or_else(|| json!([]));
+        let mut graphs = part("graphs").as_array().cloned().unwrap_or_default();
+        for preset in [
+            DEFAULT_GRAPH_NAME,
+            MAPPING_3D_GRAPH_NAME,
+            STEREO_DEPTH_GRAPH_NAME,
+        ] {
+            if !graphs.iter().any(|g| g.as_str() == Some(preset)) {
+                graphs.push(Value::String(preset.to_owned()));
+            }
+        }
         Ok(json!({
             "available": true,
-            "graphs": part("graphs"),
+            "graphs": graphs,
             "runs": part("runs"),
             "plugins": part("plugins"),
             "active": active_val,
@@ -1280,6 +1310,253 @@ pub fn build_apriltag_graph_json(
         .map_err(|e| format!("failed to serialize apriltag graph: {e}"))
 }
 
+/// Discovers a `(left, right)` stereo socket pair from `/run/styx/cameras`. Prefers two distinct
+/// `.isp1.sock` streams (then `.isp0.sock`, then any `.sock`) so dual-camera Raze boards pair
+/// `cam0` and `cam1` automatically.
+fn discover_styx_stereo_sockets(primary: &str) -> Result<(String, String), String> {
+    let entries = fs::read_dir(STYX_CAMERA_DIR)
+        .map_err(|_| format!("cannot inspect {STYX_CAMERA_DIR} for stereo camera pair"))?;
+    let mut isp1 = Vec::new();
+    let mut isp0 = Vec::new();
+    let mut other = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".sock") {
+            continue;
+        }
+        let full = path.to_string_lossy().into_owned();
+        if name.ends_with(".isp1.sock") {
+            isp1.push(full);
+        } else if name.ends_with(".isp0.sock") {
+            isp0.push(full);
+        } else {
+            other.push(full);
+        }
+    }
+    isp1.sort();
+    isp0.sort();
+    other.sort();
+    for list in [&isp1, &isp0, &other] {
+        if list.len() >= 2 {
+            return Ok((list[0].clone(), list[1].clone()));
+        }
+    }
+    let _ = primary;
+    Err("stereo-depth-live requires two live Styx camera sockets under /run/styx/cameras".into())
+}
+
+/// Live 3D SLAM + dense depth + multi-tag localization graph (`mapping-3d-live`):
+/// `styx.source -> eidos:detectors.apriltag_pose -> eidos:aruco.multi_tag_pose -> apriltag_json`
+/// plus `eidos:mapping.live_map -> eidos:export.map_json -> map_json`
+/// and `eidos:dense.map -> eidos:export.depth_json -> depth_json`.
+pub fn build_mapping_3d_graph_json(
+    socket: &str,
+    family: &str,
+    tracked: bool,
+    pyramid_level: u8,
+    tag_size_m: f64,
+    camera: Lit,
+    extrinsics: Option<Lit>,
+) -> Result<String, String> {
+    let mut host = NodeDoc::new("host");
+    host.kind = NodeKindDoc::HostBridge;
+    host.port_types
+        .insert("apriltag_json".to_owned(), "string".to_owned());
+    host.port_types
+        .insert("map_json".to_owned(), "string".to_owned());
+    host.port_types
+        .insert("depth_json".to_owned(), "string".to_owned());
+
+    let mut source = NodeDoc::new("styx.source");
+    source.label = Some("Camera Input".to_owned());
+    source
+        .consts
+        .insert("socket".to_owned(), Lit::Str(socket.to_owned()));
+    source.consts.insert("latest".to_owned(), Lit::Bool(true));
+    source.consts.insert("wait_ms".to_owned(), Lit::Int(16));
+
+    let mut detector = NodeDoc::new("eidos:detectors.apriltag_pose");
+    detector.label = Some("AprilTag Pose".to_owned());
+    detector
+        .consts
+        .insert("family".to_owned(), Lit::Str(family.to_owned()));
+    detector
+        .consts
+        .insert("tracked".to_owned(), Lit::Bool(tracked));
+    detector.consts.insert(
+        "pyramid_level".to_owned(),
+        Lit::Int(i64::from(pyramid_level)),
+    );
+    detector.consts.insert("threads".to_owned(), Lit::Int(2));
+    detector
+        .consts
+        .insert("tag_size_m".to_owned(), Lit::Float(tag_size_m));
+    detector
+        .consts
+        .insert("draw_overlay".to_owned(), Lit::Bool(false));
+    detector.consts.insert("camera".to_owned(), camera.clone());
+    if let Some(ref ext) = extrinsics {
+        detector.consts.insert("extrinsics".to_owned(), ext.clone());
+    }
+
+    let known_tags = default_known_tags_lit(tag_size_m);
+    let rig_ext = extrinsics.unwrap_or_else(default_flu_extrinsics_lit);
+
+    let mut localizer = NodeDoc::new("eidos:aruco.multi_tag_pose");
+    localizer.label = Some("Multi-Tag Localization".to_owned());
+    localizer
+        .consts
+        .insert("known_tags".to_owned(), known_tags.clone());
+    localizer.consts.insert("camera".to_owned(), camera.clone());
+    localizer
+        .consts
+        .insert("extrinsics".to_owned(), rig_ext.clone());
+
+    let mut mapper = NodeDoc::new("eidos:mapping.live_map");
+    mapper.label = Some("Live 3D Mapper".to_owned());
+    mapper
+        .consts
+        .insert("calibration".to_owned(), camera.clone());
+    mapper.consts.insert("extrinsics".to_owned(), rig_ext);
+    mapper.consts.insert("layout".to_owned(), known_tags);
+
+    let mut dense = NodeDoc::new("eidos:dense.map");
+    dense.label = Some("Dense Depth Map".to_owned());
+    dense
+        .consts
+        .insert("calibration".to_owned(), camera.clone());
+
+    let mut tag_export = NodeDoc::new("eidos:export.apriltag_json");
+    tag_export.label = Some("AprilTag JSON".to_owned());
+
+    let mut map_export = NodeDoc::new("eidos:export.map_json");
+    map_export.label = Some("3D Map JSON".to_owned());
+
+    let mut depth_export = NodeDoc::new("eidos:export.depth_json");
+    depth_export.label = Some("Depth Cloud JSON".to_owned());
+    depth_export.consts.insert("camera".to_owned(), camera);
+
+    // Node indices:
+    // 0: host, 1: source, 2: detector, 3: localizer, 4: mapper, 5: dense,
+    // 6: tag_export, 7: map_export, 8: depth_export
+    let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
+        from: PortRefDoc {
+            node: from_node,
+            port: from_port.to_owned(),
+        },
+        to: PortRefDoc {
+            node: to_node,
+            port: to_port.to_owned(),
+        },
+        policy: EdgePolicyDoc::LatestOnly,
+    };
+
+    let edges = vec![
+        edge(1, "frame", 2, "frame"),
+        edge(1, "frame", 4, "frame"),
+        edge(1, "frame", 5, "frame"),
+        edge(2, "detections", 3, "detections"),
+        edge(2, "detections", 4, "detections"),
+        edge(2, "detections", 6, "detections"),
+        edge(2, "poses", 6, "poses"),
+        edge(3, "camera_pose", 6, "camera_pose"),
+        edge(4, "pose", 5, "pose"),
+        edge(4, "pose", 7, "pose"),
+        edge(4, "snapshot", 7, "snapshot"),
+        edge(4, "delta", 7, "delta"),
+        edge(4, "pose", 8, "pose"),
+        edge(5, "depth", 8, "depth"),
+        edge(6, "json", 0, "apriltag_json"),
+        edge(7, "json", 0, "map_json"),
+        edge(8, "json", 0, "depth_json"),
+    ];
+
+    let body = GraphBody {
+        nodes: vec![
+            host,
+            source,
+            detector,
+            localizer,
+            mapper,
+            dense,
+            tag_export,
+            map_export,
+            depth_export,
+        ],
+        edges,
+        groups: Vec::new(),
+    };
+    GraphDoc::new(body)
+        .to_json()
+        .map_err(|e| format!("failed to serialize mapping-3d graph: {e}"))
+}
+
+/// Dual-camera timestamp-paired stereo vision & depth graph (`stereo-depth-live`):
+/// `styx.stereo_source -> eidos:depth.stereo -> eidos:export.depth_json -> host:depth_json`.
+pub fn build_stereo_depth_graph_json(
+    left_socket: &str,
+    right_socket: &str,
+    camera: Lit,
+) -> Result<String, String> {
+    let mut host = NodeDoc::new("host");
+    host.kind = NodeKindDoc::HostBridge;
+    host.port_types
+        .insert("depth_json".to_owned(), "string".to_owned());
+
+    let mut source = NodeDoc::new("styx.stereo_source");
+    source.label = Some("Stereo Camera Input".to_owned());
+    source
+        .consts
+        .insert("left_socket".to_owned(), Lit::Str(left_socket.to_owned()));
+    source
+        .consts
+        .insert("right_socket".to_owned(), Lit::Str(right_socket.to_owned()));
+    source
+        .consts
+        .insert("max_skew_ns".to_owned(), Lit::Int(4_000_000));
+    source.consts.insert("latest".to_owned(), Lit::Bool(true));
+    source.consts.insert("wait_ms".to_owned(), Lit::Int(16));
+
+    let mut stereo = NodeDoc::new("eidos:depth.stereo");
+    stereo.label = Some("Stereo Depth (SGBM)".to_owned());
+    stereo.consts.insert("camera".to_owned(), camera.clone());
+
+    let mut depth_export = NodeDoc::new("eidos:export.depth_json");
+    depth_export.label = Some("Depth Cloud JSON".to_owned());
+    depth_export.consts.insert("camera".to_owned(), camera);
+
+    let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
+        from: PortRefDoc {
+            node: from_node,
+            port: from_port.to_owned(),
+        },
+        to: PortRefDoc {
+            node: to_node,
+            port: to_port.to_owned(),
+        },
+        policy: EdgePolicyDoc::LatestOnly,
+    };
+
+    let edges = vec![
+        edge(1, "left", 2, "left"),
+        edge(1, "right", 2, "right"),
+        edge(2, "depth", 3, "depth"),
+        edge(3, "json", 0, "depth_json"),
+    ];
+
+    let body = GraphBody {
+        nodes: vec![host, source, stereo, depth_export],
+        edges,
+        groups: Vec::new(),
+    };
+    GraphDoc::new(body)
+        .to_json()
+        .map_err(|e| format!("failed to serialize stereo-depth graph: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1355,6 +1632,35 @@ mod tests {
         assert!(parsed.graph.nodes[3].consts.contains_key("known_tags"));
         assert!(parsed.graph.nodes[3].consts.contains_key("extrinsics"));
         assert_eq!(parsed.graph.nodes[4].id, "eidos:export.apriltag_json");
+
+        let map_json = build_mapping_3d_graph_json(
+            "/run/styx/cameras/cam0.isp1.sock",
+            "apriltag_36h11",
+            true,
+            1,
+            0.1651,
+            default_camera_lit("/run/styx/cameras/cam0.isp1.sock"),
+            None,
+        )
+        .expect("mapping-3d graph json");
+        let map_doc = GraphDoc::parse(&map_json).expect("valid mapping-3d GraphDoc");
+        assert_eq!(map_doc.graph.nodes.len(), 9);
+        assert_eq!(map_doc.graph.nodes[4].id, "eidos:mapping.live_map");
+        assert_eq!(map_doc.graph.nodes[5].id, "eidos:dense.map");
+        assert_eq!(map_doc.graph.nodes[7].id, "eidos:export.map_json");
+        assert_eq!(map_doc.graph.nodes[8].id, "eidos:export.depth_json");
+
+        let stereo_json = build_stereo_depth_graph_json(
+            "/run/styx/cameras/cam0.isp1.sock",
+            "/run/styx/cameras/cam1.isp1.sock",
+            default_camera_lit("/run/styx/cameras/cam0.isp1.sock"),
+        )
+        .expect("stereo-depth graph json");
+        let stereo_doc = GraphDoc::parse(&stereo_json).expect("valid stereo-depth GraphDoc");
+        assert_eq!(stereo_doc.graph.nodes.len(), 4);
+        assert_eq!(stereo_doc.graph.nodes[1].id, "styx.stereo_source");
+        assert_eq!(stereo_doc.graph.nodes[2].id, "eidos:depth.stereo");
+        assert_eq!(stereo_doc.graph.nodes[3].id, "eidos:export.depth_json");
     }
 
     #[test]
