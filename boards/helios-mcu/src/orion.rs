@@ -46,11 +46,20 @@ const TOPIC_SETTINGS: usize = 2;
 const TOPIC_COUNT: usize = 3;
 static TOPIC_FIELDS: [Field; 1] = [Field::new("json", FieldType::Text, "")];
 /// The modules whose calls this core answers.
-#[cfg(not(feature = "camera"))]
-const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots];
-/// The modules whose calls this core answers.
-#[cfg(feature = "camera")]
+#[cfg(all(feature = "vision", feature = "camera"))]
+const ANSWERED: &[Module] = &[
+    Module::Core,
+    Module::Board,
+    Module::Slots,
+    Module::Camera,
+    Module::Vision,
+];
+#[cfg(all(feature = "vision", not(feature = "camera")))]
+const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots, Module::Vision];
+#[cfg(all(not(feature = "vision"), feature = "camera"))]
 const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots, Module::Camera];
+#[cfg(all(not(feature = "vision"), not(feature = "camera")))]
+const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots];
 /// The journal's one unit.
 const UNIT: &str = "helios-mcu";
 /// The journal of a unit this board does not have.
@@ -326,13 +335,81 @@ impl Settings {
     }
 }
 
+/// A pipeline control request from an Orion `board.pipeline.*` action.
+#[cfg(feature = "vision")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum McuPipelineCmd {
+    /// Start or switch the active pipeline (optional graph name / family / decimate).
+    Activate {
+        name: Option<String>,
+        family: Option<crate::node_proto::TagFamily>,
+        decimate: Option<u8>,
+        graph_spec: Option<String>,
+    },
+    /// Pause the active vision pipeline.
+    Stop,
+}
+
+/// Snapshot of the board's live vision pipeline, refreshed once per second for `board.pipeline.*`.
+#[cfg(feature = "vision")]
+#[derive(Clone, Debug)]
+pub struct McuPipelineState {
+    pub active: bool,
+    pub graph: String,
+    pub camera: &'static str,
+    pub family: &'static str,
+    pub decimate: u8,
+    pub width: u16,
+    pub height: u16,
+    pub fps_x10: u32,
+    pub avg_us: u32,
+    pub p50_us: u32,
+    pub p90_us: u32,
+    pub p99_us: u32,
+    pub max_us: u32,
+    pub calls: u64,
+    pub seq: u32,
+    pub ts_ms: u64,
+    pub detections: Vec<(u16, [[i16; 2]; 4])>,
+}
+
+#[cfg(feature = "vision")]
+impl Default for McuPipelineState {
+    fn default() -> Self {
+        Self {
+            active: true,
+            graph: String::from("apriltag-live"),
+            camera: "virtual",
+            family: "apriltag_16h5",
+            decimate: 2,
+            width: 160,
+            height: 120,
+            fps_x10: 0,
+            avg_us: 0,
+            p50_us: 0,
+            p90_us: 0,
+            p99_us: 0,
+            max_us: 0,
+            calls: 0,
+            seq: 0,
+            ts_ms: 0,
+            detections: Vec::new(),
+        }
+    }
+}
+
 /// What the link asks of the loop after a pass.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Requests {
     /// `board.locate`: flash the lights.
     pub locate: bool,
     /// `board.software.restart`, answered and sent: restart now.
     pub restart: bool,
+    /// `board.action` (`led.set`): `Some(Some([r,g,b]))` locks LED to color; `Some(None)` clears override.
+    pub led_override: Option<Option<[u8; 3]>>,
+    /// `board.pipeline.*`: start, stop, patch, or deploy pipeline on the loop.
+    #[cfg(feature = "vision")]
+    pub pipeline_cmd: Option<McuPipelineCmd>,
 }
 
 /// A finished call the link has not taken yet.
@@ -363,11 +440,18 @@ pub struct Calls {
     settings: Settings,
     board_fast: Option<String>,
     readings: Vec<(&'static str, String)>,
+    /// JSON array of real physical hardware entries (`[{"name":...,"shown":...,"kind":...,"health":"ok","readings":[...]}]`).
+    hardware_array_json: Option<String>,
     pub(crate) settings_dirty: bool,
     /// A user's choices changed since the board last kept them.
     settings_to_store: bool,
     pub(crate) board_dirty: bool,
     locate: bool,
+    led_override: Option<Option<[u8; 3]>>,
+    #[cfg(feature = "vision")]
+    pipeline: McuPipelineState,
+    #[cfg(feature = "vision")]
+    pipeline_cmd: Option<McuPipelineCmd>,
     /// The longest answer the session carries now.
     answer_max: usize,
     /// The text of the panic that ended the boot before, for the whole of this boot (the `board` topic's
@@ -396,10 +480,16 @@ impl Calls {
             settings: Settings::default(),
             board_fast: None,
             readings: Vec::new(),
+            hardware_array_json: None,
             settings_dirty: true,
             settings_to_store: false,
             board_dirty: true,
             locate: false,
+            led_override: None,
+            #[cfg(feature = "vision")]
+            pipeline: McuPipelineState::default(),
+            #[cfg(feature = "vision")]
+            pipeline_cmd: None,
             answer_max: TX - ANSWER_OVERHEAD,
             last_panic: None,
             #[cfg(feature = "camera")]
@@ -685,6 +775,17 @@ impl Calls {
         self.readings = readings;
     }
 
+    /// Updates the JSON array of physical hardware entries returned by `board.hardware` and `controller.status`.
+    pub fn set_hardware_array_json(&mut self, hardware_array_json: String) {
+        self.hardware_array_json = Some(hardware_array_json);
+    }
+
+    /// Updates the live vision pipeline snapshot served by `board.pipeline.*`.
+    #[cfg(feature = "vision")]
+    pub fn set_pipeline_state(&mut self, state: McuPipelineState) {
+        self.pipeline = state;
+    }
+
     /// Answers call `name` with `args` (a JSON object, or empty): its result as JSON, or the error.
     pub fn answer(&mut self, name: &str, args: &str) -> Result<String, String> {
         let args = if args.trim().is_empty() { "{}" } else { args };
@@ -780,31 +881,55 @@ impl Calls {
                 json::push_str(&mut out, &format!("device interface {INTERFACE_REVISION}"));
                 out.push_str(",\"node_name\":");
                 json::push_str(&mut out, &self.name);
-                out.push_str(",\"resources\":[],\"boards_behind\":[],\"hardware\":[{\"name\":");
-                json::push_str(&mut out, self.identity.board);
-                out.push_str(",\"shown\":");
-                json::push_str(&mut out, self.identity.shown);
-                out.push_str(",\"kind\":\"mcu\",\"health\":\"ok\",\"readings\":[");
-                for (i, (reading, value)) in self.readings.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
+                out.push_str(",\"resources\":[],\"boards_behind\":[],\"hardware\":");
+                if let Some(hw) = &self.hardware_array_json {
+                    out.push_str(hw);
+                } else {
+                    out.push_str("[{\"name\":");
+                    json::push_str(&mut out, self.identity.board);
+                    out.push_str(",\"shown\":");
+                    json::push_str(&mut out, self.identity.shown);
+                    out.push_str(",\"kind\":\"mcu\",\"health\":\"ok\",\"readings\":[");
+                    for (i, (reading, value)) in self.readings.iter().enumerate() {
+                        if i > 0 {
+                            out.push(',');
+                        }
+                        out.push_str("{\"name\":");
+                        json::push_str(&mut out, reading);
+                        out.push_str(",\"value\":");
+                        json::push_str(&mut out, value);
+                        out.push('}');
                     }
-                    out.push_str("{\"name\":");
-                    json::push_str(&mut out, reading);
-                    out.push_str(",\"value\":");
-                    json::push_str(&mut out, value);
-                    out.push('}');
+                    out.push_str("]}]");
                 }
-                out.push_str("]}],\"packages\":[{\"name\":\"helios-mcu\",\"version\":");
+                out.push_str(",\"packages\":[{\"name\":\"helios-mcu\",\"version\":");
                 json::push_str(&mut out, crate::FW_VERSION);
                 out.push_str("}]}");
                 Ok(out)
             }
-            "board.action" => Err(format!(
-                "board.action: {} has no resources to run `{}` on",
-                self.name,
-                text_arg("action", "")
-            )),
+            "board.action" => {
+                let act = text_arg("action", "");
+                if act == "led.set" || act == "set" || act == "led" {
+                    let keep_override = json::member(args, "override")
+                        .and_then(json::as_bool)
+                        .unwrap_or(true);
+                    if !keep_override {
+                        self.led_override = Some(None);
+                        Ok("{\"ok\":true,\"override\":false}".to_string())
+                    } else {
+                        let r = u64_arg("r", 0).min(255) as u8;
+                        let g = u64_arg("g", 0).min(255) as u8;
+                        let b = u64_arg("b", 0).min(255) as u8;
+                        self.led_override = Some(Some([r, g, b]));
+                        Ok(format!("{{\"ok\":true,\"override\":true,\"rgb\":[{r},{g},{b}]}}"))
+                    }
+                } else {
+                    Err(format!(
+                        "board.action: {} has no resources to run `{act}` on",
+                        self.name,
+                    ))
+                }
+            }
             "board.locate" => {
                 self.locate = true;
                 Ok("\"flashing the lights\"".to_string())
@@ -857,8 +982,62 @@ impl Calls {
                 Ok(out)
             }
             "board.journal.units" => Ok(format!("{{\"units\":[\"{UNIT}\"]}}")),
-            // The board's entry lists no hardware entries: an MCU board's readings are on `board_fast`.
-            "board.hardware" => Ok(r#"{"hardware":[],"next":null}"#.to_string()),
+            "board.hardware" => {
+                let mut out = String::from("{\"hardware\":");
+                if let Some(hw) = &self.hardware_array_json {
+                    out.push_str(hw);
+                } else {
+                    out.push_str("[]");
+                }
+                out.push_str(",\"next\":null}");
+                Ok(out)
+            }
+            #[cfg(feature = "vision")]
+            "board.pipeline.list" => Ok(self.pipeline_list_json()),
+            #[cfg(feature = "vision")]
+            "board.pipeline.catalog" => Ok(Self::pipeline_catalog_json(&text_arg("after", ""))),
+            #[cfg(feature = "vision")]
+            "board.pipeline.activate" => self.pipeline_activate(args),
+            #[cfg(feature = "vision")]
+            "board.pipeline.stop" => {
+                let stopped = self.pipeline.graph.clone();
+                self.pipeline.active = false;
+                self.pipeline_cmd = Some(McuPipelineCmd::Stop);
+                let mut out = String::from("{\"ok\":true,\"stopped\":");
+                json::push_str(&mut out, &stopped);
+                out.push_str(",\"run_id\":1}");
+                Ok(out)
+            }
+            #[cfg(feature = "vision")]
+            "board.pipeline.deploy" => self.pipeline_deploy(args),
+            #[cfg(feature = "vision")]
+            "board.pipeline.patch" => self.pipeline_patch(args),
+            #[cfg(feature = "vision")]
+            "board.pipeline.rename" => {
+                let from = text_arg("from", "");
+                let to = text_arg("to", "");
+                if to.is_empty() {
+                    return Err("board.pipeline.rename: `to` is required".to_string());
+                }
+                self.pipeline.graph = to.clone();
+                let mut out = String::from("{\"ok\":true,\"from\":");
+                json::push_str(&mut out, &from);
+                out.push_str(",\"to\":");
+                json::push_str(&mut out, &to);
+                out.push('}');
+                Ok(out)
+            }
+            #[cfg(feature = "vision")]
+            "board.pipeline.delete" => {
+                let target = text_arg("name", "");
+                Err(format!(
+                    "board.pipeline.delete: built-in pipeline `{target}` cannot be deleted on this board"
+                ))
+            }
+            #[cfg(feature = "vision")]
+            "board.pipeline.heatmap" => Ok(self.pipeline_heatmap_json()),
+            #[cfg(feature = "vision")]
+            "board.pipeline.detections" => Ok(self.pipeline_detections_json()),
             "board.software.restart" if self.identity.can_restart => Ok("null".to_string()),
             "board.software.restart" => {
                 Err("board.software.restart is not on this board".to_string())
@@ -881,6 +1060,293 @@ impl Calls {
             "support.panic" => Ok("null".to_string()),
             _ => Err(format!("{name} is not on this board")),
         }
+    }
+
+    #[cfg(feature = "vision")]
+    fn pipeline_family_label(fam: crate::node_proto::TagFamily) -> &'static str {
+        match fam {
+            crate::node_proto::TagFamily::April16h5 => "apriltag_16h5",
+            crate::node_proto::TagFamily::April25h9 => "apriltag_25h9",
+            crate::node_proto::TagFamily::April36h11 => "apriltag_36h11",
+            crate::node_proto::TagFamily::Aruco4x4 => "aruco_4x4_50",
+        }
+    }
+
+    #[cfg(feature = "vision")]
+    fn pipeline_list_json(&self) -> String {
+        let p = &self.pipeline;
+        let state = if p.active { "running" } else { "stopped" };
+        let mut out = String::with_capacity(512);
+        out.push_str("{\"available\":true,\"reason\":null,\"plugins\":[\"styx\",\"eidos\"],\"graphs\":[{\"name\":");
+        json::push_str(&mut out, &p.graph);
+        out.push_str(",\"camera\":");
+        json::push_str(&mut out, p.camera);
+        out.push_str(",\"family\":");
+        json::push_str(&mut out, p.family);
+        out.push_str("}],\"runs\":[{\"run\":1,\"session\":\"default\",\"graph\":");
+        json::push_str(&mut out, &p.graph);
+        out.push_str(",\"state\":");
+        json::push_str(&mut out, state);
+        out.push_str("}],\"active\":");
+        if p.active {
+            out.push_str("{\"ok\":true,\"graph\":");
+            json::push_str(&mut out, &p.graph);
+            out.push_str(",\"run_id\":1,\"family\":");
+            json::push_str(&mut out, p.family);
+            let _ = write!(
+                out,
+                ",\"tracked\":true,\"pyramid_level\":{},\"tag_size_m\":0.1651,\"socket\":",
+                p.decimate
+            );
+            json::push_str(&mut out, p.camera);
+            out.push('}');
+        } else {
+            out.push_str("null");
+        }
+        out.push_str(",\"camera_socket\":");
+        json::push_str(&mut out, p.camera);
+        out.push('}');
+        out
+    }
+
+    #[cfg(feature = "vision")]
+    fn pipeline_catalog_json(after: &str) -> String {
+        if !after.is_empty() {
+            return String::from(
+                "{\"available\":true,\"reason\":null,\"count\":7,\"nodes\":[],\"next\":null}",
+            );
+        }
+        String::from(concat!(
+            "{\"available\":true,\"reason\":null,\"count\":7,\"nodes\":[",
+            "{\"id\":\"styx.source\",\"label\":\"Camera Input\",\"plugin\":\"styx\",\"category\":\"source\"},",
+            "{\"id\":\"eidos:detectors.apriltag\",\"label\":\"AprilTag Detector\",\"plugin\":\"eidos\",\"category\":\"detectors\"},",
+            "{\"id\":\"styx.blur\",\"label\":\"Box Blur 3x3\",\"plugin\":\"styx\",\"category\":\"filter\"},",
+            "{\"id\":\"styx.sobel\",\"label\":\"Sobel Edges\",\"plugin\":\"styx\",\"category\":\"filter\"},",
+            "{\"id\":\"styx.otsu\",\"label\":\"Otsu Threshold\",\"plugin\":\"styx\",\"category\":\"mask\"},",
+            "{\"id\":\"styx.ccl\",\"label\":\"Connected Components\",\"plugin\":\"styx\",\"category\":\"detectors\"},",
+            "{\"id\":\"styx.fast\",\"label\":\"FAST-9 Corners\",\"plugin\":\"styx\",\"category\":\"features\"}",
+            "],\"next\":null}"
+        ))
+    }
+
+    #[cfg(feature = "vision")]
+    fn pipeline_activate(&mut self, args: &str) -> Result<String, String> {
+        let name = json::member(args, "name")
+            .and_then(json::as_str)
+            .filter(|s| !s.is_empty());
+        let fam_raw = json::member(args, "family")
+            .and_then(json::as_str)
+            .filter(|s| !s.is_empty());
+        let family = match fam_raw {
+            Some(raw) => Some(
+                crate::node_proto::TagFamily::parse(&raw)
+                    .ok_or_else(|| format!("board.pipeline.activate: unknown tag family `{raw}`"))?,
+            ),
+            None => None,
+        };
+        let decimate = json::member(args, "pyramid_level")
+            .and_then(json::as_u64)
+            .map(|v| (v.clamp(1, 4)) as u8);
+        if let Some(n) = &name {
+            self.pipeline.graph = n.clone();
+        }
+        if let Some(f) = family {
+            self.pipeline.family = Self::pipeline_family_label(f);
+        }
+        if let Some(d) = decimate {
+            self.pipeline.decimate = d;
+        }
+        self.pipeline.active = true;
+        self.pipeline_cmd = Some(McuPipelineCmd::Activate {
+            name,
+            family,
+            decimate,
+            graph_spec: None,
+        });
+        let p = &self.pipeline;
+        let mut out = String::from("{\"ok\":true,\"graph\":");
+        json::push_str(&mut out, &p.graph);
+        out.push_str(",\"run_id\":1,\"family\":");
+        json::push_str(&mut out, p.family);
+        let _ = write!(
+            out,
+            ",\"tracked\":true,\"pyramid_level\":{},\"tag_size_m\":0.1651,\"socket\":",
+            p.decimate
+        );
+        json::push_str(&mut out, p.camera);
+        out.push('}');
+        Ok(out)
+    }
+
+    #[cfg(feature = "vision")]
+    fn pipeline_deploy(&mut self, args: &str) -> Result<String, String> {
+        let name = json::member(args, "name")
+            .and_then(json::as_str)
+            .filter(|s| !s.is_empty());
+        let activate = json::member(args, "activate")
+            .and_then(json::as_bool)
+            .unwrap_or(true);
+        let graph_spec = json::member(args, "graph_json")
+            .and_then(json::as_str)
+            .filter(|s| !s.is_empty());
+        let fam_raw = json::member(args, "family")
+            .and_then(json::as_str)
+            .filter(|s| !s.is_empty());
+        let family = match fam_raw {
+            Some(raw) => Some(
+                crate::node_proto::TagFamily::parse(&raw)
+                    .ok_or_else(|| format!("board.pipeline.deploy: unknown tag family `{raw}`"))?,
+            ),
+            None => None,
+        };
+        let decimate = json::member(args, "pyramid_level")
+            .and_then(json::as_u64)
+            .map(|v| (v.clamp(1, 4)) as u8);
+        if let Some(n) = &name {
+            self.pipeline.graph = n.clone();
+        }
+        if let Some(f) = family {
+            self.pipeline.family = Self::pipeline_family_label(f);
+        }
+        if let Some(d) = decimate {
+            self.pipeline.decimate = d;
+        }
+        self.pipeline.active = activate;
+        self.pipeline_cmd = Some(if activate {
+            McuPipelineCmd::Activate {
+                name,
+                family,
+                decimate,
+                graph_spec,
+            }
+        } else {
+            McuPipelineCmd::Stop
+        });
+        let p = &self.pipeline;
+        let mut out = String::from("{\"ok\":true,\"diagnostics\":null,\"graph\":");
+        json::push_str(&mut out, &p.graph);
+        out.push_str(",\"run_id\":1,\"family\":");
+        json::push_str(&mut out, p.family);
+        let _ = write!(
+            out,
+            ",\"tracked\":true,\"pyramid_level\":{},\"tag_size_m\":0.1651,\"socket\":",
+            p.decimate
+        );
+        json::push_str(&mut out, p.camera);
+        out.push('}');
+        Ok(out)
+    }
+
+    #[cfg(feature = "vision")]
+    fn pipeline_patch(&mut self, args: &str) -> Result<String, String> {
+        let name = json::member(args, "name")
+            .and_then(json::as_str)
+            .filter(|s| !s.is_empty());
+        let fam_raw = json::member(args, "family")
+            .and_then(json::as_str)
+            .filter(|s| !s.is_empty());
+        let family = match fam_raw {
+            Some(raw) => Some(
+                crate::node_proto::TagFamily::parse(&raw)
+                    .ok_or_else(|| format!("board.pipeline.patch: unknown tag family `{raw}`"))?,
+            ),
+            None => None,
+        };
+        let decimate = json::member(args, "pyramid_level")
+            .and_then(json::as_u64)
+            .map(|v| (v.clamp(1, 4)) as u8);
+        if let Some(n) = &name {
+            self.pipeline.graph = n.clone();
+        }
+        if let Some(f) = family {
+            self.pipeline.family = Self::pipeline_family_label(f);
+        }
+        if let Some(d) = decimate {
+            self.pipeline.decimate = d;
+        }
+        if name.is_some() || family.is_some() || decimate.is_some() {
+            self.pipeline_cmd = Some(McuPipelineCmd::Activate {
+                name,
+                family,
+                decimate,
+                graph_spec: None,
+            });
+        }
+        let p = &self.pipeline;
+        let mut out = String::from("{\"ok\":true,\"graph\":");
+        json::push_str(&mut out, &p.graph);
+        out.push_str(",\"run_id\":1,\"family\":");
+        json::push_str(&mut out, p.family);
+        let _ = write!(
+            out,
+            ",\"tracked\":true,\"pyramid_level\":{},\"tag_size_m\":0.1651}}",
+            p.decimate
+        );
+        Ok(out)
+    }
+
+    #[cfg(feature = "vision")]
+    fn pipeline_heatmap_json(&self) -> String {
+        let p = &self.pipeline;
+        let mut out = String::with_capacity(512);
+        let _ = write!(out, "{{\"active\":{},\"graph\":", p.active);
+        json::push_str(&mut out, &p.graph);
+        out.push_str(",\"run_id\":1,\"family\":");
+        json::push_str(&mut out, p.family);
+        out.push_str(",\"heatmap\":[{\"node_id\":\"AprilTag Detector\",\"nodes\":[\"eidos:detectors.apriltag\"],\"step\":0,\"calls\":");
+        let _ = write!(
+            out,
+            "{},\"timed_runs\":{},\"avg_us\":{},\"p50_us\":{},\"p90_us\":{},\"p99_us\":{},\"max_us\":{},\"pct_of_tick\":100,\"runs_per_sec\":",
+            p.calls, p.calls, p.avg_us, p.p50_us, p.p90_us, p.p99_us, p.max_us
+        );
+        crate::push_tenths(&mut out, p.fps_x10 as i32);
+        out.push_str("}],\"run\":{\"auto_step\":true,\"faults\":0,\"graph\":");
+        json::push_str(&mut out, &p.graph);
+        out.push_str(",\"nodes\":[\"styx.source\",\"eidos:detectors.apriltag\"],\"run\":1,\"session\":\"default\",\"state\":");
+        json::push_str(&mut out, if p.active { "running" } else { "stopped" });
+        let _ = write!(out, ",\"tick\":{}}},\"telemetry\":null,\"plan_explain\":null}}", p.calls);
+        out
+    }
+
+    #[cfg(feature = "vision")]
+    fn pipeline_detections_json(&self) -> String {
+        let p = &self.pipeline;
+        let mut out = String::with_capacity(512);
+        let _ = write!(out, "{{\"active\":{},\"graph\":", p.active);
+        json::push_str(&mut out, &p.graph);
+        out.push_str(",\"run_id\":1,\"camera\":");
+        json::push_str(&mut out, p.camera);
+        out.push_str(",\"family\":");
+        json::push_str(&mut out, p.family);
+        let _ = write!(
+            out,
+            ",\"tracked\":true,\"sequence\":{},\"timestamp_ns\":{},\"frame_width\":{},\"frame_height\":{},\"rate_hz\":",
+            p.seq,
+            p.ts_ms.saturating_mul(1_000_000),
+            p.width,
+            p.height
+        );
+        crate::push_tenths(&mut out, p.fps_x10 as i32);
+        let _ = write!(out, ",\"at_ms\":{},\"detections\":[", p.ts_ms);
+        for (i, (id, corners)) in p.detections.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let _ = write!(
+                out,
+                "{{\"id\":{id},\"corners\":[[{},{}],[{},{}],[{},{}],[{},{}]]}}",
+                corners[0][0],
+                corners[0][1],
+                corners[1][0],
+                corners[1][1],
+                corners[2][0],
+                corners[2][1],
+                corners[3][0],
+                corners[3][1]
+            );
+        }
+        out.push_str("],\"poses\":[]}");
+        out
     }
 }
 
@@ -1123,6 +1589,17 @@ impl OrionLink {
         self.fast_dirty = true;
     }
 
+    /// Updates the JSON array of physical hardware entries returned by `board.hardware` and `controller.status`.
+    pub fn set_hardware_array_json(&mut self, hardware_array_json: String) {
+        self.calls.set_hardware_array_json(hardware_array_json);
+    }
+
+    /// Updates the live vision pipeline snapshot served by `board.pipeline.*`.
+    #[cfg(feature = "vision")]
+    pub fn set_pipeline_state(&mut self, state: McuPipelineState) {
+        self.calls.set_pipeline_state(state);
+    }
+
     /// One pass: reads what came, answers calls, keeps the session, publishes and writes what fits. Never waits.
     pub fn service<P: SerialPort>(&mut self, port: &mut P, now_ms: u32) -> Requests {
         // A slot on trial runs its loop: its watchdog is fed.
@@ -1221,6 +1698,11 @@ impl OrionLink {
             });
         }
         requests.locate = core::mem::take(&mut self.calls.locate);
+        requests.led_override = core::mem::take(&mut self.calls.led_override);
+        #[cfg(feature = "vision")]
+        {
+            requests.pipeline_cmd = core::mem::take(&mut self.calls.pipeline_cmd);
+        }
         self.store_settings();
 
         self.device.link.poll(now_ms);
@@ -2177,6 +2659,7 @@ mod tests {
             imu_euler_x10: None,
             uptime_s: now_ms / 1000,
             camera: "ov5647",
+            pipeline_info: None,
         }
         .board_fast_json(u64::from(now_ms))
     }
@@ -2411,5 +2894,57 @@ mod tests {
         assert!(by_count[by_count.len() / 2] > 500, "held back: {by_count:?}");
         let pumped = took(true);
         assert!(pumped.iter().all(|&ms| ms < 300), "in the next pass: {pumped:?}");
+    }
+
+    #[test]
+    fn hardware_entries_and_led_set_action_are_served() {
+        let mut calls = Calls::new(ID);
+        calls.set_hardware_array_json(
+            r##"[{"name":"led","shown":"WS2812 RGB LED","kind":"indicator","health":"ok","readings":[{"name":"rgb","value":"#4060ff"}]}]"##.to_string(),
+        );
+        let hw = calls.answer("board.hardware", "{}").expect("board.hardware");
+        assert!(hw.contains("WS2812 RGB LED"), "{hw}");
+        let st = calls.answer("controller.status", "{}").expect("controller.status");
+        assert!(st.contains("WS2812 RGB LED"), "{st}");
+
+        let set = calls
+            .answer("board.action", r#"{"action":"led.set","r":12,"g":34,"b":56}"#)
+            .expect("led.set");
+        assert!(set.contains("[12,34,56]"), "{set}");
+        assert_eq!(calls.led_override, Some(Some([12, 34, 56])));
+
+        let clr = calls
+            .answer("board.action", r#"{"action":"led.set","override":false}"#)
+            .expect("led clear");
+        assert!(clr.contains("\"override\":false"), "{clr}");
+        assert_eq!(calls.led_override, Some(None));
+    }
+
+    #[cfg(feature = "vision")]
+    #[test]
+    fn vision_pipeline_calls_list_catalog_activate_patch_heatmap_detections_stop() {
+        let mut calls = Calls::new(Identity {
+            modules: &[Module::Core, Module::Board, Module::Vision],
+            ..ID
+        });
+        let list = calls.answer("board.pipeline.list", "{}").expect("list");
+        assert!(list.contains("\"available\":true") && list.contains("apriltag-live"), "{list}");
+
+        let cat = calls.answer("board.pipeline.catalog", "{}").expect("catalog");
+        assert!(cat.contains("styx.source") && cat.contains("eidos:detectors.apriltag"), "{cat}");
+
+        let act = calls
+            .answer("board.pipeline.activate", r#"{"name":"custom","family":"36h11","pyramid_level":2}"#)
+            .expect("activate");
+        assert!(act.contains("\"graph\":\"custom\"") && act.contains("apriltag_36h11"), "{act}");
+
+        let heat = calls.answer("board.pipeline.heatmap", "{}").expect("heatmap");
+        assert!(heat.contains("\"active\":true") && heat.contains("eidos:detectors.apriltag"), "{heat}");
+
+        let dets = calls.answer("board.pipeline.detections", "{}").expect("detections");
+        assert!(dets.contains("\"detections\":[]") && dets.contains("\"poses\":[]"), "{dets}");
+
+        let stop = calls.answer("board.pipeline.stop", "{}").expect("stop");
+        assert!(stop.contains("\"ok\":true") && stop.contains("\"stopped\":\"custom\""), "{stop}");
     }
 }

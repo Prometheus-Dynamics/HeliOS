@@ -41,7 +41,7 @@ pub mod slots;
 pub mod stored;
 pub mod vision;
 
-pub use board::{Attitude, Board, HeapUse, Screen};
+pub use board::{Attitude, Board, HardwareSpec, HeapUse, Screen};
 #[cfg(feature = "camera")]
 pub use camera::{Camera, FrameShape, Pixels};
 pub use orion::{Identity, OrionLink, SerialPort};
@@ -51,14 +51,31 @@ pub use run::{Executor, Memory, Modules, run};
 pub use stored::SettingsStore;
 
 /// The board API's modules this build serves, in the description's order: what `/v1/info` and the board's
-/// Orion resource report. The vision module's calls are not answered yet, so `vision` is not among them.
-#[cfg(not(feature = "camera"))]
+/// Orion resource report.
+#[cfg(all(feature = "vision", feature = "camera"))]
+pub const MODULES: &[api::Module] = &[
+    api::Module::Core,
+    api::Module::Board,
+    api::Module::Slots,
+    api::Module::Camera,
+    api::Module::Vision,
+];
+#[cfg(all(feature = "vision", not(feature = "camera")))]
+pub const MODULES: &[api::Module] = &[
+    api::Module::Core,
+    api::Module::Board,
+    api::Module::Slots,
+    api::Module::Vision,
+];
+#[cfg(all(not(feature = "vision"), feature = "camera"))]
+pub const MODULES: &[api::Module] = &[
+    api::Module::Core,
+    api::Module::Board,
+    api::Module::Slots,
+    api::Module::Camera,
+];
+#[cfg(all(not(feature = "vision"), not(feature = "camera")))]
 pub const MODULES: &[api::Module] = &[api::Module::Core, api::Module::Board, api::Module::Slots];
-/// The board API's modules this build serves, in the description's order: what `/v1/info` and the board's
-/// Orion resource report. The vision module's calls are not answered yet, so `vision` is not among them.
-#[cfg(feature = "camera")]
-pub const MODULES: &[api::Module] =
-    &[api::Module::Core, api::Module::Board, api::Module::Slots, api::Module::Camera];
 
 /// The most bytes of settings a board keeps ([`SettingsStore::store`]): a user's choices as JSON.
 pub const SETTINGS_STORED_MAX: usize = 512;
@@ -115,10 +132,12 @@ pub struct Telemetry<'a> {
     pub uptime_s: u32,
     /// The camera the pipeline reads (`virtual` for the rendered scene).
     pub camera: &'a str,
+    /// Optional pipeline summary (`(active, graph_name, family, frame_w, frame_h)`).
+    pub pipeline_info: Option<(bool, &'a str, &'a str, u16, u16)>,
 }
 
 /// `x10` tenths as a decimal (`-12.3`).
-fn push_tenths(out: &mut alloc::string::String, x10: i32) {
+pub(crate) fn push_tenths(out: &mut alloc::string::String, x10: i32) {
     use core::fmt::Write;
     let sign = if x10 < 0 { "-" } else { "" };
     let abs = x10.unsigned_abs();
@@ -126,7 +145,7 @@ fn push_tenths(out: &mut alloc::string::String, x10: i32) {
 }
 
 /// `us` microseconds as milliseconds with two decimals.
-fn push_ms(out: &mut alloc::string::String, us: u32) {
+pub(crate) fn push_ms(out: &mut alloc::string::String, us: u32) {
     use core::fmt::Write;
     let _ = write!(out, "{}.{:02}", us / 1000, (us % 1000) / 10);
 }
@@ -178,6 +197,15 @@ impl Telemetry<'_> {
         }
         out.push_str("},\"pipeline\":{\"camera\":");
         json::push_str(&mut out, self.camera);
+        if let Some((active, graph, family, fw, fh)) = self.pipeline_info {
+            let _ = write!(out, ",\"active\":{active},\"graph\":");
+            json::push_str(&mut out, graph);
+            out.push_str(",\"family\":");
+            json::push_str(&mut out, family);
+            let _ = write!(out, ",\"frame_width\":{fw},\"frame_height\":{fh},\"rate_hz\":");
+            push_tenths(&mut out, self.fps_x10 as i32);
+            let _ = write!(out, ",\"tracked\":true,\"sequence\":{},\"run_id\":1", self.seq);
+        }
         out.push_str("}}");
         out
     }
@@ -238,6 +266,7 @@ mod tests {
             imu_euler_x10: Some((12, -3, 1800)),
             uptime_s: 9,
             camera: "virtual",
+            pipeline_info: None,
         };
         let fast = tel.board_fast_json(1234);
         assert!(fast.starts_with(r#"{"ts_ms":1234,"live":true,"imu":{"quat":null"#));

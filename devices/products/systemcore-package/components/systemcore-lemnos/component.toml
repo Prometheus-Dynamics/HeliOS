@@ -6,7 +6,7 @@ description = "Lemnos command-line client (/usr/bin/lemnos-ctl) for SystemCore."
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "5c5e36348ed22441befbef6c341d7613e1df6510"  # Lemnos next, round 12 (coordinator, 2026-12-05); before: 67152c12
+ref = "c8e13d9c4242e7188305044c09dfab395198fff5"  # Lemnos next, round 12 (coordinator, 2026-12-05); before: 67152c12
 
 [sources.toolchain]
 rust = "1.100.1"

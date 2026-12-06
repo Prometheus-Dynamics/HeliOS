@@ -67,11 +67,11 @@ flash_freq = "80mhz"
 xtal_freq = "48mhz"
 skip_padding = true
 partition_table_file = { source = "esp32-c5-lcd-147.src", path = "partitions-ab.csv" }
-max_bytes = 819200
-max_flash_bytes = 679936
+max_bytes = 868352
+max_flash_bytes = 729088
 ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 360448
-section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=552K,.rodata=76K,.data=4K,.bss=280K,.dram2_uninit=72K"
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=584K,.rodata=112K,.data=4K,.bss=280K,.dram2_uninit=72K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
@@ -92,11 +92,11 @@ flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
 partition_table_file = { source = "esp32-c3-lcd-147.src", path = "partitions-ab.csv" }
-max_bytes = 864256
-max_flash_bytes = 692224
+max_bytes = 913408
+max_flash_bytes = 741376
 ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 368640
-section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=568K,.rodata=80K,.data=4K,.bss=288K,.dram2_uninit=72K"
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=600K,.rodata=116K,.data=4K,.bss=288K,.dram2_uninit=72K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
@@ -116,11 +116,11 @@ flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
 partition_table_file = { source = "esp32-s3-lcd-147b.src", path = "partitions-ab.csv" }
-max_bytes = 946176
-max_flash_bytes = 770048
+max_bytes = 1048576
+max_flash_bytes = 860160
 ram_exclude = ".stack,.rotext_dummy,.rtc_fast.persistent"
 max_ram_bytes = 327680
-section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=720K,.rodata=84K,.data=12K,.bss=232K,.dram2_uninit=72K,.stack=120K"
+section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=752K,.rodata=120K,.data=12K,.bss=232K,.dram2_uninit=72K,.stack=120K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
@@ -140,11 +140,11 @@ flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
 partition_table_file = { source = "esp32-s3-lcd-316.src", path = "partitions-ab.csv" }
-max_bytes = 925696
-max_flash_bytes = 786432
+max_bytes = 1048576
+max_flash_bytes = 884736
 ram_exclude = ".stack,.rotext_dummy,.rtc_fast.persistent"
 max_ram_bytes = 405504
-section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=656K,.rodata=84K,.data=12K,.bss=224K,.stack=48K"
+section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=752K,.rodata=120K,.data=12K,.bss=224K,.stack=48K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
@@ -165,11 +165,11 @@ flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
 partition_table_file = { source = "esp32-p4-wifi6-poe-eth.src", path = "partitions-ab.csv" }
-max_bytes = 1085440
-max_flash_bytes = 946176
+max_bytes = 1134592
+max_flash_bytes = 995328
 ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 360448
-section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=4K,.text=704K,.rodata=104K,.data=12K,.bss=276K"
+section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=4K,.text=736K,.rodata=136K,.data=12K,.bss=276K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,__addsf3,__subsf3,__mulsf3,__divsf3,malloc,printf,std::"
 
 # The fleet: every image above that gives a manifest and an image, in this order. The hints say how a
@@ -180,7 +180,7 @@ board = "../../boards/esp32-c5-lcd-1.47/board.toml"
 recipe = "firmware-fleet"
 
 [images.settings]
-max_total_flash_bytes = 3874816
+max_total_flash_bytes = 4194304
 max_total_ram_bytes = 1753088
 flash_hints = '''
 {

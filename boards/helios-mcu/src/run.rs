@@ -13,6 +13,10 @@
 
 #[cfg(feature = "vision")]
 use alloc::boxed::Box;
+use alloc::string::String;
+#[cfg(feature = "vision")]
+use alloc::vec::Vec;
+use core::fmt::Write;
 
 use daedalus_cpu::chip::{CoreLoadTracker, DeviceStats, FpsMeter, RollingLogLinearHist};
 use eidos_core::BandExecutor;
@@ -32,8 +36,11 @@ use crate::dashboard::{BoardCaps, draw_viewport_overlays_in_rect, viewport_rect}
 use crate::dashboard::draw_chrome;
 #[cfg(feature = "vision")]
 use crate::node_proto::{
-    NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60, execute_graph_r8,
+    NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60,
+    execute_graph_r8,
 };
+#[cfg(feature = "vision")]
+use crate::orion::{McuPipelineCmd, McuPipelineState};
 use crate::orion::{Identity, OrionLink, SerialPort};
 use crate::stored::SettingsStore;
 use crate::vision::LiveStepReport;
@@ -41,7 +48,7 @@ use crate::vision::LiveStepReport;
 use crate::vision::BenchRow;
 #[cfg(feature = "vision")]
 use crate::vision::{BenchSuiteSpec, LiveTagRunner, run_bench_suite_with};
-use crate::{Clock, Telemetry};
+use crate::{Clock, Telemetry, json};
 
 /// The most startup benchmark rows a dashboard shows (a `Tablet`'s seven).
 pub const MAX_BENCH_ROWS: usize = 7;
@@ -248,9 +255,17 @@ pub struct Core<B: Board, E: Executor> {
     clock: B::Clock,
     #[cfg(feature = "vision")]
     pipeline: Pipeline,
+    #[cfg(feature = "vision")]
+    pipeline_active: bool,
+    #[cfg(feature = "vision")]
+    pipeline_name: String,
     link: OrionLink,
     /// While `board.locate` flashes the lights: until when.
     locate_until_us: Option<u64>,
+    /// User-requested RGB override from `board.action` (`led.set`).
+    led_override: Option<[u8; 3]>,
+    /// Last RGB color driven to the status LED.
+    last_led: [u8; 3],
     /// The level the screen's backlight is at, in percent.
     #[cfg(feature = "screen")]
     backlight: u8,
@@ -418,16 +433,22 @@ impl<B: Board, E: Executor> Core<B, E> {
         let prev_button = board.button_pressed();
         let attitude = board.read_attitude(0);
         let rtc_hms = board.rtc_hms();
-        Self {
+        let mut core = Self {
             board,
             exec,
             clock,
             #[cfg(feature = "vision")]
             pipeline,
+            #[cfg(feature = "vision")]
+            pipeline_active: true,
+            #[cfg(feature = "vision")]
+            pipeline_name: String::from("apriltag-live"),
             #[cfg(feature = "screen")]
             backlight: link.calls.brightness(),
             link,
             locate_until_us: None,
+            led_override: None,
+            last_led: LED_IDLE,
             fps: FpsMeter::new(),
             hist: RollingLogLinearHist::<16>::with_base_shift(30, 4),
             cores: CoreLoadTracker::<2>::with_ema_shift(2),
@@ -442,7 +463,9 @@ impl<B: Board, E: Executor> Core<B, E> {
             attitude,
             last_imu_us: boot_us,
             rtc_hms,
-        }
+        };
+        core.publish_hardware_and_pipeline(boot_us);
+        core
     }
 
     /// The board, for a test to look at.
@@ -479,6 +502,46 @@ impl<B: Board, E: Executor> Core<B, E> {
             crate::log!("[MCU] board={} event=locate", B::ID);
             self.locate_until_us = Some(frame_start_us + LOCATE_US);
         }
+        if let Some(ov) = requests.led_override {
+            self.led_override = ov;
+        }
+        #[cfg(feature = "vision")]
+        if let Some(cmd) = requests.pipeline_cmd {
+            match cmd {
+                McuPipelineCmd::Stop => {
+                    self.pipeline_active = false;
+                }
+                McuPipelineCmd::Activate {
+                    name,
+                    family,
+                    decimate,
+                    graph_spec,
+                } => {
+                    self.pipeline_active = true;
+                    if let Some(n) = name {
+                        self.pipeline_name = n;
+                    }
+                    if let Some(fam) = family {
+                        self.pipeline.proto.cfg.family = fam;
+                        self.pipeline.runner.set_dictionary(fam.dictionary());
+                    }
+                    if let Some(d) = decimate {
+                        self.pipeline.proto.cfg.decimate = d;
+                    }
+                    if let Some(spec) = graph_spec {
+                        let mut acts = NodeActions::default();
+                        let line = alloc::format!("SET GRAPH {spec}");
+                        self.pipeline.proto.handle_line(&line, &mut acts);
+                        if acts.family_changed {
+                            self.pipeline
+                                .runner
+                                .set_dictionary(self.pipeline.proto.cfg.family.dictionary());
+                        }
+                    }
+                }
+            }
+            self.publish_hardware_and_pipeline(frame_start_us);
+        }
 
         let button = self.board.button_pressed();
         let mut force_redraw = false;
@@ -494,13 +557,18 @@ impl<B: Board, E: Executor> Core<B, E> {
         force_redraw |= core::mem::take(&mut self.redraw_pending);
 
         #[cfg(all(feature = "vision", feature = "screen", feature = "camera"))]
-        let (step, fresh, hw_blit) =
+        let (step, fresh, hw_blit) = if self.pipeline_active {
             self.pipeline
-                .run_with_hw_blit(&clock, &self.exec, self.board.screen(), &B::CAPS);
+                .run_with_hw_blit(&clock, &self.exec, self.board.screen(), &B::CAPS)
+        } else {
+            (LiveStepReport::default(), true, false)
+        };
         #[cfg(all(feature = "vision", not(all(feature = "screen", feature = "camera"))))]
-        let (step, fresh, hw_blit) = {
+        let (step, fresh, hw_blit) = if self.pipeline_active {
             let (step, fresh) = self.pipeline.run(&clock, &self.exec);
             (step, fresh, false)
+        } else {
+            (LiveStepReport::default(), true, false)
         };
         #[cfg(not(feature = "vision"))]
         let (step, fresh, hw_blit) = (LiveStepReport::default(), true, false);
@@ -548,6 +616,7 @@ impl<B: Board, E: Executor> Core<B, E> {
         } else {
             dimmed(self.led_rgb(&step), brightness)
         };
+        self.last_led = rgb;
         self.board.set_led(rgb);
 
         let frame_end_us = if fresh {
@@ -603,9 +672,27 @@ impl<B: Board, E: Executor> Core<B, E> {
                 sensor_temp_c_x10
             };
             #[cfg(feature = "vision")]
-            let camera = self.pipeline.camera;
+            let (camera, pipeline_info) = {
+                let (fw, fh) = self.pipeline.live_size();
+                let fam = match self.pipeline.proto.cfg.family {
+                    crate::node_proto::TagFamily::April16h5 => "apriltag_16h5",
+                    crate::node_proto::TagFamily::April25h9 => "apriltag_25h9",
+                    crate::node_proto::TagFamily::April36h11 => "apriltag_36h11",
+                    crate::node_proto::TagFamily::Aruco4x4 => "aruco_4x4_50",
+                };
+                (
+                    self.pipeline.camera,
+                    Some((
+                        self.pipeline_active,
+                        self.pipeline_name.as_str(),
+                        fam,
+                        fw as u16,
+                        fh as u16,
+                    )),
+                )
+            };
             #[cfg(not(feature = "vision"))]
-            let camera = NO_CAMERA;
+            let (camera, pipeline_info) = (NO_CAMERA, None);
             let tel = Telemetry {
                 seq: self.log_seq,
                 fps_x10: self.fps.fps_x10(),
@@ -623,14 +710,196 @@ impl<B: Board, E: Executor> Core<B, E> {
                 imu_euler_x10: self.attitude.map(|a| (a.roll_x10, a.pitch_x10, a.yaw_x10)),
                 uptime_s: (frame_end_us.saturating_sub(self.boot_us) / 1_000_000) as u32,
                 camera,
+                pipeline_info,
             };
             self.link
                 .set_telemetry(tel.board_fast_json(frame_end_us / 1000), tel.readings());
+            self.publish_hardware_and_pipeline(frame_end_us);
         }
     }
 
-    /// The LED's colour when not locating: the pipeline's override, else by the tags found (idle without vision).
+    /// Refreshes the cached `board.hardware` array and `board.pipeline.*` snapshot (at boot and 1 Hz).
+    fn publish_hardware_and_pipeline(&mut self, now_us: u64) {
+        if !B::HARDWARE.is_empty() {
+            let sram = B::heap();
+            let psram = B::psram_heap();
+            let uptime_s = (now_us.saturating_sub(self.boot_us) / 1_000_000) as u32;
+            let fps_x10 = self.fps.fps_x10();
+            let brightness = self.link.calls.brightness();
+            let mut out = String::with_capacity(512);
+            out.push('[');
+            for (idx, hw) in B::HARDWARE.iter().enumerate() {
+                if idx > 0 {
+                    out.push(',');
+                }
+                out.push_str("{\"name\":");
+                json::push_str(&mut out, hw.name);
+                out.push_str(",\"shown\":");
+                json::push_str(&mut out, hw.shown);
+                out.push_str(",\"kind\":");
+                json::push_str(&mut out, hw.kind);
+                out.push_str(",\"health\":\"ok\",\"readings\":[");
+                let mut first = true;
+                let mut push_r = |k: &str, v: &str| {
+                    if !first {
+                        out.push(',');
+                    }
+                    first = false;
+                    out.push_str("{\"name\":");
+                    json::push_str(&mut out, k);
+                    out.push_str(",\"value\":");
+                    json::push_str(&mut out, v);
+                    out.push('}');
+                };
+                match hw.kind {
+                    "indicator" => {
+                        let [r, g, b] = self.last_led;
+                        let rgb = alloc::format!("#{r:02x}{g:02x}{b:02x}");
+                        push_r("rgb", &rgb);
+                        let br = alloc::format!("{brightness}%");
+                        push_r("brightness", &br);
+                        push_r(
+                            "mode",
+                            if self.led_override.is_some() {
+                                "manual"
+                            } else {
+                                "status"
+                            },
+                        );
+                    }
+                    "imu" => {
+                        if let Some(a) = self.attitude {
+                            let mut s = String::new();
+                            crate::push_tenths(&mut s, i32::from(a.roll_x10));
+                            s.push_str(" deg");
+                            push_r("roll", &s);
+                            s.clear();
+                            crate::push_tenths(&mut s, i32::from(a.pitch_x10));
+                            s.push_str(" deg");
+                            push_r("pitch", &s);
+                            s.clear();
+                            crate::push_tenths(&mut s, i32::from(a.yaw_x10));
+                            s.push_str(" deg");
+                            push_r("yaw", &s);
+                            if a.temp_c_x10 != DeviceStats::TEMP_NA {
+                                s.clear();
+                                crate::push_tenths(&mut s, i32::from(a.temp_c_x10));
+                                s.push_str(" C");
+                                push_r("temperature", &s);
+                            }
+                        } else {
+                            push_r("state", "no data");
+                        }
+                    }
+                    "rtc" => {
+                        if let Some((h, m, s)) = self.rtc_hms {
+                            let t = alloc::format!("{h:02}:{m:02}:{s:02}");
+                            push_r("time", &t);
+                        } else {
+                            push_r("state", "no data");
+                        }
+                    }
+                    "camera" => {
+                        #[cfg(feature = "vision")]
+                        {
+                            let (fw, fh) = self.pipeline.live_size();
+                            push_r("sensor", self.pipeline.camera);
+                            let res = alloc::format!("{fw}x{fh}");
+                            push_r("resolution", &res);
+                        }
+                        let mut f = String::new();
+                        crate::push_tenths(&mut f, fps_x10 as i32);
+                        f.push_str(" fps");
+                        push_r("fps", &f);
+                    }
+                    "display" => {
+                        let res = alloc::format!("{}x{}", B::CAPS.width, B::CAPS.height);
+                        push_r("resolution", &res);
+                        let bl = alloc::format!("{brightness}%");
+                        push_r("backlight", &bl);
+                    }
+                    "thermal" => {
+                        if self.soc_temp_c_x10 != DeviceStats::TEMP_NA {
+                            let mut s = String::new();
+                            crate::push_tenths(&mut s, i32::from(self.soc_temp_c_x10));
+                            s.push_str(" C");
+                            push_r("temperature", &s);
+                        }
+                    }
+                    "gpio" => {
+                        push_r("state", if self.prev_button { "pressed" } else { "released" });
+                    }
+                    _ => {
+                        push_r("chip", B::CHIP);
+                        let mut f = String::new();
+                        crate::push_tenths(&mut f, fps_x10 as i32);
+                        f.push_str(" fps");
+                        push_r("fps", &f);
+                        let sf = alloc::format!("{} KiB", sram.free / 1024);
+                        push_r("sram_free", &sf);
+                        if let Some(p) = psram {
+                            let pf = alloc::format!("{} KiB", p.free / 1024);
+                            push_r("psram_free", &pf);
+                        }
+                        let up = alloc::format!("{uptime_s} s");
+                        push_r("uptime", &up);
+                    }
+                }
+                let _ = write!(out, "]}}");
+            }
+            out.push(']');
+            self.link.set_hardware_array_json(out);
+        }
+
+        #[cfg(feature = "vision")]
+        {
+            let (fw, fh) = self.pipeline.live_size();
+            let fam = match self.pipeline.proto.cfg.family {
+                crate::node_proto::TagFamily::April16h5 => "apriltag_16h5",
+                crate::node_proto::TagFamily::April25h9 => "apriltag_25h9",
+                crate::node_proto::TagFamily::April36h11 => "apriltag_36h11",
+                crate::node_proto::TagFamily::Aruco4x4 => "aruco_4x4_50",
+            };
+            let mut dets = Vec::new();
+            for item in self.pipeline.tag_out.validated.kept.items.iter().take(8) {
+                let c = item.quad.corners;
+                dets.push((
+                    item.id as u16,
+                    [
+                        [c[0].x as i16, c[0].y as i16],
+                        [c[1].x as i16, c[1].y as i16],
+                        [c[2].x as i16, c[2].y as i16],
+                        [c[3].x as i16, c[3].y as i16],
+                    ],
+                ));
+            }
+            self.link.set_pipeline_state(McuPipelineState {
+                active: self.pipeline_active,
+                graph: self.pipeline_name.clone(),
+                camera: self.pipeline.camera,
+                family: fam,
+                decimate: self.pipeline.proto.cfg.decimate,
+                width: fw as u16,
+                height: fh as u16,
+                fps_x10: self.fps.fps_x10(),
+                avg_us: self.hist.avg_us(),
+                p50_us: self.hist.p50_us(),
+                p90_us: self.hist.p90_us(),
+                p99_us: self.hist.p99_us(),
+                max_us: self.hist.max_us(),
+                calls: u64::from(self.frame_count),
+                seq: self.log_seq,
+                ts_ms: now_us / 1000,
+                detections: dets,
+            });
+        }
+    }
+
+    /// The LED's colour when not locating: manual override, else pipeline override, else by the tags found.
     fn led_rgb(&self, step: &LiveStepReport) -> [u8; 3] {
+        if let Some(rgb) = self.led_override {
+            return rgb;
+        }
         #[cfg(feature = "vision")]
         if self.pipeline.proto.cfg.led_override {
             return self.pipeline.proto.cfg.led;
@@ -737,6 +1006,15 @@ impl<B: Board, E: Executor> Core<B, E> {
 
 #[cfg(feature = "vision")]
 impl Pipeline {
+    /// Active frame dimensions (camera's shape when live, else rendered scene size).
+    fn live_size(&self) -> (usize, usize) {
+        #[cfg(feature = "camera")]
+        if let Some(feed) = &self.feed {
+            return (feed.shape.width, feed.shape.height);
+        }
+        (self.live_w, self.live_h)
+    }
+
     /// The live frame through the pipeline: tag detection when the graph has it, its pixel stages on the `80x60`
     /// copy when it has those. The frame is the camera's newest with one, else the next rendered scene. Gives
     /// the report and whether there was a new frame (always, on the scene).
@@ -1437,7 +1715,7 @@ mod tests {
         tick_until_telemetry(&mut core);
         let fast = board_fast(&core);
         assert!(fast.contains(r#""tags":2"#), "{fast}");
-        assert!(fast.ends_with(r#""pipeline":{"camera":"virtual"}}"#), "{fast}");
+        assert!(fast.contains(r#""pipeline":{"camera":"virtual","active":true,"graph":"apriltag-live""#), "{fast}");
 
         core.board.button = true;
         core.tick();
@@ -1695,7 +1973,7 @@ mod tests {
         tick_until_telemetry(&mut core);
         let fast = board_fast(&core);
         assert!(fast.contains(r#""tags":2"#), "{fast}");
-        assert!(fast.ends_with(r#""pipeline":{"camera":"virtual"}}"#), "{fast}");
+        assert!(fast.contains(r#""pipeline":{"camera":"virtual","active":true,"graph":"apriltag-live""#), "{fast}");
     }
 
     #[cfg(feature = "camera")]
@@ -1722,7 +2000,7 @@ mod tests {
         tick_until_telemetry(&mut core);
         let fast = board_fast(&core);
         assert!(fast.contains(r#""tags":2"#), "{fast}");
-        assert!(fast.ends_with(r#""pipeline":{"camera":"fakecam"}}"#), "{fast}");
+        assert!(fast.contains(r#""pipeline":{"camera":"fakecam","active":true,"graph":"apriltag-live""#), "{fast}");
     }
 
     #[cfg(all(feature = "camera", feature = "screen"))]

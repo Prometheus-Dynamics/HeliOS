@@ -7,7 +7,7 @@ use esp_hal::delay::Delay;
 use esp32p4::UART0;
 use helios_mcu::serial::{UartFifos, UartRings, UartStats};
 use helios_mcu::{
-    Board, Clock, HeapUse, OrionLink, SerialPort, dashboard::BoardCaps, esp::EspClock,
+    Board, Clock, HardwareSpec, HeapUse, OrionLink, SerialPort, dashboard::BoardCaps, esp::EspClock,
 };
 
 use crate::dsi_screen::DsiScreen;
@@ -28,6 +28,12 @@ impl<'d> Board for P4Board<'d> {
     const STATIC_SRAM_KB: u32 = 0;
     const STATIC_PSRAM_KB: u32 = (PSRAM_STATIC_BYTES / 1024) as u32;
     const CAN_RESTART: bool = true;
+    const HARDWARE: &'static [HardwareSpec] = &[
+        HardwareSpec { name: "camera", shown: "OV5647 MIPI-CSI Camera", kind: "camera" },
+        HardwareSpec { name: "thermal", shown: "ESP32-P4 Die Thermal", kind: "thermal" },
+        HardwareSpec { name: "display", shown: "JD9365DA 10.1\" MIPI-DSI", kind: "display" },
+        HardwareSpec { name: "soc", shown: "ESP32-P4 SoC", kind: "system" },
+    ];
 
     type Clock = EspClock;
     type Screen = DsiScreen<'d>;

@@ -10,7 +10,7 @@ use esp_hal::{
 };
 use helios_mcu::esp::{PwmBacklight, St7789DmaBlitter};
 use helios_mcu::{
-    Attitude, Board, HeapUse, Screen,
+    Attitude, Board, HardwareSpec, HeapUse, Screen,
     dashboard::{BoardCaps, PixelOrder},
     esp::{EspClock, UsbSerialJtag, Ws2812Rmt},
 };
@@ -95,6 +95,13 @@ impl<'d> Board for S3Board<'d> {
     const STATIC_SRAM_KB: u32 = (STATIC_SRAM_BYTES / 1024) as u32;
     const CAN_RESTART: bool = true;
     const STATIC_PSRAM_KB: u32 = 0;
+    const HARDWARE: &'static [HardwareSpec] = &[
+        HardwareSpec { name: "led", shown: "WS2812 RGB LED", kind: "indicator" },
+        HardwareSpec { name: "imu", shown: "QMI8658 6-Axis IMU", kind: "imu" },
+        HardwareSpec { name: "display", shown: "ST7789T 1.47\" LCD", kind: "display" },
+        HardwareSpec { name: "button", shown: "BOOT Button", kind: "gpio" },
+        HardwareSpec { name: "soc", shown: "ESP32-S3 SoC", kind: "system" },
+    ];
 
     type Clock = EspClock;
     type Screen = S3Screen<'d>;

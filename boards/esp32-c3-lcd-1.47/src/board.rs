@@ -86,6 +86,13 @@ impl<'b, 'd> Board for C3Board<'b, 'd> {
     };
     const STATIC_SRAM_KB: u32 = (STATIC_SRAM_BYTES / 1024) as u32;
     const CAN_RESTART: bool = true;
+    const HARDWARE: &'static [helios_mcu::HardwareSpec] = &[
+        helios_mcu::HardwareSpec { name: "imu", shown: "QMI8658 6-Axis IMU", kind: "imu" },
+        helios_mcu::HardwareSpec { name: "thermal", shown: "ESP32-C3 Die Thermal", kind: "thermal" },
+        helios_mcu::HardwareSpec { name: "display", shown: "ST7789T 1.47\" LCD", kind: "display" },
+        helios_mcu::HardwareSpec { name: "button", shown: "BOOT Button", kind: "gpio" },
+        helios_mcu::HardwareSpec { name: "soc", shown: "ESP32-C3 SoC", kind: "system" },
+    ];
 
     type Clock = EspClock;
     type Screen = C3Screen<'b, 'd>;

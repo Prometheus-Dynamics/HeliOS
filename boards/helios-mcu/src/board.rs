@@ -25,6 +25,17 @@ pub struct Attitude {
     pub temp_c_x10: i16,
 }
 
+/// One physical peripheral on an MCU board, reported by `board.hardware` and `controller.status`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HardwareSpec {
+    /// Stable device identifier (e.g. `"led"`, `"imu"`, `"display"`, `"camera"`, `"rtc"`, `"thermal"`, `"button"`, `"soc"`).
+    pub name: &'static str,
+    /// Human-readable label shown in Atlas Hardware cards (e.g. `"WS2812 RGB LED"`, `"QMI8658 6-Axis IMU"`).
+    pub shown: &'static str,
+    /// Hardware kind matching Linux board hardware pages (`"indicator"`, `"imu"`, `"display"`, `"camera"`, `"rtc"`, `"thermal"`, `"gpio"`, `"system"`).
+    pub kind: &'static str,
+}
+
 /// A board's facts and drivers.
 pub trait Board {
     /// The board's id in its serial lines and its pipeline config (`esp32-c5-147`).
@@ -33,6 +44,8 @@ pub trait Board {
     const CHIP: &'static str;
     /// What the dashboard says about the board, and its screen's geometry.
     const CAPS: BoardCaps;
+    /// The physical peripherals present on this board, reported via `board.hardware`.
+    const HARDWARE: &'static [HardwareSpec] = &[];
     /// The SRAM the board's static buffers take, in KiB; the dashboard adds the heap's use to it.
     const STATIC_SRAM_KB: u32;
     /// The PSRAM the board's static buffers take, in KiB; the dashboard adds the PSRAM heap's use to it.
