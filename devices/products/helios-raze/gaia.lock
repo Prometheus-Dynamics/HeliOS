@@ -122,7 +122,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:61b7085b5ba6d71fb0ec742f14a7e7f320231d8f51c904230ae6cb411d28e8b4"
+digest = "sha256:0650e626237540d5623a6143244e775f9e3badd0fc08c1eb92ed3a10039278d1"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
