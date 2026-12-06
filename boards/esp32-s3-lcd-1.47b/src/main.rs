@@ -20,7 +20,7 @@ mod pins;
 
 use alloc::boxed::Box;
 
-use eidos_aruco::dictionaries::{DICT_4X4_50, DICT_APRILTAG_16H5};
+use eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
 use embedded_hal_bus::spi::ExclusiveDevice;
 use esp_alloc::{HeapRegion, MemoryCapability};
 use esp_backtrace as _;
@@ -41,7 +41,7 @@ use esp_hal::{
 use helios_mcu::{
     Memory, Modules, Vision,
     esp::{EspClock, UsbSerialJtag, Ws2812Rmt},
-    vision::{BenchSuiteSpec, LiveTagRunner},
+    vision::LiveTagRunner,
 };
 use lemnos_contract_display::{Display, Result as LemnosResult};
 use lemnos_driver_orientation::fusion::ComplementaryFixed;
@@ -80,46 +80,6 @@ const _: () = assert!(Memory::scene_bytes(LIVE_W, LIVE_H) <= SCENE_BYTES);
 
 /// The static buffers carved out of PSRAM (`2,183,680 B`; with the heap `6,377,984 B` of the 8 MiB).
 const PSRAM_STATIC_BYTES: usize = FB_BYTES + SCENE_BYTES;
-
-/// The startup Stretch-Ladder; 720p and 1080p take the coarse search.
-static BENCH: [BenchSuiteSpec; 4] = [
-    BenchSuiteSpec {
-        label: "480P 16H5",
-        dict: &DICT_APRILTAG_16H5,
-        ids: [0, 7],
-        width: 640,
-        height: 480,
-        cell_px: 13,
-        coarse: false,
-    },
-    BenchSuiteSpec {
-        label: "480P AR4",
-        dict: &DICT_4X4_50,
-        ids: [0, 7],
-        width: 640,
-        height: 480,
-        cell_px: 13,
-        coarse: false,
-    },
-    BenchSuiteSpec {
-        label: "720P AR4",
-        dict: &DICT_4X4_50,
-        ids: [0, 7],
-        width: 1280,
-        height: 720,
-        cell_px: 20,
-        coarse: true,
-    },
-    BenchSuiteSpec {
-        label: "1080P AR4",
-        dict: &DICT_4X4_50,
-        ids: [7, 22],
-        width: 1920,
-        height: 1080,
-        cell_px: 30,
-        coarse: true,
-    },
-];
 
 /// Applies Waveshare's ST7789T 1.47" glass-specific porch, VCOM, power, and gamma
 /// registers on top of Lemnos's generic ST7789 init sequence.
@@ -318,7 +278,7 @@ fn main() -> ! {
         delay,
     };
     let vision = Vision {
-        bench: &BENCH,
+        bench: &[],
         runner: alloc_live_runner,
         live_w: LIVE_W,
         live_h: LIVE_H,

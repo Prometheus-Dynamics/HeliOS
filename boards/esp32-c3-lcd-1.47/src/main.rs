@@ -51,7 +51,7 @@ use esp_hal::{
 use helios_mcu::{
     Memory, Modules, Vision,
     esp::{EspClock, SPI_DMA_DESCS, St7789DmaBlitter, UsbSerialJtag},
-    vision::{BenchSuiteSpec, LiveTagRunner},
+    vision::LiveTagRunner,
 };
 use lemnos_contract_display::Display;
 use lemnos_driver_orientation::fusion::ComplementaryFixed;
@@ -94,37 +94,6 @@ const LIVE_CELL_PX: usize = 5;
 const TAG_IDS: [u32; 2] = [3, 17];
 
 const _: () = assert!(Memory::scene_bytes(LIVE_W, LIVE_H) <= SCENE_MAX_BYTES);
-
-/// The startup Stretch-Ladder (`DICT_APRILTAG_16H5` only, so the other dictionaries dead-strip).
-static BENCH: [BenchSuiteSpec; 3] = [
-    BenchSuiteSpec {
-        label: "96P  16H5",
-        dict: &DICT_APRILTAG_16H5,
-        ids: TAG_IDS,
-        width: 128,
-        height: 96,
-        cell_px: 4,
-        coarse: false,
-    },
-    BenchSuiteSpec {
-        label: "160P 16H5",
-        dict: &DICT_APRILTAG_16H5,
-        ids: TAG_IDS,
-        width: 160,
-        height: 120,
-        cell_px: 5,
-        coarse: false,
-    },
-    BenchSuiteSpec {
-        label: "256P 16H5",
-        dict: &DICT_APRILTAG_16H5,
-        ids: [0, 7],
-        width: 256,
-        height: 144,
-        cell_px: 6,
-        coarse: false,
-    },
-];
 
 struct StaticBytes<const N: usize>(UnsafeCell<[u8; N]>);
 
@@ -473,7 +442,7 @@ fn main() -> ! {
         );
     }
     let vision = Vision {
-        bench: &BENCH,
+        bench: &[],
         runner: alloc_live_runner,
         live_w: LIVE_W,
         live_h: LIVE_H,

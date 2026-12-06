@@ -28,7 +28,7 @@ mod st7701s;
 use alloc::boxed::Box;
 use core::cell::RefCell;
 
-use eidos_aruco::dictionaries::{DICT_4X4_50, DICT_APRILTAG_16H5};
+use eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
 use embedded_hal_bus::i2c::RefCellDevice;
 use esp_alloc::{HeapRegion, MemoryCapability};
 use esp_backtrace as _;
@@ -50,15 +50,14 @@ use esp_hal::{
 };
 use helios_mcu::{
     Memory, Modules, Vision,
-    dashboard::telemetry_band_bytes,
     esp::{EspClock, UsbSerialJtag},
-    vision::{BenchSuiteSpec, LiveTagRunner},
+    vision::LiveTagRunner,
 };
 use lemnos_driver_orientation::fusion::ComplementaryFixed;
 use lemnos_driver_pcf85063::{DateTime, Pcf85063};
 use lemnos_driver_qmi8658::{ADDR_HIGH, ADDR_LOW, ImuConfig, Qmi8658};
 
-use crate::board::{BOARD_CAPS, I2cBus, S316Board};
+use crate::board::{I2cBus, S316Board};
 use crate::dpi_screen::{DpiScreen, NUM_DESCS};
 use crate::dual_core::DualCoreExecutor;
 use crate::pins::{
@@ -85,53 +84,10 @@ const SCENE_BYTES: usize = 1920 * 1080;
 const LIVE_W: usize = 1280;
 const LIVE_H: usize = 720;
 const LIVE_CELL_PX: usize = 16;
-const _: () = assert!(
-    Memory::scene_bytes(LIVE_W, LIVE_H) + telemetry_band_bytes(&BOARD_CAPS) <= SCENE_BYTES
-);
+const _: () = assert!(Memory::scene_bytes(LIVE_W, LIVE_H) <= SCENE_BYTES);
 
-/// The static buffers carved out of PSRAM: two framebuffers and the scene (`3,123,200 B`; with the heap
-/// `7,317,504 B` of the 8 MiB).
-const PSRAM_STATIC_BYTES: usize = 2 * FRAME_BYTES + SCENE_BYTES;
-
-/// The startup Stretch-Ladder; 720p and 1080p take the coarse search.
-static BENCH: [BenchSuiteSpec; 4] = [
-    BenchSuiteSpec {
-        label: "480P TAG16H5",
-        dict: &DICT_APRILTAG_16H5,
-        ids: [0, 7],
-        width: 640,
-        height: 480,
-        cell_px: 13,
-        coarse: false,
-    },
-    BenchSuiteSpec {
-        label: "480P ARUCO4",
-        dict: &DICT_4X4_50,
-        ids: [0, 7],
-        width: 640,
-        height: 480,
-        cell_px: 13,
-        coarse: false,
-    },
-    BenchSuiteSpec {
-        label: "720P ARUCO4",
-        dict: &DICT_4X4_50,
-        ids: [0, 7],
-        width: 1280,
-        height: 720,
-        cell_px: 20,
-        coarse: true,
-    },
-    BenchSuiteSpec {
-        label: "1080P ARUCO4",
-        dict: &DICT_4X4_50,
-        ids: [0, 7],
-        width: 1920,
-        height: 1080,
-        cell_px: 30,
-        coarse: true,
-    },
-];
+/// The static buffers carved out of PSRAM: one circular-DMA framebuffer and the scene (`2,598,400 B`).
+const PSRAM_STATIC_BYTES: usize = FRAME_BYTES + SCENE_BYTES;
 
 #[inline(never)]
 fn alloc_live_runner() -> Box<LiveTagRunner> {
@@ -268,8 +224,7 @@ fn main() -> ! {
     // disjoint inside the mapped region.
     let psram_buf: &'static mut [u8] =
         unsafe { core::slice::from_raw_parts_mut(base_addr as *mut u8, psram_len - align_pad) };
-    let (fb_a, rest) = psram_buf.split_at_mut(FRAME_BYTES);
-    let (fb_b, rest) = rest.split_at_mut(FRAME_BYTES);
+    let (fb, rest) = psram_buf.split_at_mut(FRAME_BYTES);
     let (scene, rest) = rest.split_at_mut(SCENE_BYTES);
     let (psram_heap, _) = rest.split_at_mut(PSRAM_HEAP_BYTES);
     // SAFETY: `psram_heap` is a disjoint `'static` slice of mapped PSRAM.
@@ -435,18 +390,12 @@ fn main() -> ! {
         .with_data14(peripherals.GPIO8)
         .with_data15(peripherals.GPIO18);
 
-    let descs = {
-        static mut DESC_A: [DmaDescriptor; NUM_DESCS] = [DmaDescriptor::EMPTY; NUM_DESCS];
-        static mut DESC_B: [DmaDescriptor; NUM_DESCS] = [DmaDescriptor::EMPTY; NUM_DESCS];
-        // SAFETY: `main` runs once; exclusive `&'static mut` ownership of both descriptor rings.
-        unsafe {
-            [
-                &mut *core::ptr::addr_of_mut!(DESC_A),
-                &mut *core::ptr::addr_of_mut!(DESC_B),
-            ]
-        }
+    let desc = {
+        static mut DESC: [DmaDescriptor; NUM_DESCS] = [DmaDescriptor::EMPTY; NUM_DESCS];
+        // SAFETY: `main` runs once; exclusive `&'static mut` ownership of the circular descriptor ring.
+        unsafe { &mut *core::ptr::addr_of_mut!(DESC) }
     };
-    let screen = DpiScreen::start(dpi, [fb_a, fb_b], descs, backlight);
+    let screen = DpiScreen::start(dpi, fb, desc, backlight);
 
     // The settings a user chose, kept across a restart in the image's `nvs` partition.
     let (settings, slots) = helios_mcu::esp::board_flash(flash);
@@ -459,7 +408,7 @@ fn main() -> ! {
         delay,
     };
     let vision = Vision {
-        bench: &BENCH,
+        bench: &[],
         runner: alloc_live_runner,
         live_w: LIVE_W,
         live_h: LIVE_H,

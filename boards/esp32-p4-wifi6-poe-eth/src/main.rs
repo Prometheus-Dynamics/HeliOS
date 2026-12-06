@@ -35,7 +35,7 @@ use alloc::{boxed::Box, vec::Vec};
 use core::cell::RefCell;
 
 use daedalus_cpu::chip::DeviceStats;
-use eidos_aruco::dictionaries::{DICT_4X4_50, DICT_APRILTAG_16H5, DICT_APRILTAG_36H11};
+use eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
 use embedded_hal::{delay::DelayNs, i2c::I2c as EhI2c};
 use embedded_hal_bus::i2c::RefCellDevice;
 use esp32p4::{LP_PERI, LP_TSENS};
@@ -55,7 +55,7 @@ use helios_mcu::{
     Clock, Identity, Memory, Modules, OrionLink, Vision,
     dashboard::{BoardCaps, PixelOrder, draw_chrome},
     esp::EspClock,
-    vision::{BenchSuiteSpec, LiveTagRunner},
+    vision::LiveTagRunner,
 };
 use lemnos_driver_ov5647::Ov5647;
 use styx_format::{FourCc, MediaFormat, Resolution, plane_sizes};
@@ -113,73 +113,6 @@ const BOARD_CAPS: BoardCaps = BoardCaps {
     psram_total_kb: PSRAM_TOTAL_KB,
     target_budget_us: 15_724,
 };
-
-/// The startup benchmarks: 480p full searches, 720p and 1080p coarse.
-static BENCH: [BenchSuiteSpec; 7] = [
-    BenchSuiteSpec {
-        label: "480P 16H5",
-        dict: &DICT_APRILTAG_16H5,
-        ids: [0, 7],
-        width: W_480P,
-        height: H_480P,
-        cell_px: 13,
-        coarse: false,
-    },
-    BenchSuiteSpec {
-        label: "480P AR4",
-        dict: &DICT_4X4_50,
-        ids: [7, 22],
-        width: W_480P,
-        height: H_480P,
-        cell_px: 13,
-        coarse: false,
-    },
-    BenchSuiteSpec {
-        label: "480P 36H11",
-        dict: &DICT_APRILTAG_36H11,
-        ids: [3, 11],
-        width: W_480P,
-        height: H_480P,
-        cell_px: 11,
-        coarse: false,
-    },
-    BenchSuiteSpec {
-        label: "720P AR4",
-        dict: &DICT_4X4_50,
-        ids: [7, 22],
-        width: W_720P,
-        height: H_720P,
-        cell_px: 20,
-        coarse: true,
-    },
-    BenchSuiteSpec {
-        label: "720P 36H11",
-        dict: &DICT_APRILTAG_36H11,
-        ids: [3, 11],
-        width: W_720P,
-        height: H_720P,
-        cell_px: 18,
-        coarse: true,
-    },
-    BenchSuiteSpec {
-        label: "1080P AR4",
-        dict: &DICT_4X4_50,
-        ids: [7, 22],
-        width: W_1080P,
-        height: H_1080P,
-        cell_px: 30,
-        coarse: true,
-    },
-    BenchSuiteSpec {
-        label: "1080P 36H11",
-        dict: &DICT_APRILTAG_36H11,
-        ids: [3, 11],
-        width: W_1080P,
-        height: H_1080P,
-        cell_px: 26,
-        coarse: true,
-    },
-];
 
 fn read_reg8<I: EhI2c>(i2c: &mut I, addr: u8, reg: u8) -> Option<u8> {
     let mut b = [0u8; 1];
@@ -766,7 +699,7 @@ fn main() -> ! {
     };
     let mem = Memory { scene: bench_buf };
     let vision = Vision {
-        bench: &BENCH,
+        bench: &[],
         runner: if camera.is_some() { alloc_camera_runner } else { alloc_live_runner },
         live_w: W_480P,
         live_h: H_480P,

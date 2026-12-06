@@ -46,7 +46,7 @@ use helios_mcu::{
         EspClock, SPI_DMA_DESCS, St7789DmaBlitter, St7789Screen, UsbSerialJtag, Ws2812Rmt,
         apply_waveshare_glass_tuning,
     },
-    vision::{BenchSuiteSpec, LiveTagRunner},
+    vision::LiveTagRunner,
 };
 use lemnos_contract_display::Display;
 use lemnos_driver_st7789::{ColorOrder, PanelConfig, Rotation, St7789};
@@ -86,37 +86,6 @@ const STATIC_SRAM_BYTES: usize = FB_BYTES + SCENE_BYTES;
 const HEAP_DRAM_BYTES: usize = 104 * 1024;
 const HEAP_RECLAIMED_BYTES: usize = 64 * 1024;
 const HEAP_BYTES: usize = HEAP_DRAM_BYTES + HEAP_RECLAIMED_BYTES;
-
-/// The startup Stretch-Ladder (`DICT_APRILTAG_16H5` only, so the other dictionaries dead-strip).
-static BENCH: [BenchSuiteSpec; 3] = [
-    BenchSuiteSpec {
-        label: "96P  16H5",
-        dict: &DICT_APRILTAG_16H5,
-        ids: [0, 7],
-        width: 128,
-        height: 96,
-        cell_px: 4,
-        coarse: false,
-    },
-    BenchSuiteSpec {
-        label: "160P 16H5",
-        dict: &DICT_APRILTAG_16H5,
-        ids: [0, 7],
-        width: 160,
-        height: 120,
-        cell_px: 5,
-        coarse: false,
-    },
-    BenchSuiteSpec {
-        label: "256P 16H5",
-        dict: &DICT_APRILTAG_16H5,
-        ids: [0, 7],
-        width: 256,
-        height: 144,
-        cell_px: 6,
-        coarse: false,
-    },
-];
 
 struct SyncBuf<const N: usize>(UnsafeCell<[u8; N]>);
 // SAFETY: each static buffer is claimed at most once at boot via `BUFS_TAKEN`.
@@ -333,7 +302,7 @@ fn main() -> ! {
         delay,
     };
     let vision = Vision {
-        bench: &BENCH,
+        bench: &[],
         runner: alloc_live_runner,
         live_w: LIVE_W,
         live_h: LIVE_H,

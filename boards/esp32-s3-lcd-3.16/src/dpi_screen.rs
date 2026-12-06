@@ -130,32 +130,30 @@ fn restart_dma_at(head: *mut DmaDescriptor) {
     ch.out_link().modify(|_, w| w.outlink_start().set_bit());
 }
 
-/// The panel's two framebuffers and the DMA that scans them; the backlight (active low) is dimmed by the LEDC's PWM.
+/// The panel's single circular-DMA framebuffer; the backlight (active low) is dimmed by the LEDC's PWM.
+///
+/// Single-buffered circular scanout avoids blocking the vision loop on the panel's 23 Hz VSYNC
+/// (~43.5 ms per refresh) while keeping PSRAM bandwidth strictly bounded to dirty viewport rows.
 pub struct DpiScreen<'d> {
-    fbs: [&'static mut [u8]; 2],
-    heads: [*mut DmaDescriptor; 2],
-    front: usize,
-    flip_pending: bool,
+    fb: &'static mut [u8],
     _transfer: DpiTransfer<'d, CircularPsramStart, Blocking>,
     backlight: PwmBacklight,
 }
 
 impl<'d> DpiScreen<'d> {
-    /// Starts the continuous DMA on buffer 0, aligned to a vertical sync, with the backlight left off. Each
-    /// framebuffer is `FRAME_BYTES`, 64-byte aligned, in PSRAM.
+    /// Starts the continuous DMA on `fb`, aligned to a vertical sync, with the backlight left off.
+    /// `fb` is `FRAME_BYTES`, 64-byte aligned, in PSRAM.
     pub fn start(
         dpi: Dpi<'d, Blocking>,
-        fbs: [&'static mut [u8]; 2],
-        descs: [&'static mut [DmaDescriptor; NUM_DESCS]; 2],
+        fb: &'static mut [u8],
+        desc: &'static mut [DmaDescriptor; NUM_DESCS],
         backlight: PwmBacklight,
     ) -> Self {
-        let [desc_a, desc_b] = descs;
-        init_circular_chain(desc_a, fbs[0].as_mut_ptr());
-        init_circular_chain(desc_b, fbs[1].as_mut_ptr());
-        let heads = [desc_a.as_mut_ptr(), desc_b.as_mut_ptr()];
+        init_circular_chain(desc, fb.as_mut_ptr());
+        let head = desc.as_mut_ptr();
         clear_vsync();
         let transfer = dpi
-            .send(true, CircularPsramStart { start: heads[0] })
+            .send(true, CircularPsramStart { start: head })
             .map_err(|(err, _, _)| err)
             .expect("continuous circular DPI DMA send failed");
         // The panel's GDMA channel gets the highest arbitration priority on PSRAM.
@@ -165,12 +163,9 @@ impl<'d> DpiScreen<'d> {
             .out_pri()
             .write(|w| unsafe { w.tx_pri().bits(9) });
         wait_next_vsync();
-        restart_dma_at(heads[0]);
+        restart_dma_at(head);
         Self {
-            fbs,
-            heads,
-            front: 0,
-            flip_pending: false,
+            fb,
             _transfer: transfer,
             backlight,
         }
@@ -178,30 +173,21 @@ impl<'d> DpiScreen<'d> {
 }
 
 impl Screen for DpiScreen<'_> {
-    const BUFFERS: usize = 2;
+    const BUFFERS: usize = 1;
 
     fn back_buffer(&mut self) -> &mut [u8] {
-        self.fbs[1 - self.front]
+        self.fb
     }
 
     fn blit_rows_sync(&mut self, y0: usize, y1: usize) {
-        writeback_rows(self.fbs[1 - self.front], y0, y1);
+        writeback_rows(self.fb, y0, y1);
     }
 
     fn present(&mut self, y0: usize, y1: usize) {
-        writeback_rows(self.fbs[1 - self.front], y0, y1);
-        self.flip_pending = true;
+        writeback_rows(self.fb, y0, y1);
     }
 
-    fn wait_pending(&mut self) {
-        if self.flip_pending {
-            let back = 1 - self.front;
-            wait_next_vsync();
-            restart_dma_at(self.heads[back]);
-            self.front = back;
-            self.flip_pending = false;
-        }
-    }
+    fn wait_pending(&mut self) {}
 
     fn set_backlight(&mut self, level: u8) {
         self.backlight.set(level);

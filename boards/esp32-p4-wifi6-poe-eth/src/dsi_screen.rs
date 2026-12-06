@@ -73,10 +73,10 @@ impl Screen for DsiScreen<'_> {
         self.writeback_rows(y0, y1);
     }
 
-    fn present(&mut self, y0: usize, y1: usize) {
-        self.writeback_rows(y0, y1);
+    fn present(&mut self, _y0: usize, _y1: usize) {
         clear_vsync();
-        // `commit` writes the whole buffer back too; the lock keeps the VDMA interrupt off the ROM cache call.
+        // `commit` writes the back buffer back from the cache before latching it on the bridge;
+        // skipping a separate `writeback_rows` avoids flushing PSRAM cache lines twice per frame.
         with_cache_sync_lock(|| self.dpi.commit());
         self.latch_pending = true;
     }

@@ -9,7 +9,7 @@
 
 use alloc::vec::Vec;
 
-use daedalus_cpu::chip::{DeviceStats, PerfTier, StrBuf};
+use daedalus_cpu::chip::{DeviceStats, StrBuf};
 use eidos_aruco::{
     CameraCalibrationF32, CoplanarDisambiguationConfigF32, PoseCandidateF32, TagPose,
     TagPoseSolutionF32, TemporalTagPoseConfigF32, TemporalTagPoseTrackerF32,
@@ -209,24 +209,23 @@ const fn layout_of(caps: &BoardCaps) -> LayoutKind {
     }
 }
 
-/// Returns `(x, y, w, h)` of the live camera/detection viewport on the board's screen.
+/// Returns `(x, y, w, h)` of the centered live camera/detection preview viewport on the board's screen.
+///
+/// The on-board screen shows only the live preview and detection overlays; all stats and telemetry
+/// are pulled live by Atlas over Orion. Each viewport is sized to hit an exact integer SWAR
+/// downsample fast-path (`1:1` on `Compact 160x120`, `4:1` on `Tall 1280x720`, `2:1` on `Tablet 1280x720`).
 pub const fn viewport_rect(caps: &BoardCaps) -> (usize, usize, usize, usize) {
     match layout_of(caps) {
-        LayoutKind::Compact => (6, 25, 160, 90),
-        LayoutKind::Tall => (0, 52, 320, 180),
-        LayoutKind::Tablet => (80, 94, 640, 480),
+        LayoutKind::Compact => (6, 100, 160, 120),
+        LayoutKind::Tall => (0, 320, 320, 180),
+        LayoutKind::Tablet => (80, 460, 640, 360),
     }
 }
 
-/// The rows `(y0, y1)` of the telemetry card when the layout draws it into a band of its own (`Tall`, `Tablet`):
-/// drawn once a slice at a time and copied whole into each framebuffer, so a double-buffered screen shows it
-/// complete in every buffer. `None` for `Compact`, which draws it straight into the framebuffer.
-pub const fn telemetry_band(caps: &BoardCaps) -> Option<(usize, usize)> {
-    match layout_of(caps) {
-        LayoutKind::Compact => None,
-        LayoutKind::Tall => Some((256, 626)),
-        LayoutKind::Tablet => Some((624, 912)),
-    }
+/// Telemetry cards are no longer drawn on the MCU screen (Atlas pulls stats over Orion), so no
+/// layout reserves a telemetry band in PSRAM.
+pub const fn telemetry_band(_caps: &BoardCaps) -> Option<(usize, usize)> {
+    None
 }
 
 /// The bytes of the telemetry card's band ([`telemetry_band`]), 0 for a layout without one.
@@ -265,24 +264,6 @@ pub fn draw_telemetry_slice_in_band(
     }
 }
 
-const STRETCH_TIERS: [PerfTier; 15] = [
-    PerfTier::new(160, 120, 15),
-    PerfTier::new(160, 120, 30),
-    PerfTier::new(160, 120, 60),
-    PerfTier::new(240, 180, 15),
-    PerfTier::new(240, 180, 30),
-    PerfTier::new(320, 240, 15),
-    PerfTier::new(320, 240, 30),
-    PerfTier::new(640, 480, 30),
-    PerfTier::new(640, 480, 60),
-    PerfTier::new(640, 480, 120),
-    PerfTier::new(1280, 720, 30),
-    PerfTier::new(1280, 720, 60),
-    PerfTier::new(1920, 1080, 15),
-    PerfTier::new(1920, 1080, 30),
-    PerfTier::new(1920, 1080, 60),
-];
-
 #[derive(Clone, Copy)]
 struct Palette {
     bg: [u8; 2],
@@ -290,7 +271,6 @@ struct Palette {
     card: [u8; 2],
     spark_bg: [u8; 2],
     border: [u8; 2],
-    divider: [u8; 2],
     track: [u8; 2],
     white: [u8; 2],
     muted: [u8; 2],
@@ -317,7 +297,6 @@ impl Palette {
             card: Self::px(o, 16, 24, 40),
             spark_bg: Self::px(o, 10, 16, 28),
             border: Self::px(o, 56, 84, 124),
-            divider: Self::px(o, 38, 56, 86),
             track: Self::px(o, 24, 34, 54),
             white: Self::px(o, 240, 246, 255),
             muted: Self::px(o, 144, 168, 198),
@@ -398,9 +377,9 @@ fn draw_str_pad(
     );
 }
 
-/// Paints all static dark-slate dashboard chrome and the verified Eidos Stretch-Ladder table once
-/// per framebuffer at startup.
-pub fn draw_chrome(fb: &mut [u8], caps: &BoardCaps, bench_rows: &[BenchRow]) {
+/// Paints the minimal dark-slate screen background, header bar, and preview viewport frame once
+/// per framebuffer at startup. All stats and telemetry live in Atlas over Orion.
+pub fn draw_chrome(fb: &mut [u8], caps: &BoardCaps, _bench_rows: &[BenchRow]) {
     let p = Palette::for_order(caps.order);
     let stride = caps.width * 2;
     let (w, h) = (caps.width, caps.height);
@@ -410,175 +389,33 @@ pub fn draw_chrome(fb: &mut [u8], caps: &BoardCaps, bench_rows: &[BenchRow]) {
 
     match layout_of(caps) {
         LayoutKind::Compact => {
-            // Header (`y = 0..22`)
+            // Minimal header (`y = 0..22`) + centered `160x120` preview border.
             fill_rect_rgb565(fb, stride, w, h, 0, 0, w, 22, p.header);
             fill_rect_rgb565(fb, stride, w, h, 0, 21, w, 1, p.cyan);
             draw_str_pad(fb, caps, 4, 2, 1, caps.board_name, 20, p.white, p.header);
             draw_str_pad(fb, caps, 4, 12, 1, caps.stream_label, 20, p.cyan, p.header);
-
-            // Viewport border (`x=25..147, y=24..116`)
             draw_rect_outline_rgb565(fb, stride, w, h, vx - 1, vy - 1, vw + 2, vh + 2, 1, p.cyan);
-
-            // Card 1: Telemetry + Sparkline + Stage Bars (`y = 118..273`)
-            fill_rect_rgb565(fb, stride, w, h, 2, 118, w - 4, 155, p.card);
-            draw_rect_outline_rgb565(fb, stride, w, h, 2, 118, w - 4, 155, 1, p.border);
-
-            // Card 2: Eidos Stretch Ladder (`y = 276..319`)
-            fill_rect_rgb565(fb, stride, w, h, 2, 276, w - 4, 43, p.card);
-            draw_rect_outline_rgb565(fb, stride, w, h, 2, 276, w - 4, 43, 1, p.border);
-            draw_str_pad(fb, caps, 6, 279, 1, "EIDOS LADDER", 20, p.cyan, p.card);
-            for (idx, row) in bench_rows.iter().take(3).enumerate() {
-                let ry = 289 + idx * 10;
-                let mut line = StrBuf::<24>::new();
-                let _ = line.push_str(row.label);
-                let _ = line.push_byte(b' ');
-                let _ = line.push_tenths(row.trk_fps_x10);
-                let _ = line.push_str("F ");
-                let best = PerfTier::highest_met(&STRETCH_TIERS, row.width, row.height, row.trk_avg_us);
-                let col = if !row.ok {
-                    let _ = line.push_str("FL");
-                    p.red
-                } else if let Some(t) = best {
-                    let _ = line.push_byte(b'@');
-                    let _ = line.push_u32(u32::from(t.target_fps));
-                    p.green
-                } else {
-                    let _ = line.push_str("OK");
-                    p.amber
-                };
-                draw_str_pad(fb, caps, 6, ry, 1, line.as_str(), 20, col, p.card);
-            }
         }
         LayoutKind::Tall => {
-            // Header (`y = 0..44`)
+            // Minimal header (`y = 0..44`) + centered `320x180` preview rails.
             fill_rect_rgb565(fb, stride, w, h, 0, 0, w, 44, p.header);
             fill_rect_rgb565(fb, stride, w, h, 0, 42, w, 2, p.cyan);
             draw_str_pad(fb, caps, 8, 6, 2, caps.board_name, 19, p.white, p.header);
-            let mut sub = StrBuf::<40>::new();
-            let _ = sub.push_str(caps.stream_label);
-            let _ = sub.push_str(" | ");
-            let _ = sub.push_str(caps.chip_label);
-            draw_str_pad(fb, caps, 8, 28, 1, sub.as_str(), 38, p.cyan, p.header);
-
-            // Viewport border: full box if horizontal margins exist, else top & bottom cyan rails.
+            draw_str_pad(fb, caps, 8, 28, 1, caps.stream_label, 38, p.cyan, p.header);
             if vx >= 2 && vx + vw + 2 <= w {
                 draw_rect_outline_rgb565(fb, stride, w, h, vx - 2, vy - 2, vw + 4, vh + 4, 2, p.cyan);
             } else {
                 fill_rect_rgb565(fb, stride, w, h, 0, vy.saturating_sub(2), w, 2, p.cyan);
                 fill_rect_rgb565(fb, stride, w, h, 0, vy + vh, w, 2, p.cyan);
             }
-
-            // Card 1: Rich Live Telemetry + Graphs (`y = 240..626`)
-            fill_rect_rgb565(fb, stride, w, h, 6, 240, w - 12, 386, p.card);
-            draw_rect_outline_rgb565(fb, stride, w, h, 6, 240, w - 12, 386, 2, p.border);
-            draw_str_pad(fb, caps, 14, 248, 1, "LIVE TELEMETRY (DAEDALUS + STYX)", 36, p.cyan, p.card);
-            fill_rect_rgb565(fb, stride, w, h, 12, 260, w - 24, 1, p.divider);
-
-            // Card 2: Eidos Stretch Ladder (`y = 634..814`)
-            fill_rect_rgb565(fb, stride, w, h, 6, 634, w - 12, 180, p.card);
-            draw_rect_outline_rgb565(fb, stride, w, h, 6, 634, w - 12, 180, 2, p.border);
-            draw_str_pad(fb, caps, 14, 642, 1, "EIDOS STRETCH LADDER (AVG/TRK)", 36, p.cyan, p.card);
-            draw_str_pad(fb, caps, 14, 656, 1, "SUITE         FULL    TRK     TIER", 36, p.muted, p.card);
-            fill_rect_rgb565(fb, stride, w, h, 12, 668, w - 24, 1, p.divider);
-
-            for (idx, row) in bench_rows.iter().take(6).enumerate() {
-                let ry = 676 + idx * 20;
-                let mut left = StrBuf::<32>::new();
-                let _ = left.push_str(row.label);
-                while left.len() < 14 {
-                    let _ = left.push_byte(b' ');
-                }
-                let _ = left.push_tenths(row.full_fps_x10);
-                let _ = left.push_byte(b'F');
-                while left.len() < 22 {
-                    let _ = left.push_byte(b' ');
-                }
-                let _ = left.push_tenths(row.trk_fps_x10);
-                let _ = left.push_byte(b'F');
-                while left.len() < 29 {
-                    let _ = left.push_byte(b' ');
-                }
-                draw_str_pad(fb, caps, 14, ry, 1, left.as_str(), 29, p.white, p.card);
-
-                let best = PerfTier::highest_met(&STRETCH_TIERS, row.width, row.height, row.trk_avg_us);
-                let mut badge = StrBuf::<12>::new();
-                let col = if !row.ok {
-                    let _ = badge.push_str("FAIL");
-                    p.red
-                } else if let Some(t) = best {
-                    let _ = badge.push_u32(u32::from(t.height));
-                    let _ = badge.push_str("P@");
-                    let _ = badge.push_u32(u32::from(t.target_fps));
-                    p.green
-                } else {
-                    let _ = badge.push_str("PASS");
-                    p.amber
-                };
-                draw_str_pad(fb, caps, 14 + 29 * 8, ry, 1, badge.as_str(), 7, col, p.card);
-            }
-            draw_str_pad(
-                fb,
-                caps,
-                14,
-                798,
-                1,
-                "ZERO-UNSAFE STYX + EIDOS + DAEDALUS",
-                36,
-                p.green,
-                p.card,
-            );
         }
         LayoutKind::Tablet => {
-            // Header (`y = 0..84`): left half holds board title + camera/chip subtitle;
-            // right half (`x = 384..784, y = 46..78`) is reserved cleanly for the live
-            // `960P DET` speed + FPS badge ABOVE the camera viewport (zero video overlap!).
+            // Minimal header (`y = 0..84`) + centered `640x360` preview border.
             fill_rect_rgb565(fb, stride, w, h, 0, 0, w, 84, p.header);
             fill_rect_rgb565(fb, stride, w, h, 0, 82, w, 2, p.cyan);
             draw_str_pad(fb, caps, 24, 12, 3, caps.board_name, 20, p.white, p.header);
-            draw_str_pad(fb, caps, 24, 52, 2, caps.stream_label, 21, p.cyan, p.header);
-            draw_str_pad(fb, caps, 520, 16, 2, caps.chip_label, 16, p.muted, p.header);
-
+            draw_str_pad(fb, caps, 24, 52, 2, caps.stream_label, 28, p.cyan, p.header);
             draw_rect_outline_rgb565(fb, stride, w, h, vx - 4, vy - 4, vw + 8, vh + 8, 4, p.cyan);
-
-            fill_rect_rgb565(fb, stride, w, h, 20, 590, w - 40, 354, p.card);
-            draw_rect_outline_rgb565(fb, stride, w, h, 20, 590, w - 40, 354, 2, p.border);
-            draw_str_pad(fb, caps, 34, 600, 2, "LIVE TELEMETRY (DAEDALUS + STYX)", 32, p.cyan, p.card);
-            fill_rect_rgb565(fb, stride, w, h, 32, 620, w - 64, 2, p.divider);
-            fill_rect_rgb565(fb, stride, w, h, 402, 626, 2, 308, p.divider);
-            draw_str_pad(fb, caps, 414, 628, 2, "FRAME TIME (MS)", 22, p.cyan, p.card);
-
-            fill_rect_rgb565(fb, stride, w, h, 20, 954, w - 40, 258, p.card);
-            draw_rect_outline_rgb565(fb, stride, w, h, 20, 954, w - 40, 258, 2, p.border);
-            draw_str_pad(fb, caps, 34, 962, 2, "EIDOS STRETCH LADDER", 40, p.cyan, p.card);
-            fill_rect_rgb565(fb, stride, w, h, 32, 984, w - 64, 2, p.divider);
-            for (idx, row) in bench_rows.iter().take(7).enumerate() {
-                let ry = 992 + idx * 31;
-                let mut line = StrBuf::<64>::new();
-                let _ = line.push_str(row.label);
-                while line.len() < 15 {
-                    let _ = line.push_byte(b' ');
-                }
-                let _ = line.push_tenths(row.full_fps_x10);
-                let _ = line.push_str("F  ");
-                let _ = line.push_tenths(row.trk_fps_x10);
-                let _ = line.push_str("F ");
-                let best = PerfTier::highest_met(&STRETCH_TIERS, row.width, row.height, row.trk_avg_us);
-                let col = if !row.ok {
-                    let _ = line.push_str("FAIL");
-                    p.red
-                } else if let Some(t) = best {
-                    let _ = line.push_byte(b'[');
-                    let _ = line.push_u32(u32::from(t.height));
-                    let _ = line.push_str("P@");
-                    let _ = line.push_u32(u32::from(t.target_fps));
-                    let _ = line.push_str(" PASS]");
-                    p.green
-                } else {
-                    let _ = line.push_str("[PASS]");
-                    p.amber
-                };
-                draw_str_pad(fb, caps, 34, ry, 2, line.as_str(), 44, col, p.card);
-            }
         }
     }
 }
@@ -807,19 +644,67 @@ pub fn draw_luma_live_frame_parallel<E: BandExecutor>(
     let band_start = (vy * caps.width + vx) * 2;
     let band_end = band_start + vh * stride;
     let order = caps.order;
+    let is_exact_2x_packed2 = bytes_per_px == 2
+        && luma_offset < 2
+        && src_w == vw * 2
+        && src_h == vh * 2
+        && (vw & 1) == 0
+        && vw <= 640;
+    let src_row_bytes = src_w * bytes_per_px;
     exec.run_bands_mut(vh, stride, &mut fb[band_start..band_end], |_band, rows, dst| {
-        for (i, y) in rows.enumerate() {
-            let src_row = (y * src_h / vh) * src_w;
-            let Some(dst_row) = dst.get_mut(i * stride..i * stride + vw * 2) else {
-                break;
-            };
-            for (x, px) in dst_row.chunks_exact_mut(2).enumerate() {
-                let l = u16::from(src[(src_row + x * src_w / vw) * bytes_per_px + luma_offset]);
-                let grey = ((l >> 3) << 11) | ((l >> 2) << 5) | (l >> 3);
-                px.copy_from_slice(&match order {
-                    PixelOrder::LittleEndian => grey.to_le_bytes(),
-                    PixelOrder::BigEndian => grey.to_be_bytes(),
-                });
+        #[inline(always)]
+        fn gray565(l: u8, order: PixelOrder) -> u16 {
+            let l = u16::from(l);
+            let g = ((l >> 3) << 11) | ((l >> 2) << 5) | (l >> 3);
+            match order {
+                PixelOrder::LittleEndian => g.to_le(),
+                PixelOrder::BigEndian => g.to_be(),
+            }
+        }
+
+        if is_exact_2x_packed2 {
+            // Zero-division 2:1 packed-YUV (e.g. 1280x720 UYVY -> 640x360 RGB565) SWAR blitter:
+            // writes 2 pixels per u32 into an internal-SRAM stack line buffer and burst-copies
+            // each scanline to PSRAM.
+            let mut line = [0u32; 320];
+            let pairs = vw >> 1;
+            let row_bytes = vw * 2;
+            for (i, y) in rows.enumerate() {
+                let srow = &src[(y * 2) * src_row_bytes..((y * 2) + 1) * src_row_bytes];
+                let mut si = luma_offset;
+                for slot in &mut line[..pairs] {
+                    // 2:1 downsample in X at 2 bytes/pixel => step 4 bytes per output pixel.
+                    let p0 = gray565(srow[si], order);
+                    let p1 = gray565(srow[si + 4], order);
+                    *slot = u32::from(p0) | (u32::from(p1) << 16);
+                    si += 8;
+                }
+                let Some(dst_row) = dst.get_mut(i * stride..i * stride + row_bytes) else {
+                    break;
+                };
+                // SAFETY: `line` is a stack `[u32; 320]` and `row_bytes == pairs * 4 <= 1280`.
+                let line_bytes = unsafe {
+                    core::slice::from_raw_parts(line.as_ptr().cast::<u8>(), row_bytes)
+                };
+                dst_row.copy_from_slice(line_bytes);
+            }
+        } else {
+            // Zero-division 16.16 fixed-point DDA blitter for arbitrary aspect ratios.
+            let dx_q16 = ((src_w as u32) << 16) / (vw as u32);
+            let dy_q16 = ((src_h as u32) << 16) / (vh as u32);
+            for (i, y) in rows.enumerate() {
+                let sy = ((y as u32 * dy_q16) >> 16) as usize;
+                let srow = &src[sy * src_row_bytes..(sy + 1) * src_row_bytes];
+                let Some(dst_row) = dst.get_mut(i * stride..i * stride + vw * 2) else {
+                    break;
+                };
+                let mut sx_q16 = 0u32;
+                for px in dst_row.chunks_exact_mut(2) {
+                    let sx = (sx_q16 >> 16) as usize;
+                    let g = gray565(srow[sx * bytes_per_px + luma_offset], order);
+                    px.copy_from_slice(&g.to_ne_bytes());
+                    sx_q16 = sx_q16.wrapping_add(dx_q16);
+                }
             }
         }
     });
