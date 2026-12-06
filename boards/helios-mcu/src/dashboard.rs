@@ -712,6 +712,69 @@ pub fn draw_luma_live_frame_parallel<E: BandExecutor>(
     (vy, vy + vh)
 }
 
+/// Preview-only companion to [`draw_luma_live_frame_parallel`]: blits the live viewport (`R8` or
+/// packed luma) across the executor's cores and draws tag quad/ID overlays without linking any
+/// telemetry card, sparkline, or layout-specific stats UI into shipping MCU images.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_luma_preview_only_parallel<E: BandExecutor>(
+    exec: &E,
+    fb: &mut [u8],
+    caps: &BoardCaps,
+    src: &[u8],
+    src_w: usize,
+    src_h: usize,
+    bytes_per_px: usize,
+    luma_offset: usize,
+    out: &TrackedTagOutput,
+) -> (usize, usize) {
+    let stride = caps.width * 2;
+    let (vx, vy, vw, vh) = viewport_rect(caps);
+    if vw == 0 || vh == 0 || src_w == 0 || src_h == 0 || src.len() < src_w * src_h * bytes_per_px {
+        return (0, 0);
+    }
+    let band_start = (vy * caps.width + vx) * 2;
+    let band_end = band_start + vh * stride;
+    let order = caps.order;
+    if bytes_per_px == 1 && luma_offset == 0 {
+        exec.run_bands_mut(vh, stride, &mut fb[band_start..band_end], |_band, rows, dst| {
+            blit_scale_r8_band_fast(order, src, src_w, src_h, dst, stride, vw, vh, rows);
+        });
+    } else {
+        let src_row_bytes = src_w * bytes_per_px;
+        exec.run_bands_mut(vh, stride, &mut fb[band_start..band_end], |_band, rows, dst| {
+            #[inline(always)]
+            fn gray565(l: u8, order: PixelOrder) -> u16 {
+                let l = u16::from(l);
+                let g = ((l >> 3) << 11) | ((l >> 2) << 5) | (l >> 3);
+                match order {
+                    PixelOrder::LittleEndian => g.to_le(),
+                    PixelOrder::BigEndian => g.to_be(),
+                }
+            }
+            let dx_q16 = ((src_w as u32) << 16) / (vw as u32);
+            let dy_q16 = ((src_h as u32) << 16) / (vh as u32);
+            for (i, y) in rows.enumerate() {
+                let sy = ((y as u32 * dy_q16) >> 16) as usize;
+                let srow = &src[sy * src_row_bytes..(sy + 1) * src_row_bytes];
+                let Some(dst_row) = dst.get_mut(i * stride..i * stride + vw * 2) else {
+                    break;
+                };
+                let mut sx_q16 = 0u32;
+                for px in dst_row.chunks_exact_mut(2) {
+                    let sx = (sx_q16 >> 16) as usize;
+                    let g = gray565(srow[sx * bytes_per_px + luma_offset], order);
+                    px.copy_from_slice(&g.to_ne_bytes());
+                    sx_q16 = sx_q16.wrapping_add(dx_q16);
+                }
+            }
+        });
+    }
+    if !out.validated.kept.items.is_empty() {
+        draw_viewport_overlays_in_rect(fb, caps, vx, vy, vw, vh, src_w, src_h, out);
+    }
+    (vy, vy + vh)
+}
+
 /// Draws fiducial tag quad/ID overlays directly inside a custom pixel rectangle `(vx, vy, vw, vh)`
 /// (e.g., native 1:1 `256x144` fused-BTC4 frame centered at `(32, 70)` on `Tall 320x820`).
 #[allow(clippy::too_many_arguments)]

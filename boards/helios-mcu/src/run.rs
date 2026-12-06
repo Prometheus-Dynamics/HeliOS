@@ -33,7 +33,7 @@ use crate::dashboard::draw_chrome;
 #[cfg(all(feature = "screen", feature = "vision", feature = "camera"))]
 use crate::dashboard::{BoardCaps, draw_viewport_overlays_in_rect, viewport_rect};
 #[cfg(all(feature = "screen", feature = "vision"))]
-use crate::dashboard::{DashboardSnapshot, draw_luma_live_frame_parallel};
+use crate::dashboard::draw_luma_preview_only_parallel;
 #[cfg(feature = "vision")]
 use crate::node_proto::{
     NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60,
@@ -1038,40 +1038,15 @@ impl<B: Board, E: Executor> Core<B, E> {
             }
             #[cfg(not(feature = "camera"))]
             let _ = hw_blit;
-            let snap = DashboardSnapshot {
-                fps_x10: 0,
-                avg_us: 0,
-                p50_us: 0,
-                p90_us: 0,
-                p99_us: 0,
-                max_us: 0,
-                core_permille: [0, 0],
-                soc_temp_c_x10: DeviceStats::TEMP_NA,
-                sensor_temp_c_x10: DeviceStats::TEMP_NA,
-                sram_used_kb: 0,
-                psram_used_kb: 0,
-                stages: &[],
-                spark_samples: &[],
-                spark_max_us: caps.target_budget_us,
-                detected_count: step.detected_count,
-                detected_ids: step.detected_ids,
-                is_full_search: step.is_full_search,
-                uptime_s: 0,
-                frame_count: self.frame_count,
-                drop_count: 0,
-                imu_roll_pitch_x10: None,
-                rtc_hms: None,
-                extra_line: None,
-                redraw_telemetry: false,
-            };
+            let _ = step;
 
             let screen = self.board.screen();
             screen.wait_pending();
             let fb = screen.back_buffer();
             let p = &self.pipeline;
             let (disp, disp_w, disp_h, px_bytes, luma_at) = p.viewport();
-            let (dirty_y0, dirty_y1) = draw_luma_live_frame_parallel(
-                &self.exec, fb, caps, disp, disp_w, disp_h, px_bytes, luma_at, &p.tag_out, &snap,
+            let (dirty_y0, dirty_y1) = draw_luma_preview_only_parallel(
+                &self.exec, fb, caps, disp, disp_w, disp_h, px_bytes, luma_at, &p.tag_out,
             );
             screen.present(dirty_y0, dirty_y1);
         }

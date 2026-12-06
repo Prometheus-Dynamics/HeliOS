@@ -75,7 +75,7 @@ gid = 906
 name = "daedalusd"
 uid = 906
 group = "daedalusd"
-groups = ["styx", "orion"]
+groups = ["styx", "orion", "lemnos"]
 home = "/"
 
 [[services]]
