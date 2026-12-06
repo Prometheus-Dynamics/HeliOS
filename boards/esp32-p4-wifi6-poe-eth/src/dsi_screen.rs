@@ -60,39 +60,13 @@ impl<'d> DsiScreen<'d> {
             cache_writeback_psram(&self.dpi.framebuffer_mut()[y0 * ROW_BYTES..y1 * ROW_BYTES]);
         }
     }
-}
 
-impl Screen for DsiScreen<'_> {
-    const BUFFERS: usize = 3;
-
-    fn back_buffer(&mut self) -> &mut [u8] {
-        self.dpi.framebuffer_mut()
-    }
-
-    fn blit_rows_sync(&mut self, y0: usize, y1: usize) {
-        self.writeback_rows(y0, y1);
-    }
-
-    fn present(&mut self, _y0: usize, _y1: usize) {
-        clear_vsync();
-        // `commit` writes the back buffer back from the cache before latching it on the bridge;
-        // skipping a separate `writeback_rows` avoids flushing PSRAM cache lines twice per frame.
-        with_cache_sync_lock(|| self.dpi.commit());
-        self.latch_pending = true;
-    }
-
-    fn wait_pending(&mut self) {
-        // With three buffers the back one was shown two commits ago: once a vertical sync follows the last
-        // commit, the bridge scans only the front one.
-        if !self.latch_pending {
-            return;
-        }
+    fn wait_vsync_bounded(&mut self) {
         let clock = EspClock;
         let t0 = clock.now_us();
         let bridge = MIPI_DSI_BRIDGE::regs();
         while !bridge.int_raw().read().vsync().bit_is_set() {
             if clock.now_us().saturating_sub(t0) >= VSYNC_TIMEOUT_US {
-                // Logged the first time and every 1024th, so a stalled bridge shows without flooding.
                 if self.vsync_timeouts.is_multiple_of(1024) {
                     helios_mcu::log!(
                         "[MCU] DSI: no vertical sync in {VSYNC_TIMEOUT_US} us (timeouts={})",
@@ -106,6 +80,48 @@ impl Screen for DsiScreen<'_> {
         }
         clear_vsync();
         self.latch_pending = false;
+    }
+}
+
+impl Screen for DsiScreen<'_> {
+    const BUFFERS: usize = 3;
+
+    fn back_buffer(&mut self) -> &mut [u8] {
+        self.dpi.framebuffer_mut()
+    }
+
+    fn blit_rows_sync(&mut self, y0: usize, y1: usize) {
+        self.writeback_rows(y0, y1);
+    }
+
+    fn present(&mut self, y0: usize, y1: usize) {
+        let bridge = MIPI_DSI_BRIDGE::regs();
+        if self.latch_pending && bridge.int_raw().read().vsync().bit_is_set() {
+            clear_vsync();
+            self.latch_pending = false;
+        }
+        let full_screen = y0 == 0 && y1 >= LCD_HEIGHT;
+        if full_screen && self.latch_pending {
+            // Boot-time full-screen chrome pass: wait bounded for VSYNC so all 3 buffers latch.
+            self.wait_vsync_bounded();
+        }
+        if !self.latch_pending {
+            clear_vsync();
+            // `commit` writes the back buffer back from the cache before latching it on the bridge;
+            // skipping a separate `writeback_rows` avoids flushing PSRAM cache lines twice per frame.
+            with_cache_sync_lock(|| self.dpi.commit());
+            self.latch_pending = true;
+        }
+    }
+
+    fn wait_pending(&mut self) {
+        // Non-blocking VSYNC check: the 63.6 Hz OV5647 camera loop never stalls waiting on the
+        // 60 Hz MIPI-DSI bridge. If a VSYNC has fired since the last commit, clear `latch_pending`
+        // so the next `present` advances the triple-buffer chain; otherwise keep drawing cleanly.
+        if self.latch_pending && MIPI_DSI_BRIDGE::regs().int_raw().read().vsync().bit_is_set() {
+            clear_vsync();
+            self.latch_pending = false;
+        }
     }
 
     fn set_backlight(&mut self, level: u8) {

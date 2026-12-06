@@ -85,9 +85,6 @@ const H_480P: usize = 480;
 #[cfg(feature = "clip-capture")]
 const BYTES_480P: usize = W_480P * H_480P;
 
-const W_720P: usize = 1280;
-const H_720P: usize = 720;
-
 const W_1080P: usize = 1920;
 const H_1080P: usize = 1080;
 const BYTES_1080P: usize = W_1080P * H_1080P;
