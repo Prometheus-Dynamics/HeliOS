@@ -204,6 +204,7 @@ config = { timeout_s = 15 }
 [[devices]]
 id = "slots"
 driver = "system-slots"
+uses = { indicator = "lights" }
 # crash_log: the pstore mount the previous boot's crash record is read from (Lemnos IMG-REQ-raze 9; docs/boards.md
 # "system-slots"). The region is the ramoops-pi5 overlay's (boards/raze/boot/raze-device.txt); the kernel builds
 # PSTORE, PSTORE_RAM and PSTORE_CONSOLE in (families/bcm2712/assets/linux.fragment) and systemd mounts /sys/fs/pstore.
