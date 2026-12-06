@@ -222,12 +222,16 @@ fn main() -> ! {
     // into it; before the heap it panicked at every boot, dev.1158): a slot that started its trial before and was
     // not confirmed goes back to the slot before it now; one starting its trial arms the watchdog.
     // The other core is parked while the flash is written.
-    let flash = helios_mcu::esp::boot(helios_mcu::esp::FlashStorage::new(peripherals.FLASH).multicore_auto_park());
+    let flash = helios_mcu::esp::boot(
+        helios_mcu::esp::FlashStorage::new(peripherals.FLASH).multicore_auto_park(),
+    );
 
     let mut delay = Delay::new();
     helios_mcu::log!(
         "esp32-s3-lcd-1.47b boot ({}x{} ST7789T @ {} MHz SPI | 2C 240 MHz + 8 MB OPI PSRAM)",
-        LCD_WIDTH, LCD_HEIGHT, LCD_SPI_FREQ_MHZ
+        LCD_WIDTH,
+        LCD_HEIGHT,
+        LCD_SPI_FREQ_MHZ
     );
 
     // 1. Map the 8 MB octal PSRAM before Core 1 starts, so the cache and MMU setup runs on one core.
@@ -329,7 +333,10 @@ fn main() -> ! {
         let info = display.info().expect("Display::info failed");
         helios_mcu::log!(
             "Lemnos ST7789T ready ({}x{}, {:?}) | SPI2 GDMA overlap @ {} MHz",
-            info.width, info.height, info.format, LCD_SPI_FREQ_MHZ
+            info.width,
+            info.height,
+            info.format,
+            LCD_SPI_FREQ_MHZ
         );
     }
 

@@ -91,7 +91,10 @@ mod spi_dma_impl {
     }
 
     enum SpiState<'d> {
-        Idle(SpiDma<'d, Blocking>, &'static mut [DmaDescriptor; SPI_DMA_DESCS]),
+        Idle(
+            SpiDma<'d, Blocking>,
+            &'static mut [DmaDescriptor; SPI_DMA_DESCS],
+        ),
         Busy(SpiDmaTransfer<'d, Blocking, FbBandTxBuf>),
         Taken,
     }
@@ -350,7 +353,13 @@ mod usb_serial_jtag_impl {
         pub fn read(&mut self, buf: &mut [u8]) -> usize {
             let usb = USB_DEVICE::regs();
             let mut n = 0;
-            while n < buf.len() && usb.ep1_conf().read().serial_out_ep_data_avail().bit_is_set() {
+            while n < buf.len()
+                && usb
+                    .ep1_conf()
+                    .read()
+                    .serial_out_ep_data_avail()
+                    .bit_is_set()
+            {
                 buf[n] = usb.ep1().read().rdwr_byte().bits();
                 n += 1;
             }
@@ -397,7 +406,6 @@ pub mod system {
     pub fn restart() -> ! {
         esp_hal::system::software_reset()
     }
-
 }
 
 /// A panic: its text (the message, where, and the backtrace's addresses) goes in a record that the restart leaves
@@ -458,7 +466,10 @@ pub mod panic {
             let _ = write!(w, " 0x{:x}", frame.program_counter());
         }
         w.seal();
-        esp_println::println!("\n====================== PANIC ======================\n{}\n", record.text());
+        esp_println::println!(
+            "\n====================== PANIC ======================\n{}\n",
+            record.text()
+        );
         // esp-println waits for each write to leave the port; the wait lets the host read the last of it.
         esp_hal::delay::Delay::new().delay_millis(200);
         super::system::restart()
@@ -677,7 +688,10 @@ mod flash_impl {
         const SECTOR: u32 = FlashStorage::SECTOR_SIZE;
 
         fn read(&mut self, offset: u32, buf: &mut [u8]) -> bool {
-            self.flash.borrow_mut().read(self.base + offset, buf).is_ok()
+            self.flash
+                .borrow_mut()
+                .read(self.base + offset, buf)
+                .is_ok()
         }
 
         fn rewrite_sector(&mut self, offset: u32, bytes: &[u8]) -> bool {
@@ -712,7 +726,9 @@ mod flash_impl {
     /// (boards/README.md). An image without A/B slots passes straight through.
     pub fn boot(flash: FlashStorage<'static>) -> FlashStorage<'static> {
         let shared: Shared = Rc::new(RefCell::new(flash));
-        let step = slots::boot_step(&mut EspSlots { flash: shared.clone() });
+        let step = slots::boot_step(&mut EspSlots {
+            flash: shared.clone(),
+        });
         if let slots::AtBoot::Back(_) = step {
             esp_hal::system::software_reset();
         }
@@ -726,7 +742,10 @@ mod flash_impl {
     /// not leave running.
     fn arm_trial_watchdog() {
         let mut watchdog = rwdt();
-        watchdog.set_timeout(RwdtStage::Stage0, esp_hal::time::Duration::from_millis(TRIAL_WATCHDOG_MS));
+        watchdog.set_timeout(
+            RwdtStage::Stage0,
+            esp_hal::time::Duration::from_millis(TRIAL_WATCHDOG_MS),
+        );
         watchdog.enable();
         ON_TRIAL.store(true, Ordering::Relaxed);
     }
@@ -753,7 +772,10 @@ mod flash_impl {
             let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
             partitions::read_partition_table(&mut *guard, &mut table)
                 .ok()
-                .and_then(|pt| pt.find_partition(PartitionType::Data(DataPartitionSubType::Nvs)).ok()?)
+                .and_then(|pt| {
+                    pt.find_partition(PartitionType::Data(DataPartitionSubType::Nvs))
+                        .ok()?
+                })
                 .filter(|nvs| nvs.len() >= 2 * FlashStorage::SECTOR_SIZE)
                 .map(|nvs| nvs.offset())
         }
@@ -771,7 +793,8 @@ mod flash_impl {
         flash: Shared,
     }
 
-    const SUBTYPES: [AppPartitionSubType; 2] = [AppPartitionSubType::Ota0, AppPartitionSubType::Ota1];
+    const SUBTYPES: [AppPartitionSubType; 2] =
+        [AppPartitionSubType::Ota0, AppPartitionSubType::Ota1];
 
     impl EspSlots {
         /// Runs `f` on the image's `otadata`; `false` when it has none or a write failed.
@@ -781,7 +804,9 @@ mod flash_impl {
         ) -> bool {
             let mut flash = self.flash.borrow_mut();
             let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
-            OtaUpdater::new(&mut flash, &mut table).and_then(|mut ota| f(&mut ota)).is_ok()
+            OtaUpdater::new(&mut flash, &mut table)
+                .and_then(|mut ota| f(&mut ota))
+                .is_ok()
         }
 
         fn select(&mut self, slot: usize, state: OtaImageState) -> bool {
@@ -802,7 +827,8 @@ mod flash_impl {
             }
             let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
             let (selected, trial) = {
-                let mut ota = OtaUpdater::new(&mut flash, &mut table).map_err(|_| NONE.to_string())?;
+                let mut ota =
+                    OtaUpdater::new(&mut flash, &mut table).map_err(|_| NONE.to_string())?;
                 let selected = match ota.selected_partition() {
                     Ok(AppPartitionSubType::Ota1) => 1,
                     _ => 0,
@@ -814,10 +840,15 @@ mod flash_impl {
                 };
                 (selected, trial)
             };
-            let pt = partitions::read_partition_table(&mut *flash, &mut table).map_err(|_| NONE.to_string())?;
+            let pt = partitions::read_partition_table(&mut *flash, &mut table)
+                .map_err(|_| NONE.to_string())?;
             let mut found = [Slot { offset: 0, len: 0 }; 2];
             for (i, subtype) in SUBTYPES.iter().enumerate() {
-                let part = pt.find_partition(PartitionType::App(*subtype)).ok().flatten().ok_or(NONE)?;
+                let part = pt
+                    .find_partition(PartitionType::App(*subtype))
+                    .ok()
+                    .flatten()
+                    .ok_or(NONE)?;
                 found[i] = Slot {
                     offset: part.offset(),
                     len: part.len(),
@@ -847,7 +878,8 @@ mod flash_impl {
 
         fn rewrite_sector(&mut self, at: u32, bytes: &[u8]) -> bool {
             let mut flash = self.flash.borrow_mut();
-            flash.erase(at, at + slots::SECTOR).is_ok() && (bytes.is_empty() || flash.write_nor(at, bytes).is_ok())
+            flash.erase(at, at + slots::SECTOR).is_ok()
+                && (bytes.is_empty() || flash.write_nor(at, bytes).is_ok())
         }
 
         fn boot_on_trial(&mut self, slot: usize) -> bool {
@@ -873,7 +905,8 @@ mod flash_impl {
         }
 
         fn start_trial(&mut self) -> bool {
-            let started = self.with_ota(|ota| ota.set_current_ota_state(OtaImageState::PendingVerify));
+            let started =
+                self.with_ota(|ota| ota.set_current_ota_state(OtaImageState::PendingVerify));
             if started {
                 arm_trial_watchdog();
             }

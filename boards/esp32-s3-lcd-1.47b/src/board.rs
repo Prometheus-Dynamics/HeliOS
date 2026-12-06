@@ -2,12 +2,7 @@
 
 use embedded_hal::delay::DelayNs;
 use esp_alloc::MemoryCapability;
-use esp_hal::{
-    Blocking,
-    delay::Delay,
-    gpio::Input,
-    i2c::master::I2c,
-};
+use esp_hal::{Blocking, delay::Delay, gpio::Input, i2c::master::I2c};
 use helios_mcu::esp::{PwmBacklight, St7789DmaBlitter};
 use helios_mcu::{
     Attitude, Board, HardwareSpec, HeapUse, Screen,
@@ -96,11 +91,31 @@ impl<'d> Board for S3Board<'d> {
     const CAN_RESTART: bool = true;
     const STATIC_PSRAM_KB: u32 = 0;
     const HARDWARE: &'static [HardwareSpec] = &[
-        HardwareSpec { name: "led", shown: "WS2812 RGB LED", kind: "indicator" },
-        HardwareSpec { name: "imu", shown: "QMI8658 6-Axis IMU", kind: "imu" },
-        HardwareSpec { name: "display", shown: "ST7789T 1.47\" LCD", kind: "display" },
-        HardwareSpec { name: "button", shown: "BOOT Button", kind: "gpio" },
-        HardwareSpec { name: "soc", shown: "ESP32-S3 SoC", kind: "system" },
+        HardwareSpec {
+            name: "led",
+            shown: "WS2812 RGB LED",
+            kind: "indicator",
+        },
+        HardwareSpec {
+            name: "imu",
+            shown: "QMI8658 6-Axis IMU",
+            kind: "imu",
+        },
+        HardwareSpec {
+            name: "display",
+            shown: "ST7789T 1.47\" LCD",
+            kind: "display",
+        },
+        HardwareSpec {
+            name: "button",
+            shown: "BOOT Button",
+            kind: "gpio",
+        },
+        HardwareSpec {
+            name: "soc",
+            shown: "ESP32-S3 SoC",
+            kind: "system",
+        },
     ];
 
     type Clock = EspClock;

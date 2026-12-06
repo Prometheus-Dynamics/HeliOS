@@ -176,7 +176,13 @@ impl Screen for DsiScreen<'_> {
         // Non-blocking VSYNC check: the 63.6 Hz OV5647 camera loop never stalls waiting on the
         // 60 Hz MIPI-DSI bridge. If a VSYNC has fired since the last commit, clear `latch_pending`
         // so the next `present` advances the triple-buffer chain; otherwise keep drawing cleanly.
-        if self.latch_pending && MIPI_DSI_BRIDGE::regs().int_raw().read().vsync().bit_is_set() {
+        if self.latch_pending
+            && MIPI_DSI_BRIDGE::regs()
+                .int_raw()
+                .read()
+                .vsync()
+                .bit_is_set()
+        {
             clear_vsync();
             self.latch_pending = false;
         }

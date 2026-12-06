@@ -4,9 +4,7 @@
 //! Takes `&'static ArucoDictionary` directly (e.g. `&eidos_aruco::dictionaries::DICT_APRILTAG_16H5`)
 //! so small-flash boards (`ESP32-C3`, `ESP32-C5`) dead-strip all unused dictionary tables.
 
-use eidos_aruco::{
-    ArucoDictionary, DictionaryLookupTable, lookup_marker_bytes, marker_bit,
-};
+use eidos_aruco::{ArucoDictionary, DictionaryLookupTable, lookup_marker_bytes, marker_bit};
 use eidos_core::BandExecutor;
 use eidos_detectors::aruco::{TrackedTagDetector, TrackedTagOutput};
 use eidos_frame::{StaticMutMemory, frame_in_memory};
@@ -266,7 +264,13 @@ pub fn max_corner_error_px(
     marker_size: usize,
 ) -> f32 {
     let mut max_err2 = 0.0f32;
-    for (det, refined) in out.validated.kept.items.iter().zip(out.refined.items.iter()) {
+    for (det, refined) in out
+        .validated
+        .kept
+        .items
+        .iter()
+        .zip(out.refined.items.iter())
+    {
         if let Some(gt) = markers.iter().find(|m| m.id == det.id) {
             let exp = gt.expected_corners(marker_size);
             for (c, &(ex, ey)) in refined.corners.iter().zip(exp.iter()) {
@@ -356,7 +360,9 @@ fn run_bench_suite_inner<C: Clock, E: BandExecutor>(
     let step_dy = (h / 160).clamp(1, 3);
     let pad_x = step_dx * 6;
     let pad_y = step_dy * 6;
-    let x1_base = w.saturating_sub(margin_x + side + pad_x).max(margin_x + side + 4);
+    let x1_base = w
+        .saturating_sub(margin_x + side + pad_x)
+        .max(margin_x + side + 4);
     let y1_base = h.saturating_sub(margin_y + side + pad_y).max(margin_y);
 
     // If two markers don't fit comfortably without overlapping, benchmark a single centered tag.
@@ -498,7 +504,10 @@ fn run_bench_suite_inner<C: Clock, E: BandExecutor>(
     };
 
     // SAFETY: all `FrameLease`s referencing `buf_ptr` have been dropped.
-    (unsafe { core::slice::from_raw_parts_mut(buf_ptr, buf_len) }, row)
+    (
+        unsafe { core::slice::from_raw_parts_mut(buf_ptr, buf_len) },
+        row,
+    )
 }
 
 #[inline]
@@ -676,11 +685,7 @@ impl LiveTagRunner {
     /// Updates only the moving-tag `R8` scene into `scene_buf` (via dirty-rect) without running
     /// Eidos tag detection — used by Dynamic Vision Graph workloads (`Passthrough`, `ColorBlobs`,
     /// `SobelEdges`) so the moving scene keeps animating cleanly at full speed!
-    pub fn step_scene_only<C: Clock>(
-        &mut self,
-        clock: &C,
-        scene_buf: &mut [u8],
-    ) -> u32 {
+    pub fn step_scene_only<C: Clock>(&mut self, clock: &C, scene_buf: &mut [u8]) -> u32 {
         let step_px = (self.width / 640).max(1) as u32;
         self.step = self.step.wrapping_add(step_px);
         let side = (self.marker_size + 2) * self.cell_px;
@@ -691,7 +696,9 @@ impl LiveTagRunner {
         let placements = if self.two_tags && self.width >= side * 2 + qz * 4 {
             let max_span_x = (self.width / 4).max(48);
             let max_span_y = (self.height / 3).max(36);
-            let span_x = (self.width / 2).saturating_sub(side + qz * 2).min(max_span_x);
+            let span_x = (self.width / 2)
+                .saturating_sub(side + qz * 2)
+                .min(max_span_x);
             let span_y = max_y.min(max_span_y);
             let dx = tri_wave(self.step, span_x);
             let dy = tri_wave(self.step, span_y);
@@ -736,7 +743,15 @@ impl LiveTagRunner {
         let slice = &mut scene_buf[..frame_bytes];
         let t0 = clock.now_us();
         if !self.bg_initialized {
-            restore_tag_bg_rect(slice, self.width, self.height, 0, 0, self.width, self.height);
+            restore_tag_bg_rect(
+                slice,
+                self.width,
+                self.height,
+                0,
+                0,
+                self.width,
+                self.height,
+            );
             self.bg_initialized = true;
         } else {
             for &(rx0, ry0, rx1, ry1) in &self.prev_boxes[..self.prev_count] {
@@ -775,7 +790,15 @@ impl LiveTagRunner {
         let render_us = self.step_scene_only(clock, scene_buf);
         let frame_bytes = self.width * self.height;
         let (w, h) = (self.width as u32, self.height as u32);
-        let mut step = self.detect(clock, exec, FourCc::R8, w, h, &mut scene_buf[..frame_bytes], out);
+        let mut step = self.detect(
+            clock,
+            exec,
+            FourCc::R8,
+            w,
+            h,
+            &mut scene_buf[..frame_bytes],
+            out,
+        );
         step.render_us = render_us;
         (scene_buf, step)
     }
@@ -922,8 +945,13 @@ pub fn run_btc4_clip_replay<C: Clock, E: BandExecutor>(
         );
         dec_sum += clock.now_us().saturating_sub(td0);
 
-        let frame = frame_in_memory(FourCc::R8, width as u32, height as u32, StaticMutMemory::new(r8))
-            .expect("R8 clip frame");
+        let frame = frame_in_memory(
+            FourCc::R8,
+            width as u32,
+            height as u32,
+            StaticMutMemory::new(r8),
+        )
+        .expect("R8 clip frame");
         let t0 = clock.now_us();
         let rep = tracker
             .apply_frame_into_with_executor(&frame, &mut out, exec)
@@ -1116,10 +1144,7 @@ pub fn decode_btc4_to_r8<C: Clock>(
         let block_cols = width / 4;
         // SAFETY: both slices are 4-byte aligned and sized as exact multiples of 4 bytes.
         let src_u32 = unsafe {
-            core::slice::from_raw_parts(
-                btc4_payload.as_ptr().cast::<u32>(),
-                block_cols * blocks_y,
-            )
+            core::slice::from_raw_parts(btc4_payload.as_ptr().cast::<u32>(), block_cols * blocks_y)
         };
         let dst_u32 = unsafe {
             core::slice::from_raw_parts_mut(r8_buf.as_mut_ptr().cast::<u32>(), frame_r8_bytes / 4)
@@ -1210,7 +1235,9 @@ pub fn decode_and_detect_btc4<C: Clock, E: BandExecutor>(
     tag_out: &mut TrackedTagOutput,
 ) -> (&'static mut [u8], LiveBtc4DetectReport) {
     let decode_us = decode_btc4_to_r8(clock, btc4_payload, width, height, r8_buf);
-    detect_r8_frame(clock, exec, tracker, width, height, decode_us, r8_buf, tag_out)
+    detect_r8_frame(
+        clock, exec, tracker, width, height, decode_us, r8_buf, tag_out,
+    )
 }
 
 /// Fused single-pass SMP-parallel `BTC4 -> R8 + RGB565-{LE,BE}` decoder powered by Styx `8cc189e4`
@@ -1373,9 +1400,8 @@ pub fn decode_btc4_in_place_and_rgb565_be<C: Clock>(
         let dst_r8_off = by * 4 * width;
         let dst_fb_off = fb_offset + by * 4 * fb_stride_bytes;
         // SAFETY: `row_blk.0`, `r8_buf`, and `fb_rgb565` offsets are all 4-byte aligned.
-        let src_u32 = unsafe {
-            core::slice::from_raw_parts(row_blk.0.as_ptr().cast::<u32>(), block_cols)
-        };
+        let src_u32 =
+            unsafe { core::slice::from_raw_parts(row_blk.0.as_ptr().cast::<u32>(), block_cols) };
         let dst_r8_u32 = unsafe {
             core::slice::from_raw_parts_mut(
                 r8_buf[dst_r8_off..dst_r8_off + 4 * width]
@@ -1459,10 +1485,18 @@ pub fn hue_range_to_color_gate(hue_min: u8, hue_max: u8, sat_min: u8) -> styx_si
         cr_max = 255;
     } else {
         // Pull bounds gently toward neutral 128 so realistic indoor saturation passes cleanly.
-        cb_min = cb_min.min(((u16::from(cb_min) + 128) / 2) as u8).saturating_sub(12);
-        cb_max = cb_max.max(((u16::from(cb_max) + 128) / 2) as u8).saturating_add(12);
-        cr_min = cr_min.min(((u16::from(cr_min) + 128) / 2) as u8).saturating_sub(12);
-        cr_max = cr_max.max(((u16::from(cr_max) + 128) / 2) as u8).saturating_add(12);
+        cb_min = cb_min
+            .min(((u16::from(cb_min) + 128) / 2) as u8)
+            .saturating_sub(12);
+        cb_max = cb_max
+            .max(((u16::from(cb_max) + 128) / 2) as u8)
+            .saturating_add(12);
+        cr_min = cr_min
+            .min(((u16::from(cr_min) + 128) / 2) as u8)
+            .saturating_sub(12);
+        cr_max = cr_max
+            .max(((u16::from(cr_max) + 128) / 2) as u8)
+            .saturating_add(12);
     }
     styx_simd::mcu::ColorGate {
         y_min: 28,

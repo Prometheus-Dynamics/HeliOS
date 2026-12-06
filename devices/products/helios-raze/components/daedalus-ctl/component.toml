@@ -6,7 +6,7 @@ description = "Daedalus command-line client (daedalus-ctl)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Daedalus.git"
-ref = "d5acb21f703fd41bc949d50b1a3b5b5d1273c16f"  # Daedalus next, a feed gets in within one tick (coordinator, round 7, 2026-12-05); before: 567bbc52
+ref = "dba8b675d7d5803d5d24fa73e6fdb3396a9abfd1"  # Daedalus next, a feed gets in within one tick (coordinator, round 7, 2026-12-05); before: 567bbc52
 
 [sources.toolchain]
 rust = "1.100.1"

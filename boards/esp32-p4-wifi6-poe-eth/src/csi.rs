@@ -21,12 +21,12 @@
 //!   resetting `VDMA`, and keeps `intsignal_enable0 = 0` (polled `intstatus0`) so it never
 //!   interferes with `VDMA_CH0`'s DSI interrupt handler.
 
-use esp32p4::{ISP, MIPI_CSI_BRIDGE, MIPI_CSI_HOST};
 use esp_hal::{
     interrupt::Priority,
     peripherals::{HP_SYS_CLKRST, VDMA, VDMA_CH1},
     sync::RawPriorityLimitedMutex,
 };
+use esp32p4::{ISP, MIPI_CSI_BRIDGE, MIPI_CSI_HOST};
 use helios_mcu::Clock;
 
 /// Serializes ESP32-P4 ROM cache-sync calls (`Cache_Invalidate_Addr` / `Cache_WriteBack_Addr`)
@@ -247,9 +247,15 @@ impl<'d> MipiCsiRx<'d> {
         height: u32,
         lane_bit_rate_mbps: u32,
     ) -> (usize, u8) {
-        assert!((1..=2).contains(&lanes), "ESP32-P4 MIPI-CSI supports 1 or 2 lanes");
+        assert!(
+            (1..=2).contains(&lanes),
+            "ESP32-P4 MIPI-CSI supports 1 or 2 lanes"
+        );
         let frame_bytes = (width as usize) * (height as usize);
-        assert!(frame_bytes.is_multiple_of(8), "frame bytes must be 64-bit aligned");
+        assert!(
+            frame_bytes.is_multiple_of(8),
+            "frame bytes must be 64-bit aligned"
+        );
 
         // 1. Enable & reset CSI host + bridge + D-PHY config clocks (`mipi_csi_ll.h`).
         let clkrst = HP_SYS_CLKRST::regs();
@@ -293,7 +299,8 @@ impl<'d> MipiCsiRx<'d> {
         // 2. Reset CSI D-PHY + Host, program HS frequency range (`0x44`), release resets
         //    (`mipi_csi_hal.c`).
         let host = csi_host();
-        host.phy_shutdownz().write(|w| w.phy_shutdownz().clear_bit());
+        host.phy_shutdownz()
+            .write(|w| w.phy_shutdownz().clear_bit());
         host.dphy_rstz().write(|w| w.dphy_rstz().clear_bit());
         host.csi2_resetn().write(|w| w.csi2_resetn().clear_bit());
 
@@ -328,9 +335,7 @@ impl<'d> MipiCsiRx<'d> {
         clkrst
             .peri_clk_ctrl26()
             .modify(|_, w| unsafe { w.isp_clk_div_num().bits(0) });
-        clkrst
-            .hp_rst_en0()
-            .modify(|_, w| w.rst_en_isp().set_bit());
+        clkrst.hp_rst_en0().modify(|_, w| w.rst_en_isp().set_bit());
         clkrst
             .hp_rst_en0()
             .modify(|_, w| w.rst_en_isp().clear_bit());
@@ -420,7 +425,8 @@ impl<'d> MipiCsiRx<'d> {
 
         // Enable status latching in `intstatus0`, but disable interrupt propagation (`intsignal = 0`)
         // so we poll cleanly without colliding with `VDMA_CH0`'s DSI ISR!
-        ch.intstatus_enable0().write(|w| unsafe { w.bits(0xFFFF_FFFF) });
+        ch.intstatus_enable0()
+            .write(|w| unsafe { w.bits(0xFFFF_FFFF) });
         ch.intsignal_enable0().write(|w| unsafe { w.bits(0) });
         ch.intclear0().write(|w| unsafe { w.bits(0xFFFF_FFFF) });
 
@@ -440,7 +446,8 @@ impl<'d> MipiCsiRx<'d> {
     #[allow(dead_code)]
     pub fn set_lane_bit_rate_mbps(&mut self, lane_bit_rate_mbps: u32, lanes: u8) {
         let host = csi_host();
-        host.phy_shutdownz().write(|w| w.phy_shutdownz().clear_bit());
+        host.phy_shutdownz()
+            .write(|w| w.phy_shutdownz().clear_bit());
         host.dphy_rstz().write(|w| w.dphy_rstz().clear_bit());
         host.csi2_resetn().write(|w| w.csi2_resetn().clear_bit());
 
@@ -472,7 +479,10 @@ impl<'d> MipiCsiRx<'d> {
         lanes: u8,
     ) {
         let frame_bytes = (width as usize) * (height as usize);
-        assert!(frame_bytes.is_multiple_of(8), "frame bytes must be 64-bit aligned");
+        assert!(
+            frame_bytes.is_multiple_of(8),
+            "frame bytes must be 64-bit aligned"
+        );
 
         self.stop();
         self.set_lane_bit_rate_mbps(lane_bit_rate_mbps, lanes);
@@ -535,7 +545,14 @@ impl<'d> MipiCsiRx<'d> {
         // `esp_cam_new_csi_ctlr` -> `esp_isp_new_processor` -> `esp_isp_enable` order so
         // PHY/Host reset never glitches the active ISP IDI input!).
         self.set_lane_bit_rate_mbps(lane_bit_rate_mbps, lanes);
-        self.reset_isp_yuv422_only(width, height, lanes, gamma_y_16, wb_gains_q8, enable_wbg_gamma);
+        self.reset_isp_yuv422_only(
+            width,
+            height,
+            lanes,
+            gamma_y_16,
+            wb_gains_q8,
+            enable_wbg_gamma,
+        );
     }
 
     /// Resets and configures ONLY the inline `ISP` + `MIPI_CSI_BRIDGE` for `YUV422 UYVY` without
@@ -551,7 +568,10 @@ impl<'d> MipiCsiRx<'d> {
         enable_wbg_gamma: bool,
     ) {
         let frame_bytes = (width as usize) * (height as usize) * 2;
-        assert!(frame_bytes.is_multiple_of(8), "YUV422 frame bytes must be 64-bit aligned");
+        assert!(
+            frame_bytes.is_multiple_of(8),
+            "YUV422 frame bytes must be 64-bit aligned"
+        );
 
         self.stop();
 
@@ -572,9 +592,7 @@ impl<'d> MipiCsiRx<'d> {
         clkrst
             .peri_clk_ctrl26()
             .modify(|_, w| unsafe { w.isp_clk_div_num().bits(0) }); // 240 MHz (PLL240 / 1)
-        clkrst
-            .hp_rst_en0()
-            .modify(|_, w| w.rst_en_isp().set_bit());
+        clkrst.hp_rst_en0().modify(|_, w| w.rst_en_isp().set_bit());
         clkrst
             .hp_rst_en0()
             .modify(|_, w| w.rst_en_isp().clear_bit());
@@ -633,7 +651,12 @@ impl<'d> MipiCsiRx<'d> {
             let y1 = pack_y(gamma_y_16[0], gamma_y_16[1], gamma_y_16[2], gamma_y_16[3]);
             let y2 = pack_y(gamma_y_16[4], gamma_y_16[5], gamma_y_16[6], gamma_y_16[7]);
             let y3 = pack_y(gamma_y_16[8], gamma_y_16[9], gamma_y_16[10], gamma_y_16[11]);
-            let y4 = pack_y(gamma_y_16[12], gamma_y_16[13], gamma_y_16[14], gamma_y_16[15]);
+            let y4 = pack_y(
+                gamma_y_16[12],
+                gamma_y_16[13],
+                gamma_y_16[14],
+                gamma_y_16[15],
+            );
             unsafe {
                 isp.gamma_rx1().write(|w| w.bits(GAMMA_X_UNIFORM_16));
                 isp.gamma_rx2().write(|w| w.bits(GAMMA_X_UNIFORM_16));
@@ -718,7 +741,8 @@ impl<'d> MipiCsiRx<'d> {
             .write(|w| unsafe { w.wbg_g().bits(gains_q8[1].min(0x0FFF)) });
         isp.wbg_coef_b()
             .write(|w| unsafe { w.wbg_b().bits(gains_q8[2].min(0x0FFF)) });
-        isp.shadow_reg_ctrl().modify(|_, w| w.wbg_update().set_bit());
+        isp.shadow_reg_ctrl()
+            .modify(|_, w| w.wbg_update().set_bit());
     }
 
     /// Reads and clears latched `ISP::INT_RAW` error/status bits (for bring-up diagnostics).
@@ -765,7 +789,11 @@ impl<'d> MipiCsiRx<'d> {
     pub fn arm_capture(&mut self, dst_psram: &mut [u8]) {
         assert!(dst_psram.len() >= self.frame_bytes);
         let dst_addr = dst_psram.as_mut_ptr() as u32;
-        assert_eq!(dst_addr & 0x3F, 0, "CSI PSRAM buffer must be 64-byte aligned");
+        assert_eq!(
+            dst_addr & 0x3F,
+            0,
+            "CSI PSRAM buffer must be 64-byte aligned"
+        );
 
         let brg = csi_brg();
         let dma = VDMA::regs();
@@ -827,7 +855,9 @@ impl<'d> MipiCsiRx<'d> {
         let st = ch.intstatus0().read().bits();
         if (st & (1 << 1)) != 0 {
             let qwords = ch.status0().read().ch1_cmpltd_blk_tfr_size().bits();
-            csi_brg().csi_en().modify(|_, w| w.csi_brig_en().clear_bit());
+            csi_brg()
+                .csi_en()
+                .modify(|_, w| w.csi_brig_en().clear_bit());
             ch.intclear0().write(|w| unsafe { w.bits(st) });
             Some((st, qwords))
         } else {
@@ -917,8 +947,14 @@ impl<'d> MipiCsiRx<'d> {
 
     /// Disables the CSI bridge and `VDMA_CH1`.
     pub fn stop(&mut self) {
-        csi_brg().csi_en().modify(|_, w| w.csi_brig_en().clear_bit());
-        unsafe { VDMA::regs().chen0().write(|w| w.bits(0x0100 << CSI_VDMA_CH)) };
+        csi_brg()
+            .csi_en()
+            .modify(|_, w| w.csi_brig_en().clear_bit());
+        unsafe {
+            VDMA::regs()
+                .chen0()
+                .write(|w| w.bits(0x0100 << CSI_VDMA_CH))
+        };
     }
 
     /// Automatic stall recovery: stops `VDMA_CH1`, resets `MIPI_CSI_BRIDGE` FIFO and clears
@@ -976,7 +1012,9 @@ impl<'d> MipiCsiRx<'d> {
 #[inline]
 fn phy_write_clock(clock_level: u32, clear: bool) {
     let val = (clock_level << 1) | u32::from(clear);
-    csi_host().phy_test_ctrl0().write(|w| unsafe { w.bits(val) });
+    csi_host()
+        .phy_test_ctrl0()
+        .write(|w| unsafe { w.bits(val) });
 }
 
 #[inline]

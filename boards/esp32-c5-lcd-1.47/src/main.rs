@@ -178,7 +178,12 @@ fn main() -> ! {
 
     helios_mcu::log!(
         "esp32-c5-lcd-1.47 boot (240 MHz RV32IMAC, 384 KiB SRAM, {}x{} ST7789V3 @ {} MHz SPI | FB={}B R8={}B heap={}B)",
-        LCD_WIDTH, LCD_HEIGHT, LCD_SPI_FREQ_MHZ, FB_BYTES, SCENE_BYTES, HEAP_BYTES
+        LCD_WIDTH,
+        LCD_HEIGHT,
+        LCD_SPI_FREQ_MHZ,
+        FB_BYTES,
+        SCENE_BYTES,
+        HEAP_BYTES
     );
 
     let mut delay = Delay::new();
@@ -253,7 +258,10 @@ fn main() -> ! {
         let info = display.info().expect("Display::info failed");
         helios_mcu::log!(
             "Lemnos ST7789V3 ready ({}x{}, {:?}) | SPI2 GDMA overlap @ {} MHz",
-            info.width, info.height, info.format, LCD_SPI_FREQ_MHZ
+            info.width,
+            info.height,
+            info.format,
+            LCD_SPI_FREQ_MHZ
         );
     }
 

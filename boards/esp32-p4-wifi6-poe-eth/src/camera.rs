@@ -146,7 +146,11 @@ impl Ov5647Camera {
         let (dma_st, qwords) = match cap {
             Ok(done) => done,
             Err(diag) => {
-                helios_mcu::log!("CSI 720P ColorBars SELF-CHECK FAILED after {}us: {:x?}", cap_us, diag);
+                helios_mcu::log!(
+                    "CSI 720P ColorBars SELF-CHECK FAILED after {}us: {:x?}",
+                    cap_us,
+                    diag
+                );
                 let _ = cam.stream_off();
                 return None;
             }
@@ -197,7 +201,14 @@ impl Ov5647Camera {
         let exp_res = cam.set_exposure_us(ae.exposure_us);
         let gain_res = cam.set_gain_q8(ae.gain_q8);
         LinkDelay::new(link).delay_ms(40);
-        csi.reset_isp_yuv422_only(W_CAM as u32, H_CAM as u32, 2, &gamma, wb_gains_q8, wbg_gamma);
+        csi.reset_isp_yuv422_only(
+            W_CAM as u32,
+            H_CAM as u32,
+            2,
+            &gamma,
+            wb_gains_q8,
+            wbg_gamma,
+        );
         helios_mcu::log!(
             "OV5647 LIVE 1280x720@63.6 INLINE HW-ISP (YUV422 UYVY) armed: vts={:#06x}({:?}) hs_sel={:#04x} manual={:?} exp_us={}({:?}) gain_q8={}({:?}) isp_regs={:x?}",
             cam.vts(),
@@ -256,9 +267,18 @@ impl Ov5647Camera {
                     );
                     if wi >= 2 && wbg_gamma {
                         wbg_gamma = false;
-                        helios_mcu::log!("HW-ISP fallback: without white balance and gamma (T2b, 0x20000443)");
+                        helios_mcu::log!(
+                            "HW-ISP fallback: without white balance and gamma (T2b, 0x20000443)"
+                        );
                     }
-                    csi.reset_isp_yuv422_only(W_CAM as u32, H_CAM as u32, 2, &gamma, wb_gains_q8, wbg_gamma);
+                    csi.reset_isp_yuv422_only(
+                        W_CAM as u32,
+                        H_CAM as u32,
+                        2,
+                        &gamma,
+                        wb_gains_q8,
+                        wbg_gamma,
+                    );
                 }
             }
         }
@@ -325,7 +345,9 @@ impl Ov5647Camera {
             };
             let stats = uyvy_frame_health_band(words, W_CAM / 2, W_CAM, H_CAM, 0..H_CAM, 64, 16);
             let next = stats.classify();
-            if next != FrameHealthVerdict::Healthy && (next != self.health || (self.frames & 63) == 23) {
+            if next != FrameHealthVerdict::Healthy
+                && (next != self.health || (self.frames & 63) == 23)
+            {
                 helios_mcu::log!(
                     "CAM_HEALTH state={:?} span={} mean_y={} zero_pm={} green_pm={}",
                     next,
@@ -356,8 +378,14 @@ impl Ov5647Camera {
         }
         self.csi.stop();
         let gains = self.combined_gains();
-        self.csi
-            .reset_isp_yuv422_only(W_CAM as u32, H_CAM as u32, 2, &self.gamma, gains, self.wbg_gamma);
+        self.csi.reset_isp_yuv422_only(
+            W_CAM as u32,
+            H_CAM as u32,
+            2,
+            &self.gamma,
+            gains,
+            self.wbg_gamma,
+        );
         if let Some(buf) = self.capturing.as_deref_mut() {
             self.csi.arm_capture(buf);
         }
@@ -517,7 +545,12 @@ fn raw8_stats(buf: &[u8], sentinel: u8) -> (u8, u8, u32, usize) {
         sum += u64::from(b);
         changed += usize::from(b != sentinel);
     }
-    (min_v, max_v, (sum / (buf.len().max(1) as u64)) as u32, changed)
+    (
+        min_v,
+        max_v,
+        (sum / (buf.len().max(1) as u64)) as u32,
+        changed,
+    )
 }
 
 /// The 16 sRGB gamma knee points (`x = 16, 32, ..., 240, 255`) for the ISP's piecewise-linear gamma block.
@@ -528,7 +561,13 @@ fn build_srgb_gamma_16() -> [u8; 16] {
 
 /// Exposure and white-balance metering over packed UYVY (`[U, Y0, V, Y1]`, full-range BT.601) every `step`
 /// pixels and rows, as Styx's [`BayerStats`] for `AeConfig::step_from_stats` and `compute_gray_world_gains_q8`.
-pub fn uyvy_stats_band(uyvy: &[u8], width: usize, height: usize, step: usize, clip_threshold: u8) -> BayerStats {
+pub fn uyvy_stats_band(
+    uyvy: &[u8],
+    width: usize,
+    height: usize,
+    step: usize,
+    clip_threshold: u8,
+) -> BayerStats {
     let mut st = BayerStats::empty();
     let row_bytes = width * 2;
     let step_x = step.max(2) & !1; // an even pixel, so `x * 2` lands on `[U, Y0, V, Y1]`

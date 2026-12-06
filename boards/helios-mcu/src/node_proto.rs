@@ -348,7 +348,11 @@ impl fmt::Display for GraphJson<'_> {
                     write!(f, "\"fps_cap\":{}", self.cfg.fps_cap)?;
                 }
                 StageKind::Blur => {}
-                StageKind::Threshold | StageKind::Sobel | StageKind::Otsu | StageKind::Ccl | StageKind::Fast => {
+                StageKind::Threshold
+                | StageKind::Sobel
+                | StageKind::Otsu
+                | StageKind::Ccl
+                | StageKind::Fast => {
                     write!(f, "\"thr\":{}", st.threshold)?;
                 }
                 StageKind::AprilTag => {
@@ -468,8 +472,16 @@ impl NodeProto {
         default_stream_hz: u32,
         max_stream_hz: u32,
     ) -> Self {
-        let def_hz = if default_stream_hz == 0 { 1 } else { default_stream_hz };
-        let max_hz = if max_stream_hz < def_hz { def_hz } else { max_stream_hz };
+        let def_hz = if default_stream_hz == 0 {
+            1
+        } else {
+            default_stream_hz
+        };
+        let max_hz = if max_stream_hz < def_hz {
+            def_hz
+        } else {
+            max_stream_hz
+        };
         let def_us = 1_000_000 / (def_hz as u64);
         let min_us = 1_000_000 / (max_hz as u64);
         Self {
@@ -582,7 +594,10 @@ impl NodeProto {
             let rest = line[cmd.len()..].trim_start();
             if rest.len() >= 5
                 && rest[..5].eq_ignore_ascii_case("GRAPH")
-                && rest.as_bytes().get(5).is_none_or(|b| b.is_ascii_whitespace())
+                && rest
+                    .as_bytes()
+                    .get(5)
+                    .is_none_or(|b| b.is_ascii_whitespace())
             {
                 let spec = rest[5..].trim();
                 if !spec.is_empty() && self.apply_graph_spec(spec, actions) {
@@ -921,7 +936,12 @@ fn parse_rgb_csv(s: &str) -> Option<[u8; 3]> {
 }
 
 /// Fast zero-alloc nearest-neighbor downscale of an `R8` grayscale image into `80x60`.
-pub fn downsample_r8_to_80x60(src: &[u8], src_w: usize, src_h: usize, dst: &mut [u8; STREAM_BYTES]) {
+pub fn downsample_r8_to_80x60(
+    src: &[u8],
+    src_w: usize,
+    src_h: usize,
+    dst: &mut [u8; STREAM_BYTES],
+) {
     if src_w == 0 || src_h == 0 || src.len() < src_w * src_h {
         dst.fill(0);
         return;
@@ -1124,8 +1144,7 @@ fn apply_sobel_r8(src: &[u8], dst: &mut [u8], w: usize, h: usize, threshold: u8)
         out[0] = 0;
         out[w - 1] = 0;
         for x in 1..w - 1 {
-            let gx = -i32::from(r0[x - 1]) + i32::from(r0[x + 1])
-                - 2 * i32::from(r1[x - 1])
+            let gx = -i32::from(r0[x - 1]) + i32::from(r0[x + 1]) - 2 * i32::from(r1[x - 1])
                 + 2 * i32::from(r1[x + 1])
                 - i32::from(r2[x - 1])
                 + i32::from(r2[x + 1]);
@@ -1293,7 +1312,11 @@ fn apply_ccl_r8(src: &[u8], dst: &mut [u8], w: usize, h: usize, threshold: u8) -
 
     for p in &mut dst[..n] {
         let l = *p;
-        *p = if l == 0 { 16 } else { shade_map[usize::from(l)] };
+        *p = if l == 0 {
+            16
+        } else {
+            shade_map[usize::from(l)]
+        };
     }
     comp_count
 }
@@ -1510,7 +1533,14 @@ mod tests {
         }
         let mut out = [0u8; STREAM_BYTES];
         let mut scratch = [0u8; STREAM_BYTES];
-        let res = execute_graph_r8(&proto.graph, &frame, &mut out, &mut scratch, STREAM_W, STREAM_H);
+        let res = execute_graph_r8(
+            &proto.graph,
+            &frame,
+            &mut out,
+            &mut scratch,
+            STREAM_W,
+            STREAM_H,
+        );
         assert_eq!(res.ops_run, 2);
         assert!(res.features >= 2);
 
@@ -1526,7 +1556,14 @@ mod tests {
         assert!(proto.graph.has_pixel_ops());
         assert!(proto.graph.has_apriltag());
         assert_eq!(proto.cfg.family, TagFamily::April36h11);
-        let res2 = execute_graph_r8(&proto.graph, &frame, &mut out, &mut scratch, STREAM_W, STREAM_H);
+        let res2 = execute_graph_r8(
+            &proto.graph,
+            &frame,
+            &mut out,
+            &mut scratch,
+            STREAM_W,
+            STREAM_H,
+        );
         assert_eq!(res2.ops_run, 2);
 
         // FAST(thr=40)
@@ -1539,7 +1576,14 @@ mod tests {
         assert!(act.led_changed);
         assert_eq!(proto.cfg.led, [255, 64, 0]);
         assert_eq!(proto.cfg.threshold, 40);
-        let res3 = execute_graph_r8(&proto.graph, &frame, &mut out, &mut scratch, STREAM_W, STREAM_H);
+        let res3 = execute_graph_r8(
+            &proto.graph,
+            &frame,
+            &mut out,
+            &mut scratch,
+            STREAM_W,
+            STREAM_H,
+        );
         assert_eq!(res3.ops_run, 1);
         assert!(res3.features >= 8);
     }

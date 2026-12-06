@@ -103,11 +103,8 @@ impl Dma2dDesc {
         y: u32,
         pbyte: u32,
     ) {
-        self.w0 = (block_h & 0x3FFF)
-            | ((block_w & 0x3FFF) << 14)
-            | (1 << 29)
-            | (1 << 30)
-            | (1 << 31);
+        self.w0 =
+            (block_h & 0x3FFF) | ((block_w & 0x3FFF) << 14) | (1 << 29) | (1 << 30) | (1 << 31);
         self.w1 = (pic_h & 0x3FFF) | ((pic_w & 0x3FFF) << 14) | ((pbyte & 0xF) << 28);
         self.w2 = (y & 0x3FFF) | ((x & 0x3FFF) << 14);
         self.buffer = buf_addr;
@@ -149,9 +146,7 @@ impl PpaSrm {
         clkrst
             .hp_rst_en0()
             .modify(|_, w| w.rst_en_dma2d().clear_bit());
-        clkrst
-            .hp_rst_en1()
-            .modify(|_, w| w.rst_en_ppa().set_bit());
+        clkrst.hp_rst_en1().modify(|_, w| w.rst_en_ppa().set_bit());
         clkrst
             .hp_rst_en1()
             .modify(|_, w| w.rst_en_ppa().clear_bit());
@@ -161,10 +156,8 @@ impl PpaSrm {
             | (4 << MEM_BURST_LEN_SHIFT)
             | DSCR_PORT_EN_BIT
             | PAGE_BOUND_EN_BIT;
-        let in_base = DSCR_BURST_EN_BIT
-            | (4 << MEM_BURST_LEN_SHIFT)
-            | DSCR_PORT_EN_BIT
-            | PAGE_BOUND_EN_BIT;
+        let in_base =
+            DSCR_BURST_EN_BIT | (4 << MEM_BURST_LEN_SHIFT) | DSCR_PORT_EN_BIT | PAGE_BOUND_EN_BIT;
 
         unsafe {
             write_volatile(DMA2D_OUT_CONF0_CH0 as *mut u32, out_base | CH_RST_BIT);
@@ -244,7 +237,8 @@ impl PpaSrm {
         };
 
         let ppa = ppa_regs();
-        ppa.sr_scal_rotate().modify(|_, w| w.scal_rotate_rst().set_bit());
+        ppa.sr_scal_rotate()
+            .modify(|_, w| w.scal_rotate_rst().set_bit());
         ppa.sr_scal_rotate()
             .modify(|_, w| w.scal_rotate_rst().clear_bit());
         ppa.int_clr().write(|w| unsafe { w.bits(0xFFFF_FFFF) });

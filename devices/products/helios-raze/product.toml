@@ -22,6 +22,7 @@ description = "HeliOS Raze baseline OS: raze-base with Styx, Daedalus, Eidos plu
 styx-service = "components/styx-service/component.toml"
 styx-record = "components/styx-record/component.toml"
 styx-source-plugin = "components/styx-source-plugin/component.toml"
+lemnos-source-plugin = "components/lemnos-source-plugin/component.toml"
 daedalusd = "components/daedalusd/component.toml"
 daedalus-ctl = "components/daedalus-ctl/component.toml"
 eidos-plugin = "components/eidos-plugin/component.toml"
@@ -34,6 +35,7 @@ components = [
   "styx-service",
   "styx-record",
   "styx-source-plugin",
+  "lemnos-source-plugin",
   "daedalusd",
   "daedalus-ctl",
   "eidos-plugin",

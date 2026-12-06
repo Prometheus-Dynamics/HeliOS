@@ -82,7 +82,11 @@ pub const SETTINGS_STORED_MAX: usize = 512;
 
 /// The firmware modules this build has on, for the boot log (`screen,vision,camera`; `-` for none).
 pub fn module_names() -> &'static str {
-    match (cfg!(feature = "screen"), cfg!(feature = "vision"), cfg!(feature = "camera")) {
+    match (
+        cfg!(feature = "screen"),
+        cfg!(feature = "vision"),
+        cfg!(feature = "camera"),
+    ) {
         (true, true, true) => "screen,vision,camera",
         (false, true, true) => "vision,camera",
         (true, true, false) => "screen,vision",
@@ -155,7 +159,10 @@ impl Telemetry<'_> {
     pub fn board_fast_json(&self, ts_ms: u64) -> alloc::string::String {
         use core::fmt::Write;
         let mut out = alloc::string::String::with_capacity(512);
-        let _ = write!(out, "{{\"ts_ms\":{ts_ms},\"live\":true,\"imu\":{{\"quat\":null,\"accel\":null,\"gyro\":null,\"mag\":null,\"euler\":");
+        let _ = write!(
+            out,
+            "{{\"ts_ms\":{ts_ms},\"live\":true,\"imu\":{{\"quat\":null,\"accel\":null,\"gyro\":null,\"mag\":null,\"euler\":"
+        );
         match self.imu_euler_x10 {
             Some((roll, pitch, yaw)) => {
                 out.push('[');
@@ -202,9 +209,16 @@ impl Telemetry<'_> {
             json::push_str(&mut out, graph);
             out.push_str(",\"family\":");
             json::push_str(&mut out, family);
-            let _ = write!(out, ",\"frame_width\":{fw},\"frame_height\":{fh},\"rate_hz\":");
+            let _ = write!(
+                out,
+                ",\"frame_width\":{fw},\"frame_height\":{fh},\"rate_hz\":"
+            );
             push_tenths(&mut out, self.fps_x10 as i32);
-            let _ = write!(out, ",\"tracked\":true,\"sequence\":{},\"run_id\":1", self.seq);
+            let _ = write!(
+                out,
+                ",\"tracked\":true,\"sequence\":{},\"run_id\":1",
+                self.seq
+            );
         }
         out.push_str("}}");
         out
@@ -214,8 +228,14 @@ impl Telemetry<'_> {
     pub fn readings(&self) -> alloc::vec::Vec<(&'static str, alloc::string::String)> {
         use alloc::format;
         let mut readings = alloc::vec![
-            ("fps", format!("{}.{}", self.fps_x10 / 10, self.fps_x10 % 10)),
-            ("p99", format!("{}.{:02} ms", self.p99_us / 1000, (self.p99_us % 1000) / 10)),
+            (
+                "fps",
+                format!("{}.{}", self.fps_x10 / 10, self.fps_x10 % 10)
+            ),
+            (
+                "p99",
+                format!("{}.{:02} ms", self.p99_us / 1000, (self.p99_us % 1000) / 10)
+            ),
             ("tags", format!("{}", self.tags)),
             ("heap free", format!("{} KiB", self.heap_free_kb)),
             ("uptime", format!("{} s", self.uptime_s)),

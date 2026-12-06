@@ -58,10 +58,7 @@ fn mcycle() -> u32 {
 /// `rois`, `level_pixels`, standalone `relock_subpixel_into`, `CornerRefiner`, IPPE 6-DOF pose, and
 /// `DualCoreExecutor::join` barrier latency.
 #[cfg(feature = "hires-probe")]
-fn profile_direct_relock_mcycle(
-    dual_exec: &DualCoreExecutor<'_>,
-    scratch_psram: &mut [u8],
-) {
+fn profile_direct_relock_mcycle(dual_exec: &DualCoreExecutor<'_>, scratch_psram: &mut [u8]) {
     println!("=== P4 MCYCLE DIRECT_RELOCK MICRO-PROFILE (720p & 1080p, 400 MHz) ===");
 
     // Measure bare DualCoreExecutor::join round-trip overhead (100 iterations).
@@ -90,7 +87,12 @@ fn profile_direct_relock_mcycle(
         let ptr = scratch_psram.as_mut_ptr();
         let slice_init = unsafe { core::slice::from_raw_parts_mut(ptr, frame_bytes) };
         let m0 = [
-            MarkerPlacement { id: 0, x0: w / 10, y0: h / 10, cell_px },
+            MarkerPlacement {
+                id: 0,
+                x0: w / 10,
+                y0: h / 10,
+                cell_px,
+            },
             MarkerPlacement {
                 id: 1,
                 x0: w - w / 10 - 6 * cell_px - 32,
@@ -105,12 +107,16 @@ fn profile_direct_relock_mcycle(
         let mut tracker = TrackedTagDetector::new_fast(dict).with_level_shift(shift);
         let mut cfg_nocue = TrackedTagConfig::FAST_TRACK;
         cfg_nocue.tracking.change_threshold = 0.0;
-        let mut tracker_nocue =
-            TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg_nocue)
-                .with_level_shift(shift);
+        let mut tracker_nocue = TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg_nocue)
+            .with_level_shift(shift);
         let mut out = TrackedTagOutput::default();
-        let f0 = frame_in_memory(FourCc::R8, w as u32, h as u32, StaticMutMemory::new(slice_init))
-            .expect("f0");
+        let f0 = frame_in_memory(
+            FourCc::R8,
+            w as u32,
+            h as u32,
+            StaticMutMemory::new(slice_init),
+        )
+        .expect("f0");
         let c_full0 = mcycle();
         let rep0 = tracker
             .apply_frame_into_with_executor(&f0, &mut out, dual_exec)
@@ -185,7 +191,13 @@ fn profile_direct_relock_mcycle(
                 let refiner = CornerRefiner::new(CornerRefinerConfig::FAST);
                 let val_cfg = MarkerValidationConfig::default();
                 let mut cands = alloc::vec::Vec::new();
-                for (det, refq) in out.validated.kept.items.iter().zip(out.refined.items.iter()) {
+                for (det, refq) in out
+                    .validated
+                    .kept
+                    .items
+                    .iter()
+                    .zip(out.refined.items.iter())
+                {
                     cands.push(RelockCandidate {
                         expected_id: det.id,
                         corners: refq.corners,
@@ -242,7 +254,13 @@ fn profile_direct_relock_mcycle(
                 // Isolated IPPE 6-DOF pose solve for all detected tags:
                 let cp0 = mcycle();
                 let mut poses_ok = 0usize;
-                for (det, refq) in out.validated.kept.items.iter().zip(out.refined.items.iter()) {
+                for (det, refq) in out
+                    .validated
+                    .kept
+                    .items
+                    .iter()
+                    .zip(out.refined.items.iter())
+                {
                     if let Some(sol) =
                         estimate_tag_pose_solution_f32(det.id, refq.corners, &cal_720, 0.10)
                         && sol.project_axes(&cal_720, 0.065).is_some()
@@ -254,9 +272,7 @@ fn profile_direct_relock_mcycle(
 
                 // Also measure 1C apply_frame_into on the exact same frame (no movement, cache warm):
                 let ca1 = mcycle();
-                let rep_1c = tracker
-                    .apply_frame_into(&f, &mut out)
-                    .expect("trk 1c");
+                let rep_1c = tracker.apply_frame_into(&f, &mut out).expect("trk 1c");
                 let cyc_apply_1c = mcycle().wrapping_sub(ca1);
 
                 println!(
@@ -340,7 +356,16 @@ fn probe_one_hires_mode<I: EhI2c, D: DelayNs, C: Clock>(
         csi.stop();
         if cap.is_ok() {
             cache_invalidate_psram(raw);
-            let st = bayer8_stats_band(raw, width, width, height, CfaOrder::Bggr, 0..height, 16, 250);
+            let st = bayer8_stats_band(
+                raw,
+                width,
+                width,
+                height,
+                CfaOrder::Bggr,
+                0..height,
+                16,
+                250,
+            );
             let next = ae_cfg.step_from_stats(ae_dec.ev_units, &st);
             if next.exposure_us != ae_dec.exposure_us {
                 let _ = cam.set_exposure_us(next.exposure_us);
@@ -353,7 +378,15 @@ fn probe_one_hires_mode<I: EhI2c, D: DelayNs, C: Clock>(
             let d = csi.diag();
             println!(
                 "HIRES {} warmup_err phy_rx={:#x} stop={:#x} main={:#x} phy_fat={:#x} pkt_fat={:#x} brg_int={:#x} dma_st={:#x} status0={:#x}",
-                label, d.phy_rx, d.phy_stopstate, d.int_st_main, d.int_st_phy_fatal, d.int_st_pkt_fatal, d.brg_int_raw, d.dma_intstat, d.dma_status0
+                label,
+                d.phy_rx,
+                d.phy_stopstate,
+                d.int_st_main,
+                d.int_st_phy_fatal,
+                d.int_st_pkt_fatal,
+                d.brg_int_raw,
+                d.dma_intstat,
+                d.dma_status0
             );
             break;
         }
@@ -442,8 +475,16 @@ fn probe_one_hires_mode<I: EhI2c, D: DelayNs, C: Clock>(
     let total_us = clock.now_us().saturating_sub(t_run0).max(1);
     let fps_x10 = ((u64::from(ok_frames) * 10_000_000) / total_us) as u32;
     let diag = csi.diag();
-    let csi_avg = if ok_frames > 0 { csi_sum / u64::from(ok_frames) } else { 0 };
-    let isp_avg = if ok_frames > 0 { isp_sum / u64::from(ok_frames) } else { 0 };
+    let csi_avg = if ok_frames > 0 {
+        csi_sum / u64::from(ok_frames)
+    } else {
+        0
+    };
+    let isp_avg = if ok_frames > 0 {
+        isp_sum / u64::from(ok_frames)
+    } else {
+        0
+    };
     let det_fps_x10 = if det_hist.avg_us() > 0 {
         10_000_000u32 / det_hist.avg_us()
     } else {
@@ -454,7 +495,11 @@ fn probe_one_hires_mode<I: EhI2c, D: DelayNs, C: Clock>(
         label,
         width,
         height,
-        if ok_frames == N_FRAMES && ur == 0 && diag.int_st_phy_fatal == 0 && diag.int_st_pkt_fatal == 0 {
+        if ok_frames == N_FRAMES
+            && ur == 0
+            && diag.int_st_phy_fatal == 0
+            && diag.int_st_pkt_fatal == 0
+        {
             "PASS"
         } else {
             "WARN"
@@ -553,9 +598,14 @@ fn probe_one_hires_mode<I: EhI2c, D: DelayNs, C: Clock>(
 
         let ti0 = clock.now_us();
         let raw_ref: &[u8] = raw;
-        dual_exec.run_bands_mut(half_h, half_w, luma_h, |_w, rows: Range<usize>, dst_band| {
-            bayer8_to_r8_half_band(raw_ref, width, dst_band, half_w, half_w, rows);
-        });
+        dual_exec.run_bands_mut(
+            half_h,
+            half_w,
+            luma_h,
+            |_w, rows: Range<usize>, dst_band| {
+                bayer8_to_r8_half_band(raw_ref, width, dst_band, half_w, half_w, rows);
+            },
+        );
         isp_sum_h += clock.now_us().saturating_sub(ti0);
 
         let td0 = clock.now_us();
@@ -593,7 +643,11 @@ fn probe_one_hires_mode<I: EhI2c, D: DelayNs, C: Clock>(
         label,
         half_w,
         half_h,
-        if ok_h == N_FRAMES && ur_h == 0 && diag_h.int_st_phy_fatal == 0 && diag_h.int_st_pkt_fatal == 0 {
+        if ok_h == N_FRAMES
+            && ur_h == 0
+            && diag_h.int_st_phy_fatal == 0
+            && diag_h.int_st_pkt_fatal == 0
+        {
             "PASS"
         } else {
             "WARN"
@@ -602,8 +656,16 @@ fn probe_one_hires_mode<I: EhI2c, D: DelayNs, C: Clock>(
         N_FRAMES,
         fps_h_x10 / 10,
         fps_h_x10 % 10,
-        if ok_h > 0 { csi_sum_h / u64::from(ok_h) } else { 0 },
-        if ok_h > 0 { isp_sum_h / u64::from(ok_h) } else { 0 },
+        if ok_h > 0 {
+            csi_sum_h / u64::from(ok_h)
+        } else {
+            0
+        },
+        if ok_h > 0 {
+            isp_sum_h / u64::from(ok_h)
+        } else {
+            0
+        },
         det_hist_h.avg_us(),
         det_h_fps / 10,
         det_h_fps % 10,
@@ -685,8 +747,10 @@ pub fn run_hires_live_probe<I: EhI2c, D: DelayNs, C: Clock>(
             .iter()
             .zip(out_vga.refined.items.iter())
         {
-            let cx = 0.25 * (refq.corners[0].x + refq.corners[1].x + refq.corners[2].x + refq.corners[3].x);
-            let cy = 0.25 * (refq.corners[0].y + refq.corners[1].y + refq.corners[2].y + refq.corners[3].y);
+            let cx = 0.25
+                * (refq.corners[0].x + refq.corners[1].x + refq.corners[2].x + refq.corners[3].x);
+            let cy = 0.25
+                * (refq.corners[0].y + refq.corners[1].y + refq.corners[2].y + refq.corners[3].y);
             let in_crop = (84.0..=564.0).contains(&cx) && (108.0..=378.0).contains(&cy);
             println!(
                 "  VGA tag id={} center=({},{}) in_1080p_crop={}",
@@ -762,7 +826,11 @@ fn dump_base64_frame(tag: &str, idx: usize, data: &[u8], ids: &[u32]) {
         } else {
             b'='
         };
-        line[pos + 3] = if rem > 2 { B64[(b2 & 0x3F) as usize] } else { b'=' };
+        line[pos + 3] = if rem > 2 {
+            B64[(b2 & 0x3F) as usize]
+        } else {
+            b'='
+        };
         pos += 4;
         if pos == 120 {
             let s = core::str::from_utf8(&line[..pos]).unwrap_or("");

@@ -39,7 +39,6 @@ use daedalus_cpu::chip::DeviceStats;
 use eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
 use embedded_hal::{delay::DelayNs, i2c::I2c as EhI2c};
 use embedded_hal_bus::i2c::RefCellDevice;
-use esp32p4::{LP_PERI, LP_TSENS};
 use esp_alloc::{HeapRegion, MemoryCapability};
 use esp_backtrace as _;
 use esp_hal::{
@@ -52,6 +51,7 @@ use esp_hal::{
     psram::{Psram, PsramConfig},
     time::{Duration, Instant, Rate},
 };
+use esp32p4::{LP_PERI, LP_TSENS};
 use helios_mcu::{
     Clock, Identity, Memory, Modules, OrionLink, Vision,
     dashboard::{BoardCaps, PixelOrder, draw_chrome},
@@ -63,7 +63,10 @@ use styx_format::{FourCc, MediaFormat, Resolution, plane_sizes};
 
 use crate::{
     board::{LinkDelay, P4Board, Uart0, serve_link},
-    camera::{BYTES_CAM_UYVY, CamBus, H_CAM, OV5647_720P_RAW8_LANE_MBPS, Ov5647Camera, W_CAM, camera_tracker},
+    camera::{
+        BYTES_CAM_UYVY, CamBus, H_CAM, OV5647_720P_RAW8_LANE_MBPS, Ov5647Camera, W_CAM,
+        camera_tracker,
+    },
     csi::{MipiCsiRx, cache_invalidate_psram, cache_writeback_psram},
     dsi_screen::DsiScreen,
     dual_core::DualCoreExecutor,
@@ -139,14 +142,17 @@ fn probe_i2c_device<I: EhI2c>(i2c: &mut I, addr: u8) {
             let ver = read_reg8(i2c, addr, 0xFF);
             helios_mcu::log!(
                 "    -> ES8311 audio codec: ID1={:?} ID2={:?} VER={:?}",
-                id1, id2, ver
+                id1,
+                id2,
+                ver
             );
         }
         0x36 => {
             if let Some([hi, lo]) = read_reg16_be(i2c, addr, 0x300A) {
                 helios_mcu::log!(
                     "    -> OV5647 camera sensor: reg 0x300A..0B = 0x{:02x}{:02x}",
-                    hi, lo
+                    hi,
+                    lo
                 );
             }
         }
@@ -157,7 +163,10 @@ fn probe_i2c_device<I: EhI2c>(i2c: &mut I, addr: u8) {
             let r85 = read_reg8(i2c, addr, 0x85);
             helios_mcu::log!(
                 "    -> Waveshare DSI MCU: reg80={:?} reg81={:?} reg82={:?} reg85={:?}",
-                r80, r81, r82, r85
+                r80,
+                r81,
+                r82,
+                r85
             );
         }
         0x14 | 0x5D => {
@@ -177,7 +186,8 @@ fn probe_i2c_device<I: EhI2c>(i2c: &mut I, addr: u8) {
 fn scan_i2c_bus<I: EhI2c>(i2c: &mut I, delay: &mut Delay, label: &str) -> Vec<u8> {
     helios_mcu::log!(
         "I2C0 scan [{}] (SCL=GPIO8, SDA=GPIO7, {} kHz, 0x08..=0x77):",
-        label, I2C_FREQ_KHZ
+        label,
+        I2C_FREQ_KHZ
     );
     let mut found_addrs = Vec::<u8>::new();
     for addr in 0x08u8..=0x77 {
@@ -212,7 +222,12 @@ fn dcs_read_bounded(cmd: u8, out: &mut [u8], timeout_us: u64) -> Result<usize, (
     let _ = h.int_st1().read().bits();
 
     while h.cmd_pkt_status().read().gen_cmd_full().bit_is_set() {
-        if Instant::now().duration_since_epoch().as_micros().saturating_sub(t0) > timeout_us {
+        if Instant::now()
+            .duration_since_epoch()
+            .as_micros()
+            .saturating_sub(t0)
+            > timeout_us
+        {
             return Err((
                 h.cmd_pkt_status().read().bits(),
                 h.int_st0().read().bits(),
@@ -232,7 +247,12 @@ fn dcs_read_bounded(cmd: u8, out: &mut [u8], timeout_us: u64) -> Result<usize, (
     h.gen_vcid().modify(|_, w| unsafe { w.rx().bits(0) });
 
     while h.cmd_pkt_status().read().gen_cmd_full().bit_is_set() {
-        if Instant::now().duration_since_epoch().as_micros().saturating_sub(t0) > timeout_us {
+        if Instant::now()
+            .duration_since_epoch()
+            .as_micros()
+            .saturating_sub(t0)
+            > timeout_us
+        {
             return Err((
                 h.cmd_pkt_status().read().bits(),
                 h.int_st0().read().bits(),
@@ -248,7 +268,12 @@ fn dcs_read_bounded(cmd: u8, out: &mut [u8], timeout_us: u64) -> Result<usize, (
     });
 
     while h.cmd_pkt_status().read().gen_rd_cmd_busy().bit_is_set() {
-        if Instant::now().duration_since_epoch().as_micros().saturating_sub(t0) > timeout_us {
+        if Instant::now()
+            .duration_since_epoch()
+            .as_micros()
+            .saturating_sub(t0)
+            > timeout_us
+        {
             return Err((
                 h.cmd_pkt_status().read().bits(),
                 h.int_st0().read().bits(),
@@ -257,7 +282,12 @@ fn dcs_read_bounded(cmd: u8, out: &mut [u8], timeout_us: u64) -> Result<usize, (
         }
     }
     while h.cmd_pkt_status().read().gen_pld_r_empty().bit_is_set() {
-        if Instant::now().duration_since_epoch().as_micros().saturating_sub(t0) > timeout_us {
+        if Instant::now()
+            .duration_since_epoch()
+            .as_micros()
+            .saturating_sub(t0)
+            > timeout_us
+        {
             return Err((
                 h.cmd_pkt_status().read().bits(),
                 h.int_st0().read().bits(),
@@ -356,7 +386,13 @@ fn log_dsi_diag(tag: &str) {
     }
     helios_mcu::log!(
         "DSI DIAG [{}]: underrun={} vsync={} host_st=({:#x},{:#x}) vdma_chen0={:#x} ch0_st={:#x}",
-        tag, underrun, vsync, st0, st1, chen0, ch0_st
+        tag,
+        underrun,
+        vsync,
+        st0,
+        st1,
+        chen0,
+        ch0_st
     );
 }
 
@@ -374,14 +410,18 @@ fn main() -> ! {
     // into it; before the heap it panicked at every boot, dev.1158): a slot that started its trial before and was
     // not confirmed goes back to the slot before it now; one starting its trial arms the watchdog.
     // The other core is parked while the flash is written.
-    let flash = helios_mcu::esp::boot(helios_mcu::esp::FlashStorage::new(peripherals.FLASH).multicore_auto_park());
+    let flash = helios_mcu::esp::boot(
+        helios_mcu::esp::FlashStorage::new(peripherals.FLASH).multicore_auto_park(),
+    );
 
     let clock = EspClock;
     let mut delay = Delay::new();
     let dual_exec = DualCoreExecutor::start(peripherals.CPU_CTRL);
 
     helios_mcu::log!("================================================================");
-    helios_mcu::log!("esp32-p4-wifi6-poe-eth: HeliOS core, screen + vision + camera (OV5647, inline ISP)");
+    helios_mcu::log!(
+        "esp32-p4-wifi6-poe-eth: HeliOS core, screen + vision + camera (OV5647, inline ISP)"
+    );
     helios_mcu::log!("================================================================");
 
     // 1. Map 32 MB 16-line DDR Hex PSRAM via `PsramConfig::default()` (`MHZ_250` = MPLL 500/2).
@@ -442,14 +482,17 @@ fn main() -> ! {
     // serves it between its steps, and whichever loop runs takes it over. UART0's interrupt moves its bytes.
     Uart0::start();
     helios_mcu::esp::panic::before_text(Uart0::stop);
-    let mut link = OrionLink::new(Identity {
-        board: <P4Board as helios_mcu::Board>::ID,
-        shown: BOARD_CAPS.board_name,
-        chip: <P4Board as helios_mcu::Board>::CHIP,
-        chip_id: helios_mcu::esp::system::chip_id(),
-        modules: helios_mcu::MODULES,
-        can_restart: <P4Board as helios_mcu::Board>::CAN_RESTART,
-    }, settings);
+    let mut link = OrionLink::new(
+        Identity {
+            board: <P4Board as helios_mcu::Board>::ID,
+            shown: BOARD_CAPS.board_name,
+            chip: <P4Board as helios_mcu::Board>::CHIP,
+            chip_id: helios_mcu::esp::system::chip_id(),
+            modules: helios_mcu::MODULES,
+            can_restart: <P4Board as helios_mcu::Board>::CAN_RESTART,
+        },
+        settings,
+    );
     link.keep_slots_in(slots);
     serve_link(&mut link);
 
@@ -479,7 +522,10 @@ fn main() -> ! {
         let r97 = read_reg8(&mut i2c, 0x45, 0x97);
         helios_mcu::log!(
             "0x45 pre-init: 94={:02x?} 95={:02x?} 96={:02x?} 97={:02x?}",
-            r94, r95, r96, r97
+            r94,
+            r95,
+            r96,
+            r97
         );
         // The waits serve the link (`LinkDelay`): boot holds it no longer than a frame anywhere.
         let mut wait = LinkDelay::new(&mut link);
@@ -491,15 +537,15 @@ fn main() -> ! {
         wait.delay_ms(120);
         helios_mcu::log!(
             "10.1-DSI-TOUCH-A 0x45 HW reset (0x95: 0x11->0x17) ack=({},{})",
-            rst_lo, rst_hi
+            rst_lo,
+            rst_hi
         );
     }
 
     serve_link(&mut link);
 
     // 3. The panel's Styx format (the startup benchmarks run in the core, `Vision::bench`).
-    let disp_res =
-        Resolution::new(LCD_WIDTH as u32, LCD_HEIGHT as u32).expect("non-zero 800x1280");
+    let disp_res = Resolution::new(LCD_WIDTH as u32, LCD_HEIGHT as u32).expect("non-zero 800x1280");
     let disp_fmt = MediaFormat::with_defaults(FourCc::RGBP, disp_res);
     let disp_planes = plane_sizes(
         FourCc::RGBP,
@@ -511,7 +557,8 @@ fn main() -> ! {
     .expect("RGBP plane geometry valid");
     helios_mcu::log!(
         "Styx display fmt: {:?} ({} B/frame)",
-        disp_fmt, disp_planes[0].len
+        disp_fmt,
+        disp_planes[0].len
     );
 
     // Proof 2 (opt-in `--features clip-replay`): unthrottled real OV5647 BTC4X4 clip replay
@@ -523,7 +570,9 @@ fn main() -> ! {
             include_bytes!("../../fixtures/clips/ov5647_wall_qvga_btc4/frames.bin");
         const CLIP_480P: &[u8] =
             include_bytes!("../../fixtures/clips/ov5647_wall_480p_btc4/frames.bin");
-        helios_mcu::log!("=== PROOF 2: REAL OV5647 WALL-TAG BTC4 CLIP REPLAY (ZERO SYNTHETIC PIXELS) ===");
+        helios_mcu::log!(
+            "=== PROOF 2: REAL OV5647 WALL-TAG BTC4 CLIP REPLAY (ZERO SYNTHETIC PIXELS) ==="
+        );
         let (b1, r_qvga) = run_btc4_clip_replay(
             &clock,
             &dual_exec,
@@ -619,7 +668,9 @@ fn main() -> ! {
             let r_sm = dcs_read_bounded(0x0E, &mut sm, 50_000).ok().map(|_| sm[0]);
             helios_mcu::log!(
                 "JD9365 [{}]: RDDPM(0x0A)={:02x?} RDDSM(0x0E)={:02x?}",
-                stage, r_pm, r_sm
+                stage,
+                r_pm,
+                r_sm
             );
         };
         let mut id = [0u8; 3];
@@ -670,12 +721,26 @@ fn main() -> ! {
     let bus: &'static RefCell<I2c<'static, Blocking>> = Box::leak(Box::new(RefCell::new(i2c)));
     let camera = csi_fe.and_then(|front_end| {
         #[allow(unused_variables)]
-        let before_live = |cam: &mut Ov5647<CamBus>, csi: &mut MipiCsiRx<'static>, buf: &mut [u8]| {
-            #[cfg(feature = "hires-probe")]
-            hires_and_clip::run_hires_live_probe(cam, csi, &mut delay, &clock, &dual_exec, psram_hires);
-            #[cfg(feature = "clip-capture")]
-            hires_and_clip::run_ov5647_clip_capture(cam, csi, &clock, &dual_exec, &mut buf[..BYTES_480P]);
-        };
+        let before_live =
+            |cam: &mut Ov5647<CamBus>, csi: &mut MipiCsiRx<'static>, buf: &mut [u8]| {
+                #[cfg(feature = "hires-probe")]
+                hires_and_clip::run_hires_live_probe(
+                    cam,
+                    csi,
+                    &mut delay,
+                    &clock,
+                    &dual_exec,
+                    psram_hires,
+                );
+                #[cfg(feature = "clip-capture")]
+                hires_and_clip::run_ov5647_clip_capture(
+                    cam,
+                    csi,
+                    &clock,
+                    &dual_exec,
+                    &mut buf[..BYTES_480P],
+                );
+            };
         Ov5647Camera::bring_up(
             bus,
             peripherals.VDMA_CH1,
@@ -698,7 +763,11 @@ fn main() -> ! {
     let mem = Memory { scene: bench_buf };
     let vision = Vision {
         bench: &[],
-        runner: if camera.is_some() { alloc_camera_runner } else { alloc_live_runner },
+        runner: if camera.is_some() {
+            alloc_camera_runner
+        } else {
+            alloc_live_runner
+        },
         live_w: W_480P,
         live_h: H_480P,
         camera: "virtual",

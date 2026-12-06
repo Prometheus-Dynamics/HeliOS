@@ -14,8 +14,8 @@
 use alloc::{string::String, vec, vec::Vec};
 use core::ptr::{addr_of_mut, read_volatile, write_volatile};
 
-use esp32p4::{HP_SYS, HP_SYS_CLKRST, LP_AON_CLKRST, LP_SYS};
 use esp_println::println;
+use esp32p4::{HP_SYS, HP_SYS_CLKRST, LP_AON_CLKRST, LP_SYS};
 use helios_mcu::{Clock, esp::EspClock};
 
 const DWC2_BASE: usize = 0x5000_0000;
@@ -890,10 +890,7 @@ impl UsbOtgHsHost {
 
     /// If the root device is a USB Hub (`dev_class == 0x09`), powers and probes all hub ports,
     /// resetting each connected downstream device one by one and enumerating it!
-    pub fn enumerate_hub_children(
-        &self,
-        hub: &EnumeratedUsbDevice,
-    ) -> Vec<EnumeratedUsbDevice> {
+    pub fn enumerate_hub_children(&self, hub: &EnumeratedUsbDevice) -> Vec<EnumeratedUsbDevice> {
         let mut children = Vec::new();
         // GET_HUB_DESCRIPTOR (bmRequestType=0xA0, bRequest=6, wValue=0x2900)
         let mut hub_desc = [0u8; 16];
@@ -1353,17 +1350,8 @@ impl UsbOtgHsHost {
 
         // Stop streaming: SET_INTERFACE(vs_iface, 0)
         if ep.alt_setting != 0 {
-            let _ = self.control_transfer(
-                dev.addr,
-                dev.ep0_mps,
-                0x01,
-                11,
-                0,
-                vs_iface,
-                None,
-                0,
-                false,
-            );
+            let _ =
+                self.control_transfer(dev.addr, dev.ep0_mps, 0x01, 11, 0, vs_iface, None, 0, false);
         }
 
         Ok(UvcCaptureStats {

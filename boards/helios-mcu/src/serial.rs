@@ -119,7 +119,10 @@ pub struct UartRings<const RX: usize, const TX: usize> {
 /// Counts one more. A load and a store, not an atomic add: pumps never run at once (the C3 has no atomic
 /// read-modify-write).
 fn bump(count: &AtomicUsize) {
-    count.store(count.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
+    count.store(
+        count.load(Ordering::Relaxed).wrapping_add(1),
+        Ordering::Relaxed,
+    );
 }
 
 /// What a port has moved, for its diagnostics.
@@ -310,6 +313,10 @@ mod tests {
 
         fifos.arrive(&[1; 100]);
         rings.pump(&mut fifos);
-        assert_eq!(rings.stats().lost, 100 - 64, "past the ring's room is lost, and counted");
+        assert_eq!(
+            rings.stats().lost,
+            100 - 64,
+            "past the ring's room is lost, and counted"
+        );
     }
 }

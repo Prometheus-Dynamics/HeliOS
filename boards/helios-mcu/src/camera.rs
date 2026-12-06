@@ -155,7 +155,11 @@ const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012
 pub fn base64(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
         for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
             if i <= chunk.len() {
@@ -200,23 +204,47 @@ mod tests {
         let bmp = preview_bmp(&luma);
         assert_eq!(bmp.len(), PREVIEW_BYTES);
         assert_eq!(&bmp[..2], b"BM");
-        assert_eq!(u32::from_le_bytes(bmp[2..6].try_into().unwrap()) as usize, bmp.len());
-        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()) as usize, BMP_HEAD);
+        assert_eq!(
+            u32::from_le_bytes(bmp[2..6].try_into().unwrap()) as usize,
+            bmp.len()
+        );
+        assert_eq!(
+            u32::from_le_bytes(bmp[10..14].try_into().unwrap()) as usize,
+            BMP_HEAD
+        );
         assert_eq!(u16::from_le_bytes(bmp[28..30].try_into().unwrap()), 4);
         // The first row stored is the bottom one, the last the top.
         assert_eq!(bmp[BMP_HEAD], 0x80);
         assert_eq!(bmp[BMP_HEAD + 1], 0x00);
-        assert!(bmp[BMP_HEAD + (STREAM_H - 1) * BMP_ROW..].iter().all(|&b| b == 0xFF));
+        assert!(
+            bmp[BMP_HEAD + (STREAM_H - 1) * BMP_ROW..]
+                .iter()
+                .all(|&b| b == 0xFF)
+        );
         // The answer fits one answer of the link.
         let json = frame_json(&bmp, 1234);
-        assert!(json.len() < crate::orion::TX - crate::orion::ANSWER_OVERHEAD, "{}", json.len());
-        assert!(json.starts_with(r#"{"mime":"image/bmp","data_base64":"Qk"#), "{json}");
-        assert!(json.ends_with(&alloc::format!(r#""bytes":{PREVIEW_BYTES},"at_ms":1234}}"#)), "{json}");
+        assert!(
+            json.len() < crate::orion::TX - crate::orion::ANSWER_OVERHEAD,
+            "{}",
+            json.len()
+        );
+        assert!(
+            json.starts_with(r#"{"mime":"image/bmp","data_base64":"Qk"#),
+            "{json}"
+        );
+        assert!(
+            json.ends_with(&alloc::format!(r#""bytes":{PREVIEW_BYTES},"at_ms":1234}}"#)),
+            "{json}"
+        );
     }
 
     #[test]
     fn the_luma_of_a_uyvy_frame_is_its_odd_bytes() {
-        let shape = FrameShape { pixels: Pixels::Uyvy, width: 160, height: 120 };
+        let shape = FrameShape {
+            pixels: Pixels::Uyvy,
+            width: 160,
+            height: 120,
+        };
         let mut frame = alloc::vec![0x80u8; shape.bytes()];
         for y in 0..120 {
             for x in 0..160 {

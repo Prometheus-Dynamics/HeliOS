@@ -53,10 +53,26 @@ impl<'b, 'd> Board for S316Board<'b, 'd> {
     const CAN_RESTART: bool = true;
     const STATIC_PSRAM_KB: u32 = (PSRAM_STATIC_BYTES / 1024) as u32;
     const HARDWARE: &'static [HardwareSpec] = &[
-        HardwareSpec { name: "imu", shown: "QMI8658 6-Axis IMU", kind: "imu" },
-        HardwareSpec { name: "rtc", shown: "PCF85063 RTC", kind: "rtc" },
-        HardwareSpec { name: "display", shown: "ST7701S 3.16\" RGB LCD", kind: "display" },
-        HardwareSpec { name: "soc", shown: "ESP32-S3 SoC", kind: "system" },
+        HardwareSpec {
+            name: "imu",
+            shown: "QMI8658 6-Axis IMU",
+            kind: "imu",
+        },
+        HardwareSpec {
+            name: "rtc",
+            shown: "PCF85063 RTC",
+            kind: "rtc",
+        },
+        HardwareSpec {
+            name: "display",
+            shown: "ST7701S 3.16\" RGB LCD",
+            kind: "display",
+        },
+        HardwareSpec {
+            name: "soc",
+            shown: "ESP32-S3 SoC",
+            kind: "system",
+        },
     ];
 
     type Clock = EspClock;

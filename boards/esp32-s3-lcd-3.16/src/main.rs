@@ -124,7 +124,9 @@ fn run_clip_replay(exec: &DualCoreExecutor<'_>, scene: &'static mut [u8]) -> &'s
         include_bytes!("../../fixtures/clips/ov5647_wall_qvga_btc4/frames.bin");
     const CLIP_480P: &[u8] =
         include_bytes!("../../fixtures/clips/ov5647_wall_480p_btc4/frames.bin");
-    helios_mcu::log!("=== S3-3.16 PROOF 2: REAL OV5647 WALL-TAG BTC4 CLIP REPLAY (ZERO SYNTHETIC PIXELS) ===");
+    helios_mcu::log!(
+        "=== S3-3.16 PROOF 2: REAL OV5647 WALL-TAG BTC4 CLIP REPLAY (ZERO SYNTHETIC PIXELS) ==="
+    );
     let (b1, r_qvga) = run_btc4_clip_replay(
         &EspClock,
         exec,
@@ -201,12 +203,16 @@ fn main() -> ! {
     // into it; before the heap it panicked at every boot, dev.1158): a slot that started its trial before and was
     // not confirmed goes back to the slot before it now; one starting its trial arms the watchdog.
     // The other core is parked while the flash is written.
-    let flash = helios_mcu::esp::boot(helios_mcu::esp::FlashStorage::new(peripherals.FLASH).multicore_auto_park());
+    let flash = helios_mcu::esp::boot(
+        helios_mcu::esp::FlashStorage::new(peripherals.FLASH).multicore_auto_park(),
+    );
 
     let mut delay = Delay::new();
     helios_mcu::log!(
         "esp32-s3-lcd-3.16 boot ({}x{} ST7701S RGB565-LE @ {} MHz PCLK | 2C 240 MHz + 8 MB OPI PSRAM)",
-        LCD_WIDTH, LCD_HEIGHT, LCD_PCLK_MHZ
+        LCD_WIDTH,
+        LCD_HEIGHT,
+        LCD_PCLK_MHZ
     );
 
     // 1. Map the 8 MB octal PSRAM before Core 1 starts, and carve it from a 64-byte boundary into the two
@@ -332,7 +338,7 @@ fn main() -> ! {
     );
     helios_mcu::log!("ST7701S 3-wire 9-bit SPI init complete (CS GPIO0+GPIO42, RST GPIO16)");
 
-#[cfg(feature = "clip-replay")]
+    #[cfg(feature = "clip-replay")]
     let scene = run_clip_replay(&exec, scene);
 
     // 6. The 16-bit RGB565 DPI on LCD_CAM, scanning the framebuffers from PSRAM.

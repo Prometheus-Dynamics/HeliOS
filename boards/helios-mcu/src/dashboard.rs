@@ -23,9 +23,9 @@ use styx_simd::mcu::{
     Axes2dStyle, Blob, Rgb565Order, SparklineStyle, TagCardStyle, TagOverlayStyle,
     blit_scale_r8_to_rgb565_be_band, blit_scale_r8_to_rgb565_le_band,
     draw_3d_wireframe_cube_rgb565, draw_axes_2d_rgb565, draw_progress_bar_rgb565,
-    draw_rect_outline_rgb565, draw_sparkline_rgb565, draw_tag_card_rgb565,
-    draw_tag_overlay_rgb565, draw_text_rgb565, fill_rect_rgb565,
-    r8_downsample_to_rgb565_be_u32_band, r8_downsample_to_rgb565_le_u32_band, r8_sobel_mag_band,
+    draw_rect_outline_rgb565, draw_sparkline_rgb565, draw_tag_card_rgb565, draw_tag_overlay_rgb565,
+    draw_text_rgb565, fill_rect_rgb565, r8_downsample_to_rgb565_be_u32_band,
+    r8_downsample_to_rgb565_le_u32_band, r8_sobel_mag_band,
 };
 
 use crate::vision::BenchRow;
@@ -403,7 +403,18 @@ pub fn draw_chrome(fb: &mut [u8], caps: &BoardCaps, _bench_rows: &[BenchRow]) {
             draw_str_pad(fb, caps, 8, 6, 2, caps.board_name, 19, p.white, p.header);
             draw_str_pad(fb, caps, 8, 28, 1, caps.stream_label, 38, p.cyan, p.header);
             if vx >= 2 && vx + vw + 2 <= w {
-                draw_rect_outline_rgb565(fb, stride, w, h, vx - 2, vy - 2, vw + 4, vh + 4, 2, p.cyan);
+                draw_rect_outline_rgb565(
+                    fb,
+                    stride,
+                    w,
+                    h,
+                    vx - 2,
+                    vy - 2,
+                    vw + 4,
+                    vh + 4,
+                    2,
+                    p.cyan,
+                );
             } else {
                 fill_rect_rgb565(fb, stride, w, h, 0, vy.saturating_sub(2), w, 2, p.cyan);
                 fill_rect_rgb565(fb, stride, w, h, 0, vy + vh, w, 2, p.cyan);
@@ -445,9 +456,8 @@ fn blit_scale_r8_band_fast(
         && src_w >= vw
         && src_h >= vh;
     if can_u32_down {
-        let src_u32 = unsafe {
-            core::slice::from_raw_parts(src_r8.as_ptr().cast::<u32>(), src_r8.len() / 4)
-        };
+        let src_u32 =
+            unsafe { core::slice::from_raw_parts(src_r8.as_ptr().cast::<u32>(), src_r8.len() / 4) };
         let src_stride_u32 = src_w >> 2;
         if src_w >= 640 && vw <= 320 {
             let mut line = [0u32; 160];
@@ -482,9 +492,8 @@ fn blit_scale_r8_band_fast(
                         );
                     }
                 }
-                let line_bytes = unsafe {
-                    core::slice::from_raw_parts(line.as_ptr().cast::<u8>(), row_bytes)
-                };
+                let line_bytes =
+                    unsafe { core::slice::from_raw_parts(line.as_ptr().cast::<u8>(), row_bytes) };
                 let off = rel_y * stride;
                 dst_band[off..off + row_bytes].copy_from_slice(line_bytes);
             }
@@ -561,7 +570,17 @@ pub fn draw_r8_live_frame(
     let view_start = (vy * caps.width + vx) * 2;
     let view_end = view_start + vh * stride;
     let view_slice = &mut fb[view_start..view_end];
-    blit_scale_r8_band_fast(caps.order, src_r8, src_w, src_h, view_slice, stride, vw, vh, 0..vh);
+    blit_scale_r8_band_fast(
+        caps.order,
+        src_r8,
+        src_w,
+        src_h,
+        view_slice,
+        stride,
+        vw,
+        vh,
+        0..vh,
+    );
 
     draw_overlays_and_telemetry(fb, caps, src_w, src_h, out, snap)
 }
@@ -609,7 +628,9 @@ pub fn draw_r8_live_frame_parallel_rows<E: BandExecutor>(
         let order = caps.order;
         exec.run_bands_mut(r1 - r0, stride, band_slice, |_band, rel_range, dst_band| {
             let abs_range = (r0 + rel_range.start)..(r0 + rel_range.end);
-            blit_scale_r8_band_fast(order, src_r8, src_w, src_h, dst_band, stride, vw, vh, abs_range);
+            blit_scale_r8_band_fast(
+                order, src_r8, src_w, src_h, dst_band, stride, vw, vh, abs_range,
+            );
         });
     }
 
@@ -651,63 +672,68 @@ pub fn draw_luma_live_frame_parallel<E: BandExecutor>(
         && (vw & 1) == 0
         && vw <= 640;
     let src_row_bytes = src_w * bytes_per_px;
-    exec.run_bands_mut(vh, stride, &mut fb[band_start..band_end], |_band, rows, dst| {
-        #[inline(always)]
-        fn gray565(l: u8, order: PixelOrder) -> u16 {
-            let l = u16::from(l);
-            let g = ((l >> 3) << 11) | ((l >> 2) << 5) | (l >> 3);
-            match order {
-                PixelOrder::LittleEndian => g.to_le(),
-                PixelOrder::BigEndian => g.to_be(),
+    exec.run_bands_mut(
+        vh,
+        stride,
+        &mut fb[band_start..band_end],
+        |_band, rows, dst| {
+            #[inline(always)]
+            fn gray565(l: u8, order: PixelOrder) -> u16 {
+                let l = u16::from(l);
+                let g = ((l >> 3) << 11) | ((l >> 2) << 5) | (l >> 3);
+                match order {
+                    PixelOrder::LittleEndian => g.to_le(),
+                    PixelOrder::BigEndian => g.to_be(),
+                }
             }
-        }
 
-        if is_exact_2x_packed2 {
-            // Zero-division 2:1 packed-YUV (e.g. 1280x720 UYVY -> 640x360 RGB565) SWAR blitter:
-            // writes 2 pixels per u32 into an internal-SRAM stack line buffer and burst-copies
-            // each scanline to PSRAM.
-            let mut line = [0u32; 320];
-            let pairs = vw >> 1;
-            let row_bytes = vw * 2;
-            for (i, y) in rows.enumerate() {
-                let srow = &src[(y * 2) * src_row_bytes..((y * 2) + 1) * src_row_bytes];
-                let mut si = luma_offset;
-                for slot in &mut line[..pairs] {
-                    // 2:1 downsample in X at 2 bytes/pixel => step 4 bytes per output pixel.
-                    let p0 = gray565(srow[si], order);
-                    let p1 = gray565(srow[si + 4], order);
-                    *slot = u32::from(p0) | (u32::from(p1) << 16);
-                    si += 8;
+            if is_exact_2x_packed2 {
+                // Zero-division 2:1 packed-YUV (e.g. 1280x720 UYVY -> 640x360 RGB565) SWAR blitter:
+                // writes 2 pixels per u32 into an internal-SRAM stack line buffer and burst-copies
+                // each scanline to PSRAM.
+                let mut line = [0u32; 320];
+                let pairs = vw >> 1;
+                let row_bytes = vw * 2;
+                for (i, y) in rows.enumerate() {
+                    let srow = &src[(y * 2) * src_row_bytes..((y * 2) + 1) * src_row_bytes];
+                    let mut si = luma_offset;
+                    for slot in &mut line[..pairs] {
+                        // 2:1 downsample in X at 2 bytes/pixel => step 4 bytes per output pixel.
+                        let p0 = gray565(srow[si], order);
+                        let p1 = gray565(srow[si + 4], order);
+                        *slot = u32::from(p0) | (u32::from(p1) << 16);
+                        si += 8;
+                    }
+                    let Some(dst_row) = dst.get_mut(i * stride..i * stride + row_bytes) else {
+                        break;
+                    };
+                    // SAFETY: `line` is a stack `[u32; 320]` and `row_bytes == pairs * 4 <= 1280`.
+                    let line_bytes = unsafe {
+                        core::slice::from_raw_parts(line.as_ptr().cast::<u8>(), row_bytes)
+                    };
+                    dst_row.copy_from_slice(line_bytes);
                 }
-                let Some(dst_row) = dst.get_mut(i * stride..i * stride + row_bytes) else {
-                    break;
-                };
-                // SAFETY: `line` is a stack `[u32; 320]` and `row_bytes == pairs * 4 <= 1280`.
-                let line_bytes = unsafe {
-                    core::slice::from_raw_parts(line.as_ptr().cast::<u8>(), row_bytes)
-                };
-                dst_row.copy_from_slice(line_bytes);
-            }
-        } else {
-            // Zero-division 16.16 fixed-point DDA blitter for arbitrary aspect ratios.
-            let dx_q16 = ((src_w as u32) << 16) / (vw as u32);
-            let dy_q16 = ((src_h as u32) << 16) / (vh as u32);
-            for (i, y) in rows.enumerate() {
-                let sy = ((y as u32 * dy_q16) >> 16) as usize;
-                let srow = &src[sy * src_row_bytes..(sy + 1) * src_row_bytes];
-                let Some(dst_row) = dst.get_mut(i * stride..i * stride + vw * 2) else {
-                    break;
-                };
-                let mut sx_q16 = 0u32;
-                for px in dst_row.chunks_exact_mut(2) {
-                    let sx = (sx_q16 >> 16) as usize;
-                    let g = gray565(srow[sx * bytes_per_px + luma_offset], order);
-                    px.copy_from_slice(&g.to_ne_bytes());
-                    sx_q16 = sx_q16.wrapping_add(dx_q16);
+            } else {
+                // Zero-division 16.16 fixed-point DDA blitter for arbitrary aspect ratios.
+                let dx_q16 = ((src_w as u32) << 16) / (vw as u32);
+                let dy_q16 = ((src_h as u32) << 16) / (vh as u32);
+                for (i, y) in rows.enumerate() {
+                    let sy = ((y as u32 * dy_q16) >> 16) as usize;
+                    let srow = &src[sy * src_row_bytes..(sy + 1) * src_row_bytes];
+                    let Some(dst_row) = dst.get_mut(i * stride..i * stride + vw * 2) else {
+                        break;
+                    };
+                    let mut sx_q16 = 0u32;
+                    for px in dst_row.chunks_exact_mut(2) {
+                        let sx = (sx_q16 >> 16) as usize;
+                        let g = gray565(srow[sx * bytes_per_px + luma_offset], order);
+                        px.copy_from_slice(&g.to_ne_bytes());
+                        sx_q16 = sx_q16.wrapping_add(dx_q16);
+                    }
                 }
             }
-        }
-    });
+        },
+    );
     let _ = draw_overlays_and_telemetry(fb, caps, src_w, src_h, out, snap);
     (vy, vy + vh)
 }
@@ -736,38 +762,48 @@ pub fn draw_luma_preview_only_parallel<E: BandExecutor>(
     let band_end = band_start + vh * stride;
     let order = caps.order;
     if bytes_per_px == 1 && luma_offset == 0 {
-        exec.run_bands_mut(vh, stride, &mut fb[band_start..band_end], |_band, rows, dst| {
-            blit_scale_r8_band_fast(order, src, src_w, src_h, dst, stride, vw, vh, rows);
-        });
+        exec.run_bands_mut(
+            vh,
+            stride,
+            &mut fb[band_start..band_end],
+            |_band, rows, dst| {
+                blit_scale_r8_band_fast(order, src, src_w, src_h, dst, stride, vw, vh, rows);
+            },
+        );
     } else {
         let src_row_bytes = src_w * bytes_per_px;
-        exec.run_bands_mut(vh, stride, &mut fb[band_start..band_end], |_band, rows, dst| {
-            #[inline(always)]
-            fn gray565(l: u8, order: PixelOrder) -> u16 {
-                let l = u16::from(l);
-                let g = ((l >> 3) << 11) | ((l >> 2) << 5) | (l >> 3);
-                match order {
-                    PixelOrder::LittleEndian => g.to_le(),
-                    PixelOrder::BigEndian => g.to_be(),
+        exec.run_bands_mut(
+            vh,
+            stride,
+            &mut fb[band_start..band_end],
+            |_band, rows, dst| {
+                #[inline(always)]
+                fn gray565(l: u8, order: PixelOrder) -> u16 {
+                    let l = u16::from(l);
+                    let g = ((l >> 3) << 11) | ((l >> 2) << 5) | (l >> 3);
+                    match order {
+                        PixelOrder::LittleEndian => g.to_le(),
+                        PixelOrder::BigEndian => g.to_be(),
+                    }
                 }
-            }
-            let dx_q16 = ((src_w as u32) << 16) / (vw as u32);
-            let dy_q16 = ((src_h as u32) << 16) / (vh as u32);
-            for (i, y) in rows.enumerate() {
-                let sy = ((y as u32 * dy_q16) >> 16) as usize;
-                let srow = &src[sy * src_row_bytes..(sy + 1) * src_row_bytes];
-                let Some(dst_row) = dst.get_mut(i * stride..i * stride + vw * 2) else {
-                    break;
-                };
-                let mut sx_q16 = 0u32;
-                for px in dst_row.chunks_exact_mut(2) {
-                    let sx = (sx_q16 >> 16) as usize;
-                    let g = gray565(srow[sx * bytes_per_px + luma_offset], order);
-                    px.copy_from_slice(&g.to_ne_bytes());
-                    sx_q16 = sx_q16.wrapping_add(dx_q16);
+                let dx_q16 = ((src_w as u32) << 16) / (vw as u32);
+                let dy_q16 = ((src_h as u32) << 16) / (vh as u32);
+                for (i, y) in rows.enumerate() {
+                    let sy = ((y as u32 * dy_q16) >> 16) as usize;
+                    let srow = &src[sy * src_row_bytes..(sy + 1) * src_row_bytes];
+                    let Some(dst_row) = dst.get_mut(i * stride..i * stride + vw * 2) else {
+                        break;
+                    };
+                    let mut sx_q16 = 0u32;
+                    for px in dst_row.chunks_exact_mut(2) {
+                        let sx = (sx_q16 >> 16) as usize;
+                        let g = gray565(srow[sx * bytes_per_px + luma_offset], order);
+                        px.copy_from_slice(&g.to_ne_bytes());
+                        sx_q16 = sx_q16.wrapping_add(dx_q16);
+                    }
                 }
-            }
-        });
+            },
+        );
     }
     if !out.validated.kept.items.is_empty() {
         draw_viewport_overlays_in_rect(fb, caps, vx, vy, vw, vh, src_w, src_h, out);
@@ -851,7 +887,18 @@ pub fn draw_blob_overlays_clipped(
         let bw = bx1.saturating_sub(bx0).max(4);
         let bh = by1.saturating_sub(by0).max(4);
         let col = if idx == 0 { p.amber } else { p.cyan };
-        draw_rect_outline_rgb565(fb, stride, caps.width, caps.height, bx0, by0, bw, bh, thick, col);
+        draw_rect_outline_rgb565(
+            fb,
+            stride,
+            caps.width,
+            caps.height,
+            bx0,
+            by0,
+            bw,
+            bh,
+            thick,
+            col,
+        );
         let cx = vx + ((usize::from(b.cx_q4) >> 4) * vw) / sw;
         let cy = vy + y_off + ((usize::from(b.cy_q4) >> 4) * clip_h) / sh;
         fill_rect_rgb565(
@@ -902,9 +949,8 @@ pub fn draw_sobel_edges_in_viewport<E: BandExecutor>(
     if clip_h == 0 || src_w == 0 || src_h == 0 || (src_w & 3) != 0 {
         return (vy + y_off, vy + y_off);
     }
-    let mag_bytes = unsafe {
-        core::slice::from_raw_parts(mag_u32.as_ptr().cast::<u8>(), mag_u32.len() * 4)
-    };
+    let mag_bytes =
+        unsafe { core::slice::from_raw_parts(mag_u32.as_ptr().cast::<u8>(), mag_u32.len() * 4) };
     let bg_px = p.bg;
     let cyan_px = p.cyan;
     let white_px = p.white;
@@ -943,9 +989,8 @@ pub fn draw_sobel_edges_in_viewport<E: BandExecutor>(
                         line_u32[sx * 2 + 1] = c;
                     }
                 }
-                let src_bytes = unsafe {
-                    core::slice::from_raw_parts(line_u32.as_ptr().cast::<u8>(), vw * 2)
-                };
+                let src_bytes =
+                    unsafe { core::slice::from_raw_parts(line_u32.as_ptr().cast::<u8>(), vw * 2) };
                 dst_row.copy_from_slice(src_bytes);
             } else if vw == src_w * 2 && src_w <= 320 {
                 if sy != last_sy {
@@ -961,9 +1006,8 @@ pub fn draw_sobel_edges_in_viewport<E: BandExecutor>(
                         };
                     }
                 }
-                let src_bytes = unsafe {
-                    core::slice::from_raw_parts(line_u32.as_ptr().cast::<u8>(), vw * 2)
-                };
+                let src_bytes =
+                    unsafe { core::slice::from_raw_parts(line_u32.as_ptr().cast::<u8>(), vw * 2) };
                 dst_row.copy_from_slice(src_bytes);
             } else if vw == src_w && (src_w >> 1) <= 320 {
                 let pairs = src_w >> 1;
@@ -986,9 +1030,8 @@ pub fn draw_sobel_edges_in_viewport<E: BandExecutor>(
                     };
                     line_u32[i] = u32::from(p0) | (u32::from(p1) << 16);
                 }
-                let src_bytes = unsafe {
-                    core::slice::from_raw_parts(line_u32.as_ptr().cast::<u8>(), vw * 2)
-                };
+                let src_bytes =
+                    unsafe { core::slice::from_raw_parts(line_u32.as_ptr().cast::<u8>(), vw * 2) };
                 dst_row.copy_from_slice(src_bytes);
             } else {
                 for dx in 0..vw {
@@ -1036,7 +1079,15 @@ pub fn draw_sobel_edges_streaming_in_viewport(
     let mut row_u32 = [0u32; 80];
     for dy in 0..vh {
         let sy = (dy * src_h) / vh;
-        r8_sobel_mag_band(src_r8, src_w, &mut row_u32[..words], words, src_w, src_h, sy..(sy + 1));
+        r8_sobel_mag_band(
+            src_r8,
+            src_w,
+            &mut row_u32[..words],
+            words,
+            src_w,
+            src_h,
+            sy..(sy + 1),
+        );
         let mag_row = unsafe { core::slice::from_raw_parts(row_u32.as_ptr().cast::<u8>(), src_w) };
         let dst_off = ((vy + dy) * caps.width + vx) * 2;
         let dst_row = &mut fb[dst_off..dst_off + vw * 2];
@@ -1377,12 +1428,7 @@ pub fn project_smoothed_ar_cubes_f32_with_scratch<const MAX_SLOTS: usize>(
             prior_normal_weight: 4.0,
             ..CoplanarDisambiguationConfigF32::DEFAULT
         };
-        let res = disambiguate_coplanar_tag_poses_f32(
-            packed,
-            *prior_board_normal,
-            &cfg,
-            picked,
-        );
+        let res = disambiguate_coplanar_tag_poses_f32(packed, *prior_board_normal, &cfg, picked);
         if res.count >= 3 && res.mean_normal_alignment >= 0.94 {
             consensus_normal = Some(res.consensus_normal);
             *prior_board_normal = Some(res.consensus_normal);
@@ -1448,10 +1494,26 @@ pub fn project_smoothed_ar_cubes_f32_with_scratch<const MAX_SLOTS: usize>(
                     t[2] - r[2][2] * tag_size_m,
                 ];
                 let pts = [
-                    [tc[0] - hx[0] - hy[0], tc[1] - hx[1] - hy[1], tc[2] - hx[2] - hy[2]],
-                    [tc[0] + hx[0] - hy[0], tc[1] + hx[1] - hy[1], tc[2] + hx[2] - hy[2]],
-                    [tc[0] + hx[0] + hy[0], tc[1] + hx[1] + hy[1], tc[2] + hx[2] + hy[2]],
-                    [tc[0] - hx[0] + hy[0], tc[1] - hx[1] + hy[1], tc[2] - hx[2] + hy[2]],
+                    [
+                        tc[0] - hx[0] - hy[0],
+                        tc[1] - hx[1] - hy[1],
+                        tc[2] - hx[2] - hy[2],
+                    ],
+                    [
+                        tc[0] + hx[0] - hy[0],
+                        tc[1] + hx[1] - hy[1],
+                        tc[2] + hx[2] - hy[2],
+                    ],
+                    [
+                        tc[0] + hx[0] + hy[0],
+                        tc[1] + hx[1] + hy[1],
+                        tc[2] + hx[2] + hy[2],
+                    ],
+                    [
+                        tc[0] - hx[0] + hy[0],
+                        tc[1] - hx[1] + hy[1],
+                        tc[2] - hx[2] + hy[2],
+                    ],
                 ];
                 if pts[0][2] > 1e-4 && pts[1][2] > 1e-4 && pts[2][2] > 1e-4 && pts[3][2] > 1e-4 {
                     let fx = cal.fx;
@@ -1473,8 +1535,7 @@ pub fn project_smoothed_ar_cubes_f32_with_scratch<const MAX_SLOTS: usize>(
                     translation: t,
                     rotation: q,
                 };
-                project_tag_cube_f32(&tag_pose, &cal, tag_size_m)
-                    .map(|v| [v[4], v[5], v[6], v[7]])
+                project_tag_cube_f32(&tag_pose, &cal, tag_size_m).map(|v| [v[4], v[5], v[6], v[7]])
             };
         if let Some(top_raw) = top_v {
             let mut verts = [(0i32, 0i32); 8];
@@ -1511,7 +1572,9 @@ pub fn project_smoothed_ar_cubes_f32_with_scratch<const MAX_SLOTS: usize>(
                 (0, 0)
             };
             let card_x = (min_x.clamp(2, vw.saturating_sub(96) as i32) as usize) & !1;
-            let card_y = min_y.saturating_sub(32).clamp(2, vh.saturating_sub(34) as i32) as usize;
+            let card_y = min_y
+                .saturating_sub(32)
+                .clamp(2, vh.saturating_sub(34) as i32) as usize;
             dst[count] = Some(ProjectedArCube {
                 verts,
                 tag_id: sol.id.min(u32::from(u16::MAX)) as u16,
@@ -1580,7 +1643,9 @@ pub fn solve_projected_ar_cubes_range_f32(
             let cosy = 1.0 - 2.0 * (q[1] * q[1] + q[2] * q[2]);
             let yaw_deg = fast_atan2_deg_f32(siny, cosy);
             let card_x = (min_x.clamp(2, vw.saturating_sub(92) as i32) as usize) & !1;
-            let card_y = min_y.saturating_sub(28).clamp(2, vh.saturating_sub(30) as i32) as usize;
+            let card_y = min_y
+                .saturating_sub(28)
+                .clamp(2, vh.saturating_sub(30) as i32) as usize;
             dst[count] = Some(ProjectedArCube {
                 verts,
                 tag_id: det.id.min(u32::from(u16::MAX)) as u16,
@@ -1608,9 +1673,8 @@ pub fn solve_projected_ar_cubes_f32<const MAX_TAGS: usize>(
     tag_size_m: f32,
 ) -> ([Option<ProjectedArCube>; MAX_TAGS], usize) {
     let mut cubes = [None; MAX_TAGS];
-    let count = solve_projected_ar_cubes_range_f32(
-        caps, src_w, src_h, out, cal, tag_size_m, 0, &mut cubes,
-    );
+    let count =
+        solve_projected_ar_cubes_range_f32(caps, src_w, src_h, out, cal, tag_size_m, 0, &mut cubes);
     (cubes, count)
 }
 
@@ -1690,12 +1754,7 @@ pub fn draw_viewport_det_speed_badge(
 
 /// Paints a high-visibility crimson fault banner across the center of the camera viewport so a
 /// stalled or timed-out CSI/ISP capture can never silently present stale or corrupted video.
-pub fn draw_viewport_fault_banner(
-    fb_top: &mut [u8],
-    caps: &BoardCaps,
-    title: &str,
-    detail: &str,
-) {
+pub fn draw_viewport_fault_banner(fb_top: &mut [u8], caps: &BoardCaps, title: &str, detail: &str) {
     let p = Palette::for_order(caps.order);
     let stride = caps.width * 2;
     let top_h = fb_top.len() / stride;
@@ -1711,7 +1770,9 @@ pub fn draw_viewport_fault_banner(
         return;
     }
     fill_rect_rgb565(fb_top, stride, caps.width, top_h, bx, by, bw, bh, p.red);
-    draw_rect_outline_rgb565(fb_top, stride, caps.width, top_h, bx, by, bw, bh, 2, p.white);
+    draw_rect_outline_rgb565(
+        fb_top, stride, caps.width, top_h, bx, by, bw, bh, 2, p.white,
+    );
     draw_text_rgb565(
         fb_top,
         stride,
@@ -1953,8 +2014,7 @@ pub fn draw_viewport_ar_cube_lines_band_u16(
         }
         for &(a, b) in &BASE_EDGES {
             draw_line_band_u16(
-                band_u16, stride_px, vx, vw_i32, by0, by1, v[a].0, v[a].1, v[b].0, v[b].1,
-                base_u16,
+                band_u16, stride_px, vx, vw_i32, by0, by1, v[a].0, v[a].1, v[b].0, v[b].1, base_u16,
             );
         }
         for &(a, b) in &PILLAR_EDGES {
@@ -1965,8 +2025,7 @@ pub fn draw_viewport_ar_cube_lines_band_u16(
         }
         for &(a, b) in &TOP_EDGES {
             draw_line_band_u16(
-                band_u16, stride_px, vx, vw_i32, by0, by1, v[a].0, v[a].1, v[b].0, v[b].1,
-                top_u16,
+                band_u16, stride_px, vx, vw_i32, by0, by1, v[a].0, v[a].1, v[b].0, v[b].1, top_u16,
             );
         }
     }
@@ -2128,12 +2187,7 @@ pub fn solve_projected_triads_f32<const MAX_TAGS: usize>(
                     ((py * sy + 0.5) as i32).clamp(0, vh_max),
                 )
             };
-            triads[count] = Some([
-                to_vp(ox, oy),
-                to_vp(xx, xy),
-                to_vp(yx, yy),
-                to_vp(zx, zy),
-            ]);
+            triads[count] = Some([to_vp(ox, oy), to_vp(xx, xy), to_vp(yx, yy), to_vp(zx, zy)]);
         }
         count += 1;
     }
@@ -2331,15 +2385,7 @@ pub fn draw_viewport_triads_clipped(
     let view_slice = &mut fb_top[view_start..view_end];
     for triad in triads.iter().flatten() {
         draw_axes_2d_rgb565(
-            view_slice,
-            stride,
-            vw,
-            vh,
-            triad[0],
-            triad[1],
-            triad[2],
-            triad[3],
-            axes_style,
+            view_slice, stride, vw, vh, triad[0], triad[1], triad[2], triad[3], axes_style,
         );
     }
 }
@@ -2463,7 +2509,13 @@ pub fn draw_overlays_and_telemetry_with_pose(
     let view_end = view_start + vh * stride;
     let view_slice = &mut fb[view_start..view_end];
 
-    for (det, refined) in out.validated.kept.items.iter().zip(out.refined.items.iter()) {
+    for (det, refined) in out
+        .validated
+        .kept
+        .items
+        .iter()
+        .zip(out.refined.items.iter())
+    {
         let mut pts = [(0i32, 0i32); 4];
         for (dst, c) in pts.iter_mut().zip(refined.corners.iter()) {
             *dst = (
@@ -2517,7 +2569,15 @@ pub fn draw_overlays_and_telemetry_with_pose(
                 let y_tip = ((cx + vx_a).clamp(0, vw_max), (cy + vy_a).clamp(0, vh_max));
                 let z_tip = (cx.clamp(0, vw_max), (cy - side_est).clamp(0, vh_max));
                 draw_axes_2d_rgb565(
-                    view_slice, stride, vw, vh, (cx, cy), x_tip, y_tip, z_tip, axes_style,
+                    view_slice,
+                    stride,
+                    vw,
+                    vh,
+                    (cx, cy),
+                    x_tip,
+                    y_tip,
+                    z_tip,
+                    axes_style,
                 );
             }
         }
@@ -2528,7 +2588,11 @@ pub fn draw_overlays_and_telemetry_with_pose(
     }
 
     // Update viewport lock border color (green when tags locked, cyan when scanning).
-    let border_col = if snap.detected_count > 0 { p.green } else { p.cyan };
+    let border_col = if snap.detected_count > 0 {
+        p.green
+    } else {
+        p.cyan
+    };
     let b_thick = match layout {
         LayoutKind::Compact => 1usize,
         LayoutKind::Tall => 2usize,
@@ -2636,7 +2700,11 @@ fn draw_telemetry_compact_slice(
             let _ = s3.push_signed_tenths(i32::from(temp));
             let _ = s3.push_byte(b'C');
         }
-        let t_col = if temp != DeviceStats::TEMP_NA { p.temp(temp) } else { p.amber };
+        let t_col = if temp != DeviceStats::TEMP_NA {
+            p.temp(temp)
+        } else {
+            p.amber
+        };
         draw_str_pad(fb, caps, x, 141, 1, s3.as_str(), 20, t_col, p.card);
     }
 
@@ -2649,7 +2717,19 @@ fn draw_telemetry_compact_slice(
         let _ = c0s.push_byte(b'%');
         draw_str_pad(fb, caps, x, 152, 1, c0s.as_str(), 7, p.white, p.card);
         draw_progress_bar_rgb565(
-            fb, stride, w, h, 64, 152, 102, 8, u32::from(c0), 1000, p.border, p.util(c0), p.track,
+            fb,
+            stride,
+            w,
+            h,
+            64,
+            152,
+            102,
+            8,
+            u32::from(c0),
+            1000,
+            p.border,
+            p.util(c0),
+            p.track,
         );
 
         // Row 5 (`y=162`): C1 bar if dual-core, else IMU roll/pitch or thermal bar
@@ -2661,7 +2741,19 @@ fn draw_telemetry_compact_slice(
             let _ = c1s.push_byte(b'%');
             draw_str_pad(fb, caps, x, 162, 1, c1s.as_str(), 7, p.white, p.card);
             draw_progress_bar_rgb565(
-                fb, stride, w, h, 64, 162, 102, 8, u32::from(c1), 1000, p.border, p.util(c1), p.track,
+                fb,
+                stride,
+                w,
+                h,
+                64,
+                162,
+                102,
+                8,
+                u32::from(c1),
+                1000,
+                p.border,
+                p.util(c1),
+                p.track,
             );
         } else if let Some((roll, pitch)) = snap.imu_roll_pitch_x10 {
             let mut im = StrBuf::<24>::new();
@@ -2674,7 +2766,19 @@ fn draw_telemetry_compact_slice(
             let tbar = (i32::from(temp) - 200).clamp(0, 700) as u32;
             draw_str_pad(fb, caps, x, 162, 1, "THERM", 7, p.muted, p.card);
             draw_progress_bar_rgb565(
-                fb, stride, w, h, 64, 162, 102, 8, tbar, 700, p.border, p.temp(temp), p.track,
+                fb,
+                stride,
+                w,
+                h,
+                64,
+                162,
+                102,
+                8,
+                tbar,
+                700,
+                p.border,
+                p.temp(temp),
+                p.track,
             );
         }
 
@@ -2812,7 +2916,11 @@ fn draw_telemetry_compact_slice(
             1,
             foot.as_str(),
             20,
-            if snap.detected_count > 0 { p.green } else { p.muted },
+            if snap.detected_count > 0 {
+                p.green
+            } else {
+                p.muted
+            },
             p.card,
         );
     }
@@ -2826,12 +2934,7 @@ fn draw_telemetry_compact_slice(
     }
 }
 
-fn draw_telemetry_tall(
-    fb: &mut [u8],
-    caps: &BoardCaps,
-    p: &Palette,
-    snap: &DashboardSnapshot<'_>,
-) {
+fn draw_telemetry_tall(fb: &mut [u8], caps: &BoardCaps, p: &Palette, snap: &DashboardSnapshot<'_>) {
     let _ = draw_telemetry_tall_offset_slice(fb, 0, caps, p, snap, 0xFF);
 }
 
@@ -2880,7 +2983,17 @@ fn draw_telemetry_tall_offset_slice(
         } else {
             p.red
         };
-        draw_str_pad(fb, caps, x, 266 - y_off, 2, h1.as_str(), 18, fps_col, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            x,
+            266 - y_off,
+            2,
+            h1.as_str(),
+            18,
+            fps_col,
+            p.card,
+        );
 
         // 2. Full Latency Distribution (`y=288`: P50 / P90 / P99 / MAX — NO min!)
         let mut l1 = StrBuf::<40>::new();
@@ -2892,7 +3005,17 @@ fn draw_telemetry_tall_offset_slice(
         let _ = l1.push_ms_tenths(snap.p99_us);
         let _ = l1.push_str(" MAX:");
         let _ = l1.push_ms_tenths(snap.max_us);
-        draw_str_pad(fb, caps, x, 288 - y_off, 1, l1.as_str(), 36, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            x,
+            288 - y_off,
+            1,
+            l1.as_str(),
+            36,
+            p.white,
+            p.card,
+        );
 
         // 3. Per-Core CPU Utilization Bars (`y=304` C0, `y=320` C1)
         let c0 = snap.core_permille[0];
@@ -2900,9 +3023,31 @@ fn draw_telemetry_tall_offset_slice(
         let _ = s_c0.push_str("C0:");
         let _ = s_c0.push_tenths(u32::from(c0));
         let _ = s_c0.push_byte(b'%');
-        draw_str_pad(fb, caps, x, 304 - y_off, 1, s_c0.as_str(), 12, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            x,
+            304 - y_off,
+            1,
+            s_c0.as_str(),
+            12,
+            p.white,
+            p.card,
+        );
         draw_progress_bar_rgb565(
-            fb, stride, w, h, bar_x, 303 - y_off, bar_w, 11, u32::from(c0), 1000, p.border, p.util(c0), p.track,
+            fb,
+            stride,
+            w,
+            h,
+            bar_x,
+            303 - y_off,
+            bar_w,
+            11,
+            u32::from(c0),
+            1000,
+            p.border,
+            p.util(c0),
+            p.track,
         );
 
         let c1 = snap.core_permille[1];
@@ -2910,9 +3055,31 @@ fn draw_telemetry_tall_offset_slice(
         let _ = s_c1.push_str("C1:");
         let _ = s_c1.push_tenths(u32::from(c1));
         let _ = s_c1.push_byte(b'%');
-        draw_str_pad(fb, caps, x, 320 - y_off, 1, s_c1.as_str(), 12, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            x,
+            320 - y_off,
+            1,
+            s_c1.as_str(),
+            12,
+            p.white,
+            p.card,
+        );
         draw_progress_bar_rgb565(
-            fb, stride, w, h, bar_x, 319 - y_off, bar_w, 11, u32::from(c1), 1000, p.border, p.util(c1), p.track,
+            fb,
+            stride,
+            w,
+            h,
+            bar_x,
+            319 - y_off,
+            bar_w,
+            11,
+            u32::from(c1),
+            1000,
+            p.border,
+            p.util(c1),
+            p.track,
         );
     }
 
@@ -2927,11 +3094,37 @@ fn draw_telemetry_tall_offset_slice(
         } else {
             let _ = s_t.push_str("N/A");
         }
-        let t_val = if t_soc != DeviceStats::TEMP_NA { t_soc } else { 250 };
+        let t_val = if t_soc != DeviceStats::TEMP_NA {
+            t_soc
+        } else {
+            250
+        };
         let t_bar = (i32::from(t_val) - 200).clamp(0, 700) as u32;
-        draw_str_pad(fb, caps, x, 336 - y_off, 1, s_t.as_str(), 12, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            x,
+            336 - y_off,
+            1,
+            s_t.as_str(),
+            12,
+            p.white,
+            p.card,
+        );
         draw_progress_bar_rgb565(
-            fb, stride, w, h, bar_x, 335 - y_off, bar_w, 11, t_bar, 700, p.border, p.temp(t_val), p.track,
+            fb,
+            stride,
+            w,
+            h,
+            bar_x,
+            335 - y_off,
+            bar_w,
+            11,
+            t_bar,
+            700,
+            p.border,
+            p.temp(t_val),
+            p.track,
         );
 
         let mut env = StrBuf::<40>::new();
@@ -2963,7 +3156,17 @@ fn draw_telemetry_tall_offset_slice(
             }
             let _ = env.push_u32(u32::from(ss));
         }
-        draw_str_pad(fb, caps, x, 353 - y_off, 1, env.as_str(), 36, p.amber, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            x,
+            353 - y_off,
+            1,
+            env.as_str(),
+            36,
+            p.amber,
+            p.card,
+        );
 
         // 5. Memory Breakdown Bars (`y=370` SRAM, `y=386` PSRAM)
         let mut s_sr = StrBuf::<16>::new();
@@ -2972,7 +3175,17 @@ fn draw_telemetry_tall_offset_slice(
         let _ = s_sr.push_byte(b'/');
         let _ = s_sr.push_u32(caps.sram_total_kb);
         let _ = s_sr.push_byte(b'K');
-        draw_str_pad(fb, caps, x, 370 - y_off, 1, s_sr.as_str(), 12, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            x,
+            370 - y_off,
+            1,
+            s_sr.as_str(),
+            12,
+            p.white,
+            p.card,
+        );
         draw_progress_bar_rgb565(
             fb,
             stride,
@@ -2997,7 +3210,17 @@ fn draw_telemetry_tall_offset_slice(
         let _ = s_ps.push_byte(b'/');
         let _ = s_ps.push_u32(tot_mb);
         let _ = s_ps.push_byte(b'M');
-        draw_str_pad(fb, caps, x, 386 - y_off, 1, s_ps.as_str(), 12, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            x,
+            386 - y_off,
+            1,
+            s_ps.as_str(),
+            12,
+            p.white,
+            p.card,
+        );
         draw_progress_bar_rgb565(
             fb,
             stride,
@@ -3017,7 +3240,17 @@ fn draw_telemetry_tall_offset_slice(
 
     if slice == 2 || slice == 0xFF {
         // 6. Live Scrolling Frame-Time Sparkline (`y=406..498`, `fill: None` for fast PSRAM draw)
-        draw_str_pad(fb, caps, x, 405 - y_off, 1, "FRAME TIME SPARKLINE (MS)", 36, p.cyan, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            x,
+            405 - y_off,
+            1,
+            "FRAME TIME SPARKLINE (MS)",
+            36,
+            p.cyan,
+            p.card,
+        );
         draw_sparkline_rgb565(
             fb,
             stride,
@@ -3043,7 +3276,17 @@ fn draw_telemetry_tall_offset_slice(
 
     if slice == 3 || slice == 0xFF {
         // 7. Per-Stage Timing Breakdown Bars (`y=508..570`)
-        draw_str_pad(fb, caps, x, 506 - y_off, 1, "PIPELINE STAGE BREAKDOWN", 36, p.cyan, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            x,
+            506 - y_off,
+            1,
+            "PIPELINE STAGE BREAKDOWN",
+            36,
+            p.cyan,
+            p.card,
+        );
         let stage_max = snap.spark_max_us.max(10_000);
         for (idx, st) in snap.stages.iter().take(4).enumerate() {
             let sy = (520 - y_off) + idx * 16;
@@ -3094,7 +3337,11 @@ fn draw_telemetry_tall_offset_slice(
             1,
             tag_s.as_str(),
             36,
-            if snap.detected_count > 0 { p.green } else { p.white },
+            if snap.detected_count > 0 {
+                p.green
+            } else {
+                p.white
+            },
             p.card,
         );
 
@@ -3103,7 +3350,17 @@ fn draw_telemetry_tall_offset_slice(
         let _ = up_s.push_u32(snap.uptime_s);
         let _ = up_s.push_str("S  FRAMES:");
         let _ = up_s.push_u32(snap.frame_count);
-        draw_str_pad(fb, caps, x, 604 - y_off, 1, up_s.as_str(), 36, p.muted, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            x,
+            604 - y_off,
+            1,
+            up_s.as_str(),
+            36,
+            p.muted,
+            p.card,
+        );
     }
 
     match slice {
@@ -3163,12 +3420,32 @@ fn draw_telemetry_tablet_offset_slice(
         } else {
             p.red
         };
-        draw_str_pad(fb, caps, lx, 628 - y_off, 2, fps_s.as_str(), 6, fps_col, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            lx,
+            628 - y_off,
+            2,
+            fps_s.as_str(),
+            6,
+            fps_col,
+            p.card,
+        );
 
         if let Some(det_us) = find_det_stage_us(snap.stages) {
             let mut det_s = StrBuf::<24>::new();
             push_det_speed(&mut det_s, det_us, false);
-            draw_str_pad(fb, caps, lx + 104, 628 - y_off, 2, det_s.as_str(), 16, p.cyan, p.card);
+            draw_str_pad(
+                fb,
+                caps,
+                lx + 104,
+                628 - y_off,
+                2,
+                det_s.as_str(),
+                16,
+                p.cyan,
+                p.card,
+            );
         }
 
         let c0 = snap.core_permille[0];
@@ -3176,9 +3453,31 @@ fn draw_telemetry_tablet_offset_slice(
         let _ = s_c0.push_str("C0:");
         let _ = s_c0.push_tenths(u32::from(c0));
         let _ = s_c0.push_byte(b'%');
-        draw_str_pad(fb, caps, lx, 654 - y_off, 2, s_c0.as_str(), 9, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            lx,
+            654 - y_off,
+            2,
+            s_c0.as_str(),
+            9,
+            p.white,
+            p.card,
+        );
         draw_progress_bar_rgb565(
-            fb, stride, w, h, bar_x, 654 - y_off, bar_w, 16, u32::from(c0), 1000, p.border, p.util(c0), p.track,
+            fb,
+            stride,
+            w,
+            h,
+            bar_x,
+            654 - y_off,
+            bar_w,
+            16,
+            u32::from(c0),
+            1000,
+            p.border,
+            p.util(c0),
+            p.track,
         );
 
         let c1 = snap.core_permille[1];
@@ -3186,9 +3485,31 @@ fn draw_telemetry_tablet_offset_slice(
         let _ = s_c1.push_str("C1:");
         let _ = s_c1.push_tenths(u32::from(c1));
         let _ = s_c1.push_byte(b'%');
-        draw_str_pad(fb, caps, lx, 678 - y_off, 2, s_c1.as_str(), 9, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            lx,
+            678 - y_off,
+            2,
+            s_c1.as_str(),
+            9,
+            p.white,
+            p.card,
+        );
         draw_progress_bar_rgb565(
-            fb, stride, w, h, bar_x, 678 - y_off, bar_w, 16, u32::from(c1), 1000, p.border, p.util(c1), p.track,
+            fb,
+            stride,
+            w,
+            h,
+            bar_x,
+            678 - y_off,
+            bar_w,
+            16,
+            u32::from(c1),
+            1000,
+            p.border,
+            p.util(c1),
+            p.track,
         );
     }
 
@@ -3197,18 +3518,62 @@ fn draw_telemetry_tablet_offset_slice(
         let _ = s_sr.push_str("L2:");
         let _ = s_sr.push_u32(snap.sram_used_kb);
         let _ = s_sr.push_byte(b'K');
-        draw_str_pad(fb, caps, lx, 706 - y_off, 2, s_sr.as_str(), 9, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            lx,
+            706 - y_off,
+            2,
+            s_sr.as_str(),
+            9,
+            p.white,
+            p.card,
+        );
         draw_progress_bar_rgb565(
-            fb, stride, w, h, bar_x, 706 - y_off, bar_w, 16, snap.sram_used_kb, caps.sram_total_kb.max(1), p.border, p.cyan, p.track,
+            fb,
+            stride,
+            w,
+            h,
+            bar_x,
+            706 - y_off,
+            bar_w,
+            16,
+            snap.sram_used_kb,
+            caps.sram_total_kb.max(1),
+            p.border,
+            p.cyan,
+            p.track,
         );
 
         let mut s_ps = StrBuf::<12>::new();
         let _ = s_ps.push_str("PS:");
         let _ = s_ps.push_tenths((snap.psram_used_kb * 10 + 512) >> 10);
         let _ = s_ps.push_byte(b'M');
-        draw_str_pad(fb, caps, lx, 730 - y_off, 2, s_ps.as_str(), 9, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            lx,
+            730 - y_off,
+            2,
+            s_ps.as_str(),
+            9,
+            p.white,
+            p.card,
+        );
         draw_progress_bar_rgb565(
-            fb, stride, w, h, bar_x, 730 - y_off, bar_w, 16, snap.psram_used_kb, caps.psram_total_kb.max(1), p.border, p.cyan, p.track,
+            fb,
+            stride,
+            w,
+            h,
+            bar_x,
+            730 - y_off,
+            bar_w,
+            16,
+            snap.psram_used_kb,
+            caps.psram_total_kb.max(1),
+            p.border,
+            p.cyan,
+            p.track,
         );
 
         if let Some(extra) = snap.extra_line {
@@ -3226,7 +3591,19 @@ fn draw_telemetry_tablet_offset_slice(
             let _ = sl.push_ms_tenths(st.us);
             draw_str_pad(fb, caps, lx, sy, 2, sl.as_str(), 9, p.white, p.card);
             draw_progress_bar_rgb565(
-                fb, stride, w, h, bar_x, sy, bar_w, 16, st.us.min(stage_max), stage_max, p.border, p.stage(idx), p.track,
+                fb,
+                stride,
+                w,
+                h,
+                bar_x,
+                sy,
+                bar_w,
+                16,
+                st.us.min(stage_max),
+                stage_max,
+                p.border,
+                p.stage(idx),
+                p.track,
             );
         }
     }
@@ -3242,7 +3619,19 @@ fn draw_telemetry_tablet_offset_slice(
             let _ = sl.push_ms_tenths(st.us);
             draw_str_pad(fb, caps, lx, sy, 2, sl.as_str(), 9, p.white, p.card);
             draw_progress_bar_rgb565(
-                fb, stride, w, h, bar_x, sy, bar_w, 16, st.us.min(stage_max), stage_max, p.border, p.stage(idx), p.track,
+                fb,
+                stride,
+                w,
+                h,
+                bar_x,
+                sy,
+                bar_w,
+                16,
+                st.us.min(stage_max),
+                stage_max,
+                p.border,
+                p.stage(idx),
+                p.track,
             );
         }
     }
@@ -3281,11 +3670,37 @@ fn draw_telemetry_tablet_offset_slice(
         } else {
             let _ = s_t.push_str("N/A");
         }
-        let t_val = if t_soc != DeviceStats::TEMP_NA { t_soc } else { 250 };
+        let t_val = if t_soc != DeviceStats::TEMP_NA {
+            t_soc
+        } else {
+            250
+        };
         let t_bar = (i32::from(t_val) - 200).clamp(0, 700) as u32;
-        draw_str_pad(fb, caps, rx, 628 - y_off, 2, s_t.as_str(), 10, p.temp(t_val), p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            rx,
+            628 - y_off,
+            2,
+            s_t.as_str(),
+            10,
+            p.temp(t_val),
+            p.card,
+        );
         draw_progress_bar_rgb565(
-            fb, stride, w, h, rx + 168, 628 - y_off, 184, 16, t_bar, 700, p.border, p.temp(t_val), p.track,
+            fb,
+            stride,
+            w,
+            h,
+            rx + 168,
+            628 - y_off,
+            184,
+            16,
+            t_bar,
+            700,
+            p.border,
+            p.temp(t_val),
+            p.track,
         );
 
         let mut l1 = StrBuf::<28>::new();
@@ -3293,14 +3708,34 @@ fn draw_telemetry_tablet_offset_slice(
         let _ = l1.push_ms_tenths(snap.avg_us);
         let _ = l1.push_str(" P50:");
         let _ = l1.push_ms_tenths(snap.p50_us);
-        draw_str_pad(fb, caps, rx, 784 - y_off, 2, l1.as_str(), 22, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            rx,
+            784 - y_off,
+            2,
+            l1.as_str(),
+            22,
+            p.white,
+            p.card,
+        );
 
         let mut l2 = StrBuf::<28>::new();
         let _ = l2.push_str("P90:");
         let _ = l2.push_ms_tenths(snap.p90_us);
         let _ = l2.push_str(" P99:");
         let _ = l2.push_ms_tenths(snap.p99_us);
-        draw_str_pad(fb, caps, rx, 810 - y_off, 2, l2.as_str(), 22, p.white, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            rx,
+            810 - y_off,
+            2,
+            l2.as_str(),
+            22,
+            p.white,
+            p.card,
+        );
     }
 
     if slice == 6 || slice == 0xFF {
@@ -3309,17 +3744,41 @@ fn draw_telemetry_tablet_offset_slice(
         let _ = l3.push_ms_tenths(snap.max_us);
         let _ = l3.push_str(" DRP:");
         let _ = l3.push_u32(snap.drop_count);
-        draw_str_pad(fb, caps, rx, 836 - y_off, 2, l3.as_str(), 22, p.amber, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            rx,
+            836 - y_off,
+            2,
+            l3.as_str(),
+            22,
+            p.amber,
+            p.card,
+        );
 
         let mut l4 = StrBuf::<28>::new();
         let _ = l4.push_str("UP:");
         let _ = l4.push_u32(snap.uptime_s);
         let _ = l4.push_str("S F:");
         let _ = l4.push_u32(snap.frame_count);
-        draw_str_pad(fb, caps, rx, 864 - y_off, 2, l4.as_str(), 22, p.muted, p.card);
+        draw_str_pad(
+            fb,
+            caps,
+            rx,
+            864 - y_off,
+            2,
+            l4.as_str(),
+            22,
+            p.muted,
+            p.card,
+        );
 
         let mut l5 = StrBuf::<28>::new();
-        let _ = l5.push_str(if snap.is_full_search { "FULL " } else { "TRK  " });
+        let _ = l5.push_str(if snap.is_full_search {
+            "FULL "
+        } else {
+            "TRK  "
+        });
         let _ = l5.push_str("TAGS:");
         let _ = l5.push_u32(snap.detected_count.min(99) as u32);
         if snap.detected_count > 0 {
@@ -3340,7 +3799,11 @@ fn draw_telemetry_tablet_offset_slice(
             2,
             l5.as_str(),
             22,
-            if snap.detected_count > 0 { p.green } else { p.white },
+            if snap.detected_count > 0 {
+                p.green
+            } else {
+                p.white
+            },
             p.card,
         );
     }

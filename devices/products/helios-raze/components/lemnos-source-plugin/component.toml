@@ -1,0 +1,38 @@
+# Lemnos native Daedalus sensor plugin (liblemnos_daedalus_source.so) for helios-raze.
+# Exposes non-blocking Lemnos sensors (lemnos.imu, lemnos.orientation, lemnos.magnetometer,
+# lemnos.power, lemnos.thermal) and change-only lemnos.lights sink so stock daedalusd can
+# dlopen() it alongside libstyx_daedalus_source.so and libeidos_daedalus_plugin.so.
+version = 1
+name = "lemnos-source-plugin"
+description = "Lemnos native Daedalus sensor plugin (liblemnos_daedalus_source.so, glibc cdylib)"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "1ccf514f8b9196b68bbb27ec4a60200157a324d0"  # Lemnos next, 2026-12-06 (lemnos-daedalus-source)
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-gnu"]
+
+[sources.root]
+image = { dockerfile = "docker/Dockerfile", context = "docker" }
+platform = "host"
+
+[sources.tools]
+download = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "lemnos-daedalus-source"
+profile = "service"
+triple = "aarch64-unknown-linux-gnu"
+linker = "/usr/local/bin/zigcc-aarch64-gnu"
+env = "ZIG_TARGET=aarch64-linux-gnu.2.36\nZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache"
+
+[[install]]
+from = "lib/liblemnos_daedalus_source.so"
+to = "/usr/lib/daedalusd/plugins/liblemnos_daedalus_source.so"
+mode = "0755"

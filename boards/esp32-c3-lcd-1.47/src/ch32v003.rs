@@ -48,14 +48,24 @@ pub fn scan_i2c_bus<I2C: I2c>(i2c: &mut I2C, delay: &mut impl DelayNs) -> bool {
             if addr == 0x6A || addr == 0x6B {
                 let mut who = [0u8; 1];
                 match i2c.write_read(addr, &[0x00], &mut who) {
-                    Ok(()) => helios_mcu::log!("    QMI8658 probe @ 0x{:02x}: WHO_AM_I=0x{:02x} (expect 0x05)", addr, who[0]),
-                    Err(_) => helios_mcu::log!("    QMI8658 probe @ 0x{:02x}: WHO_AM_I read failed", addr),
+                    Ok(()) => helios_mcu::log!(
+                        "    QMI8658 probe @ 0x{:02x}: WHO_AM_I=0x{:02x} (expect 0x05)",
+                        addr,
+                        who[0]
+                    ),
+                    Err(_) => {
+                        helios_mcu::log!("    QMI8658 probe @ 0x{:02x}: WHO_AM_I read failed", addr)
+                    }
                 }
             }
             delay.delay_ms(2);
         }
     }
-    helios_mcu::log!("I2C0 scan complete: {} device(s) found (0x24 EXIO present={})", count, found_exio);
+    helios_mcu::log!(
+        "I2C0 scan complete: {} device(s) found (0x24 EXIO present={})",
+        count,
+        found_exio
+    );
     found_exio
 }
 

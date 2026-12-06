@@ -21,9 +21,7 @@ use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, RotationMatrix3,
     Se3Transform, Translation3,
 };
-use eidos_depth::{
-    BmPreFilter, SgbmMode, StereoBm, StereoBmConfig, StereoSgbm, StereoSgbmConfig,
-};
+use eidos_depth::{BmPreFilter, SgbmMode, StereoBm, StereoBmConfig, StereoSgbm, StereoSgbmConfig};
 use eidos_detectors::aruco::{
     TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
 };
@@ -33,8 +31,8 @@ use eidos_features::{
 };
 use eidos_frame::{BorrowedLuma, StaticMutMemory, frame_in_memory};
 use eidos_motion::{
-    MotionPoint, SparseFlowObservation, SparseFlowStatus, SparseLucasKanade,
-    SparseLucasKanadeArgs, SparseLucasKanadeConfig,
+    MotionPoint, SparseFlowObservation, SparseFlowStatus, SparseLucasKanade, SparseLucasKanadeArgs,
+    SparseLucasKanadeConfig,
 };
 use eidos_reconstruction::{
     CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PointCloud,
@@ -77,11 +75,7 @@ pub fn summarize_us(samples: &mut [u64]) -> LatencyStats {
     let p90_us = samples[((n - 1) * 90) / 100];
     let p99_us = samples[((n - 1) * 99) / 100];
     let max_us = samples[n - 1];
-    let fps_x100 = if avg_us > 0 {
-        100_000_000 / avg_us
-    } else {
-        0
-    };
+    let fps_x100 = if avg_us > 0 { 100_000_000 / avg_us } else { 0 };
     LatencyStats {
         avg_us,
         p50_us,
@@ -756,7 +750,9 @@ pub fn run_feature_and_3d_benchmarks(
         let mut m_times = Vec::with_capacity(15);
         for _ in 0..15 {
             let t0 = clk.now_us();
-            matcher.knn_match_hamming(&desc0, &desc1, 2, &mut knn).unwrap();
+            matcher
+                .knn_match_hamming(&desc0, &desc1, 2, &mut knn)
+                .unwrap();
             ratio_test(&knn, 0.75, &mut good);
             m_times.push(clk.now_us().wrapping_sub(t0));
         }
@@ -770,7 +766,9 @@ pub fn run_feature_and_3d_benchmarks(
 
     // --- 4. Pyramidal Sparse Lucas-Kanade Optical Flow + 3D Sparse DLT Triangulation ---
     for &(res_tag, w, h, f_slice, n_pts, iters, scale) in &[
-        ("320x240", 320usize, 240usize, frames_320, 100u32, 15usize, 1.0f32),
+        (
+            "320x240", 320usize, 240usize, frames_320, 100u32, 15usize, 1.0f32,
+        ),
         ("320x240", 320, 240, frames_320, 200, 10, 1.0),
         ("640x480", 640, 480, frames_640, 100, 8, 2.0),
     ] {
@@ -787,10 +785,7 @@ pub fn run_feature_and_3d_benchmarks(
         });
         let mut kps = Vec::new();
         gftt.detect(luma_view(f_slice[0], w, h), &mut kps).unwrap();
-        let pts: Vec<MotionPoint> = kps
-            .iter()
-            .map(|k| MotionPoint { x: k.x, y: k.y })
-            .collect();
+        let pts: Vec<MotionPoint> = kps.iter().map(|k| MotionPoint { x: k.x, y: k.y }).collect();
 
         let mut buf0 = f_slice[0].to_vec();
         let mut buf1 = f_slice[1].to_vec();
@@ -839,7 +834,12 @@ pub fn run_feature_and_3d_benchmarks(
         print_stat_line(
             &alloc::format!("eidos PyrLK(w15,3lv,{}pt) {} (1C)", pts.len(), res_tag),
             &st,
-            &alloc::format!("tracked={}/{} heap=+{}KiB", tracked, pts.len(), heap_d / 1024),
+            &alloc::format!(
+                "tracked={}/{} heap=+{}KiB",
+                tracked,
+                pts.len(),
+                heap_d / 1024
+            ),
         );
 
         // Dual-core point-split PyrLK (split feature list across Core 0 & Core 1!)
@@ -1138,11 +1138,7 @@ fn run_tsdf_benchmarks(
             print_stat_line(
                 &alloc::format!("eidos TSDF-Surf {} {} 160x120", mode_tag, res_tag),
                 &stc,
-                &alloc::format!(
-                    "pts={} vol+surf_PS=+{}KiB",
-                    pts_n,
-                    cloud_peak_ps / 1024
-                ),
+                &alloc::format!("pts={} vol+surf_PS=+{}KiB", pts_n, cloud_peak_ps / 1024),
             );
 
             // 2. Full-volume Marching Cubes mesh extraction (`MeshExtractor::extract`, 3 cold runs).
@@ -1251,8 +1247,9 @@ pub fn run_multicam_apriltag_benchmarks(
                     UnsafeCell::new(TrackedTagDetector::new(TrackedTagStages::fast(dict), cfg))
                 })
                 .collect();
-            let mut outs: Vec<UnsafeCell<TrackedTagOutput>> =
-                (0..4).map(|_| UnsafeCell::new(TrackedTagOutput::default())).collect();
+            let mut outs: Vec<UnsafeCell<TrackedTagOutput>> = (0..4)
+                .map(|_| UnsafeCell::new(TrackedTagOutput::default()))
+                .collect();
 
             let mut tag_counts = [0usize; 4];
             for c in 0..4 {
@@ -1455,17 +1452,17 @@ pub fn run_multicam_apriltag_benchmarks(
                                     }
                                 },
                                 || {
-                                let d1 = unsafe { p1.as_mut() };
-                                let out1 = unsafe { o1.as_mut() };
-                                d1.apply_frame_into(fr1, out1).unwrap();
-                                c1_tags += out1.validated.kept.items.len();
-                                if num_cams >= 4 {
-                                    let d3 = unsafe { p3.as_mut() };
-                                    let out3 = unsafe { o3.as_mut() };
-                                    d3.apply_frame_into(fr3, out3).unwrap();
-                                    c1_tags += out3.validated.kept.items.len();
-                                }
-                            },
+                                    let d1 = unsafe { p1.as_mut() };
+                                    let out1 = unsafe { o1.as_mut() };
+                                    d1.apply_frame_into(fr1, out1).unwrap();
+                                    c1_tags += out1.validated.kept.items.len();
+                                    if num_cams >= 4 {
+                                        let d3 = unsafe { p3.as_mut() };
+                                        let out3 = unsafe { o3.as_mut() };
+                                        d3.apply_frame_into(fr3, out3).unwrap();
+                                        c1_tags += out3.validated.kept.items.len();
+                                    }
+                                },
                             );
                             t_cold.push(clk.now_us().wrapping_sub(t0));
                             total_tags = c0_tags + c1_tags;

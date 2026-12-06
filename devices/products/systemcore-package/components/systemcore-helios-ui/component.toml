@@ -9,7 +9,7 @@ path = "../../../../components/helios-ui/make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "dce3a6aade62f83468e3c4a54880ef8a1d4759f3"  # Atlas next (coordinator, 2026-12-04)
+ref = "c068befdb9118622dfcef104b6be2218de183fb1"  # Atlas next (coordinator, 2026-12-04)
 subdir = "apps/desktop"
 
 [sources.root]

@@ -316,9 +316,8 @@ impl Settings {
                 "brightness" => match json::as_u64(value).filter(|v| *v <= 100) {
                     Some(v) => next.brightness = v as u8,
                     None => {
-                        error = Some(
-                            "settings.set: `brightness` is a percent, 0 to 100".to_string(),
-                        )
+                        error =
+                            Some("settings.set: `brightness` is a percent, 0 to 100".to_string())
                     }
                 },
                 _ => {}
@@ -514,7 +513,10 @@ impl Calls {
         let Some(store) = self.slots.as_mut() else {
             return;
         };
-        self.slots_json = store.layout().ok().map(|layout| slots::slots_json(store.as_mut(), &layout));
+        self.slots_json = store
+            .layout()
+            .ok()
+            .map(|layout| slots::slots_json(store.as_mut(), &layout));
         self.board_dirty = true;
     }
 
@@ -536,20 +538,30 @@ impl Calls {
         const NAME: &str = "board.slots.install";
         let layout = self.layout(NAME)?;
         let number = |key: &str| json::member(args, key).and_then(json::as_u64).unwrap_or(0);
-        let text = |key: &str| json::member(args, key).and_then(json::as_str).unwrap_or_default();
+        let text = |key: &str| {
+            json::member(args, key)
+                .and_then(json::as_str)
+                .unwrap_or_default()
+        };
         let (offset, total, sha256) = (number("offset"), number("total"), text("sha256"));
-        let data = slots::base64_decode(&text("data")).ok_or_else(|| format!("{NAME}: `data` is not base64"))?;
+        let data = slots::base64_decode(&text("data"))
+            .ok_or_else(|| format!("{NAME}: `data` is not base64"))?;
         if offset == 0 {
-            self.install = Some(Install::begin(&layout, total, &sha256).map_err(|e| format!("{NAME}: {e}"))?);
+            self.install =
+                Some(Install::begin(&layout, total, &sha256).map_err(|e| format!("{NAME}: {e}"))?);
         }
         let install = self
             .install
             .as_ref()
             .ok_or_else(|| format!("{NAME}: no install is under way: one starts at offset 0"))?;
         if !install.is_of(total, &sha256) {
-            return Err(format!("{NAME}: `total` and `sha256` are not those of the install under way"));
+            return Err(format!(
+                "{NAME}: `total` and `sha256` are not those of the install under way"
+            ));
         }
-        install.fits(offset, data.len()).map_err(|e| format!("{NAME}: {e}"))?;
+        install
+            .fits(offset, data.len())
+            .map_err(|e| format!("{NAME}: {e}"))?;
         let mut install = self.install.take().expect("checked");
         let target = slots::NAMES[install.target()];
         let max_chunk = slots::max_chunk(self.answer_max);
@@ -612,7 +624,11 @@ impl Calls {
                 Ok(format!(
                     "\"back to slot {}{}\"",
                     slots::NAMES[back],
-                    if self.restart_after { ": restarting" } else { " on the next restart" }
+                    if self.restart_after {
+                        ": restarting"
+                    } else {
+                        " on the next restart"
+                    }
                 ))
             }
             Trial::Waiting => {
@@ -921,7 +937,9 @@ impl Calls {
                         let g = u64_arg("g", 0).min(255) as u8;
                         let b = u64_arg("b", 0).min(255) as u8;
                         self.led_override = Some(Some([r, g, b]));
-                        Ok(format!("{{\"ok\":true,\"override\":true,\"rgb\":[{r},{g},{b}]}}"))
+                        Ok(format!(
+                            "{{\"ok\":true,\"override\":true,\"rgb\":[{r},{g},{b}]}}"
+                        ))
                     }
                 } else {
                     Err(format!(
@@ -1046,7 +1064,10 @@ impl Calls {
             #[cfg(feature = "camera")]
             "board.camera.frame" => {
                 self.camera_frame_asked = true;
-                Ok(self.camera_frame.clone().unwrap_or_else(|| "null".to_string()))
+                Ok(self
+                    .camera_frame
+                    .clone()
+                    .unwrap_or_else(|| "null".to_string()))
             }
             "board.slots.install" => self.slots_install(args),
             "board.slots.confirm" => self.slots_confirm(),
@@ -1137,13 +1158,13 @@ impl Calls {
         let fam_raw = json::member(args, "family")
             .and_then(json::as_str)
             .filter(|s| !s.is_empty());
-        let family = match fam_raw {
-            Some(raw) => Some(
-                crate::node_proto::TagFamily::parse(&raw)
-                    .ok_or_else(|| format!("board.pipeline.activate: unknown tag family `{raw}`"))?,
-            ),
-            None => None,
-        };
+        let family =
+            match fam_raw {
+                Some(raw) => Some(crate::node_proto::TagFamily::parse(&raw).ok_or_else(|| {
+                    format!("board.pipeline.activate: unknown tag family `{raw}`")
+                })?),
+                None => None,
+            };
         let decimate = json::member(args, "pyramid_level")
             .and_then(json::as_u64)
             .map(|v| (v.clamp(1, 4)) as u8);
@@ -1304,7 +1325,11 @@ impl Calls {
         json::push_str(&mut out, &p.graph);
         out.push_str(",\"nodes\":[\"styx.source\",\"eidos:detectors.apriltag\"],\"run\":1,\"session\":\"default\",\"state\":");
         json::push_str(&mut out, if p.active { "running" } else { "stopped" });
-        let _ = write!(out, ",\"tick\":{}}},\"telemetry\":null,\"plan_explain\":null}}", p.calls);
+        let _ = write!(
+            out,
+            ",\"tick\":{}}},\"telemetry\":null,\"plan_explain\":null}}",
+            p.calls
+        );
         out
     }
 
@@ -1537,7 +1562,9 @@ impl OrionLink {
     /// Takes what `store` kept as the user's settings, and keeps them there from now on.
     fn keep_settings_in(&mut self, store: Option<Box<dyn SettingsStore>>) {
         let Some(mut store) = store else {
-            crate::log!("WARNING: no settings store (no `nvs` partition): settings are not kept across a restart");
+            crate::log!(
+                "WARNING: no settings store (no `nvs` partition): settings are not kept across a restart"
+            );
             return;
         };
         let mut buf = [0u8; crate::SETTINGS_STORED_MAX];
@@ -1943,9 +1970,15 @@ mod tests {
             "a null drops the choice"
         );
 
-        calls.answer("settings.set", r#"{"brightness":20}"#).unwrap();
+        calls
+            .answer("settings.set", r#"{"brightness":20}"#)
+            .unwrap();
         assert_eq!(calls.brightness(), 20);
-        for bad in [r#"{"brightness":101}"#, r#"{"brightness":-1}"#, r#"{"brightness":"x"}"#] {
+        for bad in [
+            r#"{"brightness":101}"#,
+            r#"{"brightness":-1}"#,
+            r#"{"brightness":"x"}"#,
+        ] {
             assert!(calls.answer("settings.set", bad).is_err(), "{bad}");
         }
         assert!(
@@ -1953,13 +1986,24 @@ mod tests {
                 .answer("settings.set", r#"{"theme":"light","brightness":400}"#)
                 .is_err()
         );
-        assert!(calls.settings_json().starts_with(r#"{"theme":"dark""#), "a refused set changes nothing");
+        assert!(
+            calls.settings_json().starts_with(r#"{"theme":"dark""#),
+            "a refused set changes nothing"
+        );
         let kept = calls.take_settings_to_store().unwrap();
         let mut back = Calls::new(ID);
         back.restore_settings(&kept).unwrap();
         assert_eq!(back.brightness(), 20);
-        assert_eq!(back.settings_json(), calls.settings_json(), "what was kept comes back");
-        assert_eq!(back.take_settings_to_store(), None, "restoring is not a change to keep");
+        assert_eq!(
+            back.settings_json(),
+            calls.settings_json(),
+            "what was kept comes back"
+        );
+        assert_eq!(
+            back.take_settings_to_store(),
+            None,
+            "restoring is not a change to keep"
+        );
         assert!(
             calls
                 .answer("settings.set", r#"{"keep_last":"x"}"#)
@@ -2029,8 +2073,15 @@ mod tests {
         }
         for call in ["board.journal", "board.logs.fetch", "support.logs"] {
             let answer = calls.answer(call, "{}").unwrap();
-            assert!(answer.len() <= calls.answer_max(), "{call}: {} bytes", answer.len());
-            assert!(answer.contains(r#""truncated":true"#), "{call} says it was cut");
+            assert!(
+                answer.len() <= calls.answer_max(),
+                "{call}: {} bytes",
+                answer.len()
+            );
+            assert!(
+                answer.contains(r#""truncated":true"#),
+                "{call} says it was cut"
+            );
         }
 
         // Back through the journal with `older`, to the oldest line kept: every page fits and none repeats.
@@ -2271,7 +2322,9 @@ mod tests {
         link.previous_boot_panicked(TEXT.into());
         let mut said = false;
         crate::log::for_each_after(0, usize::MAX, |line| {
-            said |= line.text.contains("previous boot panicked: panicked at src/orion.rs:42:9:");
+            said |= line
+                .text
+                .contains("previous boot panicked: panicked at src/orion.rs:42:9:");
         });
         assert!(said, "the journal says it");
 
@@ -2289,8 +2342,13 @@ mod tests {
         let (mut first, mut late) = (Vec::new(), Vec::new());
         for i in 0..800 {
             if i == 400 {
-                assert!(!first.is_empty(), "the first subscriber had the board before the late one came");
-                link.calls.answer("board.open", "").expect("board.open answers");
+                assert!(
+                    !first.is_empty(),
+                    "the first subscriber had the board before the late one came"
+                );
+                link.calls
+                    .answer("board.open", "")
+                    .expect("board.open answers");
             }
             for sent in host.pass(&mut link).1 {
                 if sent.kind() == orion_wire::kind::TOPIC_SAMPLE {
@@ -2305,11 +2363,18 @@ mod tests {
                 }
             }
         }
-        assert!(first.len() >= 2 && !late.is_empty(), "first {first:?}, late {late:?}");
+        assert!(
+            first.len() >= 2 && !late.is_empty(),
+            "first {first:?}, late {late:?}"
+        );
         for (who, samples) in [("first", &first), ("late", &late)] {
             for data in samples.iter() {
                 let text = json::member(data, "last_panic").and_then(json::as_str);
-                assert_eq!(text.as_deref(), Some(TEXT), "the {who} subscriber's sample {data}");
+                assert_eq!(
+                    text.as_deref(),
+                    Some(TEXT),
+                    "the {who} subscriber's sample {data}"
+                );
             }
         }
     }
@@ -2381,13 +2446,22 @@ mod tests {
         let store = crate::stored::MemoryStore::default();
         let mut link = OrionLink::new(ID, Some(Box::new(store.clone())));
         assert_eq!(link.calls.brightness(), 100);
-        assert!(link.calls.answer("settings.set", r#"{"brightness":20}"#).is_ok());
+        assert!(
+            link.calls
+                .answer("settings.set", r#"{"brightness":20}"#)
+                .is_ok()
+        );
         link.service(&mut Wire::default(), 10);
         assert_eq!(store.bytes(), br#"{"brightness":20}"#);
 
         let after_restart = OrionLink::new(ID, Some(Box::new(store.clone())));
         assert_eq!(after_restart.calls.brightness(), 20);
-        assert!(after_restart.calls.settings_json().contains(r#""brightness":20"#));
+        assert!(
+            after_restart
+                .calls
+                .settings_json()
+                .contains(r#""brightness":20"#)
+        );
     }
 
     #[test]
@@ -2767,7 +2841,14 @@ mod tests {
         // The host's welcome, as Orion gives it: a heartbeat of 2 s (so the board leaves a session it has not
         // heard from in 6 s), and frames longer than the board's.
         for _ in 0..50 {
-            step(uart, &mut link, &mut host, &mut registered, &mut samples, &mut results);
+            step(
+                uart,
+                &mut link,
+                &mut host,
+                &mut registered,
+                &mut samples,
+                &mut results,
+            );
         }
         let welcome = host.frame(&orion_msg_session::Welcome {
             node: "local-server".parse().expect("name"),
@@ -2780,7 +2861,14 @@ mod tests {
         });
         uart.from_host.extend(welcome);
         for _ in 0..20_000 {
-            step(uart, &mut link, &mut host, &mut registered, &mut samples, &mut results);
+            step(
+                uart,
+                &mut link,
+                &mut host,
+                &mut registered,
+                &mut samples,
+                &mut results,
+            );
             if registered == link.served.len() {
                 break;
             }
@@ -2805,7 +2893,14 @@ mod tests {
             let sent_at = uart.now;
             let mut outcome = Err("no answer".to_string());
             for _ in 0..5000 {
-                step(uart, &mut link, &mut host, &mut registered, &mut samples, &mut results);
+                step(
+                    uart,
+                    &mut link,
+                    &mut host,
+                    &mut registered,
+                    &mut samples,
+                    &mut results,
+                );
                 if let Some(at) = results.iter().position(|(id, _)| *id == call) {
                     outcome = results.remove(at).1;
                     break;
@@ -2857,7 +2952,10 @@ mod tests {
                         said.push(line.text.clone());
                     }
                 });
-                panic!("{name}: {outcome:?} after {ms} ms; lost {}; board said {said:?}", uart.lost);
+                panic!(
+                    "{name}: {outcome:?} after {ms} ms; lost {}; board said {said:?}",
+                    uart.lost
+                );
             }
             // The longest answers (a journal page of 4 KiB) take a third of a second on the line, and a pass can
             // wait on the camera for a quarter: nothing waits on the host's next frame (2 s).
@@ -2866,7 +2964,10 @@ mod tests {
         assert!(held, "the session held");
         assert_eq!(uart.lost, 0, "no byte from the host was lost");
         assert_eq!(uart.rings.stats().lost, 0);
-        assert!(uart.rings.stats().uncounted > 0, "the async FIFO's bytes were taken");
+        assert!(
+            uart.rings.stats().uncounted > 0,
+            "the async FIFO's bytes were taken"
+        );
     }
 
     /// The fault the bench found on the P4 (dev.1141): read by the receive FIFO's count alone, the last byte of each
@@ -2891,9 +2992,15 @@ mod tests {
         };
         let mut by_count = took(false);
         by_count.sort_unstable();
-        assert!(by_count[by_count.len() / 2] > 500, "held back: {by_count:?}");
+        assert!(
+            by_count[by_count.len() / 2] > 500,
+            "held back: {by_count:?}"
+        );
         let pumped = took(true);
-        assert!(pumped.iter().all(|&ms| ms < 300), "in the next pass: {pumped:?}");
+        assert!(
+            pumped.iter().all(|&ms| ms < 300),
+            "in the next pass: {pumped:?}"
+        );
     }
 
     #[test]
@@ -2902,13 +3009,20 @@ mod tests {
         calls.set_hardware_array_json(
             r##"[{"name":"led","shown":"WS2812 RGB LED","kind":"indicator","health":"ok","readings":[{"name":"rgb","value":"#4060ff"}]}]"##.to_string(),
         );
-        let hw = calls.answer("board.hardware", "{}").expect("board.hardware");
+        let hw = calls
+            .answer("board.hardware", "{}")
+            .expect("board.hardware");
         assert!(hw.contains("WS2812 RGB LED"), "{hw}");
-        let st = calls.answer("controller.status", "{}").expect("controller.status");
+        let st = calls
+            .answer("controller.status", "{}")
+            .expect("controller.status");
         assert!(st.contains("WS2812 RGB LED"), "{st}");
 
         let set = calls
-            .answer("board.action", r#"{"action":"led.set","r":12,"g":34,"b":56}"#)
+            .answer(
+                "board.action",
+                r#"{"action":"led.set","r":12,"g":34,"b":56}"#,
+            )
             .expect("led.set");
         assert!(set.contains("[12,34,56]"), "{set}");
         assert_eq!(calls.led_override, Some(Some([12, 34, 56])));
@@ -2928,23 +3042,50 @@ mod tests {
             ..ID
         });
         let list = calls.answer("board.pipeline.list", "{}").expect("list");
-        assert!(list.contains("\"available\":true") && list.contains("apriltag-live"), "{list}");
+        assert!(
+            list.contains("\"available\":true") && list.contains("apriltag-live"),
+            "{list}"
+        );
 
-        let cat = calls.answer("board.pipeline.catalog", "{}").expect("catalog");
-        assert!(cat.contains("styx.source") && cat.contains("eidos:detectors.apriltag"), "{cat}");
+        let cat = calls
+            .answer("board.pipeline.catalog", "{}")
+            .expect("catalog");
+        assert!(
+            cat.contains("styx.source") && cat.contains("eidos:detectors.apriltag"),
+            "{cat}"
+        );
 
         let act = calls
-            .answer("board.pipeline.activate", r#"{"name":"custom","family":"36h11","pyramid_level":2}"#)
+            .answer(
+                "board.pipeline.activate",
+                r#"{"name":"custom","family":"36h11","pyramid_level":2}"#,
+            )
             .expect("activate");
-        assert!(act.contains("\"graph\":\"custom\"") && act.contains("apriltag_36h11"), "{act}");
+        assert!(
+            act.contains("\"graph\":\"custom\"") && act.contains("apriltag_36h11"),
+            "{act}"
+        );
 
-        let heat = calls.answer("board.pipeline.heatmap", "{}").expect("heatmap");
-        assert!(heat.contains("\"active\":true") && heat.contains("eidos:detectors.apriltag"), "{heat}");
+        let heat = calls
+            .answer("board.pipeline.heatmap", "{}")
+            .expect("heatmap");
+        assert!(
+            heat.contains("\"active\":true") && heat.contains("eidos:detectors.apriltag"),
+            "{heat}"
+        );
 
-        let dets = calls.answer("board.pipeline.detections", "{}").expect("detections");
-        assert!(dets.contains("\"detections\":[]") && dets.contains("\"poses\":[]"), "{dets}");
+        let dets = calls
+            .answer("board.pipeline.detections", "{}")
+            .expect("detections");
+        assert!(
+            dets.contains("\"detections\":[]") && dets.contains("\"poses\":[]"),
+            "{dets}"
+        );
 
         let stop = calls.answer("board.pipeline.stop", "{}").expect("stop");
-        assert!(stop.contains("\"ok\":true") && stop.contains("\"stopped\":\"custom\""), "{stop}");
+        assert!(
+            stop.contains("\"ok\":true") && stop.contains("\"stopped\":\"custom\""),
+            "{stop}"
+        );
     }
 }

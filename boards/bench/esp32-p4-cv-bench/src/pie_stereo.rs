@@ -510,7 +510,8 @@ pub fn verify_pie_absdiff_self_test() -> bool {
     }
     for x in 0..32 {
         let idx = 8 + x;
-        let expected = (pad.0[idx - 2] + pad.0[idx - 1] + pad.0[idx] + pad.0[idx + 1] + pad.0[idx + 2]) << 3;
+        let expected =
+            (pad.0[idx - 2] + pad.0[idx - 1] + pad.0[idx] + pad.0[idx + 1] + pad.0[idx + 2]) << 3;
         if hsum.0[x] != expected {
             println!(
                 "[PIE-TEST] FAIL hsum5_shift3 x={} got={} expected={}",
@@ -619,8 +620,10 @@ impl StereoCoreScratch {
 struct SyncScratch(UnsafeCell<[StereoCoreScratch; 2]>);
 unsafe impl Sync for SyncScratch {}
 
-static STEREO_SCRATCH: SyncScratch =
-    SyncScratch(UnsafeCell::new([StereoCoreScratch::zeroed(), StereoCoreScratch::zeroed()]));
+static STEREO_SCRATCH: SyncScratch = SyncScratch(UnsafeCell::new([
+    StereoCoreScratch::zeroed(),
+    StereoCoreScratch::zeroed(),
+]));
 
 /// Fused L2MEM-resident 5x5 SAD for `(d-1, d, d+1)` computed in ONE pass over 400 MHz L2MEM tiles!
 /// Reads each `left_tile` byte once and 7 contiguous `right_tile` bytes per row (3x fewer loads,

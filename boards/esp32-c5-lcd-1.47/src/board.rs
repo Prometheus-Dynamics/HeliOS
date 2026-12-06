@@ -48,11 +48,31 @@ impl<'d> Board for C5Board<'d> {
     const STATIC_SRAM_KB: u32 = ((STATIC_SRAM_BYTES + 12 * 1024) / 1024) as u32;
     const CAN_RESTART: bool = true;
     const HARDWARE: &'static [HardwareSpec] = &[
-        HardwareSpec { name: "led", shown: "WS2812 RGB LED", kind: "indicator" },
-        HardwareSpec { name: "thermal", shown: "ESP32-C5 Die Thermal", kind: "thermal" },
-        HardwareSpec { name: "display", shown: "ST7789T 1.47\" LCD", kind: "display" },
-        HardwareSpec { name: "button", shown: "BOOT Button", kind: "gpio" },
-        HardwareSpec { name: "soc", shown: "ESP32-C5 SoC", kind: "system" },
+        HardwareSpec {
+            name: "led",
+            shown: "WS2812 RGB LED",
+            kind: "indicator",
+        },
+        HardwareSpec {
+            name: "thermal",
+            shown: "ESP32-C5 Die Thermal",
+            kind: "thermal",
+        },
+        HardwareSpec {
+            name: "display",
+            shown: "ST7789T 1.47\" LCD",
+            kind: "display",
+        },
+        HardwareSpec {
+            name: "button",
+            shown: "BOOT Button",
+            kind: "gpio",
+        },
+        HardwareSpec {
+            name: "soc",
+            shown: "ESP32-C5 SoC",
+            kind: "system",
+        },
     ];
 
     type Clock = EspClock;

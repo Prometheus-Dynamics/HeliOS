@@ -26,7 +26,6 @@ mod usb_otg_hs;
 
 use alloc::vec::Vec;
 
-use esp32p4::UART0;
 use esp_alloc::{HeapRegion, MemoryCapability};
 use esp_backtrace as _;
 use esp_hal::{
@@ -34,6 +33,7 @@ use esp_hal::{
     psram::{Psram, PsramConfig},
 };
 use esp_println::println;
+use esp32p4::UART0;
 use helios_mcu::{Clock, esp::EspClock};
 
 use crate::{
@@ -317,16 +317,16 @@ fn main() -> ! {
 
                 // Benchmark ALL key side-by-side stereo modes (both YUY2 and MJPG!)
                 let target_modes: &[(bool, u16, u16, u32)] = &[
-                    (false, 640, 240, 20),   // 2x 320x240 YUY2 @ 30fps
-                    (false, 1280, 480, 8),   // 2x 640x480 YUY2 @ 5fps
-                    (false, 1600, 600, 12),  // 2x 800x600 YUY2 @ 10fps
-                    (false, 2560, 720, 6),   // 2x 1280x720 YUY2 @ 5fps
-                    (false, 3840, 1080, 5),  // 2x 1920x1080 YUY2 @ 3fps
-                    (true, 640, 240, 25),    // 2x 320x240 MJPG @ 30fps
-                    (true, 1280, 480, 25),   // 2x 640x480 MJPG @ 30fps
-                    (true, 1600, 600, 25),   // 2x 800x600 MJPG @ 30fps
-                    (true, 2560, 720, 25),   // 2x 1280x720 MJPG @ 30fps
-                    (true, 3840, 1080, 20),  // 2x 1920x1080 MJPG @ 30fps
+                    (false, 640, 240, 20),  // 2x 320x240 YUY2 @ 30fps
+                    (false, 1280, 480, 8),  // 2x 640x480 YUY2 @ 5fps
+                    (false, 1600, 600, 12), // 2x 800x600 YUY2 @ 10fps
+                    (false, 2560, 720, 6),  // 2x 1280x720 YUY2 @ 5fps
+                    (false, 3840, 1080, 5), // 2x 1920x1080 YUY2 @ 3fps
+                    (true, 640, 240, 25),   // 2x 320x240 MJPG @ 30fps
+                    (true, 1280, 480, 25),  // 2x 640x480 MJPG @ 30fps
+                    (true, 1600, 600, 25),  // 2x 800x600 MJPG @ 30fps
+                    (true, 2560, 720, 25),  // 2x 1280x720 MJPG @ 30fps
+                    (true, 3840, 1080, 20), // 2x 1920x1080 MJPG @ 30fps
                 ];
 
                 if let Some(stream) = root_dev.uvc_streams.first() {

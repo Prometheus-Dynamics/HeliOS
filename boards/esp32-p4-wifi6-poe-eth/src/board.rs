@@ -29,10 +29,26 @@ impl<'d> Board for P4Board<'d> {
     const STATIC_PSRAM_KB: u32 = (PSRAM_STATIC_BYTES / 1024) as u32;
     const CAN_RESTART: bool = true;
     const HARDWARE: &'static [HardwareSpec] = &[
-        HardwareSpec { name: "camera", shown: "OV5647 MIPI-CSI Camera", kind: "camera" },
-        HardwareSpec { name: "thermal", shown: "ESP32-P4 Die Thermal", kind: "thermal" },
-        HardwareSpec { name: "display", shown: "JD9365DA 10.1\" MIPI-DSI", kind: "display" },
-        HardwareSpec { name: "soc", shown: "ESP32-P4 SoC", kind: "system" },
+        HardwareSpec {
+            name: "camera",
+            shown: "OV5647 MIPI-CSI Camera",
+            kind: "camera",
+        },
+        HardwareSpec {
+            name: "thermal",
+            shown: "ESP32-P4 Die Thermal",
+            kind: "thermal",
+        },
+        HardwareSpec {
+            name: "display",
+            shown: "JD9365DA 10.1\" MIPI-DSI",
+            kind: "display",
+        },
+        HardwareSpec {
+            name: "soc",
+            shown: "ESP32-P4 SoC",
+            kind: "system",
+        },
     ];
 
     type Clock = EspClock;
@@ -129,7 +145,11 @@ impl UartFifos for Uart0Fifos {
     /// The P4's receive path ends in an async FIFO the count leaves out (`boards/P4-UART.md`): a byte waits there
     /// while it is not empty.
     fn rx_uncounted(&self) -> bool {
-        uart0().afifo_status().read().rx_afifo_empty().bit_is_clear()
+        uart0()
+            .afifo_status()
+            .read()
+            .rx_afifo_empty()
+            .bit_is_clear()
     }
 
     fn rx_take(&mut self) -> u8 {
@@ -146,7 +166,9 @@ impl UartFifos for Uart0Fifos {
 
     fn tx_put(&mut self, byte: u8) {
         // SAFETY: any byte is a valid value of the FIFO's data field.
-        uart0().fifo().write(|w| unsafe { w.rxfifo_rd_byte().bits(byte) });
+        uart0()
+            .fifo()
+            .write(|w| unsafe { w.rxfifo_rd_byte().bits(byte) });
     }
 }
 
@@ -154,7 +176,9 @@ impl UartFifos for Uart0Fifos {
 fn uart0_pump() {
     critical_section::with(|_| {
         let waiting = UART0_RINGS.pump(&mut Uart0Fifos);
-        uart0().int_ena().modify(|_, w| w.txfifo_empty().bit(waiting));
+        uart0()
+            .int_ena()
+            .modify(|_, w| w.txfifo_empty().bit(waiting));
     });
 }
 
@@ -192,7 +216,10 @@ impl Uart0 {
         });
         esp_hal::interrupt::bind_handler(
             esp_hal::peripherals::Interrupt::UART0,
-            esp_hal::interrupt::InterruptHandler::new(uart0_interrupt, esp_hal::interrupt::Priority::Priority1),
+            esp_hal::interrupt::InterruptHandler::new(
+                uart0_interrupt,
+                esp_hal::interrupt::Priority::Priority1,
+            ),
         );
     }
 

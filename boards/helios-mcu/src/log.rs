@@ -167,7 +167,11 @@ fn page_of(
     let n = if forward {
         rendered.iter().take_while(|e| fits(e, &mut used)).count()
     } else {
-        rendered.iter().rev().take_while(|e| fits(e, &mut used)).count()
+        rendered
+            .iter()
+            .rev()
+            .take_while(|e| fits(e, &mut used))
+            .count()
     };
     let truncated = n < rendered.len();
     let lines = if forward {
@@ -179,17 +183,15 @@ fn page_of(
     };
     // Where this page starts: its first line, or where an empty page would have been.
     let start = lines.first().map_or_else(
-        || {
-            ask.before
-                .or(ask.after.map(|a| a + 1))
-                .unwrap_or(last + 1)
-        },
+        || ask.before.or(ask.after.map(|a| a + 1)).unwrap_or(last + 1),
         |line| line.seq,
     );
     Page {
         entries: rendered,
         older: kept.iter().any(|line| line.seq < start).then_some(start),
-        next: lines.last().map_or(start.saturating_sub(1), |line| line.seq),
+        next: lines
+            .last()
+            .map_or(start.saturating_sub(1), |line| line.seq),
         truncated,
     }
 }
@@ -279,7 +281,10 @@ mod tests {
         };
         let page = page_of(&kept, 20, ask, usize::MAX, text);
         assert_eq!(page.entries, ["line 17", "line 18", "line 19", "line 20"]);
-        assert_eq!((page.older, page.next, page.truncated), (Some(17), 20, false));
+        assert_eq!(
+            (page.older, page.next, page.truncated),
+            (Some(17), 20, false)
+        );
 
         // Back with `before`, to the oldest line kept.
         let back = PageAsk {
@@ -290,7 +295,11 @@ mod tests {
         let page = page_of(&kept, 20, back, usize::MAX, text);
         assert_eq!(page.entries.len(), 6);
         assert_eq!(page.entries[0], "line 11");
-        assert_eq!((page.older, page.next), (None, 16), "nothing is older than line 11");
+        assert_eq!(
+            (page.older, page.next),
+            (None, 16),
+            "nothing is older than line 11"
+        );
 
         // Following with `after` takes the oldest lines after it, so none is skipped.
         let follow = PageAsk {
@@ -310,7 +319,10 @@ mod tests {
         };
         let page = page_of(&kept, 20, idle, usize::MAX, text);
         assert!(page.entries.is_empty());
-        assert_eq!((page.older, page.next, page.truncated), (Some(21), 20, false));
+        assert_eq!(
+            (page.older, page.next, page.truncated),
+            (Some(21), 20, false)
+        );
     }
 
     #[test]
@@ -323,7 +335,10 @@ mod tests {
         };
         let page = page_of(&kept, 20, newest, 24, text);
         assert_eq!(page.entries, ["line 18", "line 19", "line 20"]);
-        assert_eq!((page.older, page.next, page.truncated), (Some(18), 20, true));
+        assert_eq!(
+            (page.older, page.next, page.truncated),
+            (Some(18), 20, true)
+        );
 
         let follow = PageAsk {
             after: Some(10),

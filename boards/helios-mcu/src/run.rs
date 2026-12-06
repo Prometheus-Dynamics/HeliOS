@@ -30,10 +30,10 @@ use crate::board::{Attitude, Board, HeapUse};
 use crate::camera::{Camera, FrameShape, frame_json, preview_bmp};
 #[cfg(feature = "screen")]
 use crate::dashboard::draw_chrome;
-#[cfg(all(feature = "screen", feature = "vision", feature = "camera"))]
-use crate::dashboard::{BoardCaps, draw_viewport_overlays_in_rect, viewport_rect};
 #[cfg(all(feature = "screen", feature = "vision"))]
 use crate::dashboard::draw_luma_preview_only_parallel;
+#[cfg(all(feature = "screen", feature = "vision", feature = "camera"))]
+use crate::dashboard::{BoardCaps, draw_viewport_overlays_in_rect, viewport_rect};
 #[cfg(feature = "vision")]
 use crate::node_proto::{
     NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60,

@@ -77,7 +77,10 @@ impl<F: SectorFlash> Stored<F> {
     }
 
     /// The newest valid record: its sector (0 or 1), sequence number and length. Its bytes are left in `buf`.
-    fn newest(&mut self, buf: &mut [u8; HEADER + SETTINGS_STORED_MAX]) -> Option<(u32, u32, usize)> {
+    fn newest(
+        &mut self,
+        buf: &mut [u8; HEADER + SETTINGS_STORED_MAX],
+    ) -> Option<(u32, u32, usize)> {
         let mut best: Option<(u32, u32, usize)> = None;
         for sector in 0..2 {
             let Some((seq, len)) = self.record(sector, buf) else {
@@ -94,7 +97,11 @@ impl<F: SectorFlash> Stored<F> {
     }
 
     /// The record in `sector`, if it is whole: its sequence number and length, its bytes in `buf`.
-    fn record(&mut self, sector: u32, buf: &mut [u8; HEADER + SETTINGS_STORED_MAX]) -> Option<(u32, usize)> {
+    fn record(
+        &mut self,
+        sector: u32,
+        buf: &mut [u8; HEADER + SETTINGS_STORED_MAX],
+    ) -> Option<(u32, usize)> {
         let offset = sector * F::SECTOR;
         if !self.flash.read(offset, &mut buf[..HEADER]) {
             return None;
@@ -104,7 +111,10 @@ impl<F: SectorFlash> Stored<F> {
         if magic != MAGIC || len > SETTINGS_STORED_MAX {
             return None;
         }
-        if !self.flash.read(offset + HEADER as u32, &mut buf[HEADER..HEADER + len]) {
+        if !self
+            .flash
+            .read(offset + HEADER as u32, &mut buf[HEADER..HEADER + len])
+        {
             return None;
         }
         (crc32(&buf[HEADER..HEADER + len]) == crc).then_some((seq, len))
@@ -153,7 +163,11 @@ pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     for &byte in bytes {
         crc ^= u32::from(byte);
         for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
         }
     }
     !crc
@@ -226,7 +240,11 @@ mod tests {
 
         flash.fail_after = Some(0);
         assert!(!Stored::new(&mut flash).store(b"{\"brightness\":60}"));
-        assert_eq!(load(&mut flash), b"{\"theme\":\"light\"}", "the record before stands");
+        assert_eq!(
+            load(&mut flash),
+            b"{\"theme\":\"light\"}",
+            "the record before stands"
+        );
         flash.fail_after = None;
         assert!(Stored::new(&mut flash).store(b"{}"));
         assert_eq!(load(&mut flash), b"{}");

@@ -13,7 +13,10 @@ pub const PANIC_TEXT_MAX: usize = 1024;
 /// points at itself, so past it the walk gives the same return address (`pc`) again until its buffer is full: the
 /// frames end at the first one the next repeats.
 pub fn up_to_entry<T>(frames: &[T], pc: impl Fn(&T) -> usize) -> &[T] {
-    let end = frames.windows(2).position(|w| pc(&w[0]) == pc(&w[1])).map_or(frames.len(), |i| i + 1);
+    let end = frames
+        .windows(2)
+        .position(|w| pc(&w[0]) == pc(&w[1]))
+        .map_or(frames.len(), |i| i + 1);
     &frames[..end]
 }
 
@@ -60,8 +63,9 @@ impl PanicRecord {
     /// write) is no record, and is cleared too.
     pub fn take(&mut self) -> Option<String> {
         let len = self.len as usize;
-        let whole =
-            self.magic == MAGIC && len <= PANIC_TEXT_MAX && crate::stored::crc32(&self.text[..len]) == self.crc;
+        let whole = self.magic == MAGIC
+            && len <= PANIC_TEXT_MAX
+            && crate::stored::crc32(&self.text[..len]) == self.crc;
         let text = whole.then(|| String::from(self.text()));
         self.magic = 0;
         self.len = 0;
@@ -112,7 +116,12 @@ mod tests {
     fn a_sealed_record_is_taken_once_and_memory_that_held_none_is_no_record() {
         let mut record = PanicRecord::empty();
         let mut w = record.writer();
-        write!(w, "panicked at src/orion.rs:42:9:\nsupport.panic\nbacktrace: 0x{:x}", 0x4200_1234u32).unwrap();
+        write!(
+            w,
+            "panicked at src/orion.rs:42:9:\nsupport.panic\nbacktrace: 0x{:x}",
+            0x4200_1234u32
+        )
+        .unwrap();
         w.seal();
         assert_eq!(
             record.take().as_deref(),
@@ -151,7 +160,11 @@ mod tests {
         write!(w, "é and more").unwrap();
         w.seal();
         let text = record.take().expect("a record");
-        assert_eq!(text.len(), PANIC_TEXT_MAX - 1, "the half character is left out");
+        assert_eq!(
+            text.len(),
+            PANIC_TEXT_MAX - 1,
+            "the half character is left out"
+        );
         assert!(text.chars().all(|c| c == 'x'));
     }
 }

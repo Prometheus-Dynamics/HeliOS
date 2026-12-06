@@ -17,13 +17,41 @@ struct InitCmd {
 }
 
 const ST7701S_INIT_CMDS: &[InitCmd] = &[
-    InitCmd { cmd: 0xFF, data: &[0x77, 0x01, 0x00, 0x00, 0x13], delay_ms: 0 },
-    InitCmd { cmd: 0xEF, data: &[0x08], delay_ms: 0 },
-    InitCmd { cmd: 0xFF, data: &[0x77, 0x01, 0x00, 0x00, 0x10], delay_ms: 0 },
-    InitCmd { cmd: 0xC0, data: &[0xE5, 0x02], delay_ms: 0 },
-    InitCmd { cmd: 0xC1, data: &[0x15, 0x0A], delay_ms: 0 },
-    InitCmd { cmd: 0xC2, data: &[0x07, 0x02], delay_ms: 0 },
-    InitCmd { cmd: 0xCC, data: &[0x10], delay_ms: 0 },
+    InitCmd {
+        cmd: 0xFF,
+        data: &[0x77, 0x01, 0x00, 0x00, 0x13],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xEF,
+        data: &[0x08],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xFF,
+        data: &[0x77, 0x01, 0x00, 0x00, 0x10],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xC0,
+        data: &[0xE5, 0x02],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xC1,
+        data: &[0x15, 0x0A],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xC2,
+        data: &[0x07, 0x02],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xCC,
+        data: &[0x10],
+        delay_ms: 0,
+    },
     InitCmd {
         cmd: 0xB0,
         data: &[
@@ -40,23 +68,81 @@ const ST7701S_INIT_CMDS: &[InitCmd] = &[
         ],
         delay_ms: 0,
     },
-    InitCmd { cmd: 0xFF, data: &[0x77, 0x01, 0x00, 0x00, 0x11], delay_ms: 0 },
-    InitCmd { cmd: 0xB0, data: &[0x4D], delay_ms: 0 },
-    InitCmd { cmd: 0xB1, data: &[0x37], delay_ms: 0 },
-    InitCmd { cmd: 0xB2, data: &[0x87], delay_ms: 0 },
-    InitCmd { cmd: 0xB3, data: &[0x80], delay_ms: 0 },
-    InitCmd { cmd: 0xB5, data: &[0x4A], delay_ms: 0 },
-    InitCmd { cmd: 0xB7, data: &[0x85], delay_ms: 0 },
-    InitCmd { cmd: 0xB8, data: &[0x21], delay_ms: 0 },
-    InitCmd { cmd: 0xB9, data: &[0x00, 0x13], delay_ms: 0 },
-    InitCmd { cmd: 0xC0, data: &[0x09], delay_ms: 0 },
-    InitCmd { cmd: 0xC1, data: &[0x78], delay_ms: 0 },
-    InitCmd { cmd: 0xC2, data: &[0x78], delay_ms: 0 },
-    InitCmd { cmd: 0xD0, data: &[0x88], delay_ms: 0 },
-    InitCmd { cmd: 0xE0, data: &[0x80, 0x00, 0x02], delay_ms: 100 },
+    InitCmd {
+        cmd: 0xFF,
+        data: &[0x77, 0x01, 0x00, 0x00, 0x11],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xB0,
+        data: &[0x4D],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xB1,
+        data: &[0x37],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xB2,
+        data: &[0x87],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xB3,
+        data: &[0x80],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xB5,
+        data: &[0x4A],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xB7,
+        data: &[0x85],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xB8,
+        data: &[0x21],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xB9,
+        data: &[0x00, 0x13],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xC0,
+        data: &[0x09],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xC1,
+        data: &[0x78],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xC2,
+        data: &[0x78],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xD0,
+        data: &[0x88],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xE0,
+        data: &[0x80, 0x00, 0x02],
+        delay_ms: 100,
+    },
     InitCmd {
         cmd: 0xE1,
-        data: &[0x0F, 0xA0, 0x00, 0x00, 0x10, 0xA0, 0x00, 0x00, 0x00, 0x60, 0x60],
+        data: &[
+            0x0F, 0xA0, 0x00, 0x00, 0x10, 0xA0, 0x00, 0x00, 0x00, 0x60, 0x60,
+        ],
         delay_ms: 0,
     },
     InitCmd {
@@ -66,8 +152,16 @@ const ST7701S_INIT_CMDS: &[InitCmd] = &[
         ],
         delay_ms: 0,
     },
-    InitCmd { cmd: 0xE3, data: &[0x00, 0x00, 0x33, 0x33], delay_ms: 0 },
-    InitCmd { cmd: 0xE4, data: &[0x44, 0x44], delay_ms: 0 },
+    InitCmd {
+        cmd: 0xE3,
+        data: &[0x00, 0x00, 0x33, 0x33],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xE4,
+        data: &[0x44, 0x44],
+        delay_ms: 0,
+    },
     InitCmd {
         cmd: 0xE5,
         data: &[
@@ -76,8 +170,16 @@ const ST7701S_INIT_CMDS: &[InitCmd] = &[
         ],
         delay_ms: 0,
     },
-    InitCmd { cmd: 0xE6, data: &[0x00, 0x00, 0x33, 0x33], delay_ms: 0 },
-    InitCmd { cmd: 0xE7, data: &[0x44, 0x44], delay_ms: 0 },
+    InitCmd {
+        cmd: 0xE6,
+        data: &[0x00, 0x00, 0x33, 0x33],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xE7,
+        data: &[0x44, 0x44],
+        delay_ms: 0,
+    },
     InitCmd {
         cmd: 0xE8,
         data: &[
@@ -86,7 +188,11 @@ const ST7701S_INIT_CMDS: &[InitCmd] = &[
         ],
         delay_ms: 0,
     },
-    InitCmd { cmd: 0xEB, data: &[0x02, 0x00, 0x4E, 0x4E, 0xEE, 0x44, 0x00], delay_ms: 0 },
+    InitCmd {
+        cmd: 0xEB,
+        data: &[0x02, 0x00, 0x4E, 0x4E, 0xEE, 0x44, 0x00],
+        delay_ms: 0,
+    },
     InitCmd {
         cmd: 0xED,
         data: &[
@@ -95,19 +201,71 @@ const ST7701S_INIT_CMDS: &[InitCmd] = &[
         ],
         delay_ms: 0,
     },
-    InitCmd { cmd: 0xEF, data: &[0x08, 0x08, 0x08, 0x40, 0x3F, 0x64], delay_ms: 0 },
-    InitCmd { cmd: 0xFF, data: &[0x77, 0x01, 0x00, 0x00, 0x13], delay_ms: 0 },
-    InitCmd { cmd: 0xE8, data: &[0x00, 0x0E], delay_ms: 0 },
-    InitCmd { cmd: 0xFF, data: &[0x77, 0x01, 0x00, 0x00, 0x00], delay_ms: 0 },
-    InitCmd { cmd: 0x11, data: &[], delay_ms: 120 }, // SLPOUT
-    InitCmd { cmd: 0xFF, data: &[0x77, 0x01, 0x00, 0x00, 0x13], delay_ms: 0 },
-    InitCmd { cmd: 0xE8, data: &[0x00, 0x0C], delay_ms: 10 },
-    InitCmd { cmd: 0xE8, data: &[0x00, 0x00], delay_ms: 0 },
-    InitCmd { cmd: 0xFF, data: &[0x77, 0x01, 0x00, 0x00, 0x00], delay_ms: 0 },
-    InitCmd { cmd: 0x3A, data: &[0x55], delay_ms: 0 }, // COLMOD = 16-bit RGB565
-    InitCmd { cmd: 0x36, data: &[0x00], delay_ms: 0 }, // MADCTL = RGB normal
-    InitCmd { cmd: 0x35, data: &[0x00], delay_ms: 0 }, // TEON
-    InitCmd { cmd: 0x29, data: &[], delay_ms: 20 },    // DISPON
+    InitCmd {
+        cmd: 0xEF,
+        data: &[0x08, 0x08, 0x08, 0x40, 0x3F, 0x64],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xFF,
+        data: &[0x77, 0x01, 0x00, 0x00, 0x13],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xE8,
+        data: &[0x00, 0x0E],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xFF,
+        data: &[0x77, 0x01, 0x00, 0x00, 0x00],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0x11,
+        data: &[],
+        delay_ms: 120,
+    }, // SLPOUT
+    InitCmd {
+        cmd: 0xFF,
+        data: &[0x77, 0x01, 0x00, 0x00, 0x13],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xE8,
+        data: &[0x00, 0x0C],
+        delay_ms: 10,
+    },
+    InitCmd {
+        cmd: 0xE8,
+        data: &[0x00, 0x00],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0xFF,
+        data: &[0x77, 0x01, 0x00, 0x00, 0x00],
+        delay_ms: 0,
+    },
+    InitCmd {
+        cmd: 0x3A,
+        data: &[0x55],
+        delay_ms: 0,
+    }, // COLMOD = 16-bit RGB565
+    InitCmd {
+        cmd: 0x36,
+        data: &[0x00],
+        delay_ms: 0,
+    }, // MADCTL = RGB normal
+    InitCmd {
+        cmd: 0x35,
+        data: &[0x00],
+        delay_ms: 0,
+    }, // TEON
+    InitCmd {
+        cmd: 0x29,
+        data: &[],
+        delay_ms: 20,
+    }, // DISPON
 ];
 
 fn write_word_9bit<SCK: OutputPin, SDA: OutputPin, D: DelayNs>(

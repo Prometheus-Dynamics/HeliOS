@@ -330,36 +330,6 @@ impl PipelineBridge {
         tag_size_m: f64,
         socket: &str,
     ) -> Result<ActivePipeline, String> {
-        let canonical_family = normalize_family(family);
-        let cam_lit = camera_lit(&self.calibrations, socket);
-        let ext_lit =
-            crate::calibration::mount(&self.calibrations, &crate::calibration::stream_of(socket))
-                .and_then(|transform| crate::calibration::extrinsics_lit(&transform));
-        let graph_json = match graph_name {
-            MAPPING_3D_GRAPH_NAME => build_mapping_3d_graph_json(
-                socket,
-                &canonical_family,
-                tracked,
-                pyramid_level,
-                tag_size_m,
-                cam_lit,
-                ext_lit,
-            )?,
-            STEREO_DEPTH_GRAPH_NAME => {
-                let (left_sock, right_sock) = discover_styx_stereo_sockets(socket)?;
-                build_stereo_depth_graph_json(&left_sock, &right_sock, cam_lit)?
-            }
-            _ => build_apriltag_graph_json(
-                socket,
-                &canonical_family,
-                tracked,
-                pyramid_level,
-                tag_size_m,
-                cam_lit,
-                ext_lit,
-            )?,
-        };
-
         if let Some(prev) = inner.active.take()
             && let Some(c) = inner.client.as_ref()
         {
@@ -367,6 +337,40 @@ impl PipelineBridge {
         }
 
         let client = self.ensure_client(inner)?;
+        let fuse_sensors = host_has_plugin(client, "lemnos-daedalus-source");
+
+        let canonical_family = normalize_family(family);
+        let cam_lit = camera_lit(&self.calibrations, socket);
+        let ext_lit =
+            crate::calibration::mount(&self.calibrations, &crate::calibration::stream_of(socket))
+                .and_then(|transform| crate::calibration::extrinsics_lit(&transform));
+        let graph_json = match graph_name {
+            MAPPING_3D_GRAPH_NAME => build_mapping_3d_graph_json_with_sensors(
+                socket,
+                &canonical_family,
+                tracked,
+                pyramid_level,
+                tag_size_m,
+                cam_lit,
+                ext_lit,
+                fuse_sensors,
+            )?,
+            STEREO_DEPTH_GRAPH_NAME => {
+                let (left_sock, right_sock) = discover_styx_stereo_sockets(socket)?;
+                build_stereo_depth_graph_json(&left_sock, &right_sock, cam_lit)?
+            }
+            _ => build_apriltag_graph_json_with_sensors(
+                socket,
+                &canonical_family,
+                tracked,
+                pyramid_level,
+                tag_size_m,
+                cam_lit,
+                ext_lit,
+                fuse_sensors,
+            )?,
+        };
+
         let diags = client
             .put_graph(graph_name, &graph_json)
             .map_err(|e| format!("daedalusd put_graph failed: {e}"))?;
@@ -1167,6 +1171,45 @@ fn default_known_tags_lit(tag_size_m: f64) -> Lit {
     )
 }
 
+const LEMNOS_DAEMON_SOCKET: &str = "/run/lemnos/lemnosd.sock";
+
+fn host_has_plugin(client: &Client, plugin_name: &str) -> bool {
+    let Ok(insp) = client.inspect(InspectTarget::Host) else {
+        return false;
+    };
+    let host_json = djson::inspection(&insp);
+    host_json
+        .get("plugins")
+        .and_then(Value::as_array)
+        .is_some_and(|arr| arr.iter().any(|p| p.as_str() == Some(plugin_name)))
+}
+
+fn lemnos_sensor_nodes() -> (NodeDoc, NodeDoc, NodeDoc) {
+    let mut imu = NodeDoc::new("lemnos.imu");
+    imu.label = Some("IMU Sensor".to_owned());
+    imu.consts.insert(
+        "socket".to_owned(),
+        Lit::Str(LEMNOS_DAEMON_SOCKET.to_owned()),
+    );
+    imu.consts
+        .insert("device".to_owned(), Lit::Str("imu".to_owned()));
+
+    let mut orientation = NodeDoc::new("lemnos.orientation");
+    orientation.label = Some("IMU Orientation".to_owned());
+    orientation.consts.insert(
+        "socket".to_owned(),
+        Lit::Str(LEMNOS_DAEMON_SOCKET.to_owned()),
+    );
+    orientation
+        .consts
+        .insert("device".to_owned(), Lit::Str("orientation".to_owned()));
+
+    let mut fuse = NodeDoc::new("eidos:localization.imu_fuse");
+    fuse.label = Some("IMU Pose Fusion".to_owned());
+    (imu, orientation, fuse)
+}
+
+#[allow(dead_code)]
 pub fn build_apriltag_graph_json(
     socket: &str,
     family: &str,
@@ -1175,6 +1218,29 @@ pub fn build_apriltag_graph_json(
     tag_size_m: f64,
     camera: Lit,
     extrinsics: Option<Lit>,
+) -> Result<String, String> {
+    build_apriltag_graph_json_with_sensors(
+        socket,
+        family,
+        tracked,
+        pyramid_level,
+        tag_size_m,
+        camera,
+        extrinsics,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_apriltag_graph_json_with_sensors(
+    socket: &str,
+    family: &str,
+    tracked: bool,
+    pyramid_level: u8,
+    tag_size_m: f64,
+    camera: Lit,
+    extrinsics: Option<Lit>,
+    fuse_sensors: bool,
 ) -> Result<String, String> {
     let mut host = NodeDoc::new("host");
     host.kind = NodeKindDoc::HostBridge;
@@ -1231,77 +1297,59 @@ pub fn build_apriltag_graph_json(
     let mut exporter = NodeDoc::new("eidos:export.apriltag_json");
     exporter.label = Some("AprilTag JSON".to_owned());
 
-    let edges = vec![
-        EdgeDoc {
-            from: PortRefDoc {
-                node: 1,
-                port: "frame".to_owned(),
-            },
-            to: PortRefDoc {
-                node: 2,
-                port: "frame".to_owned(),
-            },
-            policy: EdgePolicyDoc::LatestOnly,
+    let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
+        from: PortRefDoc {
+            node: from_node,
+            port: from_port.to_owned(),
         },
-        EdgeDoc {
-            from: PortRefDoc {
-                node: 2,
-                port: "detections".to_owned(),
-            },
-            to: PortRefDoc {
-                node: 3,
-                port: "detections".to_owned(),
-            },
-            policy: EdgePolicyDoc::LatestOnly,
+        to: PortRefDoc {
+            node: to_node,
+            port: to_port.to_owned(),
         },
-        EdgeDoc {
-            from: PortRefDoc {
-                node: 2,
-                port: "detections".to_owned(),
-            },
-            to: PortRefDoc {
-                node: 4,
-                port: "detections".to_owned(),
-            },
-            policy: EdgePolicyDoc::LatestOnly,
-        },
-        EdgeDoc {
-            from: PortRefDoc {
-                node: 2,
-                port: "poses".to_owned(),
-            },
-            to: PortRefDoc {
-                node: 4,
-                port: "poses".to_owned(),
-            },
-            policy: EdgePolicyDoc::LatestOnly,
-        },
-        EdgeDoc {
-            from: PortRefDoc {
-                node: 3,
-                port: "camera_pose".to_owned(),
-            },
-            to: PortRefDoc {
-                node: 4,
-                port: "camera_pose".to_owned(),
-            },
-            policy: EdgePolicyDoc::LatestOnly,
-        },
-        EdgeDoc {
-            from: PortRefDoc {
-                node: 4,
-                port: "json".to_owned(),
-            },
-            to: PortRefDoc {
-                node: 0,
-                port: "apriltag_json".to_owned(),
-            },
-            policy: EdgePolicyDoc::LatestOnly,
-        },
-    ];
+        policy: EdgePolicyDoc::LatestOnly,
+    };
+
+    let (nodes, edges) = if fuse_sensors {
+        let (imu, orientation, fuse) = lemnos_sensor_nodes();
+        // 0: host, 1: source, 2: detector, 3: localizer, 4: imu, 5: orientation, 6: fuse, 7: exporter
+        let nodes = vec![
+            host,
+            source,
+            detector,
+            localizer,
+            imu,
+            orientation,
+            fuse,
+            exporter,
+        ];
+        let edges = vec![
+            edge(1, "frame", 2, "frame"),
+            edge(2, "detections", 3, "detections"),
+            edge(3, "camera_pose", 6, "camera_pose"),
+            edge(4, "sample", 6, "imu"),
+            edge(5, "sample", 6, "orientation"),
+            edge(2, "detections", 7, "detections"),
+            edge(2, "poses", 7, "poses"),
+            edge(6, "fused_pose", 7, "camera_pose"),
+            edge(6, "status", 7, "fusion_status"),
+            edge(7, "json", 0, "apriltag_json"),
+        ];
+        (nodes, edges)
+    } else {
+        let nodes = vec![host, source, detector, localizer, exporter];
+        let edges = vec![
+            edge(1, "frame", 2, "frame"),
+            edge(2, "detections", 3, "detections"),
+            edge(2, "detections", 4, "detections"),
+            edge(2, "poses", 4, "poses"),
+            edge(3, "camera_pose", 4, "camera_pose"),
+            edge(4, "json", 0, "apriltag_json"),
+        ];
+        (nodes, edges)
+    };
 
     let body = GraphBody {
-        nodes: vec![host, source, detector, localizer, exporter],
+        nodes,
         edges,
         groups: Vec::new(),
     };
@@ -1352,6 +1400,7 @@ fn discover_styx_stereo_sockets(primary: &str) -> Result<(String, String), Strin
 /// `styx.source -> eidos:detectors.apriltag_pose -> eidos:aruco.multi_tag_pose -> apriltag_json`
 /// plus `eidos:mapping.live_map -> eidos:export.map_json -> map_json`
 /// and `eidos:dense.map -> eidos:export.depth_json -> depth_json`.
+#[allow(dead_code)]
 pub fn build_mapping_3d_graph_json(
     socket: &str,
     family: &str,
@@ -1360,6 +1409,29 @@ pub fn build_mapping_3d_graph_json(
     tag_size_m: f64,
     camera: Lit,
     extrinsics: Option<Lit>,
+) -> Result<String, String> {
+    build_mapping_3d_graph_json_with_sensors(
+        socket,
+        family,
+        tracked,
+        pyramid_level,
+        tag_size_m,
+        camera,
+        extrinsics,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_mapping_3d_graph_json_with_sensors(
+    socket: &str,
+    family: &str,
+    tracked: bool,
+    pyramid_level: u8,
+    tag_size_m: f64,
+    camera: Lit,
+    extrinsics: Option<Lit>,
+    fuse_sensors: bool,
 ) -> Result<String, String> {
     let mut host = NodeDoc::new("host");
     host.kind = NodeKindDoc::HostBridge;
@@ -1439,9 +1511,10 @@ pub fn build_mapping_3d_graph_json(
     depth_export.label = Some("Depth Cloud JSON".to_owned());
     depth_export.consts.insert("camera".to_owned(), camera);
 
-    // Node indices:
+    // Base node indices:
     // 0: host, 1: source, 2: detector, 3: localizer, 4: mapper, 5: dense,
     // 6: tag_export, 7: map_export, 8: depth_export
+    // With fuse_sensors: 9: imu, 10: orientation, 11: fuse
     let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
         from: PortRefDoc {
             node: from_node,
@@ -1454,7 +1527,18 @@ pub fn build_mapping_3d_graph_json(
         policy: EdgePolicyDoc::LatestOnly,
     };
 
-    let edges = vec![
+    let mut nodes = vec![
+        host,
+        source,
+        detector,
+        localizer,
+        mapper,
+        dense,
+        tag_export,
+        map_export,
+        depth_export,
+    ];
+    let mut edges = vec![
         edge(1, "frame", 2, "frame"),
         edge(1, "frame", 4, "frame"),
         edge(1, "frame", 5, "frame"),
@@ -1462,7 +1546,6 @@ pub fn build_mapping_3d_graph_json(
         edge(2, "detections", 4, "detections"),
         edge(2, "detections", 6, "detections"),
         edge(2, "poses", 6, "poses"),
-        edge(3, "camera_pose", 6, "camera_pose"),
         edge(4, "pose", 5, "pose"),
         edge(4, "pose", 7, "pose"),
         edge(4, "snapshot", 7, "snapshot"),
@@ -1473,19 +1556,22 @@ pub fn build_mapping_3d_graph_json(
         edge(7, "json", 0, "map_json"),
         edge(8, "json", 0, "depth_json"),
     ];
+    if fuse_sensors {
+        let (imu, orientation, fuse) = lemnos_sensor_nodes();
+        nodes.push(imu);
+        nodes.push(orientation);
+        nodes.push(fuse);
+        edges.push(edge(3, "camera_pose", 11, "camera_pose"));
+        edges.push(edge(9, "sample", 11, "imu"));
+        edges.push(edge(10, "sample", 11, "orientation"));
+        edges.push(edge(11, "fused_pose", 6, "camera_pose"));
+        edges.push(edge(11, "status", 6, "fusion_status"));
+    } else {
+        edges.push(edge(3, "camera_pose", 6, "camera_pose"));
+    }
 
     let body = GraphBody {
-        nodes: vec![
-            host,
-            source,
-            detector,
-            localizer,
-            mapper,
-            dense,
-            tag_export,
-            map_export,
-            depth_export,
-        ],
+        nodes,
         edges,
         groups: Vec::new(),
     };
@@ -1661,6 +1747,45 @@ mod tests {
         assert_eq!(stereo_doc.graph.nodes[1].id, "styx.stereo_source");
         assert_eq!(stereo_doc.graph.nodes[2].id, "eidos:depth.stereo");
         assert_eq!(stereo_doc.graph.nodes[3].id, "eidos:export.depth_json");
+
+        let fused_json = build_apriltag_graph_json_with_sensors(
+            "/run/styx/cameras/cam0.isp1.sock",
+            "apriltag_36h11",
+            true,
+            1,
+            0.1651,
+            default_camera_lit("/run/styx/cameras/cam0.isp1.sock"),
+            None,
+            true,
+        )
+        .expect("sensor-fused apriltag graph json");
+        let fused_doc = GraphDoc::parse(&fused_json).expect("valid fused apriltag GraphDoc");
+        assert_eq!(fused_doc.graph.nodes.len(), 8);
+        assert_eq!(fused_doc.graph.nodes[4].id, "lemnos.imu");
+        assert_eq!(fused_doc.graph.nodes[5].id, "lemnos.orientation");
+        assert_eq!(fused_doc.graph.nodes[6].id, "eidos:localization.imu_fuse");
+        assert_eq!(fused_doc.graph.nodes[7].id, "eidos:export.apriltag_json");
+
+        let fused_map_json = build_mapping_3d_graph_json_with_sensors(
+            "/run/styx/cameras/cam0.isp1.sock",
+            "apriltag_36h11",
+            true,
+            1,
+            0.1651,
+            default_camera_lit("/run/styx/cameras/cam0.isp1.sock"),
+            None,
+            true,
+        )
+        .expect("sensor-fused mapping-3d graph json");
+        let fused_map_doc =
+            GraphDoc::parse(&fused_map_json).expect("valid fused mapping-3d GraphDoc");
+        assert_eq!(fused_map_doc.graph.nodes.len(), 12);
+        assert_eq!(fused_map_doc.graph.nodes[9].id, "lemnos.imu");
+        assert_eq!(fused_map_doc.graph.nodes[10].id, "lemnos.orientation");
+        assert_eq!(
+            fused_map_doc.graph.nodes[11].id,
+            "eidos:localization.imu_fuse"
+        );
     }
 
     #[test]

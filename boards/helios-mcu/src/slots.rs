@@ -164,7 +164,9 @@ pub fn image(store: &mut dyn SlotStore, slot: Slot) -> Option<Image> {
     let version = if u32::from_le_bytes([head[32], head[33], head[34], head[35]]) == 0xABCD_5432 {
         let field = &head[48..80];
         let end = field.iter().position(|b| *b == 0).unwrap_or(field.len());
-        core::str::from_utf8(&field[..end]).unwrap_or("").to_string()
+        core::str::from_utf8(&field[..end])
+            .unwrap_or("")
+            .to_string()
     } else {
         String::new()
     };
@@ -195,7 +197,8 @@ pub struct Install {
 impl Install {
     /// Starts an install of an image of `total` bytes whose SHA-256 is `sha256` (hex) into the slot not running.
     pub fn begin(layout: &Layout, total: u64, sha256: &str) -> Result<Self, String> {
-        let digest = hex32(sha256).ok_or("`sha256` is the bundle image's SHA-256, 64 hex digits")?;
+        let digest =
+            hex32(sha256).ok_or("`sha256` is the bundle image's SHA-256, 64 hex digits")?;
         let app = u64::from(layout.app_offset());
         let target = 1 - layout.running;
         let room = u64::from(layout.slots[target].len);
@@ -241,11 +244,17 @@ impl Install {
     /// refused and changes nothing.
     pub fn fits(&self, offset: u64, len: usize) -> Result<(), String> {
         if offset != u64::from(self.next) {
-            return Err(format!("a chunk at {offset}, but the next is at {}", self.next));
+            return Err(format!(
+                "a chunk at {offset}, but the next is at {}",
+                self.next
+            ));
         }
         let end = offset + len as u64;
         if end > u64::from(self.total) {
-            return Err(format!("a chunk to {end}, past the image's {} bytes", self.total));
+            return Err(format!(
+                "a chunk to {end}, past the image's {} bytes",
+                self.total
+            ));
         }
         Ok(())
     }
@@ -356,7 +365,11 @@ pub fn slots_json(store: &mut dyn SlotStore, layout: &Layout) -> String {
     out.push_str(",\"previous\":");
     json::push_str(
         &mut out,
-        if layout.selected != layout.running { NAMES[layout.running] } else { "" },
+        if layout.selected != layout.running {
+            NAMES[layout.running]
+        } else {
+            ""
+        },
     );
     out.push_str(",\"trial_slot\":");
     json::push_str(&mut out, trial);
@@ -476,8 +489,14 @@ pub mod tests {
                 layout: Layout {
                     table: table(),
                     slots: [
-                        Slot { offset: 0x2_0000, len: 0x1E_0000 },
-                        Slot { offset: 0x20_0000, len: 0x1E_0000 },
+                        Slot {
+                            offset: 0x2_0000,
+                            len: 0x1E_0000,
+                        },
+                        Slot {
+                            offset: 0x20_0000,
+                            len: 0x1E_0000,
+                        },
                     ],
                     running: 0,
                     selected: 0,
@@ -596,12 +615,24 @@ pub mod tests {
         assert_eq!(send(&mut flash, &bundle, 3_000), Ok(Step::Done));
         assert_eq!(flash.booted_on_trial, Some(1));
         let b = flash.layout.slots[1].offset as usize;
-        assert_eq!(&flash.bytes[b..b + 100_003], &bundle[0x2_0000..], "the app, from the image's 0x20000");
-        assert!(flash.bytes[b + 100_003..b + 0x1_9000].iter().all(|x| *x == 0xFF), "the rest erased");
+        assert_eq!(
+            &flash.bytes[b..b + 100_003],
+            &bundle[0x2_0000..],
+            "the app, from the image's 0x20000"
+        );
+        assert!(
+            flash.bytes[b + 100_003..b + 0x1_9000]
+                .iter()
+                .all(|x| *x == 0xFF),
+            "the rest erased"
+        );
         let layout = flash.layout.clone();
         assert_eq!(
             image(&mut flash, layout.slots[1]),
-            Some(Image { chip_id: 23, version: "0.1.0-next.1156".into() })
+            Some(Image {
+                chip_id: 23,
+                version: "0.1.0-next.1156".into()
+            })
         );
         let json = slots_json(&mut flash, &layout);
         assert!(json.contains("\"trial_slot\":\"b\""), "{json}");
@@ -614,12 +645,21 @@ pub mod tests {
         let layout = flash.layout().unwrap();
         let image = merged(&table(), 23, "v", 10_000);
         let mut install = Install::begin(&layout, image.len() as u64, &sha(&image)).unwrap();
-        assert_eq!(install.take(&mut flash, &layout, 0, &image[..4096]), Ok(Step::Next(4096)));
-        let skipped = install.take(&mut flash, &layout, 8192, &image[8192..12288]).unwrap_err();
+        assert_eq!(
+            install.take(&mut flash, &layout, 0, &image[..4096]),
+            Ok(Step::Next(4096))
+        );
+        let skipped = install
+            .take(&mut flash, &layout, 8192, &image[8192..12288])
+            .unwrap_err();
         assert!(skipped.contains("the next is at 4096"), "{skipped}");
-        let again = install.take(&mut flash, &layout, 0, &image[..4096]).unwrap_err();
+        let again = install
+            .take(&mut flash, &layout, 0, &image[..4096])
+            .unwrap_err();
         assert!(again.contains("the next is at 4096"), "{again}");
-        let past = install.take(&mut flash, &layout, 4096, &vec![0; image.len()]).unwrap_err();
+        let past = install
+            .take(&mut flash, &layout, 4096, &vec![0; image.len()])
+            .unwrap_err();
         assert!(past.contains("past the image"), "{past}");
         assert_eq!(install.next(), 4096, "nothing taken");
         assert_eq!(flash.booted_on_trial, None);
@@ -630,7 +670,8 @@ pub mod tests {
         let mut flash = FakeFlash::new();
         let image = merged(&table(), 23, "v", 9_000);
         let layout = flash.layout().unwrap();
-        let mut install = Install::begin(&layout, image.len() as u64, &sha(b"another image")).unwrap();
+        let mut install =
+            Install::begin(&layout, image.len() as u64, &sha(b"another image")).unwrap();
         let wrong = install.take(&mut flash, &layout, 0, &image).unwrap_err();
         assert!(wrong.contains("SHA-256"), "{wrong}");
 
@@ -645,9 +686,24 @@ pub mod tests {
         assert_eq!(flash.booted_on_trial, None);
         assert_eq!(flash.layout.selected, 0);
 
-        assert!(Install::begin(&layout, 0x1_0000, &sha(b"")).err().unwrap().contains("no app"));
-        assert!(Install::begin(&layout, 0x30_0000, &sha(b"")).err().unwrap().contains("over slot b"));
-        assert!(Install::begin(&layout, 0x3_0000, "abc").err().unwrap().contains("64 hex"));
+        assert!(
+            Install::begin(&layout, 0x1_0000, &sha(b""))
+                .err()
+                .unwrap()
+                .contains("no app")
+        );
+        assert!(
+            Install::begin(&layout, 0x30_0000, &sha(b""))
+                .err()
+                .unwrap()
+                .contains("over slot b")
+        );
+        assert!(
+            Install::begin(&layout, 0x3_0000, "abc")
+                .err()
+                .unwrap()
+                .contains("64 hex")
+        );
     }
 
     #[test]
@@ -661,7 +717,11 @@ pub mod tests {
         let cut = send(&mut flash, &image, 4096).unwrap_err();
         assert!(cut.contains("write to slot b failed"), "{cut}");
         assert_eq!(flash.booted_on_trial, None, "otadata untouched");
-        assert_eq!(&flash.bytes[0x2_0000..0x20_0000], &before[..], "the running slot untouched");
+        assert_eq!(
+            &flash.bytes[0x2_0000..0x20_0000],
+            &before[..],
+            "the running slot untouched"
+        );
         flash.fail_after = None;
         assert_eq!(send(&mut flash, &image, 4096), Ok(Step::Done));
         assert_eq!(flash.booted_on_trial, Some(1));
@@ -671,9 +731,16 @@ pub mod tests {
         const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
         let mut out = String::new();
         for group in bytes.chunks(3) {
-            let n = group.iter().enumerate().fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+            let n = group
+                .iter()
+                .enumerate()
+                .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
             for i in 0..4 {
-                out.push(if i <= group.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+                out.push(if i <= group.len() {
+                    ABC[(n >> (18 - 6 * i) & 63) as usize] as char
+                } else {
+                    '='
+                });
             }
         }
         out
@@ -687,12 +754,26 @@ pub mod tests {
         assert_eq!(flash.reboot(), AtBoot::Kept, "a kept image boots as it is");
         let bundle = merged(&table(), 23, "0.1.0-next.1156", 60_000);
         assert_eq!(send(&mut flash, &bundle, 3_072), Ok(Step::Done));
-        assert_eq!(flash.reboot(), AtBoot::Trial, "the first boot of `b` puts it on trial");
-        assert_eq!((flash.layout.running, flash.layout.trial), (1, Trial::OnTrial));
+        assert_eq!(
+            flash.reboot(),
+            AtBoot::Trial,
+            "the first boot of `b` puts it on trial"
+        );
+        assert_eq!(
+            (flash.layout.running, flash.layout.trial),
+            (1, Trial::OnTrial)
+        );
         // It panics (or hangs until the watchdog resets it): the boot after finds it still on trial.
         assert_eq!(flash.reboot(), AtBoot::Back(0), "the second boot goes back");
         assert_eq!(flash.failed, Some(1), "`b`'s entry is marked failed");
-        assert_eq!((flash.layout.running, flash.layout.selected, flash.layout.trial), (0, 0, Trial::Kept));
+        assert_eq!(
+            (
+                flash.layout.running,
+                flash.layout.selected,
+                flash.layout.trial
+            ),
+            (0, 0, Trial::Kept)
+        );
         assert_eq!(flash.reboot(), AtBoot::Kept, "and stays on `a`");
         assert_eq!(flash.layout.running, 0);
     }
@@ -705,7 +786,11 @@ pub mod tests {
         assert_eq!(send(&mut flash, &bundle, 3_072), Ok(Step::Done));
         assert_eq!(flash.reboot(), AtBoot::Trial);
         assert!(flash.confirm(), "board.slots.confirm");
-        assert_eq!(flash.reboot(), AtBoot::Kept, "a confirmed slot boots as it is");
+        assert_eq!(
+            flash.reboot(),
+            AtBoot::Kept,
+            "a confirmed slot boots as it is"
+        );
         assert_eq!((flash.layout.running, flash.layout.trial), (1, Trial::Kept));
 
         // A slot on trial whose slot before holds nothing (erased) cannot go back: it stays, kept, not a loop of
@@ -726,7 +811,10 @@ pub mod tests {
         for n in [0, 1, 2, 3, 4, 200, 256] {
             let text = encode(&bytes[..n]);
             assert_eq!(base64_decode(&text).as_deref(), Some(&bytes[..n]), "{n}");
-            assert_eq!(base64_decode(text.trim_end_matches('=')).as_deref(), Some(&bytes[..n]));
+            assert_eq!(
+                base64_decode(text.trim_end_matches('=')).as_deref(),
+                Some(&bytes[..n])
+            );
         }
         assert_eq!(base64_decode("a"), None);
         assert_eq!(base64_decode("ab!d"), None);

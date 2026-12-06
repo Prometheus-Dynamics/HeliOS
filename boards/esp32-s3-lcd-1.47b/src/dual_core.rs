@@ -75,7 +75,10 @@ fn core1_worker_loop() {
             let dst_len = *MAILBOX.dst_len.get();
             func(env, y0, y1, dst, dst_len);
         }
-        let dt = Instant::now().duration_since_epoch().as_micros().saturating_sub(t0) as u32;
+        let dt = Instant::now()
+            .duration_since_epoch()
+            .as_micros()
+            .saturating_sub(t0) as u32;
         CORE1_BUSY_US.fetch_add(dt, Ordering::Relaxed);
         MAILBOX.state.store(STATE_DONE, Ordering::Release);
     }
