@@ -9,7 +9,7 @@ description = "ZERO 3E slot board: the Lemnos board file (U-Boot record), the ge
 
 [sources.lemnos]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "c8e13d9c4242e7188305044c09dfab395198fff5"  # Lemnos next, round 12 (coordinator, 2026-12-05); before: 67152c12
+ref = "4f28859eeb3e47d771563c3b22faccb24d5675f0"  # Lemnos next, round 12 (coordinator, 2026-12-05); before: 67152c12
 
 # The image lemnos-ctl is built in, and the generator runs in (the same as lemnos-ctl's own component).
 # The Rust release the generator tool is built with (Gaia 08e71181): rustc, cargo and std, pinned by the lock. The tool

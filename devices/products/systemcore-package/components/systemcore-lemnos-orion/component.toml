@@ -5,7 +5,7 @@ description = "Lemnos Orion telemetry bridge (/usr/bin/lemnos-orion) for SystemC
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "c8e13d9c4242e7188305044c09dfab395198fff5"  # Lemnos next, round 12 (coordinator, 2026-12-05); before: 67152c12
+ref = "4f28859eeb3e47d771563c3b22faccb24d5675f0"  # Lemnos next, round 12 (coordinator, 2026-12-05); before: 67152c12
 
 [sources.toolchain]
 rust = "1.100.1"
