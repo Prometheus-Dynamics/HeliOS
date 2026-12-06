@@ -33,9 +33,9 @@ mod spi_dma_impl {
         spi::master::{SpiDma, SpiDmaTransfer},
     };
 
-    /// 8-descriptor GDMA TX chain (`<= 32,736 B` in one Hardware SPI2 DMA transaction — covers
-    /// an entire `172x90` `30,960 B` viewport band without chunking or extra FB RAM).
-    pub const SPI_DMA_DESCS: usize = 8;
+    /// 12-descriptor GDMA TX chain (`<= 49,104 B` in one Hardware SPI2 DMA transaction — covers
+    /// an entire `172x120` `41,280 B` 1:1 preview band in a single non-blocking async DMA burst).
+    pub const SPI_DMA_DESCS: usize = 12;
     pub const SPI_DMA_MAX_BYTES: usize = SPI_DMA_DESCS * 4092;
 
     /// Zero-copy DMA descriptor chain over a contiguous row band in a static framebuffer.

@@ -1,51 +1,44 @@
 //! The Waveshare ESP32-S3-LCD-1.47B as the HeliOS core sees it: its facts and the drivers `main` brought up.
 
 use embedded_hal::delay::DelayNs;
-use embedded_hal_bus::spi::{ExclusiveDevice, NoDelay};
 use esp_alloc::MemoryCapability;
 use esp_hal::{
     Blocking,
     delay::Delay,
-    gpio::{Input, Output},
+    gpio::Input,
     i2c::master::I2c,
-    spi::master::Spi,
 };
-use helios_mcu::esp::PwmBacklight;
+use helios_mcu::esp::{PwmBacklight, St7789DmaBlitter};
 use helios_mcu::{
     Attitude, Board, HeapUse, Screen,
     dashboard::{BoardCaps, PixelOrder},
     esp::{EspClock, UsbSerialJtag, Ws2812Rmt},
 };
-use lemnos_contract_display::Window;
 use lemnos_driver_orientation::fusion::ComplementaryFixed;
 use lemnos_driver_qmi8658::Qmi8658;
-use lemnos_driver_st7789::St7789;
 use lemnos_driver_ws2812::Rgbw;
-use lemnos_hal::SpiCommandBus;
 
 use crate::pins::{LCD_HEIGHT, LCD_WIDTH};
-use crate::{FB_STRIDE, PSRAM_HEAP_BYTES, PSRAM_STATIC_BYTES, PSRAM_TOTAL_KB, SRAM_HEAP_BYTES};
+use crate::{PSRAM_HEAP_BYTES, PSRAM_TOTAL_KB, SRAM_HEAP_BYTES, STATIC_SRAM_BYTES};
 
-/// The panel's bus: SPI2 with its CS line, and the DC line.
-pub type PanelBus<'d> =
-    SpiCommandBus<ExclusiveDevice<Spi<'d, Blocking>, Output<'d>, NoDelay>, Output<'d>>;
-
-/// The ST7789T on SPI2, its framebuffer and its backlight on GPIO46 (dimmed by the LEDC's PWM). The framebuffer is in PSRAM, which the SPI
-/// DMA blitter does not read, so the CPU sends the rows and a send is done when it returns.
+/// The ST7789T on SPI2 with Hardware GDMA (`DMA_CH0`), its internal-SRAM framebuffer, and its
+/// backlight on GPIO46 (dimmed by LEDC PWM).
 pub struct S3Screen<'d> {
-    display: St7789<PanelBus<'d>>,
+    blitter: St7789DmaBlitter<'d>,
     fb: &'static mut [u8],
     backlight: PwmBacklight,
-    failed_sends: u32,
 }
 
 impl<'d> S3Screen<'d> {
-    pub fn new(display: St7789<PanelBus<'d>>, fb: &'static mut [u8], backlight: PwmBacklight) -> Self {
+    pub fn new(
+        blitter: St7789DmaBlitter<'d>,
+        fb: &'static mut [u8],
+        backlight: PwmBacklight,
+    ) -> Self {
         Self {
-            display,
+            blitter,
             fb,
             backlight,
-            failed_sends: 0,
         }
     }
 }
@@ -56,32 +49,16 @@ impl Screen for S3Screen<'_> {
     }
 
     fn blit_rows_sync(&mut self, y0: usize, y1: usize) {
-        let y1 = y1.min(usize::from(LCD_HEIGHT));
-        if y1 <= y0 {
-            return;
-        }
-        let window = Window::new(0, y0 as u16, LCD_WIDTH, (y1 - y0) as u16);
-        if self
-            .display
-            .blit_window_strided(window, self.fb, FB_STRIDE)
-            .is_err()
-        {
-            // The first failure and every 1024th after it, so a broken panel is seen without flooding the log.
-            if self.failed_sends.is_multiple_of(1024) {
-                helios_mcu::log!(
-                    "WARNING: ST7789 send of rows {y0}..{y1} failed ({} so far)",
-                    self.failed_sends + 1
-                );
-            }
-            self.failed_sends = self.failed_sends.wrapping_add(1);
-        }
+        self.blitter.blit_rows_sync(self.fb, y0, y1);
     }
 
     fn present(&mut self, y0: usize, y1: usize) {
-        self.blit_rows_sync(y0, y1);
+        self.blitter.start_rows_async(self.fb, y0, y1);
     }
 
-    fn wait_pending(&mut self) {}
+    fn wait_pending(&mut self) {
+        self.blitter.wait_pending();
+    }
 
     fn set_backlight(&mut self, level: u8) {
         self.backlight.set(level);
@@ -114,10 +91,10 @@ impl<'d> Board for S3Board<'d> {
         psram_total_kb: PSRAM_TOTAL_KB,
         target_budget_us: 33_333,
     };
-    // The dashboard's SRAM is the internal heap: the static buffers are in PSRAM.
-    const STATIC_SRAM_KB: u32 = 0;
+    // Static FB + scene live in fast internal SRAM for zero-copy SPI2 GDMA and low-latency detection.
+    const STATIC_SRAM_KB: u32 = (STATIC_SRAM_BYTES / 1024) as u32;
     const CAN_RESTART: bool = true;
-    const STATIC_PSRAM_KB: u32 = (PSRAM_STATIC_BYTES / 1024) as u32;
+    const STATIC_PSRAM_KB: u32 = 0;
 
     type Clock = EspClock;
     type Screen = S3Screen<'d>;

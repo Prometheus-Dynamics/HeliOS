@@ -19,14 +19,19 @@ mod dual_core;
 mod pins;
 
 use alloc::boxed::Box;
+use core::{
+    cell::UnsafeCell,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use eidos_aruco::dictionaries::DICT_APRILTAG_16H5;
-use embedded_hal_bus::spi::ExclusiveDevice;
+use embedded_hal::spi::{Operation, SpiBus, SpiDevice};
 use esp_alloc::{HeapRegion, MemoryCapability};
 use esp_backtrace as _;
 use esp_hal::{
     clock::CpuClock,
     delay::Delay,
+    dma::{DmaDescriptor, DmaRxBuf, DmaTxBuf, aligned::DmaAlignedMut},
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     i2c::master::{Config as I2cConfig, I2c},
     peripherals::LPWR,
@@ -40,7 +45,7 @@ use esp_hal::{
 };
 use helios_mcu::{
     Memory, Modules, Vision,
-    esp::{EspClock, UsbSerialJtag, Ws2812Rmt},
+    esp::{EspClock, SPI_DMA_DESCS, St7789DmaBlitter, UsbSerialJtag, Ws2812Rmt},
     vision::LiveTagRunner,
 };
 use lemnos_contract_display::{Display, Result as LemnosResult};
@@ -58,28 +63,82 @@ use crate::pins::{
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// Internal SRAM heap (192 KiB, leaving room for Core 0's stack and Core 1's 16 KiB one).
-const SRAM_HEAP_BYTES: usize = 192 * 1024;
+/// Internal SRAM heap (68 KiB in `.bss`, keeping total `.bss` under the 232 KiB cap while
+/// holding static SRAM FB + scene + Core 1 stack; large allocations spill into the 4 MiB OPI PSRAM heap).
+const SRAM_HEAP_BYTES: usize = 68 * 1024;
 /// The heap in OPI PSRAM (4 MiB).
 const PSRAM_HEAP_BYTES: usize = 4 * 1024 * 1024;
 const PSRAM_TOTAL_KB: u32 = 8192;
 
-/// Framebuffer geometry (`172 * 320 * 2 = 110,080 B`, a multiple of 64).
+/// Framebuffer geometry (`172 * 320 * 2 = 110,080 B` in fast internal SRAM for zero-copy SPI2 GDMA).
 const FB_STRIDE: usize = (LCD_WIDTH as usize) * 2;
 const FB_BYTES: usize = FB_STRIDE * (LCD_HEIGHT as usize);
-
-/// The scene: the startup benchmarks' frames up to 1080p (`1920 * 1080 = 2,073,600 B`, a multiple of 64), then
-/// the live frame and the pipeline's buffers.
-const SCENE_BYTES: usize = 1920 * 1080;
 
 /// Live moving-tag detection resolution.
 const LIVE_W: usize = 160;
 const LIVE_H: usize = 120;
 const LIVE_CELL_PX: usize = 5;
-const _: () = assert!(Memory::scene_bytes(LIVE_W, LIVE_H) <= SCENE_BYTES);
+const SCENE_BYTES: usize = Memory::scene_bytes(LIVE_W, LIVE_H);
+const STATIC_SRAM_BYTES: usize = FB_BYTES + SCENE_BYTES;
 
-/// The static buffers carved out of PSRAM (`2,183,680 B`; with the heap `6,377,984 B` of the 8 MiB).
-const PSRAM_STATIC_BYTES: usize = FB_BYTES + SCENE_BYTES;
+#[repr(align(16))]
+struct SyncBuf<const N: usize>(UnsafeCell<[u8; N]>);
+unsafe impl<const N: usize> Sync for SyncBuf<N> {}
+
+static FB_BUF: SyncBuf<FB_BYTES> = SyncBuf(UnsafeCell::new([0u8; FB_BYTES]));
+static SCENE_BUF: SyncBuf<SCENE_BYTES> = SyncBuf(UnsafeCell::new([0u8; SCENE_BYTES]));
+static BUFS_TAKEN: AtomicBool = AtomicBool::new(false);
+
+fn take_static_buffers() -> (&'static mut [u8], Memory) {
+    assert!(
+        !BUFS_TAKEN.swap(true, Ordering::AcqRel),
+        "static buffers already claimed"
+    );
+    // SAFETY: guarded by `BUFS_TAKEN`, executed once on Core 0 before Core 1 starts.
+    unsafe {
+        (
+            core::slice::from_raw_parts_mut(FB_BUF.0.get().cast::<u8>(), FB_BYTES),
+            Memory {
+                scene: core::slice::from_raw_parts_mut(SCENE_BUF.0.get().cast::<u8>(), SCENE_BYTES),
+            },
+        )
+    }
+}
+
+/// Borrowed `SpiDevice` adapter for one-time `St7789::init` so `Spi`, `CS`, and `DC` remain
+/// owned for zero-copy Hardware SPI2 GDMA overlapped viewport transfers afterwards.
+struct BorrowedSpiDev<'a, S, CS> {
+    spi: &'a mut S,
+    cs: &'a mut CS,
+}
+
+impl<S: SpiBus<u8>, CS: embedded_hal::digital::OutputPin> embedded_hal::spi::ErrorType
+    for BorrowedSpiDev<'_, S, CS>
+{
+    type Error = S::Error;
+}
+
+impl<S: SpiBus<u8>, CS: embedded_hal::digital::OutputPin> SpiDevice for BorrowedSpiDev<'_, S, CS> {
+    fn transaction(&mut self, operations: &mut [Operation<'_, u8>]) -> Result<(), Self::Error> {
+        let _ = self.cs.set_low();
+        let mut res = Ok(());
+        for op in operations {
+            res = match op {
+                Operation::Read(buf) => self.spi.read(buf),
+                Operation::Write(buf) => self.spi.write(buf),
+                Operation::Transfer(read, write) => self.spi.transfer(read, write),
+                Operation::TransferInPlace(buf) => self.spi.transfer_in_place(buf),
+                Operation::DelayNs(_) => Ok(()),
+            };
+            if res.is_err() {
+                break;
+            }
+        }
+        let _ = self.spi.flush();
+        let _ = self.cs.set_high();
+        res
+    }
+}
 
 /// Applies Waveshare's ST7789T 1.47" glass-specific porch, VCOM, power, and gamma
 /// registers on top of Lemnos's generic ST7789 init sequence.
@@ -116,14 +175,17 @@ fn apply_waveshare_glass_tuning<B: CommandBus>(display: &mut St7789<B>) -> Lemno
 
 #[inline(never)]
 fn alloc_live_runner() -> Box<LiveTagRunner> {
-    Box::new(LiveTagRunner::new(
-        &DICT_APRILTAG_16H5,
-        LIVE_W,
-        LIVE_H,
-        LIVE_CELL_PX,
-        [0, 7],
-        true,
-    ))
+    Box::new(
+        LiveTagRunner::new(
+            &DICT_APRILTAG_16H5,
+            LIVE_W,
+            LIVE_H,
+            LIVE_CELL_PX,
+            [0, 7],
+            true,
+        )
+        .with_discovery_slices(6),
+    )
 }
 
 /// Brings the QMI8658 up at 0x6B, else at 0x6A; `None` when neither answers.
@@ -166,18 +228,13 @@ fn main() -> ! {
     // 1. Map the 8 MB octal PSRAM before Core 1 starts, so the cache and MMU setup runs on one core.
     let psram = Psram::new(peripherals.PSRAM, PsramConfig::default());
     let (psram_ptr, psram_len) = psram.raw_parts();
-    let min_needed = PSRAM_STATIC_BYTES + PSRAM_HEAP_BYTES;
     assert!(
-        psram_len >= min_needed,
-        "8 MB OPI PSRAM required (got {psram_len} B, need {min_needed} B)"
+        psram_len >= PSRAM_HEAP_BYTES,
+        "8 MB OPI PSRAM required (got {psram_len} B, need {PSRAM_HEAP_BYTES} B)"
     );
-    // SAFETY: `psram` lives for the rest of `main` (which never returns), and every carved slice is
-    // 64-byte-aligned and disjoint inside `psram_ptr..psram_ptr + psram_len`.
-    let psram_buf: &'static mut [u8] =
-        unsafe { core::slice::from_raw_parts_mut(psram_ptr, psram_len) };
-    let (fb, rest) = psram_buf.split_at_mut(FB_BYTES);
-    let (scene, rest) = rest.split_at_mut(SCENE_BYTES);
-    let (psram_heap, _) = rest.split_at_mut(PSRAM_HEAP_BYTES);
+    // SAFETY: `psram` lives for the rest of `main` (which never returns).
+    let psram_heap: &'static mut [u8] =
+        unsafe { core::slice::from_raw_parts_mut(psram_ptr, PSRAM_HEAP_BYTES) };
     // SAFETY: `psram_heap` is a disjoint `'static` slice of mapped PSRAM.
     unsafe {
         esp_alloc::HEAP.add_region(HeapRegion::new(
@@ -186,7 +243,7 @@ fn main() -> ! {
             MemoryCapability::External.into(),
         ));
     }
-    let mem = Memory { scene };
+    let (fb, mem) = take_static_buffers();
 
     // 2. Core 1 (APP_CPU) takes half of each of Eidos's band runs.
     let exec = DualCoreExecutor::start(peripherals.CPU_CTRL);
@@ -228,17 +285,17 @@ fn main() -> ! {
         None => helios_mcu::log!("WARNING: QMI8658 not found on I2C0 (GPIO47/48)"),
     }
 
-    // 5. ST7789T on SPI2; the backlight (GPIO46) stays off until the dashboard's first paint.
+    // 5. ST7789T on SPI2 with Hardware GDMA (`DMA_CH0`); backlight stays off until first paint.
     let backlight = helios_mcu::esp::PwmBacklight::new(peripherals.LEDC, peripherals.GPIO46, false)
         .expect("the LEDC takes the backlight's timer and channel");
-    let lcd_cs = Output::new(peripherals.GPIO42, Level::High, OutputConfig::default());
-    let lcd_dc = Output::new(peripherals.GPIO41, Level::High, OutputConfig::default());
+    let mut lcd_cs = Output::new(peripherals.GPIO42, Level::High, OutputConfig::default());
+    let mut lcd_dc = Output::new(peripherals.GPIO41, Level::High, OutputConfig::default());
     let mut lcd_rst = Output::new(peripherals.GPIO39, Level::High, OutputConfig::default());
     let boot_btn = Input::new(
         peripherals.GPIO0,
         InputConfig::default().with_pull(Pull::Up),
     );
-    let spi = Spi::new(
+    let mut spi = Spi::new(
         peripherals.SPI2,
         SpiConfig::default()
             .with_frequency(Rate::from_mhz(LCD_SPI_FREQ_MHZ))
@@ -247,29 +304,64 @@ fn main() -> ! {
     .expect("SPI2 config valid")
     .with_sck(peripherals.GPIO40)
     .with_mosi(peripherals.GPIO45);
-    let spi_dev = ExclusiveDevice::new_no_delay(spi, lcd_cs).expect("CS pin init failed");
     let panel_cfg = PanelConfig::new(LCD_WIDTH, LCD_HEIGHT)
         .with_offset(LCD_X_OFFSET, LCD_Y_OFFSET)
         .with_color_order(ColorOrder::Rgb)
         .with_invert(true)
         .with_rotation(Rotation::Deg0);
-    let mut display = St7789::new(SpiCommandBus::new(spi_dev, lcd_dc), panel_cfg)
-        .expect("ST7789 panel config invalid");
-    display
-        .hard_reset(&mut lcd_rst, &mut delay)
-        .expect("ST7789T hard reset failed");
-    display.init(&mut delay).expect("ST7789T init failed");
-    apply_waveshare_glass_tuning(&mut display).expect("Waveshare ST7789T glass tuning failed");
-    let info = display.info().expect("Display::info failed");
-    helios_mcu::log!(
-        "Lemnos ST7789T ready ({}x{}, {:?})",
-        info.width, info.height, info.format
+    {
+        let spi_dev = BorrowedSpiDev {
+            spi: &mut spi,
+            cs: &mut lcd_cs,
+        };
+        let mut display = St7789::new(SpiCommandBus::new(spi_dev, &mut lcd_dc), panel_cfg)
+            .expect("ST7789 panel config invalid");
+        display
+            .hard_reset(&mut lcd_rst, &mut delay)
+            .expect("ST7789T hard reset failed");
+        display.init(&mut delay).expect("ST7789T init failed");
+        apply_waveshare_glass_tuning(&mut display).expect("Waveshare ST7789T glass tuning failed");
+        let info = display.info().expect("Display::info failed");
+        helios_mcu::log!(
+            "Lemnos ST7789T ready ({}x{}, {:?}) | SPI2 GDMA overlap @ {} MHz",
+            info.width, info.height, info.format, LCD_SPI_FREQ_MHZ
+        );
+    }
+
+    let (rx_buf, rx_descs, tx_buf, tx_descs) = esp_hal::dma_buffers!(64);
+    let dma_rx_buf = DmaRxBuf::new(
+        DmaAlignedMut::new(rx_descs).expect("rx descs aligned"),
+        DmaAlignedMut::new(rx_buf).expect("rx buf aligned"),
+    )
+    .expect("64B SPI DMA rx buf");
+    let dma_tx_buf = DmaTxBuf::new(
+        DmaAlignedMut::new(tx_descs).expect("tx descs aligned"),
+        DmaAlignedMut::new(tx_buf).expect("tx buf aligned"),
+    )
+    .expect("64B SPI DMA tx buf");
+    let spi = spi
+        .with_dma(peripherals.DMA_CH0)
+        .with_buffers(dma_rx_buf, dma_tx_buf);
+
+    static mut SPI_DMA_DESC_ARR: [DmaDescriptor; SPI_DMA_DESCS] =
+        [DmaDescriptor::EMPTY; SPI_DMA_DESCS];
+    // SAFETY: `main` runs once; exclusive `&'static mut` ownership of the TX descriptor chain.
+    let spi_descs = unsafe { &mut *core::ptr::addr_of_mut!(SPI_DMA_DESC_ARR) };
+    let blitter = St7789DmaBlitter::new(
+        spi,
+        Some(lcd_cs),
+        lcd_dc,
+        spi_descs,
+        LCD_WIDTH,
+        LCD_HEIGHT,
+        LCD_X_OFFSET,
+        LCD_Y_OFFSET,
     );
 
     // The settings a user chose, kept across a restart in the image's `nvs` partition.
     let (settings, slots) = helios_mcu::esp::board_flash(flash);
     let mut board = S3Board {
-        screen: S3Screen::new(display, fb, backlight),
+        screen: S3Screen::new(blitter, fb, backlight),
         led,
         imu,
         fusion: ComplementaryFixed::default(),
