@@ -236,14 +236,16 @@ fn run_clip_replay(exec: &DualCoreExecutor<'_>, scene: &'static mut [u8]) -> &'s
 fn main() -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
-    // The firmware slot's trial, first thing after a reset (helios_mcu::esp::boot): a slot that started its trial
-    // before and was not confirmed goes back to the slot before it now; one starting its trial arms the watchdog.
-    // The other core is parked while the flash is written.
-    let flash = helios_mcu::esp::boot(helios_mcu::esp::FlashStorage::new(peripherals.FLASH).multicore_auto_park());
 
     // The internal SRAM heap; the 4 MiB PSRAM heap is added once PSRAM is mapped.
     esp_alloc::heap_allocator!(size: SRAM_HEAP_PRIMARY_BYTES);
     esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: SRAM_HEAP_RECLAIMED_BYTES);
+
+    // The firmware slot's trial, first thing once the heap is up (helios_mcu::esp::boot reads the partition table
+    // into it; before the heap it panicked at every boot, dev.1158): a slot that started its trial before and was
+    // not confirmed goes back to the slot before it now; one starting its trial arms the watchdog.
+    // The other core is parked while the flash is written.
+    let flash = helios_mcu::esp::boot(helios_mcu::esp::FlashStorage::new(peripherals.FLASH).multicore_auto_park());
 
     let mut delay = Delay::new();
     helios_mcu::log!(

@@ -172,25 +172,11 @@ start=$SECONDS
 t0_ns=$(date +%s%N)
 "$gaia" build "${args[@]}" ${build_only[@]+"${build_only[@]}"} || die "FAILED products/$pname after $((SECONDS - start)) s (Gaia's words are above)"
 echo "build-product: built products/$pname ($((SECONDS - start)) s)"
-# This build's own run record. The product's newest finished record is not this build when another session built it
-# after this one started (2026-11-29: `gaia show` read such a record, which had no raze-base.boot). The record is the
-# one that started at or after t0_ns, with the newest end; the outputs and the checks below read it, not `gaia show`.
+# This build's own run record (gaia_run_record, scripts/version-rule.sh: `gaia show` once read another session's,
+# which had no raze-base.boot); the outputs and the checks below read it, not `gaia show`.
 if [[ -z $until_step ]]; then
-  run_rec=$(python3 -I - "$product" "$(dirname "$GAIA_STORE")/runs" "$t0_ns" <<'PY'
-import glob, json, os, sys
-product, runs, t0 = sys.argv[1], sys.argv[2], int(sys.argv[3])
-recs = []
-for f in glob.glob(os.path.join(runs, "*.json")):
-    try: r = json.load(open(f))
-    except (OSError, ValueError): continue
-    if os.path.realpath(r.get("product", "")) == os.path.realpath(product) and r.get("start_ns", 0) >= t0:
-        recs.append((r.get("end_ns", 0), f, r))
-if not recs: sys.exit(f"no run record of {product} started at or after this build in {runs}")
-_, rec, run = max(recs)
-if run.get("outcome") != "done": sys.exit(f"{rec}: this build's run record is not finished: {run.get('outcome')}")
-print(rec)
-PY
-  ) || die "FAILED products/$pname: this build's run record was not found (above)"
+  run_rec=$(gaia_run_record "$product" "$(dirname "$GAIA_STORE")/runs" "$t0_ns") \
+    || die "FAILED products/$pname: this build's run record was not found (above)"
   echo "build-product: this build's run record: $run_rec"
 fi
 
@@ -358,6 +344,12 @@ for o in $outputs; do
   done
   echo "build-product: $o: no bench-only call (${bench_only[*]})"
 done
+# Each firmware image boots (scripts/check-boot-qemu.sh): Espressif's QEMU runs the merged image past the slot trial
+# step with no panic. dev.1158's images panicked at every boot on the boards, and nothing had booted one.
+if [[ -z $until_step ]] && grep -qE '(^| )[^ ]+\.image( |$)' <<<"$outputs"; then
+  "$repo/scripts/check-boot-qemu.sh" "$run_rec" "$GAIA_STORE" \
+    || die "FAILED products/$pname: a firmware image does not boot (above)"
+fi
 # The version clients read is this build's (scripts/check-built-version.sh): each firmware image, each package that
 # holds helios-api, and the slot root when it holds helios-api. The SystemCore's helios-api said its crate's
 # version (dev.1147, 2026-12-05), so no client could tell which build ran.

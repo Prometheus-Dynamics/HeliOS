@@ -197,13 +197,15 @@ fn alloc_live_runner() -> Box<LiveTagRunner> {
 fn main() -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
-    // The firmware slot's trial, first thing after a reset (helios_mcu::esp::boot): a slot that started its trial
-    // before and was not confirmed goes back to the slot before it now; one starting its trial arms the watchdog.
-    let flash = helios_mcu::esp::boot(helios_mcu::esp::FlashStorage::new(peripherals.FLASH));
 
     // 168 KiB internal SRAM heap (104 KiB main DRAM + 64 KiB bootloader-reclaimed `dram2_seg`).
     esp_alloc::heap_allocator!(size: HEAP_DRAM_BYTES);
     esp_alloc::heap_allocator!(#[ram(reclaimed)] size: HEAP_RECLAIMED_BYTES);
+
+    // The firmware slot's trial, first thing once the heap is up (helios_mcu::esp::boot reads the partition table
+    // into it; before the heap it panicked at every boot, dev.1158): a slot that started its trial before and was
+    // not confirmed goes back to the slot before it now; one starting its trial arms the watchdog.
+    let flash = helios_mcu::esp::boot(helios_mcu::esp::FlashStorage::new(peripherals.FLASH));
 
     helios_mcu::log!(
         "esp32-c5-lcd-1.47 boot (240 MHz RV32IMAC, 384 KiB SRAM, {}x{} ST7789V3 @ {} MHz SPI | FB={}B R8={}B heap={}B)",

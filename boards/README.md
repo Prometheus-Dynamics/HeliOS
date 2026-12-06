@@ -74,9 +74,12 @@ restarts. A cut install leaves the running slot and `otadata` as they were.
 The trial: the first boot of the new slot puts it on trial and arms the RTC watchdog (30 s), which the link's loop
 feeds; `board.slots.confirm` keeps the slot. A boot that finds the slot still on trial (the firmware panicked, hung
 until the watchdog reset it, or was restarted before a confirm) marks it failed and restarts into the slot before.
-`board.slots.rollback` goes back at once. The step runs first thing after `esp_hal::init` (`helios_mcu::esp::boot`), so
-the window a failed firmware is not caught in is what runs before it: the bootloader and `esp_hal::init`. A firmware
-that never reaches its `main` is not caught; one that reaches it and fails at any later point is.
+`board.slots.rollback` goes back at once. The step runs first thing once the heap is up (`helios_mcu::esp::boot`; it
+reads the partition table into the heap, and run before it, it panicked at every boot: dev.1158), so the window a failed
+firmware is not caught in is what runs before it: the bootloader, `esp_hal::init` and the heap's setup. A firmware that
+never gets that far is not caught; one that fails at any later point is. Each built image is booted in QEMU by the
+boards lane (`scripts/check-boot-qemu.sh`) to its first line after the step, so an image that cannot get that far is
+red before a board sees it.
 
 ## Dependencies
 

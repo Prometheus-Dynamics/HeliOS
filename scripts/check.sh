@@ -154,8 +154,18 @@ mcu_budgets() {
   [[ -z $only || $only == helios-mcu ]] || args+=(--until "helios-$only::manifest")
   export GAIA_STORE=${GAIA_STORE:-$(helios_cache_root)/gaia-store}
   mkdir -p "$GAIA_STORE"
+  local t0_ns rec
+  t0_ns=$(date +%s%N)
   run "$GAIA" build "$product" --recipes "$recipes" --tool "python=$(command -v python3)" --jobs "$CARGO_BUILD_JOBS" \
     "${args[@]}" || die "helios-mcu's release builds are over a budget of devices/products/helios-mcu/product.toml, or did not build (Gaia's words are above)"
+  # Each image boots (scripts/check-boot-qemu.sh): dev.1158 passed this lane and panicked at every boot on the boards.
+  # A run up to one board's manifest holds no image output; the whole product's run boots all five.
+  if [[ -n $only && $only != helios-mcu ]]; then
+    echo "check: helios-$only's image is booted by the whole lane (scripts/check.sh boards), not by a one-board run"
+    return 0
+  fi
+  rec=$(gaia_run_record "$product" "$(dirname "$GAIA_STORE")/runs" "$t0_ns") || die "helios-mcu's run record was not found (above)"
+  run "$repo/scripts/check-boot-qemu.sh" "$rec" "$GAIA_STORE" || die "a helios-mcu image does not boot in QEMU (above)"
 }
 
 lanes=("$@")

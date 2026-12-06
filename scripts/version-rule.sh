@@ -91,3 +91,22 @@ slot_settings_args() {  # <product.toml> <version> -> one token per line
   slot=$(slot_id_for "$pname" "$version")
   printf '%s\n' --setting "$image.version=$version" --setting "$image.slot=$slot"
 }
+
+# A build's own Gaia run record: the product's record that started at or after t0 (ns), with the newest end, finished.
+# The product's newest record is not this build when another session built it after this one started (2026-11-29).
+gaia_run_record() {  # <product.toml> <runs dir> <t0 ns> -> the record's path
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import glob, json, os, sys
+product, runs, t0 = sys.argv[1], sys.argv[2], int(sys.argv[3])
+recs = []
+for f in glob.glob(os.path.join(runs, "*.json")):
+    try: r = json.load(open(f))
+    except (OSError, ValueError): continue
+    if os.path.realpath(r.get("product", "")) == os.path.realpath(product) and r.get("start_ns", 0) >= t0:
+        recs.append((r.get("end_ns", 0), f, r))
+if not recs: sys.exit(f"no run record of {product} started at or after this build in {runs}")
+_, rec, run = max(recs)
+if run.get("outcome") != "done": sys.exit(f"{rec}: this build's run record is not finished: {run.get('outcome')}")
+print(rec)
+PY
+}

@@ -729,12 +729,14 @@ mod flash_impl {
         Rtc::new(unsafe { esp_hal::peripherals::RTC_TIMER::steal() }).rwdt
     }
 
-    /// The trial's step at boot ([`slots::boot_step`]), with nothing but the flash: a board calls it first thing
-    /// after `esp_hal::init` (which turns every watchdog off) and before any driver. A slot booting on trial for
-    /// the first time is put on trial with the RTC watchdog armed, which the link's loop feeds; a slot that boots
-    /// still on trial was never confirmed (it panicked, hung, or was reset first), so it is marked failed and the
-    /// chip restarts in the slot before. What runs before this (the bootloader and `esp_hal::init`) is the window a
-    /// failed image is not caught in (boards/README.md). An image without A/B slots passes straight through.
+    /// The trial's step at boot ([`slots::boot_step`]), with nothing but the flash and the heap: a board calls it
+    /// first thing once its heap is set up (the step reads the partition table into the heap; called before, it
+    /// panicked at every boot, dev.1158), after `esp_hal::init` (which turns every watchdog off) and before any
+    /// driver. A slot booting on trial for the first time is put on trial with the RTC watchdog armed, which the
+    /// link's loop feeds; a slot that boots still on trial was never confirmed (it panicked, hung, or was reset
+    /// first), so it is marked failed and the chip restarts in the slot before. What runs before this (the
+    /// bootloader, `esp_hal::init` and the heap's setup) is the window a failed image is not caught in
+    /// (boards/README.md). An image without A/B slots passes straight through.
     pub fn boot(flash: FlashStorage<'static>) -> FlashStorage<'static> {
         let shared: Shared = Rc::new(RefCell::new(flash));
         let step = slots::boot_step(&mut EspSlots { flash: shared.clone() });
