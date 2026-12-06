@@ -8,7 +8,7 @@ description = "Orion for the bcm2712 flasher: orion-bin as comm core and node lo
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "8046956e79ec0079f6424feb007e01d9d12c0b68"  # Orion next, round 12 (coordinator, 2026-12-05); before: 8437b6ad
+ref = "b7bda39afa819940c78fb565c7c3973f78f524dc"  # Orion next, round 12 (coordinator, 2026-12-05); before: 8437b6ad
 
 # The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
 # lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).
@@ -34,7 +34,7 @@ profile = "service"
 cc = "/src/scripts/zigcc"
 # ORION_REV: the source revision the binary says ("rev <sha>" in orion/version and --version; Orion I167), the
 # 40-hex [sources.src] ref above; check-devices refuses any other value, so a pin move cannot leave it behind.
-env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=8046956e79ec0079f6424feb007e01d9d12c0b68"
+env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=b7bda39afa819940c78fb565c7c3973f78f524dc"
 
 [[install]]
 from = "bin/orion"

@@ -6,7 +6,7 @@ description = "Lemnos pure-userspace hardware daemon (/usr/bin/lemnosd) for Syst
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "320433ce8b002c780aede949fd2c3c440158d950"  # Lemnos next, round 12 (coordinator, 2026-12-05); before: 67152c12
+ref = "5c5e36348ed22441befbef6c341d7613e1df6510"  # Lemnos next, round 12 (coordinator, 2026-12-05); before: 67152c12
 
 [sources.toolchain]
 rust = "1.100.1"

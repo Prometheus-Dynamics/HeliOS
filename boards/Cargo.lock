@@ -87,9 +87,9 @@ checksum = "95832e849adfb21180ccb6826a99da14e5d266ae5c2e668e1602cf234f153797"
 
 [[package]]
 name = "byteorder"
-version = "1.5.0"
+version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
+checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "cfg-if"
@@ -149,12 +149,12 @@ dependencies = [
 [[package]]
 name = "daedalus-abi"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=520c49b7510c73eadb5e7160f24ff46e783b3380#520c49b7510c73eadb5e7160f24ff46e783b3380"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d55204f83a99a28a579f3a2ac611f71fe37e92c8#d55204f83a99a28a579f3a2ac611f71fe37e92c8"
 
 [[package]]
 name = "daedalus-cpu"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=520c49b7510c73eadb5e7160f24ff46e783b3380#520c49b7510c73eadb5e7160f24ff46e783b3380"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d55204f83a99a28a579f3a2ac611f71fe37e92c8#d55204f83a99a28a579f3a2ac611f71fe37e92c8"
 dependencies = [
  "daedalus-abi",
  "daedalus-plan",
@@ -166,12 +166,12 @@ dependencies = [
 [[package]]
 name = "daedalus-plan"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=520c49b7510c73eadb5e7160f24ff46e783b3380#520c49b7510c73eadb5e7160f24ff46e783b3380"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d55204f83a99a28a579f3a2ac611f71fe37e92c8#d55204f83a99a28a579f3a2ac611f71fe37e92c8"
 
 [[package]]
 name = "daedalus-runner"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=520c49b7510c73eadb5e7160f24ff46e783b3380#520c49b7510c73eadb5e7160f24ff46e783b3380"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d55204f83a99a28a579f3a2ac611f71fe37e92c8#d55204f83a99a28a579f3a2ac611f71fe37e92c8"
 dependencies = [
  "daedalus-abi",
  "daedalus-plan",
@@ -182,12 +182,12 @@ dependencies = [
 [[package]]
 name = "daedalus-types"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=520c49b7510c73eadb5e7160f24ff46e783b3380#520c49b7510c73eadb5e7160f24ff46e783b3380"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d55204f83a99a28a579f3a2ac611f71fe37e92c8#d55204f83a99a28a579f3a2ac611f71fe37e92c8"
 
 [[package]]
 name = "daedalus-value"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=520c49b7510c73eadb5e7160f24ff46e783b3380#520c49b7510c73eadb5e7160f24ff46e783b3380"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=d55204f83a99a28a579f3a2ac611f71fe37e92c8#d55204f83a99a28a579f3a2ac611f71fe37e92c8"
 dependencies = [
  "daedalus-abi",
  "daedalus-types",
@@ -304,7 +304,7 @@ dependencies = [
 [[package]]
 name = "eidos-aruco"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-calibration",
  "eidos-contour",
@@ -320,7 +320,7 @@ dependencies = [
 [[package]]
 name = "eidos-calibration"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-core",
 ]
@@ -328,7 +328,7 @@ dependencies = [
 [[package]]
 name = "eidos-contour"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -339,7 +339,7 @@ dependencies = [
 [[package]]
 name = "eidos-core"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-macros",
  "portable-atomic",
@@ -356,7 +356,7 @@ dependencies = [
 [[package]]
 name = "eidos-depth"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -366,7 +366,7 @@ dependencies = [
 [[package]]
 name = "eidos-detectors"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -380,7 +380,7 @@ dependencies = [
 [[package]]
 name = "eidos-features"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -389,7 +389,7 @@ dependencies = [
 [[package]]
 name = "eidos-frame"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-core",
  "smallvec",
@@ -400,7 +400,7 @@ dependencies = [
 [[package]]
 name = "eidos-geometry"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -411,12 +411,12 @@ dependencies = [
 [[package]]
 name = "eidos-macros"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 
 [[package]]
 name = "eidos-mask"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -427,7 +427,7 @@ dependencies = [
 [[package]]
 name = "eidos-motion"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -437,7 +437,7 @@ dependencies = [
 [[package]]
 name = "eidos-reconstruction"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -446,7 +446,7 @@ dependencies = [
 [[package]]
 name = "eidos-sampling"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -455,12 +455,12 @@ dependencies = [
 [[package]]
 name = "eidos-scratch"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 
 [[package]]
 name = "eidos-temporal"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b90d10219f407a5caaa086f16fbc30987909406d#b90d10219f407a5caaa086f16fbc30987909406d"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
 dependencies = [
  "eidos-aruco",
  "eidos-core",
@@ -1386,12 +1386,12 @@ dependencies = [
 [[package]]
 name = "lemnos-abi"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 
 [[package]]
 name = "lemnos-contract-accelerometer"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-core",
 ]
@@ -1399,7 +1399,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-camera-receiver"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-core",
 ]
@@ -1407,7 +1407,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-camera-sensor"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-contract-camera-receiver",
  "lemnos-core",
@@ -1416,7 +1416,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-display"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-core",
 ]
@@ -1424,7 +1424,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-gyroscope"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-core",
 ]
@@ -1432,7 +1432,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-imu"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-core",
 ]
@@ -1440,7 +1440,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-magnetometer"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-core",
 ]
@@ -1448,7 +1448,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-orientation"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-core",
 ]
@@ -1456,7 +1456,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-rtc"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-core",
 ]
@@ -1464,7 +1464,7 @@ dependencies = [
 [[package]]
 name = "lemnos-contract-temp-sensor"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-core",
 ]
@@ -1472,7 +1472,7 @@ dependencies = [
 [[package]]
 name = "lemnos-core"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-abi",
  "lemnos-hal",
@@ -1482,7 +1482,7 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-orientation"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-contract-accelerometer",
  "lemnos-contract-gyroscope",
@@ -1494,7 +1494,7 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-ov5647"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-contract-camera-sensor",
  "lemnos-core",
@@ -1504,7 +1504,7 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-pcf85063"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-contract-rtc",
  "lemnos-core",
@@ -1514,7 +1514,7 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-qmi8658"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-contract-accelerometer",
  "lemnos-contract-gyroscope",
@@ -1527,7 +1527,7 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-st7789"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "lemnos-contract-display",
  "lemnos-core",
@@ -1537,12 +1537,12 @@ dependencies = [
 [[package]]
 name = "lemnos-driver-ws2812"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 
 [[package]]
 name = "lemnos-hal"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "embedded-hal 1.0.0",
  "embedded-hal-async",
@@ -1551,7 +1551,7 @@ dependencies = [
 [[package]]
 name = "lemnos-macros"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=5c5e36348ed22441befbef6c341d7613e1df6510#5c5e36348ed22441befbef6c341d7613e1df6510"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1590,9 +1590,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "memchr"
-version = "2.8.3"
+version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "nb"
@@ -1630,7 +1630,7 @@ dependencies = [
 [[package]]
 name = "orion-check"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=b7bda39afa819940c78fb565c7c3973f78f524dc#b7bda39afa819940c78fb565c7c3973f78f524dc"
 dependencies = [
  "orion-types",
  "serde",
@@ -1639,7 +1639,7 @@ dependencies = [
 [[package]]
 name = "orion-device-actions"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=b7bda39afa819940c78fb565c7c3973f78f524dc#b7bda39afa819940c78fb565c7c3973f78f524dc"
 dependencies = [
  "orion-check",
  "orion-device-core",
@@ -1650,7 +1650,7 @@ dependencies = [
 [[package]]
 name = "orion-device-core"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=b7bda39afa819940c78fb565c7c3973f78f524dc#b7bda39afa819940c78fb565c7c3973f78f524dc"
 dependencies = [
  "orion-msg-session",
  "orion-wire",
@@ -1659,7 +1659,7 @@ dependencies = [
 [[package]]
 name = "orion-device-firmware"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=b7bda39afa819940c78fb565c7c3973f78f524dc#b7bda39afa819940c78fb565c7c3973f78f524dc"
 dependencies = [
  "orion-device-core",
  "orion-wire",
@@ -1668,7 +1668,7 @@ dependencies = [
 [[package]]
 name = "orion-device-host"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=b7bda39afa819940c78fb565c7c3973f78f524dc#b7bda39afa819940c78fb565c7c3973f78f524dc"
 dependencies = [
  "orion-device-core",
  "orion-msg-session",
@@ -1679,7 +1679,7 @@ dependencies = [
 [[package]]
 name = "orion-device-topics"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=b7bda39afa819940c78fb565c7c3973f78f524dc#b7bda39afa819940c78fb565c7c3973f78f524dc"
 dependencies = [
  "orion-device-core",
  "orion-device-firmware",
@@ -1690,7 +1690,7 @@ dependencies = [
 [[package]]
 name = "orion-msg-actions"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=b7bda39afa819940c78fb565c7c3973f78f524dc#b7bda39afa819940c78fb565c7c3973f78f524dc"
 dependencies = [
  "orion-check",
  "orion-types",
@@ -1701,7 +1701,7 @@ dependencies = [
 [[package]]
 name = "orion-msg-session"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=b7bda39afa819940c78fb565c7c3973f78f524dc#b7bda39afa819940c78fb565c7c3973f78f524dc"
 dependencies = [
  "orion-types",
  "orion-wire",
@@ -1711,7 +1711,7 @@ dependencies = [
 [[package]]
 name = "orion-msg-topics"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=b7bda39afa819940c78fb565c7c3973f78f524dc#b7bda39afa819940c78fb565c7c3973f78f524dc"
 dependencies = [
  "orion-types",
  "orion-wire",
@@ -1721,7 +1721,7 @@ dependencies = [
 [[package]]
 name = "orion-types"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=b7bda39afa819940c78fb565c7c3973f78f524dc#b7bda39afa819940c78fb565c7c3973f78f524dc"
 dependencies = [
  "serde",
  "shm-sample-time",
@@ -1730,7 +1730,7 @@ dependencies = [
 [[package]]
 name = "orion-wire"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=b7bda39afa819940c78fb565c7c3973f78f524dc#b7bda39afa819940c78fb565c7c3973f78f524dc"
 dependencies = [
  "orion-types",
  "postcard",
@@ -1745,9 +1745,9 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "portable-atomic"
@@ -1907,9 +1907,9 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "sdio"
-version = "0.5.3"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e483c3164ca053d1349be3183b0cf2bd966eb6c1a4623f6d8875cf507649971"
+checksum = "c3ae94230c2a14b626111b605585540b18bbd7d57504b1d1bb881369c70779aa"
 dependencies = [
  "aligned",
  "block-device-driver",
@@ -1919,9 +1919,9 @@ dependencies = [
 
 [[package]]
 name = "semihosting"
-version = "0.1.25"
+version = "0.1.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8e4abf97879f4e80db69a9fba7bd64998e9bdad25f58ef045a778e191172fd4"
+checksum = "12cba076d83c6a6aafd1632082c85a002493a3b8b8bdf43b53ec699ff4570e62"
 
 [[package]]
 name = "serde"
@@ -1968,9 +1968,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures",
