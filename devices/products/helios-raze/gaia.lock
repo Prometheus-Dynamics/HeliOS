@@ -81,8 +81,8 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."eidos-plugin.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Eidos.git"
-ref = "7f5d8575cdedf2015ac1c1009f723eca24444cca"
-commit = "7f5d8575cdedf2015ac1c1009f723eca24444cca"
+ref = "b90d10219f407a5caaa086f16fbc30987909406d"
+commit = "b90d10219f407a5caaa086f16fbc30987909406d"
 
 [source."eidos-plugin.toolchain.cargo"]
 kind = "download"
@@ -122,7 +122,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:7b74a2b4423192e46379b6587d906bd445517d59b95ca96b7aeb5c3bb2e3bf36"
+digest = "sha256:cc5db5fa00c98cdebcb971d7f1348552f821218068003e3593c1f416bcf19c70"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
