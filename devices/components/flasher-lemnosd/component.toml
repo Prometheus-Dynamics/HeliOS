@@ -23,6 +23,9 @@ platform = "host"
 [build]
 builder = "rust"
 source = "src"
+# The Lemnos commit the program says it is (`<program> <version> (<commit>)`, Lemnos docs/building.md): the lock's
+# commit of `src`; with LEMNOS_REQUIRE_SOURCE_REV a build that has none fails instead of shipping "(unknown)".
+env = { LEMNOS_SOURCE_REV = "@source-rev:src@", LEMNOS_REQUIRE_SOURCE_REV = "1" }
 
 [build.settings]
 package = "lemnosd"

@@ -382,6 +382,35 @@ if [[ -z $until_step && -n ${erofs:-} ]] \
   "$repo/scripts/check-built-version.sh" "$version" erofs "$erofs" \
     || die "FAILED products/$pname: the slot root's helios-api does not say this build's version $version (above)"
 fi
+# The Lemnos commit lemnosd says (`lemnosd <version> (<commit>)`) is the one the product's lock built it from: both
+# Razes' lemnosd said `(unknown)` (2026-12-05), so nobody could tell which Lemnos ran. Each package and the slot root
+# that hold usr/bin/lemnosd are checked against the lock's commit of the source lemnosd is built from.
+if [[ -z $until_step ]]; then
+  lemnos_rev=$(python3 -I - "$(dirname -- "$product")/gaia.lock" <<'PY'
+import sys, tomllib
+lock = tomllib.load(open(sys.argv[1], "rb"))
+revs = {v.get("commit") for k, v in lock.get("source", {}).items() if k == "lemnosd.src" or k.endswith("-lemnosd.src")}
+if len(revs) > 1: sys.exit(f"{sys.argv[1]}: the lemnosd sources are locked at more than one commit: {sorted(revs)}")
+print(revs.pop() if revs else "")
+PY
+  ) || die "FAILED products/$pname: the lock's Lemnos commit could not be read (above)"
+  if [[ -n $lemnos_rev ]]; then
+    for o in $outputs; do
+      file=${object[$o]:-}
+      case $o in *.ipk) ;; *) continue ;; esac
+      data=$(ar t "$file" 2>/dev/null | grep -m1 -E '^data\.tar\.') || continue
+      case $data in *.gz) z=--gzip ;; *.xz) z=--xz ;; *) z=--zstd ;; esac
+      ar p "$file" "$data" | tar -t "$z" -f - 2>/dev/null | grep -qE '(^|/)usr/bin/lemnosd$' || continue
+      "$repo/scripts/check-built-version.sh" --lemnosd "$lemnos_rev" ipk "$file" \
+        || die "FAILED products/$pname: $o's lemnosd does not say the locked Lemnos commit $lemnos_rev (above)"
+    done
+    if [[ -n ${erofs:-} ]] \
+      && [[ -n $(dump.erofs --cat --path=/usr/bin/lemnosd "$erofs" 2>/dev/null | head -c 4 | tr -d '\0') ]]; then
+      "$repo/scripts/check-built-version.sh" --lemnosd "$lemnos_rev" erofs "$erofs" \
+        || die "FAILED products/$pname: the slot root's lemnosd does not say the locked Lemnos commit $lemnos_rev (above)"
+    fi
+  fi
+fi
 # The slot, read back out of each image this build made, as an install reads it (Atlas's atlas-image and atlas-bundle,
 # through scripts/image-readback, which pins Atlas), and compared with the build's own slot file member for member:
 # name, length and SHA-256. The images are the one OS image

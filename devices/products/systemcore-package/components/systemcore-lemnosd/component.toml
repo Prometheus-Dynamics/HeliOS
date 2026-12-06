@@ -19,6 +19,9 @@ platform = "host"
 [build]
 builder = "rust"
 source = "src"
+# The Lemnos commit the program says it is (`<program> <version> (<commit>)`, Lemnos docs/building.md): the lock's
+# commit of `src`; with LEMNOS_REQUIRE_SOURCE_REV a build that has none fails instead of shipping "(unknown)".
+env = { LEMNOS_SOURCE_REV = "@source-rev:src@", LEMNOS_REQUIRE_SOURCE_REV = "1" }
 
 [build.settings]
 package = "lemnosd"
@@ -31,5 +34,5 @@ architecture = "aarch64"
 maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
 description = """
 Lemnos pure-userspace hardware telemetry daemon for SystemCore
-Static aarch64 binary (/usr/bin/lemnosd) built at Lemnos b1b3f26e.
+Static aarch64 binary (/usr/bin/lemnosd) built from Lemnos; `lemnosd --version` says the commit.
 """

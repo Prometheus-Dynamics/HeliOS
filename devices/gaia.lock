@@ -1,6 +1,9 @@
 # The Gaia `next` commit the descriptions in devices/ are checked with, read by
 # scripts/check-devices.sh. This is HeliOS's pin, written by hand. It is not Gaia's
 # lock: each product's own gaia.lock is written by `gaia lock`.
+# Moved to 4dc0b0e9 (2026-12-05, round 12): Gaia next where a build's env takes `@source-rev:<source>@`, the lock's commit
+# of a git source, and validate refuses one naming no git source: every Lemnos program built from a Lemnos git source
+# gets LEMNOS_SOURCE_REV, so lemnosd says its commit, not "(unknown)". Before: 16999cde.
 # Moved to 16999cde (2026-12-05, MCU step 6): Gaia next where an esp-flash-ota image's `partition_table_file` and
 # `bootloader_file` name a file in a source (`{ source = "<component>.src", path = "..." }`, a product [sources] name,
 # or `{ file = "..." }` beside product.toml), hashed into the cache key, so helios-mcu's A/B table lives in boards/
@@ -150,4 +153,4 @@
 # disk), config-dir #151, slot-disk-blobs #152 (the first flash carries the bootloader areas).
 version = 1
 url = "https://github.com/Prometheus-Dynamics/Gaia-Image-Builder.git"
-commit = "16999cde483bfbce15419ea5bfbef61e27fc744b"
+commit = "4dc0b0e9b0814ec80c9e7004088e39984a538949"
