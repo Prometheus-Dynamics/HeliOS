@@ -23,41 +23,51 @@ use eidos_core::BandExecutor;
 #[cfg(feature = "vision")]
 use eidos_detectors::aruco::TrackedTagOutput;
 
+#[cfg(feature = "screen")]
+use crate::board::Screen;
 use crate::board::{Attitude, Board, HeapUse};
 #[cfg(feature = "camera")]
 use crate::camera::{Camera, FrameShape, frame_json, preview_bmp};
 #[cfg(feature = "screen")]
-use crate::board::Screen;
-#[cfg(all(feature = "screen", feature = "vision"))]
-use crate::dashboard::{DashboardSnapshot, draw_luma_live_frame_parallel};
+use crate::dashboard::draw_chrome;
 #[cfg(all(feature = "screen", feature = "vision", feature = "camera"))]
 use crate::dashboard::{BoardCaps, draw_viewport_overlays_in_rect, viewport_rect};
-#[cfg(feature = "screen")]
-use crate::dashboard::draw_chrome;
+#[cfg(all(feature = "screen", feature = "vision"))]
+use crate::dashboard::{DashboardSnapshot, draw_luma_live_frame_parallel};
 #[cfg(feature = "vision")]
 use crate::node_proto::{
     NodeActions, NodeProto, STREAM_BYTES, STREAM_H, STREAM_W, downsample_r8_to_80x60,
     execute_graph_r8,
 };
+use crate::orion::{Identity, OrionLink, SerialPort};
 #[cfg(feature = "vision")]
 use crate::orion::{McuPipelineCmd, McuPipelineState};
-use crate::orion::{Identity, OrionLink, SerialPort};
 use crate::stored::SettingsStore;
-use crate::vision::LiveStepReport;
 #[cfg(any(feature = "vision", feature = "screen"))]
 use crate::vision::BenchRow;
+use crate::vision::LiveStepReport;
 #[cfg(feature = "vision")]
 use crate::vision::{BenchSuiteSpec, LiveTagRunner, run_bench_suite_with};
 use crate::{Clock, Telemetry, json};
 
 /// The most startup benchmark rows a dashboard shows (a `Tablet`'s seven).
 pub const MAX_BENCH_ROWS: usize = 7;
-/// The IMU is read every this many frames.
-const IMU_EVERY: u32 = 8;
+/// Steady wall-time IMU cadence (100 Hz): decoupled from vision FPS so fast vision loops never
+/// over-poll I2C while Lemnos's fast table-settle orientation filter gets a uniform 10 ms dt.
+const IMU_PERIOD_US: u64 = 10_000;
 /// The longest gap the IMU's filter is given, so a stall does not throw the heading.
 const IMU_MAX_DT_US: u64 = 250_000;
-/// The real-time clock is read every this many frames.
-const RTC_EVERY: u32 = 30;
+/// Real-time clock cadence (1 Hz, matching PCF85063 1-second resolution).
+const RTC_PERIOD_US: u64 = 1_000_000;
+/// Software preview LCD redraw cadence (60 Hz = 16.67 ms): matches physical ST7789T panel refresh
+/// so SPI DMA never throttles high-FPS vision loops (P4's async hardware PPA `hw_blit` still
+/// presents every live camera frame).
+#[cfg(feature = "screen")]
+const PREVIEW_DRAW_US: u64 = 16_667;
+/// Software preview LCD redraw cadence for large high-res (`>= 640px` wide) RGB panels (30 Hz)
+/// to preserve external PSRAM bandwidth for 720p AprilTag tracking.
+#[cfg(all(feature = "screen", feature = "vision"))]
+const PREVIEW_DRAW_HIRES_US: u64 = 33_333;
 /// How long `board.locate` flashes the lights, and how fast.
 const LOCATE_US: u64 = 5_000_000;
 const LOCATE_BLINK_US: u64 = 250_000;
@@ -266,9 +276,14 @@ pub struct Core<B: Board, E: Executor> {
     led_override: Option<[u8; 3]>,
     /// Last RGB color driven to the status LED.
     last_led: [u8; 3],
+    /// Whether `board.set_led` has been driven at least once (avoids redundant WS2812B resets).
+    led_initialized: bool,
     /// The level the screen's backlight is at, in percent.
     #[cfg(feature = "screen")]
     backlight: u8,
+    /// Timestamp of the last software LCD preview present (for 60 Hz panel decoupling).
+    #[cfg(feature = "screen")]
+    last_draw_us: u64,
     fps: FpsMeter,
     hist: RollingLogLinearHist<16>,
     cores: CoreLoadTracker<2>,
@@ -283,13 +298,20 @@ pub struct Core<B: Board, E: Executor> {
     prev_button: bool,
     attitude: Option<Attitude>,
     last_imu_us: u64,
+    last_rtc_us: u64,
     rtc_hms: Option<(u8, u8, u8)>,
 }
 
 impl<B: Board, E: Executor> Core<B, E> {
     /// Runs the startup benchmarks (the board's Orion link served between their frames), paints the dashboard,
     /// lights the screen and makes the live runner.
-    pub fn start(mut board: B, exec: E, mem: Memory, modules: Modules, mut link: OrionLink) -> Self {
+    pub fn start(
+        mut board: B,
+        exec: E,
+        mem: Memory,
+        modules: Modules,
+        mut link: OrionLink,
+    ) -> Self {
         let clock = board.clock();
         crate::log::set_now_ms(clock.now_us() / 1000);
         let _ = link.service(&mut BoardPort(&mut board), link_ms(clock.now_us()));
@@ -322,8 +344,14 @@ impl<B: Board, E: Executor> Core<B, E> {
                 vision.bench.len() <= MAX_BENCH_ROWS,
                 "at most {MAX_BENCH_ROWS} startup benchmarks"
             );
-            let (arena, rows) =
-                run_startup_benches(&mut board, &mut link, &clock, &exec, vision.bench, mem.scene);
+            let (arena, rows) = run_startup_benches(
+                &mut board,
+                &mut link,
+                &clock,
+                &exec,
+                vision.bench,
+                mem.scene,
+            );
             // The benchmarks' work is not the loop's.
             let _ = exec.take_other_core_busy_us();
             (arena, (rows, vision.bench.len()))
@@ -348,7 +376,10 @@ impl<B: Board, E: Executor> Core<B, E> {
         // drawing (a copy held at run time would keep every layout's code in every board).
         #[cfg(all(feature = "screen", feature = "camera"))]
         let caps = crate::dashboard::BoardCaps {
-            stream_label: vision.source.as_ref().map_or(B::CAPS.stream_label, |c| c.label()),
+            stream_label: vision
+                .source
+                .as_ref()
+                .map_or(B::CAPS.stream_label, |c| c.label()),
             ..B::CAPS
         };
         #[cfg(all(feature = "screen", not(feature = "camera")))]
@@ -368,7 +399,11 @@ impl<B: Board, E: Executor> Core<B, E> {
             }
             board.screen().set_backlight(link.calls.brightness());
             let heap = all_heap::<B>();
-            crate::log!("Dashboard live (heap used={}B free={}B).", heap.used, heap.free);
+            crate::log!(
+                "Dashboard live (heap used={}B free={}B).",
+                heap.used,
+                heap.free
+            );
         }
 
         #[cfg(feature = "camera")]
@@ -445,10 +480,13 @@ impl<B: Board, E: Executor> Core<B, E> {
             pipeline_name: String::from("apriltag-live"),
             #[cfg(feature = "screen")]
             backlight: link.calls.brightness(),
+            #[cfg(feature = "screen")]
+            last_draw_us: 0,
             link,
             locate_until_us: None,
             led_override: None,
             last_led: LED_IDLE,
+            led_initialized: false,
             fps: FpsMeter::new(),
             hist: RollingLogLinearHist::<16>::with_base_shift(30, 4),
             cores: CoreLoadTracker::<2>::with_ema_shift(2),
@@ -462,6 +500,7 @@ impl<B: Board, E: Executor> Core<B, E> {
             prev_button,
             attitude,
             last_imu_us: boot_us,
+            last_rtc_us: boot_us,
             rtc_hms,
         };
         core.publish_hardware_and_pipeline(boot_us);
@@ -575,7 +614,10 @@ impl<B: Board, E: Executor> Core<B, E> {
 
         self.link.flush_port(&mut BoardPort(&mut self.board));
 
-        if fresh && self.frame_count.is_multiple_of(IMU_EVERY) {
+        if fresh
+            && (self.frame_count == 0
+                || frame_start_us.saturating_sub(self.last_imu_us) >= IMU_PERIOD_US)
+        {
             let dt_us = frame_start_us
                 .saturating_sub(self.last_imu_us)
                 .min(IMU_MAX_DT_US) as u32;
@@ -585,10 +627,13 @@ impl<B: Board, E: Executor> Core<B, E> {
             }
         }
         if fresh
-            && self.frame_count.is_multiple_of(RTC_EVERY)
-            && let Some(hms) = self.board.rtc_hms()
+            && (self.frame_count == 0
+                || frame_start_us.saturating_sub(self.last_rtc_us) >= RTC_PERIOD_US)
         {
-            self.rtc_hms = Some(hms);
+            self.last_rtc_us = frame_start_us;
+            if let Some(hms) = self.board.rtc_hms() {
+                self.rtc_hms = Some(hms);
+            }
         }
         let sensor_temp_c_x10 = self.attitude.map_or(DeviceStats::TEMP_NA, |a| a.temp_c_x10);
 
@@ -612,18 +657,48 @@ impl<B: Board, E: Executor> Core<B, E> {
             self.locate_until_us = None;
         }
         let rgb = if locating.is_some() {
-            if blink_on { [0xFF, 0xFF, 0xFF] } else { [0, 0, 0] }
+            if blink_on {
+                [0xFF, 0xFF, 0xFF]
+            } else {
+                [0, 0, 0]
+            }
         } else {
             dimmed(self.led_rgb(&step), brightness)
         };
-        self.last_led = rgb;
-        self.board.set_led(rgb);
+        if !self.led_initialized || rgb != self.last_led {
+            self.last_led = rgb;
+            self.led_initialized = true;
+            self.board.set_led(rgb);
+        }
 
         let frame_end_us = if fresh {
             let period_us = frame_start_us.saturating_sub(self.last_frame_start_us) as u32;
             self.last_frame_start_us = frame_start_us;
             #[cfg(feature = "screen")]
-            self.draw(&step, frame_start_us, force_redraw, sensor_temp_c_x10, hw_blit);
+            {
+                #[cfg(feature = "vision")]
+                let draw_interval_us = if self.pipeline.live_size().0 >= 640 {
+                    PREVIEW_DRAW_HIRES_US
+                } else {
+                    PREVIEW_DRAW_US
+                };
+                #[cfg(not(feature = "vision"))]
+                let draw_interval_us = PREVIEW_DRAW_US;
+                let due = hw_blit
+                    || force_redraw
+                    || self.last_draw_us == 0
+                    || frame_start_us.saturating_sub(self.last_draw_us) >= draw_interval_us;
+                if due {
+                    self.draw(
+                        &step,
+                        frame_start_us,
+                        force_redraw,
+                        sensor_temp_c_x10,
+                        hw_blit,
+                    );
+                    self.last_draw_us = frame_start_us;
+                }
+            }
             #[cfg(not(feature = "screen"))]
             let _ = (force_redraw, hw_blit);
 
@@ -827,7 +902,14 @@ impl<B: Board, E: Executor> Core<B, E> {
                         }
                     }
                     "gpio" => {
-                        push_r("state", if self.prev_button { "pressed" } else { "released" });
+                        push_r(
+                            "state",
+                            if self.prev_button {
+                                "pressed"
+                            } else {
+                                "released"
+                            },
+                        );
                     }
                     _ => {
                         push_r("chip", B::CHIP);
@@ -948,15 +1030,7 @@ impl<B: Board, E: Executor> Core<B, E> {
                     let (_, disp_w, disp_h, _, _) = p.viewport();
                     let fb = screen.back_buffer();
                     draw_viewport_overlays_in_rect(
-                        fb,
-                        caps,
-                        vx,
-                        vy,
-                        vw,
-                        vh,
-                        disp_w,
-                        disp_h,
-                        &p.tag_out,
+                        fb, caps, vx, vy, vw, vh, disp_w, disp_h, &p.tag_out,
                     );
                 }
                 screen.present(vy, vy + vh);
@@ -1050,7 +1124,10 @@ impl Pipeline {
             return (last, false, false);
         }
         let shape = feed.shape;
-        let frame: &mut [u8] = feed.frame.as_deref_mut().expect("the frame the camera gave");
+        let frame: &mut [u8] = feed
+            .frame
+            .as_deref_mut()
+            .expect("the frame the camera gave");
         let has_px = self.proto.graph.has_pixel_ops();
         let hw_blit = if !has_px {
             let (vx, vy, vw, vh) = viewport_rect(caps);
@@ -1105,7 +1182,10 @@ impl Pipeline {
         has_px: bool,
     ) -> LiveStepReport {
         let feed = self.feed.as_mut().expect("a camera");
-        let frame: &mut [u8] = feed.frame.as_deref_mut().expect("the frame the camera gave");
+        let frame: &mut [u8] = feed
+            .frame
+            .as_deref_mut()
+            .expect("the frame the camera gave");
         let mut step = if self.proto.graph.has_apriltag() {
             self.runner.detect(
                 clock,
@@ -1154,7 +1234,9 @@ impl Pipeline {
         let Some(frame) = feed.frame.as_deref() else {
             return;
         };
-        if feed.preview_us.is_some_and(|at| now_us.saturating_sub(at) < PREVIEW_MIN_US)
+        if feed
+            .preview_us
+            .is_some_and(|at| now_us.saturating_sub(at) < PREVIEW_MIN_US)
             || !link.calls.take_camera_frame_ask()
         {
             return;
@@ -1179,9 +1261,21 @@ impl Pipeline {
             && let Some(frame) = feed.frame.as_deref()
         {
             let shape = feed.shape;
-            return (frame, shape.width, shape.height, shape.pixels.bytes(), shape.pixels.luma_offset());
+            return (
+                frame,
+                shape.width,
+                shape.height,
+                shape.pixels.bytes(),
+                shape.pixels.luma_offset(),
+            );
         }
-        (&self.scene[..self.live_w * self.live_h], self.live_w, self.live_h, 1, 0)
+        (
+            &self.scene[..self.live_w * self.live_h],
+            self.live_w,
+            self.live_h,
+            1,
+            0,
+        )
     }
 
     /// The next rendered scene through the pipeline.
@@ -1203,7 +1297,9 @@ impl Pipeline {
         } else {
             self.tag_out.validated.kept.items.clear();
             self.tag_out.refined.items.clear();
-            let render_us = self.runner.step_scene_only(clock, &mut self.scene[..live_n]);
+            let render_us = self
+                .runner
+                .step_scene_only(clock, &mut self.scene[..live_n]);
             let t0 = clock.now_us();
             let features = if has_px {
                 self.run_pixel_stages(live_n)
@@ -1300,9 +1396,9 @@ mod tests {
 
     use super::*;
     use crate::board::HeapUse;
-    use crate::dashboard::{BoardCaps, PixelOrder};
     #[cfg(feature = "screen")]
     use crate::board::Screen;
+    use crate::dashboard::{BoardCaps, PixelOrder};
 
     /// The fake clock moves 50 ms on every read, so a few frames make a second.
     static NOW_US: AtomicU64 = AtomicU64::new(0);
@@ -1563,7 +1659,12 @@ mod tests {
     }
 
     /// The core on `board`, on a link that keeps no settings.
-    fn start<B: Board, E: Executor>(board: B, exec: E, mem: Memory, modules: Modules) -> Core<B, E> {
+    fn start<B: Board, E: Executor>(
+        board: B,
+        exec: E,
+        mem: Memory,
+        modules: Modules,
+    ) -> Core<B, E> {
         start_keeping(board, exec, mem, modules, None)
     }
 
@@ -1642,7 +1743,10 @@ mod tests {
             if !self.polls.is_multiple_of(self.every) {
                 return false;
             }
-            let buf = self.spare.pop().expect("the camera keeps a buffer to capture into");
+            let buf = self
+                .spare
+                .pop()
+                .expect("the camera keeps a buffer to capture into");
             self.scene.step_scene_only(&FakeClock, &mut self.r8);
             for (px, &luma) in buf.chunks_exact_mut(2).zip(&self.r8) {
                 px[0] = 0x80;
@@ -1702,10 +1806,7 @@ mod tests {
         }
         assert_eq!(core.frame_count(), 3);
         let board = core.board();
-        assert!(
-            board.screen.presented.len() > 1,
-            "frames reach the screen"
-        );
+        assert!(board.screen.presented.len() > 1, "frames reach the screen");
         assert_eq!(
             board.led,
             Some([0x00, 0xFF, 0x50]),
@@ -1715,7 +1816,12 @@ mod tests {
         tick_until_telemetry(&mut core);
         let fast = board_fast(&core);
         assert!(fast.contains(r#""tags":2"#), "{fast}");
-        assert!(fast.contains(r#""pipeline":{"camera":"virtual","active":true,"graph":"apriltag-live""#), "{fast}");
+        assert!(
+            fast.contains(
+                r#""pipeline":{"camera":"virtual","active":true,"graph":"apriltag-live""#
+            ),
+            "{fast}"
+        );
 
         core.board.button = true;
         core.tick();
@@ -1748,7 +1854,11 @@ mod tests {
             "the LED blinks white: {:?}",
             board.led
         );
-        assert_eq!(board.screen.level == 100, white, "the backlight blinks with it");
+        assert_eq!(
+            board.screen.level == 100,
+            white,
+            "the backlight blinks with it"
+        );
         let until = core.locate_until_us.expect("locating");
         while core.clock.now_us() < until {
             core.tick();
@@ -1779,7 +1889,8 @@ mod tests {
         #[cfg(feature = "screen")]
         assert_eq!(core.board().screen.level, 100);
         assert!(
-            core.link.calls
+            core.link
+                .calls
                 .answer("settings.set", r#"{"brightness":40}"#)
                 .is_ok()
         );
@@ -1799,7 +1910,11 @@ mod tests {
         );
         assert_eq!(core.link.calls.brightness(), 40);
         #[cfg(feature = "screen")]
-        assert_eq!(core.board().screen.level, 40, "lit at the kept level from the first paint");
+        assert_eq!(
+            core.board().screen.level,
+            40,
+            "lit at the kept level from the first paint"
+        );
         core.tick();
         assert_eq!(core.board().led, Some(dimmed(full, 40)));
         assert_eq!(dimmed([200, 100, 0], 0), [0, 0, 0]);
@@ -1827,14 +1942,14 @@ mod tests {
             [0],
             "read once at the start, with no gap"
         );
-        for _ in 0..(IMU_EVERY + 1) {
+        for _ in 0..2 {
             core.tick();
         }
         let reads = &core.board().imu_reads;
         assert_eq!(
             reads.len(),
             3,
-            "the start, frame 0 and frame {IMU_EVERY}: {reads:?}"
+            "the start, frame 0 and after IMU_PERIOD_US ({IMU_PERIOD_US} us): {reads:?}"
         );
         assert!(
             reads[1..]
@@ -1946,7 +2061,11 @@ mod tests {
             "no live viewport is presented without vision"
         );
         assert_eq!(board.led, Some(LED_IDLE));
-        assert_eq!(core.pacing_delay_us(1_000), 32_333, "paced to the frame budget");
+        assert_eq!(
+            core.pacing_delay_us(1_000),
+            32_333,
+            "paced to the frame budget"
+        );
         tick_until_telemetry(&mut core);
         let fast = board_fast(&core);
         assert!(fast.contains(r#""tags":0"#), "{fast}");
@@ -1973,7 +2092,12 @@ mod tests {
         tick_until_telemetry(&mut core);
         let fast = board_fast(&core);
         assert!(fast.contains(r#""tags":2"#), "{fast}");
-        assert!(fast.contains(r#""pipeline":{"camera":"virtual","active":true,"graph":"apriltag-live""#), "{fast}");
+        assert!(
+            fast.contains(
+                r#""pipeline":{"camera":"virtual","active":true,"graph":"apriltag-live""#
+            ),
+            "{fast}"
+        );
     }
 
     #[cfg(feature = "camera")]
@@ -1982,25 +2106,56 @@ mod tests {
         let mem = Memory {
             scene: leak(Memory::scene_bytes(160, 120) + 64 * 1024),
         };
-        let mut core = start(CompactBoard::default(), InlineExecutor, mem, camera_modules(2));
+        let mut core = start(
+            CompactBoard::default(),
+            InlineExecutor,
+            mem,
+            camera_modules(2),
+        );
         assert!(said_hello(core.board()));
         assert!(crate::MODULES.contains(&crate::api::Module::Camera));
-        assert!(core.link().calls.board_json().contains(r#""camera""#), "{}", core.link().calls.board_json());
+        assert!(
+            core.link().calls.board_json().contains(r#""camera""#),
+            "{}",
+            core.link().calls.board_json()
+        );
         // Before a preview was made the call answers null, and asks for one.
-        assert_eq!(core.link.calls.answer("board.camera.frame", "").as_deref(), Ok("null"));
+        assert_eq!(
+            core.link.calls.answer("board.camera.frame", "").as_deref(),
+            Ok("null")
+        );
         // A frame every other pass: the loop's frames are the camera's.
         for _ in 0..6 {
             core.tick();
         }
         assert_eq!(core.frame_count(), 3, "three new frames in six passes");
-        assert_eq!(core.board().led, Some([0x00, 0xFF, 0x50]), "both tags found in the camera's frames");
-        let frame = core.link.calls.answer("board.camera.frame", "").expect("a preview");
-        assert!(frame.starts_with(r#"{"mime":"image/bmp","data_base64":"Qk"#), "{frame}");
-        assert!(frame.contains(&std::format!(r#""bytes":{}"#, crate::camera::PREVIEW_BYTES)), "{frame}");
+        assert_eq!(
+            core.board().led,
+            Some([0x00, 0xFF, 0x50]),
+            "both tags found in the camera's frames"
+        );
+        let frame = core
+            .link
+            .calls
+            .answer("board.camera.frame", "")
+            .expect("a preview");
+        assert!(
+            frame.starts_with(r#"{"mime":"image/bmp","data_base64":"Qk"#),
+            "{frame}"
+        );
+        assert!(
+            frame.contains(&std::format!(r#""bytes":{}"#, crate::camera::PREVIEW_BYTES)),
+            "{frame}"
+        );
         tick_until_telemetry(&mut core);
         let fast = board_fast(&core);
         assert!(fast.contains(r#""tags":2"#), "{fast}");
-        assert!(fast.contains(r#""pipeline":{"camera":"fakecam","active":true,"graph":"apriltag-live""#), "{fast}");
+        assert!(
+            fast.contains(
+                r#""pipeline":{"camera":"fakecam","active":true,"graph":"apriltag-live""#
+            ),
+            "{fast}"
+        );
     }
 
     #[cfg(all(feature = "camera", feature = "screen"))]
@@ -2009,12 +2164,21 @@ mod tests {
         let mem = Memory {
             scene: leak(Memory::scene_bytes(160, 120) + 64 * 1024),
         };
-        let mut core = start(CompactBoard::default(), InlineExecutor, mem, camera_modules(1));
+        let mut core = start(
+            CompactBoard::default(),
+            InlineExecutor,
+            mem,
+            camera_modules(1),
+        );
         let before = core.board().screen.presented.len();
         for _ in 0..3 {
             core.tick();
         }
-        assert_eq!(core.board().screen.presented.len(), before + 3, "a frame drawn for each camera frame");
+        assert_eq!(
+            core.board().screen.presented.len(),
+            before + 3,
+            "a frame drawn for each camera frame"
+        );
         // The viewport holds the camera's luma, not the chrome: some of it is not the background.
         let caps = <CompactBoard as Board>::CAPS;
         let (vx, vy, vw, vh) = crate::dashboard::viewport_rect(&caps);
@@ -2031,10 +2195,21 @@ mod tests {
         // The header carries the camera's label: it is the chrome drawn with it, not the board's own.
         let header = |label: &'static str| {
             let mut chrome = std::vec![0u8; fb.len()];
-            draw_chrome(&mut chrome, &crate::dashboard::BoardCaps { stream_label: label, ..caps }, &[]);
+            draw_chrome(
+                &mut chrome,
+                &crate::dashboard::BoardCaps {
+                    stream_label: label,
+                    ..caps
+                },
+                &[],
+            );
             chrome[..22 * w * 2].to_vec()
         };
-        assert_eq!(&fb[..22 * w * 2], &header("CAM 160X120 UYVY")[..], "the header names the camera");
+        assert_eq!(
+            &fb[..22 * w * 2],
+            &header("CAM 160X120 UYVY")[..],
+            "the header names the camera"
+        );
         assert_ne!(header("CAM 160X120 UYVY"), header(caps.stream_label));
     }
 
@@ -2052,7 +2227,11 @@ mod tests {
             led == Some([0xFF, 0xFF, 0xFF]) || led == Some([0, 0, 0]),
             "locate blinks the LED: {led:?}"
         );
-        assert_eq!(core.pacing_delay_us(1_000), 32_333, "paced to the frame budget");
+        assert_eq!(
+            core.pacing_delay_us(1_000),
+            32_333,
+            "paced to the frame budget"
+        );
         let fast = board_fast(&core);
         assert!(fast.contains(r#""tags":0"#), "{fast}");
         assert!(fast.ends_with(r#""pipeline":{"camera":"none"}}"#), "{fast}");

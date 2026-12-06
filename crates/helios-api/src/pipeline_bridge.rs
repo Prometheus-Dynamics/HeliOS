@@ -132,6 +132,10 @@ impl PipelineBridge {
     fn run_poller(&self, shutdown: Arc<AtomicBool>) {
         let mut rate = RateMeter::default();
         let mut watching: Option<(RunId, Watch)> = None;
+        let mut last_run_id: Option<RunId> = None;
+        let mut latest_map: Option<Value> = None;
+        let mut latest_depth: Option<Value> = None;
+        let mut has_apriltag_port = false;
         while !shutdown.load(Ordering::Relaxed) {
             if !self.sock_path.exists() {
                 watching = None;
@@ -140,9 +144,19 @@ impl PipelineBridge {
             }
             let Some(active) = self.watch_active(&mut watching) else {
                 *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                last_run_id = None;
+                latest_map = None;
+                latest_depth = None;
+                has_apriltag_port = false;
                 thread::sleep(Duration::from_secs(2));
                 continue;
             };
+            if last_run_id != Some(active.run_id) {
+                last_run_id = Some(active.run_id);
+                latest_map = None;
+                latest_depth = None;
+                has_apriltag_port = false;
+            }
             let Some((_, watch)) = watching.as_ref() else {
                 thread::sleep(Duration::from_millis(250));
                 continue;
@@ -150,12 +164,51 @@ impl PipelineBridge {
             match watch.next_event_timeout(WATCH_WAIT) {
                 WatchPoll::Event(event) => {
                     if let EventBody::Output(output) = event.body
-                        && output.port == "apriltag_json"
                         && let Ok(value) = output.value
                         && let Some(payload) = apriltag_payload(value)
                     {
                         let taken_ns = self.started.elapsed().as_nanos() as u64;
-                        self.give(result_json(&active, &payload, &mut rate, taken_ns));
+                        match output.port.as_str() {
+                            "apriltag_json" => {
+                                has_apriltag_port = true;
+                                let mut res = result_json(&active, &payload, &mut rate, taken_ns);
+                                if let Some(ref m) = latest_map {
+                                    res["map"] = m.clone();
+                                }
+                                if let Some(ref d) = latest_depth {
+                                    res["depth"] = d.clone();
+                                }
+                                self.give(res);
+                            }
+                            "map_json" => {
+                                latest_map = Some(payload.clone());
+                                if !has_apriltag_port {
+                                    let mut res =
+                                        result_json(&active, &json!({}), &mut rate, taken_ns);
+                                    if let Some(p) = payload.get("pose").filter(|v| !v.is_null()) {
+                                        res["robot_pose"] = p.clone();
+                                    }
+                                    res["map"] = payload;
+                                    if let Some(ref d) = latest_depth {
+                                        res["depth"] = d.clone();
+                                    }
+                                    self.give(res);
+                                }
+                            }
+                            "depth_json" => {
+                                latest_depth = Some(payload.clone());
+                                if !has_apriltag_port {
+                                    let mut res =
+                                        result_json(&active, &json!({}), &mut rate, taken_ns);
+                                    if let Some(ref m) = latest_map {
+                                        res["map"] = m.clone();
+                                    }
+                                    res["depth"] = payload;
+                                    self.give(res);
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 WatchPoll::Timeout => {}
@@ -682,9 +735,14 @@ impl PipelineBridge {
             inner.auto_booted = true;
         }
         let Some(active) = inner.active.clone() else {
-            return Ok(
-                json!({ "active": false, "detections": [], "poses": [], "robot_pose": Value::Null }),
-            );
+            return Ok(json!({
+                "active": false,
+                "detections": [],
+                "poses": [],
+                "robot_pose": Value::Null,
+                "map": Value::Null,
+                "depth": Value::Null,
+            }));
         };
         let latest = self
             .latest
@@ -774,6 +832,8 @@ fn result_json(
         "detections": field("detections").unwrap_or_else(|| json!([])),
         "poses": field("poses").unwrap_or_else(|| json!([])),
         "robot_pose": field("robot_pose"),
+        "map": field("map"),
+        "depth": field("depth"),
     })
 }
 

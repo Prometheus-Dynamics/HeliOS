@@ -2260,6 +2260,14 @@ pub const SHAPES: &[Shape] = &[
                 name: "robot_pose",
                 ty: "?json",
             },
+            Field {
+                name: "map",
+                ty: "?json",
+            },
+            Field {
+                name: "depth",
+                ty: "?json",
+            },
         ],
     },
     Shape {

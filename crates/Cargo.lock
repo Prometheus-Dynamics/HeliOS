@@ -781,7 +781,7 @@ dependencies = [
 [[package]]
 name = "eidos-aruco"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-calibration",
  "eidos-contour",
@@ -797,7 +797,7 @@ dependencies = [
 [[package]]
 name = "eidos-calibration"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-core",
 ]
@@ -805,7 +805,7 @@ dependencies = [
 [[package]]
 name = "eidos-color"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -815,7 +815,7 @@ dependencies = [
 [[package]]
 name = "eidos-contour"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -826,7 +826,7 @@ dependencies = [
 [[package]]
 name = "eidos-core"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-macros",
  "portable-atomic",
@@ -844,7 +844,7 @@ dependencies = [
 [[package]]
 name = "eidos-daedalus"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "daedalus",
  "daedalus-abi",
@@ -889,7 +889,7 @@ dependencies = [
 [[package]]
 name = "eidos-daedalus-plugin"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "daedalus",
  "daedalus-cpu-plugin",
@@ -901,7 +901,7 @@ dependencies = [
 [[package]]
 name = "eidos-depth"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -911,7 +911,7 @@ dependencies = [
 [[package]]
 name = "eidos-detectors"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -925,7 +925,7 @@ dependencies = [
 [[package]]
 name = "eidos-draw"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -940,7 +940,7 @@ dependencies = [
 [[package]]
 name = "eidos-estimation"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -949,7 +949,7 @@ dependencies = [
 [[package]]
 name = "eidos-features"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -958,7 +958,7 @@ dependencies = [
 [[package]]
 name = "eidos-filter"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -968,7 +968,7 @@ dependencies = [
 [[package]]
 name = "eidos-frame"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-core",
  "smallvec",
@@ -979,7 +979,7 @@ dependencies = [
 [[package]]
 name = "eidos-geometry"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -990,7 +990,7 @@ dependencies = [
 [[package]]
 name = "eidos-io"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -1002,12 +1002,12 @@ dependencies = [
 [[package]]
 name = "eidos-macros"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 
 [[package]]
 name = "eidos-mapping"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -1024,7 +1024,7 @@ dependencies = [
 [[package]]
 name = "eidos-mask"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -1035,7 +1035,7 @@ dependencies = [
 [[package]]
 name = "eidos-motion"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -1045,7 +1045,7 @@ dependencies = [
 [[package]]
 name = "eidos-reconstruction"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -1055,7 +1055,7 @@ dependencies = [
 [[package]]
 name = "eidos-sampling"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -1064,12 +1064,12 @@ dependencies = [
 [[package]]
 name = "eidos-scratch"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 
 [[package]]
 name = "eidos-temporal"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=6de6f6bb973893dae7af809f70fc46db93664b25#6de6f6bb973893dae7af809f70fc46db93664b25"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e#b4fc12c5162ae3a38d9e4f0ce625b0fbae25769e"
 dependencies = [
  "eidos-aruco",
  "eidos-core",

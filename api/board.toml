@@ -913,6 +913,8 @@ fields = [
   { name = "detections", type = "[json]" },
   { name = "poses", type = "[json]" },
   { name = "robot_pose", type = "?json" },
+  { name = "map", type = "?json" },
+  { name = "depth", type = "?json" },
 ]
 
 # The board's entry (`board:<id>`), at least every second. Every board says who it is: `shown` (its name for people),
