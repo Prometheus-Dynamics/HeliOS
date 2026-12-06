@@ -59,6 +59,25 @@ To see it on the bench, build a board with the feature `bench-panic` (each board
 image never has it: `scripts/build-product.sh` fails a firmware image that holds the call, and the
 `boards` lane tests `helios-mcu` both with and without the feature.
 
+## Firmware slots
+
+Every board's partition table is `partitions-ab.csv`: two firmware slots, `a` (`ota_0`) and `b` (`ota_1`), 1.875 MiB
+each, with `otadata` saying which one boots, and `nvs` for the settings. The first flash with this table goes over USB,
+through Atlas; after that a new firmware goes over the board's link, by `board.slots.install` (`helios-mcu/src/slots.rs`
+has the rules, `api/board.toml` the call): Gaia's OTA bundle image (the merged `.bin`) in order, in chunks of at most
+the answer's `max_chunk` bytes (base64 in `data`), each with the image's `total` and `sha256`. A chunk at offset 0
+starts over; a chunk out of order, past the end, or of another image is refused and changes nothing. The board writes
+the app into the slot it is not running; at the last chunk it checks the image's table is its own (a new table goes
+over USB), the SHA-256 is the image's and the app is for its chip, and only then sets the slot to boot, on trial, and
+restarts. A cut install leaves the running slot and `otadata` as they were.
+
+The trial: the first boot of the new slot puts it on trial and arms the RTC watchdog (30 s), which the link's loop
+feeds; `board.slots.confirm` keeps the slot. A boot that finds the slot still on trial (the firmware panicked, hung
+until the watchdog reset it, or was restarted before a confirm) marks it failed and restarts into the slot before.
+`board.slots.rollback` goes back at once. The step runs first thing after `esp_hal::init` (`helios_mcu::esp::boot`), so
+the window a failed firmware is not caught in is what runs before it: the bootloader and `esp_hal::init`. A firmware
+that never reaches its `main` is not caught; one that reaches it and fails at any later point is.
+
 ## Dependencies
 
 The stack's crates (Daedalus, Eidos, Lemnos, Styx) are git pins in `[workspace.dependencies]` of

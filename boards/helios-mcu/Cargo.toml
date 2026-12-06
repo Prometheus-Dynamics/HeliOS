@@ -73,6 +73,8 @@ lemnos-hal = { workspace = true, optional = true }
 orion-device-actions = { workspace = true }
 orion-device-core = { workspace = true }
 orion-device-topics = { workspace = true }
+# The install's check of a bundle image (src/slots.rs).
+sha2 = { version = "0.11.2", default-features = false }
 styx-format = { workspace = true }
 styx-frame = { workspace = true, optional = true }
 styx-simd = { workspace = true }

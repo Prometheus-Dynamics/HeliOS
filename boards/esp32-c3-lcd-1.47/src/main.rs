@@ -275,6 +275,9 @@ fn alloc_live_runner() -> Box<LiveTagRunner> {
 fn main() -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
+    // The firmware slot's trial, first thing after a reset (helios_mcu::esp::boot): a slot that started its trial
+    // before and was not confirmed goes back to the slot before it now; one starting its trial arms the watchdog.
+    let flash = helios_mcu::esp::boot(helios_mcu::esp::FlashStorage::new(peripherals.FLASH));
 
     // 176 KiB internal SRAM heap (112 KiB main DRAM + 64 KiB bootloader-reclaimed `dram2_seg`).
     esp_alloc::heap_allocator!(size: HEAP_DRAM_BYTES);
@@ -445,9 +448,7 @@ fn main() -> ! {
     );
 
     // The settings a user chose, kept across a restart in the image's `nvs` partition.
-    let settings = helios_mcu::esp::settings_store(
-        helios_mcu::esp::FlashStorage::new(peripherals.FLASH),
-    );
+    let (settings, slots) = helios_mcu::esp::board_flash(flash);
     let mut board = C3Board {
         screen: C3Screen {
             blitter,
@@ -478,6 +479,7 @@ fn main() -> ! {
         stream_hz: (4, 5),
     };
     // The board's Orion link keeps the settings, whichever loop serves it.
-    let link = helios_mcu::OrionLink::for_board(&mut board, settings);
+    let mut link = helios_mcu::OrionLink::for_board(&mut board, settings);
+    link.keep_slots_in(slots);
     helios_mcu::run(board, InlineExecutor, mem, Modules { vision }, link)
 }

@@ -729,6 +729,39 @@ pub const CALLS: &[Call] = &[
         ok: "hostname",
     },
     Call {
+        name: "board.slots.install",
+        module: Module::Slots,
+        summary: "Writes a chunk of a firmware image into the slot not running; the last one sets it to boot on trial and restarts (an MCU board's install)",
+        args: &[
+            Arg {
+                name: "offset",
+                ty: "u64",
+                default: None,
+            },
+            Arg {
+                name: "total",
+                ty: "u64",
+                default: None,
+            },
+            Arg {
+                name: "sha256",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "data",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "slot_install",
+    },
+    Call {
         name: "board.slots.default",
         module: Module::Slots,
         summary: "Makes a slot the one the board starts",
@@ -2414,6 +2447,35 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "brightness",
                 ty: "?u8",
+            },
+        ],
+    },
+    Shape {
+        name: "slot_install",
+        fields: &[
+            Field {
+                name: "slot",
+                ty: "string",
+            },
+            Field {
+                name: "next",
+                ty: "u64",
+            },
+            Field {
+                name: "total",
+                ty: "u64",
+            },
+            Field {
+                name: "max_chunk",
+                ty: "u64",
+            },
+            Field {
+                name: "done",
+                ty: "bool",
+            },
+            Field {
+                name: "restarting",
+                ty: "bool",
             },
         ],
     },

@@ -951,6 +951,10 @@ impl Bridge {
                     .map_err(|_| "timed out toggling power switch".to_owned())??;
                 Ok(Value::String(out))
             }
+            "board.slots.install" => Err(
+                "board.slots.install is an MCU board's install in chunks; this board installs a Lemnos slot bundle"
+                    .to_owned(),
+            ),
             "board.slots.default"
             | "board.slots.remove"
             | "board.slots.pin"

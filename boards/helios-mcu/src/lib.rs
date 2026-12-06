@@ -37,6 +37,7 @@ pub mod orion;
 pub mod panic_record;
 pub mod run;
 pub mod serial;
+pub mod slots;
 pub mod stored;
 pub mod vision;
 
@@ -52,11 +53,12 @@ pub use stored::SettingsStore;
 /// The board API's modules this build serves, in the description's order: what `/v1/info` and the board's
 /// Orion resource report. The vision module's calls are not answered yet, so `vision` is not among them.
 #[cfg(not(feature = "camera"))]
-pub const MODULES: &[api::Module] = &[api::Module::Core, api::Module::Board];
+pub const MODULES: &[api::Module] = &[api::Module::Core, api::Module::Board, api::Module::Slots];
 /// The board API's modules this build serves, in the description's order: what `/v1/info` and the board's
 /// Orion resource report. The vision module's calls are not answered yet, so `vision` is not among them.
 #[cfg(feature = "camera")]
-pub const MODULES: &[api::Module] = &[api::Module::Core, api::Module::Board, api::Module::Camera];
+pub const MODULES: &[api::Module] =
+    &[api::Module::Core, api::Module::Board, api::Module::Slots, api::Module::Camera];
 
 /// The most bytes of settings a board keeps ([`SettingsStore::store`]): a user's choices as JSON.
 pub const SETTINGS_STORED_MAX: usize = 512;

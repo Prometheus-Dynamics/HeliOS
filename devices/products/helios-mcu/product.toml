@@ -25,6 +25,13 @@
 # (boards/.cargo/config.toml): their .text, flash and image budgets. C5: .text 513,564 B, flash 616,364, image 682,000;
 # C3: 528,366, 626,302, 725,056; P4: 655,106, 859,146, 924,784. The fleet's flash total follows.
 #
+# The partition table (MCU step 6) is boards/partitions-ab.csv, the same for every board: two firmware slots, a and b,
+# for board.slots.install (Gaia's OTA bundle, the merged image, written into the slot not running). It puts the app at
+# 0x20000 where espflash's default table had it at 0x10000, so each merged image is 64 KiB longer: every image's
+# max_bytes rose by 65,536 B with it. The slots' code (the install's SHA-256 above all, 13 KB unrolled on Xtensa) took the
+# two ESP32-S3s' .text over their caps: re-measured, each .text cap is the new size plus 10%, rounded up to 4 KiB (the
+# 3.16: 610,037 B, 656K; the 1.47b: 669,545 B, 720K). The other ELF budgets are unchanged.
+#
 # The firmware depends on Eidos, a private repository: a real build gives Gaia a clone of it,
 #   scripts/build-product.sh helios-mcu --jobs 6 --git-local https://github.com/Prometheus-Dynamics/Eidos.git=<clone>
 # (or [git.local] in Gaia's user config). The clone must hold the commit boards/Cargo.lock names.
@@ -59,7 +66,8 @@ flash_mode = "qio"
 flash_freq = "80mhz"
 xtal_freq = "48mhz"
 skip_padding = true
-max_bytes = 753664
+partition_table_file = { source = "esp32-c5-lcd-147.src", path = "partitions-ab.csv" }
+max_bytes = 819200
 max_flash_bytes = 679936
 ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 360448
@@ -83,7 +91,8 @@ flash_mode = "qio"
 flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
-max_bytes = 798720
+partition_table_file = { source = "esp32-c3-lcd-147.src", path = "partitions-ab.csv" }
+max_bytes = 864256
 max_flash_bytes = 692224
 ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 368640
@@ -106,11 +115,12 @@ flash_mode = "dio"
 flash_freq = "40mhz"
 xtal_freq = "40mhz"
 skip_padding = true
-max_bytes = 880640
+partition_table_file = { source = "esp32-s3-lcd-147b.src", path = "partitions-ab.csv" }
+max_bytes = 946176
 max_flash_bytes = 770048
 ram_exclude = ".stack,.rotext_dummy,.rtc_fast.persistent"
 max_ram_bytes = 258048
-section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=648K,.rodata=84K,.data=12K,.bss=232K,.stack=120K"
+section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=720K,.rodata=84K,.data=12K,.bss=232K,.stack=120K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
@@ -129,11 +139,12 @@ flash_mode = "qio"
 flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
-max_bytes = 860160
+partition_table_file = { source = "esp32-s3-lcd-316.src", path = "partitions-ab.csv" }
+max_bytes = 925696
 max_flash_bytes = 786432
 ram_exclude = ".stack,.rotext_dummy,.rtc_fast.persistent"
 max_ram_bytes = 405504
-section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=588K,.rodata=84K,.data=12K,.bss=224K,.stack=48K"
+section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=656K,.rodata=84K,.data=12K,.bss=224K,.stack=48K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
@@ -153,7 +164,8 @@ flash_mode = "qio"
 flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
-max_bytes = 1019904
+partition_table_file = { source = "esp32-p4-wifi6-poe-eth.src", path = "partitions-ab.csv" }
+max_bytes = 1085440
 max_flash_bytes = 946176
 ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 360448

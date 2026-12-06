@@ -341,6 +341,21 @@ args = [{ name = "name", type = "string", default = "" }, { name = "id", type = 
 ok = "hostname"
 
 # --------------------------------------------------------------------------------------------------------- slots
+# An MCU board's install, in chunks over its link: Gaia's OTA bundle image (the merged .bin, bootloader and table
+# included) sent in order, `data` the base64 of the image's bytes from `offset`, every chunk with the whole image's
+# `total` length and `sha256` (hex). A chunk at offset 0 starts the install over; one not at `next`, past `total`, or of
+# another image is refused. The board writes the app into the slot it is not running and, at the last chunk, checks
+# that the image's table is its own, the SHA-256 is the image's and the app is for its chip, then sets the slot to boot
+# on trial and restarts (`restarting`). The trial: if the new firmware panics or hangs before it is confirmed
+# (board.slots.confirm), the next boot goes back to the slot before. A Linux board installs a Lemnos slot bundle and
+# refuses this call.
+[[call]]
+name = "board.slots.install"
+module = "slots"
+summary = "Writes a chunk of a firmware image into the slot not running; the last one sets it to boot on trial and restarts (an MCU board's install)"
+args = [{ name = "offset", type = "u64" }, { name = "total", type = "u64" }, { name = "sha256", type = "string" }, { name = "data", type = "string" }, { name = "id", type = "string", default = "" }]
+ok = "slot_install"
+
 [[call]]
 name = "board.slots.default"
 module = "slots"
@@ -721,6 +736,19 @@ fields = [{ name = "camera", type = "string" }, { name = "transform", type = "?j
 
 [shape.calibration_stopped]
 fields = [{ name = "stopped", type = "string" }, { name = "camera", type = "string" }, { name = "socket", type = "string" }]
+
+# A chunk taken (board.slots.install): `slot` is the slot written, `next` the offset the next chunk starts at (`total`
+# once `done`), `max_chunk` the most image bytes a chunk may carry on this board's link (a multiple of 64), `restarting`
+# that the board restarts into the new slot now.
+[shape.slot_install]
+fields = [
+  { name = "slot", type = "string" },
+  { name = "next", type = "u64" },
+  { name = "total", type = "u64" },
+  { name = "max_chunk", type = "u64" },
+  { name = "done", type = "bool" },
+  { name = "restarting", type = "bool" },
+]
 
 [shape.ring_set]
 fields = [{ name = "ok", type = "bool" }, { name = "resource", type = "string" }, { name = "count", type = "u64" }]

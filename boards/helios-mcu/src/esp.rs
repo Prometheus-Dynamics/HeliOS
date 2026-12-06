@@ -674,16 +674,29 @@ pub use pwm_backlight_impl::PwmBacklight;
 
 #[cfg(feature = "esp-flash")]
 mod flash_impl {
+    use alloc::boxed::Box;
+    use alloc::rc::Rc;
+    use alloc::string::{String, ToString};
+    use core::cell::RefCell;
+    use core::sync::atomic::{AtomicBool, Ordering};
+
+    use esp_bootloader_esp_idf::ota::OtaImageState;
+    use esp_bootloader_esp_idf::ota_updater::OtaUpdater;
     use esp_bootloader_esp_idf::partitions::{
-        self, DataPartitionSubType, PARTITION_TABLE_MAX_LEN, PartitionType,
+        self, AppPartitionSubType, DataPartitionSubType, PARTITION_TABLE_MAX_LEN, PartitionType,
     };
+    use esp_hal::rtc_cntl::{Rtc, Rwdt, RwdtStage};
     use esp_storage::FlashStorage;
 
-    use crate::stored::{SectorFlash, Stored};
+    use crate::slots::{self, Layout, Slot, SlotStore, Trial};
+    use crate::stored::{SectorFlash, SettingsStore, Stored};
+
+    /// The chip's flash, shared by the settings store and the slots (one loop uses both).
+    type Shared = Rc<RefCell<FlashStorage<'static>>>;
 
     /// Two sectors of the chip's flash, from `base`.
     pub struct EspFlash {
-        flash: FlashStorage<'static>,
+        flash: Shared,
         base: u32,
     }
 
@@ -691,41 +704,213 @@ mod flash_impl {
         const SECTOR: u32 = FlashStorage::SECTOR_SIZE;
 
         fn read(&mut self, offset: u32, buf: &mut [u8]) -> bool {
-            self.flash.read(self.base + offset, buf).is_ok()
+            self.flash.borrow_mut().read(self.base + offset, buf).is_ok()
         }
 
         fn rewrite_sector(&mut self, offset: u32, bytes: &[u8]) -> bool {
             let at = self.base + offset;
-            self.flash.erase(at, at + Self::SECTOR).is_ok() && self.flash.write_nor(at, bytes).is_ok()
+            let mut flash = self.flash.borrow_mut();
+            flash.erase(at, at + Self::SECTOR).is_ok() && flash.write_nor(at, bytes).is_ok()
         }
     }
 
-    /// The settings store, in the first two sectors of the image's `nvs` data partition (nothing else on the board
-    /// uses it). `flash` is the chip's flash, made to park the other core during a write on a dual-core chip
-    /// (`FlashStorage::multicore_auto_park`). `None` when the partition table has no `nvs` of two sectors or more.
-    /// The board gives it to its Orion link ([`crate::OrionLink::new`]).
-    pub fn settings_store(
-        mut flash: FlashStorage<'static>,
-    ) -> Option<alloc::boxed::Box<dyn crate::SettingsStore>> {
-        let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
-        let nvs = partitions::read_partition_table(&mut flash, &mut table)
-            .ok()?
-            .find_partition(PartitionType::Data(DataPartitionSubType::Nvs))
-            .ok()??;
-        if nvs.len() < 2 * FlashStorage::SECTOR_SIZE {
-            return None;
+    /// How long a slot on trial may go without the link's loop running before the chip resets (and the boot after
+    /// goes back to the other slot): longer than any board's bring-up.
+    const TRIAL_WATCHDOG_MS: u64 = 30_000;
+    /// The slot running is on trial and the watchdog armed.
+    static ON_TRIAL: AtomicBool = AtomicBool::new(false);
+
+    /// The RTC watchdog. esp-hal reaches it through `Rtc`, which takes the RTC timer peripheral; the trial's step
+    /// runs before the board's main hands its peripherals out and the link feeds it long after, so the peripheral is
+    /// taken here. Nothing else on these boards uses the RTC timer or its watchdog.
+    fn rwdt() -> Rwdt {
+        // SAFETY: the RTC watchdog's registers are touched by this module alone (see above), and `Rtc` holds no
+        // state of its own: it is the peripheral and the two watchdog handles.
+        Rtc::new(unsafe { esp_hal::peripherals::RTC_TIMER::steal() }).rwdt
+    }
+
+    /// The trial's step at boot ([`slots::boot_step`]), with nothing but the flash: a board calls it first thing
+    /// after `esp_hal::init` (which turns every watchdog off) and before any driver. A slot booting on trial for
+    /// the first time is put on trial with the RTC watchdog armed, which the link's loop feeds; a slot that boots
+    /// still on trial was never confirmed (it panicked, hung, or was reset first), so it is marked failed and the
+    /// chip restarts in the slot before. What runs before this (the bootloader and `esp_hal::init`) is the window a
+    /// failed image is not caught in (boards/README.md). An image without A/B slots passes straight through.
+    pub fn boot(flash: FlashStorage<'static>) -> FlashStorage<'static> {
+        let shared: Shared = Rc::new(RefCell::new(flash));
+        let step = slots::boot_step(&mut EspSlots { flash: shared.clone() });
+        if let slots::AtBoot::Back(_) = step {
+            esp_hal::system::software_reset();
         }
-        Some(alloc::boxed::Box::new(Stored::new(EspFlash {
-            base: nvs.offset(),
-            flash,
-        })))
+        match Rc::try_unwrap(shared) {
+            Ok(flash) => flash.into_inner(),
+            Err(_) => unreachable!("the boot step let go of the flash"),
+        }
+    }
+
+    /// Arms the trial's watchdog: the RTC watchdog, which survives a panic's reset and which `esp_hal::init` does
+    /// not leave running.
+    fn arm_trial_watchdog() {
+        let mut watchdog = rwdt();
+        watchdog.set_timeout(RwdtStage::Stage0, esp_hal::time::Duration::from_millis(TRIAL_WATCHDOG_MS));
+        watchdog.enable();
+        ON_TRIAL.store(true, Ordering::Relaxed);
+    }
+
+    /// The link's loop ran: a slot on trial is not hung.
+    pub fn feed_trial_watchdog() {
+        if ON_TRIAL.load(Ordering::Relaxed) {
+            rwdt().feed();
+        }
+    }
+
+    /// The board's flash as its link keeps it: the settings store, in the first two sectors of the image's `nvs`
+    /// data partition (nothing else on the board uses it), `None` when the partition table has no `nvs` of two
+    /// sectors or more; and the slots, which say themselves when the image has none. `flash` is the chip's flash
+    /// as [`boot`] gave it back, made to park the other core during a write on a dual-core chip
+    /// (`FlashStorage::multicore_auto_park`). The board gives both to its Orion link ([`crate::OrionLink::new`],
+    /// [`crate::OrionLink::keep_slots_in`]).
+    pub fn board_flash(
+        flash: FlashStorage<'static>,
+    ) -> (Option<Box<dyn SettingsStore>>, Box<dyn SlotStore>) {
+        let flash: Shared = Rc::new(RefCell::new(flash));
+        let settings = {
+            let mut guard = flash.borrow_mut();
+            let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
+            partitions::read_partition_table(&mut *guard, &mut table)
+                .ok()
+                .and_then(|pt| pt.find_partition(PartitionType::Data(DataPartitionSubType::Nvs)).ok()?)
+                .filter(|nvs| nvs.len() >= 2 * FlashStorage::SECTOR_SIZE)
+                .map(|nvs| nvs.offset())
+        }
+        .map(|base| {
+            Box::new(Stored::new(EspFlash {
+                flash: flash.clone(),
+                base,
+            })) as Box<dyn SettingsStore>
+        });
+        (settings, Box::new(EspSlots { flash }))
+    }
+
+    /// The image's `ota_0` and `ota_1`, and its `otadata`.
+    struct EspSlots {
+        flash: Shared,
+    }
+
+    const SUBTYPES: [AppPartitionSubType; 2] = [AppPartitionSubType::Ota0, AppPartitionSubType::Ota1];
+
+    impl EspSlots {
+        /// Runs `f` on the image's `otadata`; `false` when it has none or a write failed.
+        fn with_ota(
+            &mut self,
+            f: impl FnOnce(&mut OtaUpdater<'_, 'static>) -> Result<(), partitions::Error>,
+        ) -> bool {
+            let mut flash = self.flash.borrow_mut();
+            let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
+            OtaUpdater::new(&mut flash, &mut table).and_then(|mut ota| f(&mut ota)).is_ok()
+        }
+
+        fn select(&mut self, slot: usize, state: OtaImageState) -> bool {
+            self.with_ota(|ota| {
+                ota.ota_data()?.set_current_app_partition(SUBTYPES[slot])?;
+                ota.set_current_ota_state(state)
+            })
+        }
+    }
+
+    impl SlotStore for EspSlots {
+        fn layout(&mut self) -> Result<Layout, String> {
+            const NONE: &str = "this image has no A/B slots (its partition table has no otadata and two OTA app partitions): flash an A/B image over USB, through Atlas";
+            let mut flash = self.flash.borrow_mut();
+            let mut region = [0u8; slots::TABLE_MAX];
+            if flash.read(slots::TABLE_OFFSET, &mut region).is_err() {
+                return Err("the partition table could not be read".to_string());
+            }
+            let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
+            let (selected, trial) = {
+                let mut ota = OtaUpdater::new(&mut flash, &mut table).map_err(|_| NONE.to_string())?;
+                let selected = match ota.selected_partition() {
+                    Ok(AppPartitionSubType::Ota1) => 1,
+                    _ => 0,
+                };
+                let trial = match ota.current_ota_state() {
+                    Ok(OtaImageState::New) => Trial::Waiting,
+                    Ok(OtaImageState::PendingVerify) => Trial::OnTrial,
+                    _ => Trial::Kept,
+                };
+                (selected, trial)
+            };
+            let pt = partitions::read_partition_table(&mut *flash, &mut table).map_err(|_| NONE.to_string())?;
+            let mut found = [Slot { offset: 0, len: 0 }; 2];
+            for (i, subtype) in SUBTYPES.iter().enumerate() {
+                let part = pt.find_partition(PartitionType::App(*subtype)).ok().flatten().ok_or(NONE)?;
+                found[i] = Slot {
+                    offset: part.offset(),
+                    len: part.len(),
+                };
+            }
+            let running = pt
+                .booted_partition()
+                .ok()
+                .flatten()
+                .and_then(|booted| found.iter().position(|s| s.offset == booted.offset()))
+                .unwrap_or(selected);
+            let mut head = [0u8; 14];
+            let _ = flash.read(found[running].offset, &mut head);
+            Ok(Layout {
+                table: region.to_vec(),
+                slots: found,
+                running,
+                selected,
+                trial,
+                chip_id: u16::from_le_bytes([head[12], head[13]]),
+            })
+        }
+
+        fn read(&mut self, at: u32, buf: &mut [u8]) -> bool {
+            self.flash.borrow_mut().read(at, buf).is_ok()
+        }
+
+        fn rewrite_sector(&mut self, at: u32, bytes: &[u8]) -> bool {
+            let mut flash = self.flash.borrow_mut();
+            flash.erase(at, at + slots::SECTOR).is_ok() && (bytes.is_empty() || flash.write_nor(at, bytes).is_ok())
+        }
+
+        fn boot_on_trial(&mut self, slot: usize) -> bool {
+            self.select(slot, OtaImageState::New)
+        }
+
+        fn boot_kept(&mut self, slot: usize) -> bool {
+            self.select(slot, OtaImageState::Valid)
+        }
+
+        fn confirm(&mut self) -> bool {
+            let kept = self.with_ota(|ota| ota.set_current_ota_state(OtaImageState::Valid));
+            // The flag is set and cleared on the link's core only, so a load and a store do (the C3 has no swap).
+            if kept && ON_TRIAL.load(Ordering::Relaxed) {
+                ON_TRIAL.store(false, Ordering::Relaxed);
+                rwdt().disable();
+            }
+            kept
+        }
+
+        fn fail_selected(&mut self) -> bool {
+            self.with_ota(|ota| ota.set_current_ota_state(OtaImageState::Invalid))
+        }
+
+        fn start_trial(&mut self) -> bool {
+            let started = self.with_ota(|ota| ota.set_current_ota_state(OtaImageState::PendingVerify));
+            if started {
+                arm_trial_watchdog();
+            }
+            started
+        }
     }
 }
 
 #[cfg(feature = "esp-flash")]
 pub use esp_storage::FlashStorage;
 #[cfg(feature = "esp-flash")]
-pub use flash_impl::{EspFlash, settings_store};
+pub use flash_impl::{EspFlash, board_flash, boot, feed_trial_watchdog};
 
 #[cfg(feature = "st7789-tuning")]
 mod st7789_tuning_impl {

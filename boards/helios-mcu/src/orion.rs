@@ -24,6 +24,7 @@ use orion_device_topics::{Field, FieldType, Heard as TopicHeard, PublishError, T
 use crate::api::{self, Call, Module};
 use crate::json;
 use crate::log::{self, LogLine, Page, PageAsk};
+use crate::slots::{self, Install, SlotStore, Step, Trial};
 use crate::stored::SettingsStore;
 
 /// The longest frame the board takes, and the longest it sends.
@@ -46,10 +47,10 @@ const TOPIC_COUNT: usize = 3;
 static TOPIC_FIELDS: [Field; 1] = [Field::new("json", FieldType::Text, "")];
 /// The modules whose calls this core answers.
 #[cfg(not(feature = "camera"))]
-const ANSWERED: &[Module] = &[Module::Core, Module::Board];
+const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots];
 /// The modules whose calls this core answers.
 #[cfg(feature = "camera")]
-const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Camera];
+const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots, Module::Camera];
 /// The journal's one unit.
 const UNIT: &str = "helios-mcu";
 /// The journal of a unit this board does not have.
@@ -378,6 +379,13 @@ pub struct Calls {
     /// `board.camera.frame` was asked since the loop last made a preview.
     #[cfg(feature = "camera")]
     camera_frame_asked: bool,
+    /// The board's firmware slots (`None`: it keeps none), and the install under way.
+    slots: Option<Box<dyn SlotStore>>,
+    install: Option<Install>,
+    /// The `board` topic's `slots`, as the slots last stood.
+    slots_json: Option<String>,
+    /// A call asked for the board to restart once its answer is out (an install done, a rollback).
+    restart_after: bool,
 }
 
 impl Calls {
@@ -398,7 +406,182 @@ impl Calls {
             camera_frame: None,
             #[cfg(feature = "camera")]
             camera_frame_asked: false,
+            slots: None,
+            install: None,
+            slots_json: None,
+            restart_after: false,
         }
+    }
+
+    /// Keeps the board's firmware slots in `store` (`crate::slots`).
+    pub fn keep_slots_in(&mut self, store: Box<dyn SlotStore>) {
+        self.slots = Some(store);
+        self.refresh_slots();
+    }
+
+    /// The `board` topic's `slots` again, after they changed.
+    fn refresh_slots(&mut self) {
+        let Some(store) = self.slots.as_mut() else {
+            return;
+        };
+        self.slots_json = store.layout().ok().map(|layout| slots::slots_json(store.as_mut(), &layout));
+        self.board_dirty = true;
+    }
+
+    /// The slots as they stand, or why the board has none.
+    fn layout(&mut self, name: &str) -> Result<slots::Layout, String> {
+        let store = self
+            .slots
+            .as_mut()
+            .ok_or_else(|| format!("{name}: this board keeps no firmware slots"))?;
+        store.layout().map_err(|e| format!("{name}: {e}"))
+    }
+
+    fn store(&mut self) -> &mut dyn SlotStore {
+        self.slots.as_mut().expect("the layout was read").as_mut()
+    }
+
+    /// `board.slots.install`: a chunk of a bundle's image (`crate::slots`).
+    fn slots_install(&mut self, args: &str) -> Result<String, String> {
+        const NAME: &str = "board.slots.install";
+        let layout = self.layout(NAME)?;
+        let number = |key: &str| json::member(args, key).and_then(json::as_u64).unwrap_or(0);
+        let text = |key: &str| json::member(args, key).and_then(json::as_str).unwrap_or_default();
+        let (offset, total, sha256) = (number("offset"), number("total"), text("sha256"));
+        let data = slots::base64_decode(&text("data")).ok_or_else(|| format!("{NAME}: `data` is not base64"))?;
+        if offset == 0 {
+            self.install = Some(Install::begin(&layout, total, &sha256).map_err(|e| format!("{NAME}: {e}"))?);
+        }
+        let install = self
+            .install
+            .as_ref()
+            .ok_or_else(|| format!("{NAME}: no install is under way: one starts at offset 0"))?;
+        if !install.is_of(total, &sha256) {
+            return Err(format!("{NAME}: `total` and `sha256` are not those of the install under way"));
+        }
+        install.fits(offset, data.len()).map_err(|e| format!("{NAME}: {e}"))?;
+        let mut install = self.install.take().expect("checked");
+        let target = slots::NAMES[install.target()];
+        let max_chunk = slots::max_chunk(self.answer_max);
+        let step = install.take(self.store(), &layout, offset, &data);
+        let (next, done) = match step {
+            Ok(Step::Next(next)) => {
+                self.install = Some(install);
+                (u64::from(next), false)
+            }
+            Ok(Step::Done) => {
+                self.restart_after = self.identity.can_restart;
+                self.refresh_slots();
+                (total, true)
+            }
+            Err(e) => {
+                self.refresh_slots();
+                return Err(format!("{NAME}: {e}"));
+            }
+        };
+        let mut out = String::from("{\"slot\":");
+        json::push_str(&mut out, target);
+        let _ = write!(
+            out,
+            ",\"next\":{next},\"total\":{total},\"max_chunk\":{max_chunk},\"done\":{done},\"restarting\":{}}}",
+            done && self.restart_after
+        );
+        Ok(out)
+    }
+
+    /// `board.slots.confirm`: keeps the slot on trial.
+    fn slots_confirm(&mut self) -> Result<String, String> {
+        const NAME: &str = "board.slots.confirm";
+        let layout = self.layout(NAME)?;
+        let slot = slots::NAMES[layout.selected];
+        match layout.trial {
+            Trial::OnTrial if self.store().confirm() => {
+                self.refresh_slots();
+                Ok(format!("\"slot {slot} kept\""))
+            }
+            Trial::OnTrial => Err(format!("{NAME}: otadata could not be written")),
+            Trial::Waiting => Err(format!(
+                "{NAME}: slot {slot} is installed and boots on the next restart; it is kept once it has run"
+            )),
+            Trial::Kept => Err(format!("{NAME}: no slot is on trial")),
+        }
+    }
+
+    /// `board.slots.rollback`: back to the slot before the one on trial.
+    fn slots_rollback(&mut self) -> Result<String, String> {
+        const NAME: &str = "board.slots.rollback";
+        let layout = self.layout(NAME)?;
+        let (trial, back) = (layout.selected, 1 - layout.selected);
+        match layout.trial {
+            Trial::OnTrial => {
+                if !(self.store().fail_selected() && self.store().boot_kept(back)) {
+                    return Err(format!("{NAME}: otadata could not be written"));
+                }
+                self.restart_after = self.identity.can_restart;
+                self.refresh_slots();
+                Ok(format!(
+                    "\"back to slot {}{}\"",
+                    slots::NAMES[back],
+                    if self.restart_after { ": restarting" } else { " on the next restart" }
+                ))
+            }
+            Trial::Waiting => {
+                if !self.store().boot_kept(layout.running) {
+                    return Err(format!("{NAME}: otadata could not be written"));
+                }
+                self.refresh_slots();
+                Ok(format!(
+                    "\"slot {} will not boot; slot {} stays\"",
+                    slots::NAMES[trial],
+                    slots::NAMES[layout.running]
+                ))
+            }
+            Trial::Kept => Err(format!("{NAME}: no slot is on trial")),
+        }
+    }
+
+    /// `board.slots.default`: the slot that boots on the next restart, kept.
+    fn slots_default(&mut self, name: &str) -> Result<String, String> {
+        const NAME: &str = "board.slots.default";
+        let layout = self.layout(NAME)?;
+        let slot = slots::named(name).map_err(|e| format!("{NAME}: {e}"))?;
+        if layout.trial != Trial::Kept {
+            return Err(format!(
+                "{NAME}: slot {} is on trial: confirm it or roll it back first",
+                slots::NAMES[layout.selected]
+            ));
+        }
+        if slot == layout.selected {
+            return Ok(format!("\"slot {name} already boots\""));
+        }
+        match slots::image(self.store(), layout.slots[slot]) {
+            Some(found) if found.chip_id == layout.chip_id => {}
+            _ => return Err(format!("{NAME}: slot {name} holds no image for this chip")),
+        }
+        if !self.store().boot_kept(slot) {
+            return Err(format!("{NAME}: otadata could not be written"));
+        }
+        self.refresh_slots();
+        Ok(format!("\"slot {name} boots on the next restart\""))
+    }
+
+    /// `board.slots.remove`: erases the slot not running.
+    fn slots_remove(&mut self, name: &str) -> Result<String, String> {
+        const NAME: &str = "board.slots.remove";
+        let layout = self.layout(NAME)?;
+        let slot = slots::named(name).map_err(|e| format!("{NAME}: {e}"))?;
+        if slot == layout.running {
+            return Err(format!("{NAME}: slot {name} is running"));
+        }
+        if layout.selected == slot && !self.store().boot_kept(layout.running) {
+            return Err(format!("{NAME}: otadata could not be written"));
+        }
+        self.install = None;
+        if !self.store().rewrite_sector(layout.slots[slot].offset, &[]) {
+            return Err(format!("{NAME}: the erase failed"));
+        }
+        self.refresh_slots();
+        Ok(format!("\"slot {name} removed\""))
     }
 
     /// Whether `board.camera.frame` was asked since the last call of this: the loop then makes a new preview,
@@ -458,6 +641,10 @@ impl Calls {
         if let Some(text) = &self.last_panic {
             out.push_str(",\"last_panic\":");
             json::push_str(&mut out, text);
+        }
+        if let Some(slots) = &self.slots_json {
+            out.push_str(",\"slots\":");
+            out.push_str(slots);
         }
         out.push('}');
         out
@@ -682,6 +869,14 @@ impl Calls {
                 self.camera_frame_asked = true;
                 Ok(self.camera_frame.clone().unwrap_or_else(|| "null".to_string()))
             }
+            "board.slots.install" => self.slots_install(args),
+            "board.slots.confirm" => self.slots_confirm(),
+            "board.slots.rollback" => self.slots_rollback(),
+            "board.slots.default" => self.slots_default(&text_arg("slot", "")),
+            "board.slots.remove" => self.slots_remove(&text_arg("slot", "")),
+            "board.slots.pin" | "board.slots.unpin" | "board.slots.keep" => Err(format!(
+                "{name}: an MCU board has two slots, a and b, and an install writes the one not running, so none is pinned or removed to make room"
+            )),
             #[cfg(feature = "bench-panic")]
             "support.panic" => Ok("null".to_string()),
             _ => Err(format!("{name} is not on this board")),
@@ -868,6 +1063,11 @@ impl OrionLink {
         self.calls.board_dirty = true;
     }
 
+    /// Keeps the board's firmware slots in `store`: the `board.slots.*` calls and the `board` topic's `slots`.
+    pub fn keep_slots_in(&mut self, store: Box<dyn SlotStore>) {
+        self.calls.keep_slots_in(store);
+    }
+
     /// Takes what `store` kept as the user's settings, and keeps them there from now on.
     fn keep_settings_in(&mut self, store: Option<Box<dyn SettingsStore>>) {
         let Some(mut store) = store else {
@@ -925,6 +1125,9 @@ impl OrionLink {
 
     /// One pass: reads what came, answers calls, keeps the session, publishes and writes what fits. Never waits.
     pub fn service<P: SerialPort>(&mut self, port: &mut P, now_ms: u32) -> Requests {
+        // A slot on trial runs its loop: its watchdog is fed.
+        #[cfg(feature = "esp-flash")]
+        crate::esp::feed_trial_watchdog();
         self.health.pass(now_ms, port);
         let mut runs: Vec<(usize, u64, Vec<u8>)> = Vec::new();
         let mut rx = [0u8; 256];
@@ -990,6 +1193,7 @@ impl OrionLink {
             let then = match spec.name {
                 _ if result.is_err() => Then::Nothing,
                 "board.software.restart" => Then::Restart,
+                _ if core::mem::take(&mut self.calls.restart_after) => Then::Restart,
                 #[cfg(feature = "bench-panic")]
                 "support.panic" => Then::Panic,
                 _ => Then::Nothing,

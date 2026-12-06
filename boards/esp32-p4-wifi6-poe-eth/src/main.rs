@@ -433,6 +433,10 @@ fn log_dsi_diag(tag: &str) {
 fn main() -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
+    // The firmware slot's trial, first thing after a reset (helios_mcu::esp::boot): a slot that started its trial
+    // before and was not confirmed goes back to the slot before it now; one starting its trial arms the watchdog.
+    // The other core is parked while the flash is written.
+    let flash = helios_mcu::esp::boot(helios_mcu::esp::FlashStorage::new(peripherals.FLASH).multicore_auto_park());
 
     // 216 KiB primary L2MEM heap + 64 KiB bootloader-reclaimed `dram2_seg` (`280 KiB` total
     // internal 400 MHz L2MEM heap, leaving `48.7 KiB` for `.rwtext.hot` + `71.1 KiB` stack).
@@ -500,11 +504,7 @@ fn main() -> ! {
 
     // The settings a user chose, kept across a restart in the image's `nvs` partition. The link keeps them from
     // here on, through the bring-up and into the core's loop.
-    let settings = helios_mcu::esp::settings_store(
-        helios_mcu::esp::FlashStorage::new(peripherals.FLASH)
-        // The other core is parked while the flash is written.
-        .multicore_auto_park(),
-    );
+    let (settings, slots) = helios_mcu::esp::board_flash(flash);
     // The board's Orion link on UART0, from here on: Orion closes a port that says nothing for 3 s, so boot
     // serves it between its steps, and whichever loop runs takes it over. UART0's interrupt moves its bytes.
     Uart0::start();
@@ -517,6 +517,7 @@ fn main() -> ! {
         modules: helios_mcu::MODULES,
         can_restart: <P4Board as helios_mcu::Board>::CAN_RESTART,
     }, settings);
+    link.keep_slots_in(slots);
     serve_link(&mut link);
 
     // 2. Scan shared I2C0 bus (SCL=GPIO8, SDA=GPIO7, 100 kHz, 20 ms transaction timeout so an I2C

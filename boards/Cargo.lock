@@ -1289,6 +1289,7 @@ dependencies = [
  "orion-msg-session",
  "orion-msg-topics",
  "orion-wire",
+ "sha2",
  "styx-format",
  "styx-frame",
  "styx-simd",
