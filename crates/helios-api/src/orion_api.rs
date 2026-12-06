@@ -250,10 +250,27 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
         let (last, updates) = served.updates_since(seen);
         seen = last;
         pending.extend(updates);
+        // Coalesce latest-only snapshot topics (indices 0..4: board_fast, board, settings, jobs)
+        // when multiple updates arrive in one tick, while keeping every per-frame detection and
+        // calibration update (indices 4..6) in order.
+        let mut latest_snapshot: [Option<Update>; 4] = [None, None, None, None];
+        let mut ordered: Vec<(usize, Update)> = Vec::new();
         for update in pending.drain(..) {
             let Some(index) = topic_for(&update.topic, &board_id) else {
                 continue;
             };
+            if index < latest_snapshot.len() {
+                latest_snapshot[index] = Some(update);
+            } else {
+                ordered.push((index, update));
+            }
+        }
+        for (index, slot) in latest_snapshot.into_iter().enumerate() {
+            if let Some(update) = slot {
+                ordered.push((index, update));
+            }
+        }
+        for (index, update) in ordered {
             let bytes = serde_json::to_vec(&update.data).unwrap_or_default();
             if bytes.len() > TOPICS[index].1 as usize {
                 if !too_large[index] {

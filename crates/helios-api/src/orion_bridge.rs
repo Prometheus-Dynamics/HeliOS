@@ -27,9 +27,11 @@ use crate::describe::{
 };
 use crate::pipeline_bridge::PipelineBridge;
 
-const FEED_KEPT: usize = 512;
+const FEED_KEPT: usize = 2048;
 const POLL_WAIT: Duration = Duration::from_secs(20);
-/// `board_fast` goes out with every new sample of the board's Lemnos values (the IMU's rate), and at least this often.
+/// `board_fast` goes out with new samples of the board's Lemnos values (capped at ~60 Hz so
+/// multi-sensor bursts never saturate the JSON feed), and at least every `FAST_TICK` (30 Hz).
+const MIN_FAST_GAP: Duration = Duration::from_millis(16);
 const FAST_TICK: Duration = Duration::from_millis(33);
 const FULL_TICK: Duration = Duration::from_secs(1);
 /// How often a session reads the board's facts again, to see whether its serial changed.
@@ -1712,12 +1714,14 @@ fn run_orion_worker(
                 }
                 last_full = Instant::now();
                 last_fast = Instant::now();
-            } else if new_values_sample(&mut state) || last_fast.elapsed() >= FAST_TICK {
+            } else if (new_values_sample(&mut state) && last_fast.elapsed() >= MIN_FAST_GAP)
+                || last_fast.elapsed() >= FAST_TICK
+            {
                 publish_fast(&bridge, &mut state);
                 last_fast = Instant::now();
             }
 
-            let wait = Duration::from_millis(if is_primary { 4 } else { 15 });
+            let wait = Duration::from_millis(if is_primary { 8 } else { 15 });
             if let Ok(cmd) = cmd_rx.recv_timeout(wait) {
                 match cmd {
                     WorkerCmd::RefreshNow => {
