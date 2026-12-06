@@ -60,8 +60,9 @@ const LED_IDLE: [u8; 3] = [0x40, 0x60, 0xFF];
 #[cfg(not(feature = "vision"))]
 const NO_CAMERA: &str = "none";
 /// How long a pass that found no new camera frame waits before the next, serving only the link.
+/// Kept far below OV5647's 828 us 720p@63.6 Hz vertical blanking so capture re-arm never misses VBLANK.
 #[cfg(feature = "camera")]
-const CAMERA_IDLE_US: u32 = 500;
+const CAMERA_IDLE_US: u32 = 20;
 /// The shortest time between two previews (`board.camera.frame`), whatever the asking rate.
 #[cfg(feature = "camera")]
 const PREVIEW_MIN_US: u64 = 200_000;
@@ -504,6 +505,8 @@ impl<B: Board, E: Executor> Core<B, E> {
         #[cfg(not(feature = "vision"))]
         let (step, fresh, hw_blit) = (LiveStepReport::default(), true, false);
 
+        self.link.flush_port(&mut BoardPort(&mut self.board));
+
         if fresh && self.frame_count.is_multiple_of(IMU_EVERY) {
             let dt_us = frame_start_us
                 .saturating_sub(self.last_imu_us)
@@ -554,6 +557,8 @@ impl<B: Board, E: Executor> Core<B, E> {
             self.draw(&step, frame_start_us, force_redraw, sensor_temp_c_x10, hw_blit);
             #[cfg(not(feature = "screen"))]
             let _ = (force_redraw, hw_blit);
+
+            self.link.flush_port(&mut BoardPort(&mut self.board));
 
             let frame_end_us = clock.now_us();
             let active_us = frame_end_us.saturating_sub(frame_start_us) as u32;
@@ -785,6 +790,8 @@ impl Pipeline {
         } else {
             false
         };
+        // Overlap CPU-side PSRAM cache invalidation + metering with the in-flight hardware blit.
+        feed.camera.prepare_cpu(frame);
         let step = self.run_camera_loaded(clock, exec, shape, has_px);
         (step, true, hw_blit)
     }
@@ -803,6 +810,8 @@ impl Pipeline {
             return (last, false);
         }
         let shape = feed.shape;
+        let frame: &[u8] = feed.frame.as_deref().expect("the frame the camera gave");
+        feed.camera.prepare_cpu(frame);
         let has_px = self.proto.graph.has_pixel_ops();
         let step = self.run_camera_loaded(clock, exec, shape, has_px);
         (step, true)

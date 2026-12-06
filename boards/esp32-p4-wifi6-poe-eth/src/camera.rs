@@ -409,11 +409,16 @@ impl Camera for Ov5647Camera {
         self.capturing = Some(next);
         self.armed_us = now_us;
         self.consec_errs = 0;
-        cache_invalidate_psram(done);
         self.frames = self.frames.wrapping_add(1);
-        self.meter(done);
         *held = Some(done);
         true
+    }
+
+    fn prepare_cpu(&mut self, frame: &[u8]) {
+        // Runs AFTER `start_hw_blit_viewport` kicks DMA2D+PPA SRM so this 1.84 MB L1+L2 cache
+        // invalidation (~1.2-1.5 ms) overlaps completely with hardware scaling in PSRAM.
+        cache_invalidate_psram(frame);
+        self.meter(frame);
     }
 }
 

@@ -1354,6 +1354,13 @@ impl OrionLink {
         }
     }
 
+    /// Drains any pending TX bytes into `port` without blocking. Called from extra points in the
+    /// frame loop (e.g. after detection and after draw) so non-blocking 64-byte USB FIFOs stay fed
+    /// multiple times per frame without ever spinning.
+    pub fn flush_port<P: SerialPort>(&mut self, port: &mut P) {
+        self.flush(port);
+    }
+
     /// Writes what the port takes of the frames waiting to go out.
     fn flush<P: SerialPort>(&mut self, port: &mut P) {
         loop {

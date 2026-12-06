@@ -96,6 +96,10 @@ pub trait Camera {
     /// place, and gives true; with none it leaves `held` as it is and gives false. A frame given is
     /// [`FrameShape::bytes`] long and the loop's until it gives it back.
     fn poll(&mut self, held: &mut Option<&'static mut [u8]>) -> bool;
+    /// Optional CPU-side preparation (e.g. PSRAM cache invalidation + AE/AWB metering) run right
+    /// AFTER any hardware DMA2D/PPA viewport blit has been kicked and BEFORE CPU detection reads
+    /// `frame`, overlapping cache invalidation with hardware scaling.
+    fn prepare_cpu(&mut self, _frame: &[u8]) {}
 }
 
 /// The preview's format: a 4-bit grey BMP of the frame's luma at `80x60`, which a browser shows as it is and

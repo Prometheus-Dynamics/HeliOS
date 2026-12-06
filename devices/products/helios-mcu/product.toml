@@ -111,16 +111,16 @@ chunk_size = 4096
 chip = "esp32s3"
 target_triple = "xtensa-esp32s3-none-elf"
 flash_size = "16mb"
-flash_mode = "dio"
-flash_freq = "40mhz"
+flash_mode = "qio"
+flash_freq = "80mhz"
 xtal_freq = "40mhz"
 skip_padding = true
 partition_table_file = { source = "esp32-s3-lcd-147b.src", path = "partitions-ab.csv" }
 max_bytes = 946176
 max_flash_bytes = 770048
 ram_exclude = ".stack,.rotext_dummy,.rtc_fast.persistent"
-max_ram_bytes = 258048
-section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=720K,.rodata=84K,.data=12K,.bss=232K,.stack=120K"
+max_ram_bytes = 327680
+section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=720K,.rodata=84K,.data=12K,.bss=232K,.dram2_uninit=72K,.stack=120K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]

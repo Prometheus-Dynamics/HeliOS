@@ -63,9 +63,12 @@ use crate::pins::{
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-/// Internal SRAM heap (68 KiB in `.bss`, keeping total `.bss` under the 232 KiB cap while
-/// holding static SRAM FB + scene + Core 1 stack; large allocations spill into the 4 MiB OPI PSRAM heap).
-const SRAM_HEAP_BYTES: usize = 68 * 1024;
+/// Internal SRAM heap (`68 KiB` primary `.bss` + `64 KiB` bootloader-reclaimed `dram2_seg` =
+/// `132 KiB` total fast internal SRAM heap so 100% of OrionLink + Eidos hot buffers stay in SRAM
+/// instead of spilling to external OPI PSRAM).
+const SRAM_HEAP_PRIMARY_BYTES: usize = 68 * 1024;
+const SRAM_HEAP_RECLAIMED_BYTES: usize = 64 * 1024;
+const SRAM_HEAP_BYTES: usize = SRAM_HEAP_PRIMARY_BYTES + SRAM_HEAP_RECLAIMED_BYTES;
 /// The heap in OPI PSRAM (4 MiB).
 const PSRAM_HEAP_BYTES: usize = 4 * 1024 * 1024;
 const PSRAM_TOTAL_KB: u32 = 8192;
@@ -210,8 +213,10 @@ fn main() -> ! {
         .option1()
         .modify(|_, w| w.force_download_boot().clear_bit());
 
-    // 192 KiB internal SRAM heap; the 4 MiB PSRAM heap is added once PSRAM is mapped.
-    esp_alloc::heap_allocator!(size: SRAM_HEAP_BYTES);
+    // 132 KiB internal SRAM heap (68 KiB primary + 64 KiB reclaimed dram2_seg); the 4 MiB PSRAM
+    // heap is added once PSRAM is mapped.
+    esp_alloc::heap_allocator!(size: SRAM_HEAP_PRIMARY_BYTES);
+    esp_alloc::heap_allocator!(#[esp_hal::ram(reclaimed)] size: SRAM_HEAP_RECLAIMED_BYTES);
 
     // The firmware slot's trial, first thing once the heap is up (helios_mcu::esp::boot reads the partition table
     // into it; before the heap it panicked at every boot, dev.1158): a slot that started its trial before and was

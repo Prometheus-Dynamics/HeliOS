@@ -334,23 +334,16 @@ mod usb_serial_jtag_impl {
 
     use crate::Clock;
 
-    /// How long a write waits for the host to empty a full FIFO, in microseconds: two USB frames.
-    const WRITE_WAIT_US: u64 = 2_000;
-
-    /// The chip's USB serial/JTAG port, polled through its registers: reads what is there, writes what the
-    /// 64-byte FIFO takes, so a host that is not reading never stalls the loop. A write waits a little for a
-    /// full FIFO to drain, and not at all again until the host takes something.
+    /// The chip's USB serial/JTAG port, polled through its registers: reads what is there and writes
+    /// only what the 64-byte hardware IN FIFO currently accepts (strictly 0 us non-blocking so USB
+    /// backpressure never stalls the vision loop; `OrionLink::tx` buffers remaining bytes across ticks).
     pub struct UsbSerialJtag<C: Clock> {
-        clock: C,
-        stalled: bool,
+        _clock: C,
     }
 
     impl<C: Clock> UsbSerialJtag<C> {
         pub fn new(clock: C) -> Self {
-            Self {
-                clock,
-                stalled: false,
-            }
+            Self { _clock: clock }
         }
 
         /// Reads what the host sent, up to `buf.len()` bytes, without waiting.
@@ -364,41 +357,21 @@ mod usb_serial_jtag_impl {
             n
         }
 
-        /// Writes what the port takes of `bytes`; gives the number taken.
+        /// Writes what the 64-byte hardware IN FIFO currently accepts without blocking; returns the
+        /// number of bytes taken. A full 64-byte packet auto-commits in hardware; `wr_done` is only
+        /// pulsed when committing a partial (`1..63 B`) packet so no spurious ZLP/stall is emitted.
         pub fn write(&mut self, bytes: &[u8]) -> usize {
             let usb = USB_DEVICE::regs();
             let free = || usb.ep1_conf().read().serial_in_ep_data_free().bit_is_set();
             let mut n = 0;
             let mut queued = false;
-            while n < bytes.len() {
-                if free() {
-                    // SAFETY: any byte is a valid value of the FIFO's data field.
-                    usb.ep1().write(|w| unsafe { w.rdwr_byte().bits(bytes[n]) });
-                    n += 1;
-                    queued = true;
-                    self.stalled = false;
-                    continue;
-                }
-                // The FIFO is full: send it and give the host a moment to take it.
-                if queued {
-                    usb.ep1_conf().write(|w| w.wr_done().set_bit());
-                    queued = false;
-                }
-                if self.stalled {
-                    break;
-                }
-                let t0 = self.clock.now_us();
-                while !free() {
-                    if self.clock.now_us().saturating_sub(t0) >= WRITE_WAIT_US {
-                        self.stalled = true;
-                        break;
-                    }
-                }
-                if self.stalled {
-                    break;
-                }
+            while n < bytes.len() && free() {
+                // SAFETY: any byte is a valid value of the FIFO's data field.
+                usb.ep1().write(|w| unsafe { w.rdwr_byte().bits(bytes[n]) });
+                n += 1;
+                queued = true;
             }
-            if queued {
+            if queued && free() {
                 usb.ep1_conf().write(|w| w.wr_done().set_bit());
             }
             n
