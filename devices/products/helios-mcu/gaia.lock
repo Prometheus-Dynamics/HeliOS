@@ -9,7 +9,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-c3-lcd-147.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:2dc240d650de42cfc6774d016ef435468de5ab759bdc19e2fdfbc915e6b7c21f"
+digest = "sha256:d09085e5f98da10d93d9a8eae2b170322ab1644560e54a59e1946a8ea94bf8d9"
 
 [source."esp32-c3-lcd-147.toolchain.cargo"]
 kind = "download"
@@ -39,7 +39,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-c5-lcd-147.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:2dc240d650de42cfc6774d016ef435468de5ab759bdc19e2fdfbc915e6b7c21f"
+digest = "sha256:d09085e5f98da10d93d9a8eae2b170322ab1644560e54a59e1946a8ea94bf8d9"
 
 [source."esp32-c5-lcd-147.toolchain.cargo"]
 kind = "download"
@@ -69,7 +69,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-p4-wifi6-poe-eth.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:2dc240d650de42cfc6774d016ef435468de5ab759bdc19e2fdfbc915e6b7c21f"
+digest = "sha256:d09085e5f98da10d93d9a8eae2b170322ab1644560e54a59e1946a8ea94bf8d9"
 
 [source."esp32-p4-wifi6-poe-eth.toolchain.cargo"]
 kind = "download"
@@ -99,7 +99,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-s3-lcd-147b.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:2dc240d650de42cfc6774d016ef435468de5ab759bdc19e2fdfbc915e6b7c21f"
+digest = "sha256:d09085e5f98da10d93d9a8eae2b170322ab1644560e54a59e1946a8ea94bf8d9"
 
 [source."esp32-s3-lcd-147b.toolchain.file0"]
 kind = "download"
@@ -124,7 +124,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-s3-lcd-316.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:2dc240d650de42cfc6774d016ef435468de5ab759bdc19e2fdfbc915e6b7c21f"
+digest = "sha256:d09085e5f98da10d93d9a8eae2b170322ab1644560e54a59e1946a8ea94bf8d9"
 
 [source."esp32-s3-lcd-316.toolchain.file0"]
 kind = "download"

@@ -41,11 +41,6 @@ from = { file = "files/00-helios-api.conf" }
 to = "/usr/lib/tmpfiles.d/00-helios-api.conf"
 mode = "0644"
 
-[[install]]
-from = { file = "files/10-period.conf" }
-to = "/usr/lib/systemd/system/lemnos-orion.service.d/10-period.conf"
-mode = "0644"
-
 [[groups]]
 name = "helios"
 gid = 907

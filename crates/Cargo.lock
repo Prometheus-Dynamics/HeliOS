@@ -741,7 +741,7 @@ dependencies = [
 [[package]]
 name = "eidos-aruco"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-calibration",
  "eidos-contour",
@@ -757,7 +757,7 @@ dependencies = [
 [[package]]
 name = "eidos-calibration"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-core",
 ]
@@ -765,7 +765,7 @@ dependencies = [
 [[package]]
 name = "eidos-color"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -775,7 +775,7 @@ dependencies = [
 [[package]]
 name = "eidos-contour"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -786,7 +786,7 @@ dependencies = [
 [[package]]
 name = "eidos-core"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-macros",
  "portable-atomic",
@@ -804,7 +804,7 @@ dependencies = [
 [[package]]
 name = "eidos-daedalus"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "daedalus",
  "daedalus-abi",
@@ -849,7 +849,7 @@ dependencies = [
 [[package]]
 name = "eidos-daedalus-plugin"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "daedalus",
  "daedalus-cpu-plugin",
@@ -861,7 +861,7 @@ dependencies = [
 [[package]]
 name = "eidos-depth"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -871,7 +871,7 @@ dependencies = [
 [[package]]
 name = "eidos-detectors"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -885,7 +885,7 @@ dependencies = [
 [[package]]
 name = "eidos-draw"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -900,7 +900,7 @@ dependencies = [
 [[package]]
 name = "eidos-estimation"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -909,7 +909,7 @@ dependencies = [
 [[package]]
 name = "eidos-features"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -918,7 +918,7 @@ dependencies = [
 [[package]]
 name = "eidos-filter"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -928,7 +928,7 @@ dependencies = [
 [[package]]
 name = "eidos-frame"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-core",
  "smallvec",
@@ -939,7 +939,7 @@ dependencies = [
 [[package]]
 name = "eidos-geometry"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -950,7 +950,7 @@ dependencies = [
 [[package]]
 name = "eidos-io"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -962,12 +962,12 @@ dependencies = [
 [[package]]
 name = "eidos-macros"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 
 [[package]]
 name = "eidos-mapping"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -984,7 +984,7 @@ dependencies = [
 [[package]]
 name = "eidos-mask"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -995,7 +995,7 @@ dependencies = [
 [[package]]
 name = "eidos-motion"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -1005,7 +1005,7 @@ dependencies = [
 [[package]]
 name = "eidos-reconstruction"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -1015,7 +1015,7 @@ dependencies = [
 [[package]]
 name = "eidos-sampling"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -1024,12 +1024,12 @@ dependencies = [
 [[package]]
 name = "eidos-scratch"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 
 [[package]]
 name = "eidos-temporal"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=aeeeee4032c37d36849136db8115b1126fde08af#aeeeee4032c37d36849136db8115b1126fde08af"
+source = "git+https://github.com/Prometheus-Dynamics/Eidos.git?rev=7f5d8575cdedf2015ac1c1009f723eca24444cca#7f5d8575cdedf2015ac1c1009f723eca24444cca"
 dependencies = [
  "eidos-aruco",
  "eidos-core",
@@ -1497,7 +1497,7 @@ dependencies = [
 [[package]]
 name = "lemnos-linux-sys"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=67152c123844b0115ddec128ef245d632dbd5d80#67152c123844b0115ddec128ef245d632dbd5d80"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
 dependencies = [
  "libc",
  "shm-ring",
@@ -1684,7 +1684,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "orion"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-actions",
  "orion-connect",
@@ -1705,7 +1705,7 @@ dependencies = [
 [[package]]
 name = "orion-action-forward"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-connect",
  "orion-dial",
@@ -1720,7 +1720,7 @@ dependencies = [
 [[package]]
 name = "orion-action-list"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-check",
  "orion-msg-actions",
@@ -1732,7 +1732,7 @@ dependencies = [
 [[package]]
 name = "orion-actions"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-check",
  "orion-connect",
@@ -1744,7 +1744,7 @@ dependencies = [
 [[package]]
 name = "orion-audit"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "tracing",
 ]
@@ -1752,7 +1752,7 @@ dependencies = [
 [[package]]
 name = "orion-backfill"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-topics",
  "shm-ring",
@@ -1761,7 +1761,7 @@ dependencies = [
 [[package]]
 name = "orion-broker"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-backfill",
  "orion-config",
@@ -1777,7 +1777,7 @@ dependencies = [
 [[package]]
 name = "orion-broker-buffers"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-broker",
  "orion-msg-topics",
@@ -1789,7 +1789,7 @@ dependencies = [
 [[package]]
 name = "orion-broker-proxy"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-broker",
  "orion-msg-topics",
@@ -1801,7 +1801,7 @@ dependencies = [
 [[package]]
 name = "orion-check"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-types",
  "serde",
@@ -1810,7 +1810,7 @@ dependencies = [
 [[package]]
 name = "orion-comm-app"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-broker",
  "orion-broker-buffers",
@@ -1855,7 +1855,7 @@ dependencies = [
 [[package]]
 name = "orion-config"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-check",
  "orion-types",
@@ -1864,7 +1864,7 @@ dependencies = [
 [[package]]
 name = "orion-connect"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "if-addrs",
  "orion-identity",
@@ -1882,7 +1882,7 @@ dependencies = [
 [[package]]
 name = "orion-device-gateway"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-actions",
  "orion-msg-records",
@@ -1898,7 +1898,7 @@ dependencies = [
 [[package]]
 name = "orion-dial"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-connect",
  "orion-types",
@@ -1907,7 +1907,7 @@ dependencies = [
 [[package]]
 name = "orion-executors"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-records",
  "orion-msg-workloads",
@@ -1923,7 +1923,7 @@ dependencies = [
 [[package]]
 name = "orion-file-offers"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-files",
  "orion-server",
@@ -1937,7 +1937,7 @@ dependencies = [
 [[package]]
 name = "orion-file-roots"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-check",
  "orion-config",
@@ -1956,7 +1956,7 @@ dependencies = [
 [[package]]
 name = "orion-file-store"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-files",
  "orion-reply",
@@ -1970,7 +1970,7 @@ dependencies = [
 [[package]]
 name = "orion-files"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-connect",
  "orion-msg-files",
@@ -1982,7 +1982,7 @@ dependencies = [
 [[package]]
 name = "orion-files-pull"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "tracing",
  "ureq",
@@ -1991,7 +1991,7 @@ dependencies = [
 [[package]]
 name = "orion-files-sink"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-files",
  "orion-reply",
@@ -2002,7 +2002,7 @@ dependencies = [
 [[package]]
 name = "orion-hello"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-broker",
  "orion-config",
@@ -2019,7 +2019,7 @@ dependencies = [
 [[package]]
 name = "orion-identity"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
@@ -2033,7 +2033,7 @@ dependencies = [
 [[package]]
 name = "orion-keys"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.3",
@@ -2049,7 +2049,7 @@ dependencies = [
 [[package]]
 name = "orion-link-can"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-server",
  "orion-supervise",
@@ -2063,7 +2063,7 @@ dependencies = [
 [[package]]
 name = "orion-link-serial"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-keys",
  "orion-msg-session",
@@ -2081,7 +2081,7 @@ dependencies = [
 [[package]]
 name = "orion-link-usb"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-link-serial",
  "orion-msg-session",
@@ -2095,7 +2095,7 @@ dependencies = [
 [[package]]
 name = "orion-log"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "tracing",
 ]
@@ -2103,7 +2103,7 @@ dependencies = [
 [[package]]
 name = "orion-mdns"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "if-addrs",
  "orion-identity",
@@ -2115,7 +2115,7 @@ dependencies = [
 [[package]]
 name = "orion-measure"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "libc",
 ]
@@ -2123,7 +2123,7 @@ dependencies = [
 [[package]]
 name = "orion-msg-actions"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-check",
  "orion-types",
@@ -2134,7 +2134,7 @@ dependencies = [
 [[package]]
 name = "orion-msg-files"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-types",
  "orion-wire",
@@ -2144,7 +2144,7 @@ dependencies = [
 [[package]]
 name = "orion-msg-peers"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-records",
  "orion-types",
@@ -2155,7 +2155,7 @@ dependencies = [
 [[package]]
 name = "orion-msg-records"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-types",
  "orion-wire",
@@ -2165,7 +2165,7 @@ dependencies = [
 [[package]]
 name = "orion-msg-session"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-types",
  "orion-wire",
@@ -2175,7 +2175,7 @@ dependencies = [
 [[package]]
 name = "orion-msg-topics"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-types",
  "orion-wire",
@@ -2185,7 +2185,7 @@ dependencies = [
 [[package]]
 name = "orion-msg-workloads"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-types",
  "orion-wire",
@@ -2195,7 +2195,7 @@ dependencies = [
 [[package]]
 name = "orion-net-handshake"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "hmac",
  "orion-identity",
@@ -2206,7 +2206,7 @@ dependencies = [
 [[package]]
 name = "orion-node-app"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-action-forward",
  "orion-action-list",
@@ -2246,7 +2246,7 @@ dependencies = [
 [[package]]
 name = "orion-nt4"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-ws",
  "serde",
@@ -2259,7 +2259,7 @@ dependencies = [
 [[package]]
 name = "orion-nt4-client-gateway"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-broker",
  "orion-config",
@@ -2274,7 +2274,7 @@ dependencies = [
 [[package]]
 name = "orion-nt4-gateway"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-broker",
  "orion-config",
@@ -2293,7 +2293,7 @@ dependencies = [
 [[package]]
 name = "orion-outbound"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-backfill",
  "orion-broker",
@@ -2310,7 +2310,7 @@ dependencies = [
 [[package]]
 name = "orion-peer-links"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-connect",
  "orion-dial",
@@ -2323,7 +2323,7 @@ dependencies = [
 [[package]]
 name = "orion-persist"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-records",
  "orion-store",
@@ -2334,7 +2334,7 @@ dependencies = [
 [[package]]
 name = "orion-placement"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-types",
  "orion-workloads",
@@ -2343,7 +2343,7 @@ dependencies = [
 [[package]]
 name = "orion-provider"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-actions",
  "orion-connect",
@@ -2358,7 +2358,7 @@ dependencies = [
 [[package]]
 name = "orion-record-service"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-check",
  "orion-msg-records",
@@ -2373,7 +2373,7 @@ dependencies = [
 [[package]]
 name = "orion-records"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-connect",
  "orion-msg-records",
@@ -2384,7 +2384,7 @@ dependencies = [
 [[package]]
 name = "orion-recovery"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-check",
  "orion-keys",
@@ -2398,7 +2398,7 @@ dependencies = [
 [[package]]
 name = "orion-relay"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-actions",
  "orion-msg-session",
@@ -2410,7 +2410,7 @@ dependencies = [
 [[package]]
 name = "orion-reply"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-session",
  "orion-types",
@@ -2420,7 +2420,7 @@ dependencies = [
 [[package]]
 name = "orion-resources"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-records",
  "orion-store",
@@ -2431,12 +2431,12 @@ dependencies = [
 [[package]]
 name = "orion-scratch"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 
 [[package]]
 name = "orion-self-status"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-broker",
  "orion-msg-topics",
@@ -2449,7 +2449,7 @@ dependencies = [
 [[package]]
 name = "orion-server"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-check",
  "orion-config",
@@ -2465,7 +2465,7 @@ dependencies = [
 [[package]]
 name = "orion-shell"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-session",
  "orion-server",
@@ -2479,7 +2479,7 @@ dependencies = [
 [[package]]
 name = "orion-ssh"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-check",
  "orion-config",
@@ -2500,7 +2500,7 @@ dependencies = [
 [[package]]
 name = "orion-ssh-forward"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "russh",
  "tokio",
@@ -2509,7 +2509,7 @@ dependencies = [
 [[package]]
 name = "orion-ssh-sandbox"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-check",
  "orion-keys",
@@ -2526,7 +2526,7 @@ dependencies = [
 [[package]]
 name = "orion-ssh-sftp"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-ssh",
  "russh-sftp",
@@ -2536,7 +2536,7 @@ dependencies = [
 [[package]]
 name = "orion-store"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-records",
  "orion-types",
@@ -2546,12 +2546,12 @@ dependencies = [
 [[package]]
 name = "orion-supervise"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 
 [[package]]
 name = "orion-sync"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-peers",
  "orion-msg-records",
@@ -2564,7 +2564,7 @@ dependencies = [
 [[package]]
 name = "orion-tcp"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "hmac",
  "orion-keys",
@@ -2582,7 +2582,7 @@ dependencies = [
 [[package]]
 name = "orion-test-board"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion",
  "orion-comm-app",
@@ -2595,7 +2595,7 @@ dependencies = [
 [[package]]
 name = "orion-time"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-broker",
  "orion-config",
@@ -2614,7 +2614,7 @@ dependencies = [
 [[package]]
 name = "orion-topic-peers"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-broker",
  "orion-msg-peers",
@@ -2632,7 +2632,7 @@ dependencies = [
 [[package]]
 name = "orion-topics"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-backfill",
  "orion-connect",
@@ -2648,7 +2648,7 @@ dependencies = [
 [[package]]
 name = "orion-types"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "serde",
  "shm-sample-time",
@@ -2657,7 +2657,7 @@ dependencies = [
 [[package]]
 name = "orion-unix"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-server",
  "shm-fdpass",
@@ -2668,7 +2668,7 @@ dependencies = [
 [[package]]
 name = "orion-values"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-topics",
  "orion-types",
@@ -2677,7 +2677,7 @@ dependencies = [
 [[package]]
 name = "orion-wire"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-types",
  "postcard",
@@ -2687,7 +2687,7 @@ dependencies = [
 [[package]]
 name = "orion-workloads"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-msg-workloads",
  "orion-types",
@@ -2696,7 +2696,7 @@ dependencies = [
 [[package]]
 name = "orion-ws"
 version = "1.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8437b6adb091de4c20a1e1c121b00e60ddc73faa#8437b6adb091de4c20a1e1c121b00e60ddc73faa"
+source = "git+https://github.com/Prometheus-Dynamics/Orion.git?rev=8046956e79ec0079f6424feb007e01d9d12c0b68#8046956e79ec0079f6424feb007e01d9d12c0b68"
 dependencies = [
  "orion-server",
  "socket2",
@@ -3385,7 +3385,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 [[package]]
 name = "shm-fdpass"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=67152c123844b0115ddec128ef245d632dbd5d80#67152c123844b0115ddec128ef245d632dbd5d80"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
 dependencies = [
  "libc",
 ]
@@ -3393,7 +3393,7 @@ dependencies = [
 [[package]]
 name = "shm-ring"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=67152c123844b0115ddec128ef245d632dbd5d80#67152c123844b0115ddec128ef245d632dbd5d80"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
 dependencies = [
  "libc",
  "shm-sample-time",
@@ -3402,7 +3402,7 @@ dependencies = [
 [[package]]
 name = "shm-ring-buffers"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=67152c123844b0115ddec128ef245d632dbd5d80#67152c123844b0115ddec128ef245d632dbd5d80"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
 dependencies = [
  "libc",
  "shm-ring",
@@ -3411,7 +3411,7 @@ dependencies = [
 [[package]]
 name = "shm-ring-doorbell"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=67152c123844b0115ddec128ef245d632dbd5d80#67152c123844b0115ddec128ef245d632dbd5d80"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
 dependencies = [
  "libc",
  "shm-ring",
@@ -3420,7 +3420,7 @@ dependencies = [
 [[package]]
 name = "shm-ring-holds"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=67152c123844b0115ddec128ef245d632dbd5d80#67152c123844b0115ddec128ef245d632dbd5d80"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
 dependencies = [
  "shm-ring",
  "shm-ring-buffers",
@@ -3429,7 +3429,7 @@ dependencies = [
 [[package]]
 name = "shm-ring-time"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=67152c123844b0115ddec128ef245d632dbd5d80#67152c123844b0115ddec128ef245d632dbd5d80"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
 dependencies = [
  "shm-ring",
  "shm-ring-doorbell",
@@ -3438,7 +3438,7 @@ dependencies = [
 [[package]]
 name = "shm-sample-time"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=67152c123844b0115ddec128ef245d632dbd5d80#67152c123844b0115ddec128ef245d632dbd5d80"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=320433ce8b002c780aede949fd2c3c440158d950#320433ce8b002c780aede949fd2c3c440158d950"
 dependencies = [
  "libc",
  "serde",
@@ -3588,12 +3588,12 @@ dependencies = [
 [[package]]
 name = "styx-controls"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=f515855b6b2b02630450bac2a97ca17d2b976219#f515855b6b2b02630450bac2a97ca17d2b976219"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
 
 [[package]]
 name = "styx-daedalus"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=f515855b6b2b02630450bac2a97ca17d2b976219#f515855b6b2b02630450bac2a97ca17d2b976219"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
 dependencies = [
  "daedalus",
  "daedalus-abi",
@@ -3609,7 +3609,7 @@ dependencies = [
 [[package]]
 name = "styx-daedalus-source"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=f515855b6b2b02630450bac2a97ca17d2b976219#f515855b6b2b02630450bac2a97ca17d2b976219"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
 dependencies = [
  "daedalus",
  "daedalus-abi",
@@ -3625,12 +3625,12 @@ dependencies = [
 [[package]]
 name = "styx-format"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=f515855b6b2b02630450bac2a97ca17d2b976219#f515855b6b2b02630450bac2a97ca17d2b976219"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
 
 [[package]]
 name = "styx-frame"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=f515855b6b2b02630450bac2a97ca17d2b976219#f515855b6b2b02630450bac2a97ca17d2b976219"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
 dependencies = [
  "lemnos-linux-sys",
  "styx-format",
@@ -3639,7 +3639,7 @@ dependencies = [
 [[package]]
 name = "styx-math"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=f515855b6b2b02630450bac2a97ca17d2b976219#f515855b6b2b02630450bac2a97ca17d2b976219"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
 dependencies = [
  "libm",
 ]
@@ -3647,7 +3647,7 @@ dependencies = [
 [[package]]
 name = "styx-simd"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=f515855b6b2b02630450bac2a97ca17d2b976219#f515855b6b2b02630450bac2a97ca17d2b976219"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
 dependencies = [
  "libc",
  "styx-format",
@@ -3657,7 +3657,7 @@ dependencies = [
 [[package]]
 name = "styx-socket"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=f515855b6b2b02630450bac2a97ca17d2b976219#f515855b6b2b02630450bac2a97ca17d2b976219"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
 dependencies = [
  "shm-fdpass",
  "shm-ring",
