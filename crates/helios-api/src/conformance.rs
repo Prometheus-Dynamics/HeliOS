@@ -495,6 +495,7 @@ fn calibrate(bridge: &Bridge, showing: &AtomicUsize, sock: &Path, camera_socket:
 
     showing.store(0, Ordering::Relaxed);
     thread::sleep(Duration::from_millis(200));
+    let (mut seen, _) = crate::orion_api::Served::current(bridge);
     let started = answer(
         bridge,
         "calibration.start",
@@ -517,6 +518,15 @@ fn calibrate(bridge: &Bridge, showing: &AtomicUsize, sock: &Path, camera_socket:
         thread::sleep(Duration::from_millis(100));
     };
     assert_eq!(frames["frame"]["width"], CAMERA.0, "{frames}");
+    // Each frame's message goes out on the calibration topic too, stamped with its frame's time.
+    let updates = calibration_updates(bridge, &mut seen, &session, |u| u["frame"].is_object());
+    let frame = updates.iter().find(|u| u["frame"].is_object()).unwrap();
+    assert_eq!(frame["camera"], "cam0.isp1", "{frame}");
+    assert_eq!(
+        frame["timestamp_ns"], frame["frame"]["timestamp_ns"],
+        "{frame}"
+    );
+    assert!(frame["timestamp_ns"].is_u64(), "{frame}");
 
     let mut kept = Vec::new();
     for view in 0..VIEWS.len() {
@@ -545,11 +555,47 @@ fn calibrate(bridge: &Bridge, showing: &AtomicUsize, sock: &Path, camera_socket:
         assert!(Instant::now() < deadline, "both drops are kept: {frames}");
         thread::sleep(Duration::from_millis(100));
     }
+    // A kept view's corners, before a solve: as kept, none reprojected. A dropped one is gone.
+    let view = answer(
+        bridge,
+        "calibration.view",
+        json!({ "session": session, "view_id": kept[0] }),
+    );
+    assert_eq!(view["view_id"], kept[0], "{view}");
+    assert!(view["timestamp_ns"].is_u64(), "{view}");
+    let detected = view["detected"].as_array().unwrap().len();
+    assert_eq!(detected, (BOARD_COLS * BOARD_ROWS) as usize, "{view}");
+    assert!(view["reprojected"].as_array().unwrap().is_empty(), "{view}");
+    let dropped = bridge.call(
+        "calibration.view",
+        json!({ "session": session, "view_id": kept[1] }),
+    );
+    check("calibration.view", &dropped);
+    let why = dropped.expect_err("a dropped view is not kept");
+    assert!(why.contains("no kept view"), "{why}");
+
+    let (before_solve, _) = crate::orion_api::Served::current(bridge);
+    seen = before_solve;
     let solved = answer(bridge, "calibration.solve", json!({ "session": session }));
     assert!(
         solved["calibration"].is_object(),
         "the views fit a camera: {solved:#}"
     );
+    // The solve's result goes out on the topic, and the view is now reprojected through it.
+    let updates = calibration_updates(bridge, &mut seen, &session, |u| u["result"].is_object());
+    let result = updates.iter().find(|u| u["result"].is_object()).unwrap();
+    assert!(result["timestamp_ns"].is_null(), "{result}");
+    let view = answer(
+        bridge,
+        "calibration.view",
+        json!({ "session": session, "view_id": kept[0] }),
+    );
+    assert_eq!(
+        view["reprojected"].as_array().unwrap().len(),
+        detected,
+        "{view}"
+    );
+    assert!(view["rms_px"].is_f64(), "{view}");
     let saved = answer(bridge, "calibration.save", json!({ "session": session }));
     let camera = saved["camera"].as_str().unwrap().to_owned();
     let got = answer(
@@ -604,6 +650,47 @@ fn calibrate(bridge: &Bridge, showing: &AtomicUsize, sock: &Path, camera_socket:
     answer(bridge, "calibration.reset", json!({ "session": session }));
     answer(bridge, "calibration.frames", json!({ "session": session }));
     answer(bridge, "calibration.stop", json!({ "session": session }));
+}
+
+/// The updates of the calibration topic after `seen` for `session`, each conforming, gathered until
+/// one is `wanted` (within 10 s).
+fn calibration_updates(
+    bridge: &Bridge,
+    seen: &mut u64,
+    session: &str,
+    wanted: impl Fn(&Value) -> bool,
+) -> Vec<Value> {
+    use crate::orion_api::Served;
+    let topic = format!("calibration:{}", Served::board_id(bridge).unwrap());
+    let data = api::TOPICS
+        .iter()
+        .find(|t| t.name == "calibration:*")
+        .unwrap()
+        .data;
+    let mut got = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (last, updates) = Served::updates_since(bridge, *seen);
+        *seen = last;
+        for update in updates.into_iter().filter(|u| u.topic == topic) {
+            if let Err(drift) = conforms(&update.data, data) {
+                panic!(
+                    "{topic} carried off its description ({data}): {drift}\n{:#}",
+                    update.data
+                );
+            }
+            assert_eq!(update.data["session"], session, "{:#}", update.data);
+            got.push(update.data);
+        }
+        if got.iter().any(&wanted) {
+            return got;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{topic}: not the update looked for in 10 s: {got:#?}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Every call, against a board: its answers are what the description says.
@@ -800,6 +887,7 @@ fn every_answer_is_what_board_toml_says() {
         "board.pipeline.detections",
         &bridge.call("board.pipeline.detections", json!({})),
     );
+    tag_results_go_out_one_by_one(&bridge, &camera_socket);
     answer(&bridge, "board.pipeline.stop", json!({}));
     answer(
         &bridge,
@@ -836,6 +924,79 @@ fn every_answer_is_what_board_toml_says() {
     shutdown.store(true, Ordering::Relaxed);
     camera_thread.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The tag graph on the camera stand-in: each result goes out once, as it is taken, on `detections:<id>`, in the
+/// shape the description gives the topic; the results are of one run and come in order. The newest is what
+/// `board.pipeline.detections` answers. (The stand-in's views hold no tags: each result finds none.)
+fn tag_results_go_out_one_by_one(bridge: &Bridge, camera_socket: &Path) {
+    use crate::orion_api::Served;
+    let id = Served::board_id(bridge).unwrap();
+    let topic = format!("detections:{id}");
+    let (mut seen, _) = Served::current(bridge);
+    let started = answer(
+        bridge,
+        "board.pipeline.activate",
+        json!({ "socket": camera_socket.to_string_lossy(), "family": "16h5" }),
+    );
+    let run = started["run_id"].clone();
+    let data = api::TOPICS
+        .iter()
+        .find(|t| t.name == "detections:*")
+        .unwrap()
+        .data;
+    let mut results: Vec<Value> = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while results.len() < 5 {
+        assert!(
+            Instant::now() < deadline,
+            "{} results on {topic} in 30 s (the camera sends 30 a second): {results:#?}",
+            results.len()
+        );
+        let (last, updates) = Served::updates_since(bridge, seen);
+        seen = last;
+        for update in updates.into_iter().filter(|u| u.topic == topic) {
+            if let Err(drift) = conforms(&update.data, data) {
+                panic!(
+                    "{topic} carried off its description ({data}): {drift}\n{:#}",
+                    update.data
+                );
+            }
+            results.push(update.data);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        results
+            .iter()
+            .all(|r| r["run_id"] == run && r["active"] == true),
+        "{results:#?}"
+    );
+    assert!(
+        results.iter().all(|r| r["camera"] == "cam0.isp1"),
+        "each result names its camera: {results:#?}"
+    );
+    // One result a frame, once each, stamped with its frame's time and the camera's sequence: the
+    // times only go forward.
+    let times: Vec<u64> = results
+        .iter()
+        .filter_map(|r| r["timestamp_ns"].as_u64())
+        .collect();
+    assert_eq!(
+        times.len(),
+        results.len(),
+        "each result carries timestamp_ns: {results:#?}"
+    );
+    assert!(
+        results.iter().all(|r| r["sequence"].is_u64()),
+        "each result carries sequence: {results:#?}"
+    );
+    assert!(
+        times.windows(2).all(|w| w[0] < w[1]),
+        "a result given twice, or out of order: {times:?}"
+    );
+    let newest = answer(bridge, "board.pipeline.detections", json!({}));
+    assert_eq!(newest["run_id"], run, "{newest}");
 }
 
 /// With daedalusd down, the pipeline and calibration calls answer as the description says.

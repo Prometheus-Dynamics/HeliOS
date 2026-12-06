@@ -3,8 +3,15 @@
 //! Connects lazily to `/run/daedalusd/daedalusd.sock` (when present, e.g. on `helios-raze`),
 //! deploys & manages real `styx.source -> eidos:detectors.apriltag_pose` vision graphs with
 //! continuous zero-pacing `auto_step = true`, exposes live per-node timing heatmaps + edge
-//! transfer/conversion metadata (`plan_explain`), and peeks structured AprilTag detections &
-//! 6-DOF poses non-destructively for Atlas Pipelines, Camera overlay, and 3D Localization.
+//! transfer/conversion metadata (`plan_explain`), and gives each AprilTag result (detections and
+//! 6-DOF poses) of the running tag graph once, as it comes: every new result goes out at once on the
+//! `detections:<id>` topic (`Orion` `<resource>.detections`), with the source frame's Styx
+//! `timestamp_ns` (the pairing key: the capture time the frame's SPV1 preview carries) and the camera's
+//! frame `sequence`, so a viewer draws it on the frame it was found in. `board.pipeline.detections`
+//! answers the newest one.
+//!
+//! The results come on a daedalusd watch of the running tag graph's outputs (`EventKinds::OUTPUT`):
+//! every value its `apriltag_json` port produces, in order, woken as it comes, with no polling.
 
 use std::fs;
 use std::path::PathBuf;
@@ -14,9 +21,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use daedalus_client::protocol::{
-    InspectTarget, Inspection, RunId, Severity, StartConfig, StopMode, TelemetryLevel,
+    EventBody, EventKinds, InspectTarget, Inspection, RunId, Severity, StartConfig, StopMode,
+    TelemetryLevel, TypedValue, WatchTarget,
 };
-use daedalus_client::{Client, Endpoint, Options, json as djson};
+use daedalus_client::{Client, Endpoint, Options, Watch, WatchPoll, json as djson};
 use daedalus_graph::{
     EdgeDoc, EdgePolicyDoc, GraphBody, GraphDoc, Lit, LitField, NodeDoc, NodeKindDoc, PortRefDoc,
 };
@@ -24,6 +32,39 @@ use serde_json::{Value, json};
 
 pub(crate) const STYX_CAMERA_DIR: &str = "/run/styx/cameras";
 const DEFAULT_GRAPH_NAME: &str = "apriltag-live";
+/// How long the result watcher waits for the next result before it looks again at which run is
+/// active (a deploy or a stop changes it).
+const WATCH_WAIT: Duration = Duration::from_millis(500);
+
+/// Where each new result goes (the bridge publishes it on `detections:<id>`).
+pub type ResultSink = Box<dyn Fn(&Value) + Send + Sync>;
+
+/// The rate results come at: the mean gap between them, on the source frames' own times when they carry
+/// them (else on when they were taken), smoothed.
+#[derive(Default)]
+struct RateMeter {
+    run: Option<RunId>,
+    last_ns: Option<u64>,
+    gap_ns: Option<f64>,
+}
+
+impl RateMeter {
+    /// Takes the time of a result of `run`; the rate in Hz, once there are two.
+    fn sample(&mut self, run: RunId, at_ns: u64) -> Option<f64> {
+        if self.run != Some(run) {
+            *self = RateMeter {
+                run: Some(run),
+                ..RateMeter::default()
+            };
+        }
+        if let Some(last) = self.last_ns.filter(|last| at_ns > *last) {
+            let gap = (at_ns - last) as f64;
+            self.gap_ns = Some(self.gap_ns.map_or(gap, |g| g + (gap - g) / 8.0));
+        }
+        self.last_ns = Some(at_ns);
+        self.gap_ns.map(|g| (1e10 / g).round() / 10.0)
+    }
+}
 
 #[derive(Clone, Debug)]
 struct ActivePipeline {
@@ -49,7 +90,11 @@ pub struct PipelineBridge {
     /// The saved calibrations' root: the tag graph takes its camera's newest.
     calibrations: PathBuf,
     inner: Mutex<Inner>,
-    cached_live: Mutex<Option<Value>>,
+    /// The newest result (`board.pipeline.detections`, and `board_fast`'s `pipeline`).
+    latest: Mutex<Option<Value>>,
+    sink: Mutex<Option<ResultSink>>,
+    /// When the poller started, for results' times when their frames carry none.
+    started: Instant,
 }
 
 impl PipelineBridge {
@@ -73,57 +118,88 @@ impl PipelineBridge {
             sock_path,
             calibrations,
             inner: Mutex::new(Inner::default()),
-            cached_live: Mutex::new(None),
+            latest: Mutex::new(None),
+            sink: Mutex::new(None),
+            started: Instant::now(),
         })
     }
 
+    /// Sends each result, as it is taken, to `sink`.
+    pub fn set_result_sink(&self, sink: ResultSink) {
+        *self.sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    }
+
     fn run_poller(&self, shutdown: Arc<AtomicBool>) {
+        let mut rate = RateMeter::default();
+        let mut watching: Option<(RunId, Watch)> = None;
         while !shutdown.load(Ordering::Relaxed) {
             if !self.sock_path.exists() {
+                watching = None;
                 thread::sleep(Duration::from_secs(2));
                 continue;
             }
-            let snap = self.poll_live_tags();
-            let active = snap.is_some();
-            if let Ok(mut slot) = self.cached_live.lock() {
-                *slot = snap;
+            let Some(active) = self.watch_active(&mut watching) else {
+                *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                thread::sleep(Duration::from_secs(2));
+                continue;
+            };
+            let Some((_, watch)) = watching.as_ref() else {
+                thread::sleep(Duration::from_millis(250));
+                continue;
+            };
+            match watch.next_event_timeout(WATCH_WAIT) {
+                WatchPoll::Event(event) => {
+                    if let EventBody::Output(output) = event.body
+                        && output.port == "apriltag_json"
+                        && let Ok(value) = output.value
+                        && let Some(payload) = apriltag_payload(value)
+                    {
+                        let taken_ns = self.started.elapsed().as_nanos() as u64;
+                        self.give(result_json(&active, &payload, &mut rate, taken_ns));
+                    }
+                }
+                WatchPoll::Timeout => {}
+                WatchPoll::Ended => watching = None,
             }
-            thread::sleep(if active {
-                Duration::from_millis(33)
-            } else {
-                Duration::from_secs(2)
-            });
         }
     }
 
-    /// Non-blocking latest cached AprilTag detections & poses for `board_fast:<id>`.
-    pub fn cached_live(&self) -> Option<Value> {
-        self.cached_live.try_lock().ok().and_then(|g| g.clone())
-    }
-
-    /// Returns latest live AprilTag detections & 6-DOF poses if a `daedalusd` pipeline is active
-    /// (and lazily auto-starts the default AprilTag pipeline once when `daedalusd` + Styx are up).
-    pub fn poll_live_tags(&self) -> Option<Value> {
+    /// The active tag graph, with `watching` on its run's outputs (starting the default tag graph
+    /// once, when daedalusd and Styx are up). `None` when no graph runs.
+    fn watch_active(&self, watching: &mut Option<(RunId, Watch)>) -> Option<ActivePipeline> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !guard.auto_booted && self.ensure_default_running(&mut guard).is_ok() {
             guard.auto_booted = true;
         }
-        let active = guard.active.clone()?;
-        let client = guard.client.as_ref()?;
-        let payload = peek_apriltag_json(client, active.run_id).ok()?;
-        Some(json!({
-            "active": true,
-            "graph": active.graph,
-            "run_id": active.run_id,
-            "family": active.family,
-            "tracked": active.tracked,
-            "tag_size_m": active.tag_size_m,
-            "socket": active.socket,
-            "frame_width": payload.get("frame_width").cloned().unwrap_or(Value::Null),
-            "frame_height": payload.get("frame_height").cloned().unwrap_or(Value::Null),
-            "detections": payload.get("detections").cloned().unwrap_or_else(|| json!([])),
-            "poses": payload.get("poses").cloned().unwrap_or_else(|| json!([])),
-        }))
+        let (Some(active), Some(client)) = (guard.active.clone(), guard.client.as_ref()) else {
+            if let Some((_, old)) = watching.take() {
+                old.close();
+            }
+            return None;
+        };
+        if watching.as_ref().map(|(run, _)| *run) != Some(active.run_id) {
+            if let Some((_, old)) = watching.take() {
+                old.close();
+            }
+            *watching = client
+                .watch(WatchTarget::Run(active.run_id), EventKinds::OUTPUT)
+                .ok()
+                .map(|watch| (active.run_id, watch));
+        }
+        Some(active)
+    }
+
+    /// The newest result is `result`: `board.pipeline.detections` answers it, and it goes to the sink.
+    fn give(&self, result: Value) {
+        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(result.clone());
+        if let Some(sink) = self.sink.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            sink(&result);
+        }
+    }
+
+    /// The newest result, for `board_fast:<id>`; never waits.
+    pub fn cached_live(&self) -> Option<Value> {
+        self.latest.try_lock().ok().and_then(|g| g.clone())
     }
 
     pub fn handle_call(&self, name: &str, args: &Value) -> Result<Value, String> {
@@ -599,6 +675,8 @@ impl PipelineBridge {
         }))
     }
 
+    /// The newest result of the running tag graph, as the `detections` topic carried it; before its first,
+    /// the graph with no detections.
     fn cmd_detections(&self, inner: &mut Inner) -> Result<Value, String> {
         if !inner.auto_booted && self.ensure_default_running(inner).is_ok() {
             inner.auto_booted = true;
@@ -606,19 +684,18 @@ impl PipelineBridge {
         let Some(active) = inner.active.clone() else {
             return Ok(json!({ "active": false, "detections": [], "poses": [] }));
         };
-        let client = self.ensure_client(inner)?;
-        let payload = peek_apriltag_json(client, active.run_id)?;
-        Ok(json!({
-            "active": true,
-            "graph": active.graph,
-            "run_id": active.run_id,
-            "family": active.family,
-            "tracked": active.tracked,
-            "frame_width": payload.get("frame_width").cloned().unwrap_or(Value::Null),
-            "frame_height": payload.get("frame_height").cloned().unwrap_or(Value::Null),
-            "detections": payload.get("detections").cloned().unwrap_or_else(|| json!([])),
-            "poses": payload.get("poses").cloned().unwrap_or_else(|| json!([])),
-        }))
+        let latest = self
+            .latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        Ok(latest
+            .filter(|r| r["run_id"] == json!(active.run_id))
+            .unwrap_or_else(|| {
+                let mut none = result_json(&active, &json!({}), &mut RateMeter::default(), 0);
+                none["at_ms"] = Value::Null;
+                none
+            }))
     }
 }
 
@@ -657,19 +734,44 @@ impl CatalogPage {
     }
 }
 
-fn peek_apriltag_json(client: &Client, run_id: RunId) -> Result<Value, String> {
-    let raw = client
-        .peek(run_id, "apriltag_json")
-        .map_err(|e| format!("peek apriltag_json failed: {e}"))?;
-    let wrapped = djson::typed(&raw);
-    let Some(text) = wrapped
-        .get("value")
-        .and_then(|v| v.get("value"))
-        .and_then(Value::as_str)
-    else {
-        return Ok(json!({ "detections": [], "poses": [] }));
-    };
-    serde_json::from_str::<Value>(text).map_err(|e| format!("invalid apriltag_json payload: {e}"))
+/// A tag result as `eidos:export.apriltag_json` writes it (its JSON text), `None` when it is not one.
+fn apriltag_payload(value: TypedValue) -> Option<Value> {
+    let wrapped = djson::typed(&Some(value));
+    let text = wrapped.get("value")?.get("value")?.as_str()?;
+    serde_json::from_str::<Value>(text).ok()
+}
+
+/// A result as the `detections` topic and `board.pipeline.detections` give it (api/board.toml,
+/// `pipeline_detections`): the run, its camera, the source frame's Styx `sequence` and `timestamp_ns` as
+/// Eidos stamps them (null from an Eidos that does not), the frame's size, what was found, and the rate
+/// results come at. `taken_ns` is when it was read, the rate's clock when the frame gives no time.
+fn result_json(
+    active: &ActivePipeline,
+    payload: &Value,
+    rate: &mut RateMeter,
+    taken_ns: u64,
+) -> Value {
+    let field = |name: &str| payload.get(name).filter(|v| !v.is_null()).cloned();
+    let timestamp_ns = field("timestamp_ns").and_then(|v| v.as_u64());
+    let rate_hz = rate.sample(active.run_id, timestamp_ns.unwrap_or(taken_ns));
+    json!({
+        "active": true,
+        "graph": active.graph,
+        "run_id": active.run_id,
+        "camera": crate::calibration::stream_of(&active.socket),
+        "family": active.family,
+        "tracked": active.tracked,
+        "sequence": field("sequence"),
+        "timestamp_ns": timestamp_ns,
+        "frame_width": field("frame_width"),
+        "frame_height": field("frame_height"),
+        "rate_hz": rate_hz,
+        "at_ms": std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64),
+        "detections": field("detections").unwrap_or_else(|| json!([])),
+        "poses": field("poses").unwrap_or_else(|| json!([])),
+    })
 }
 
 fn discover_styx_socket() -> Option<String> {

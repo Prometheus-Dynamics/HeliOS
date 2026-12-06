@@ -369,7 +369,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "calibration.frames",
         module: Module::Calibration,
-        summary: "The newest frame's state (timestamp, corners, detected, acceptable, accepted, reason, views, coverage, tilt spread, solving) and the last solve's result; ask again for the next",
+        summary: "The newest frame's state (timestamp, corners, detected, acceptable, accepted, reason, views, coverage, tilt spread, solving, and `kept`: every kept view's id, tag, corner count, tilt and frame timestamp_ns) and the last solve's result; ask again for the next. The calibration topic carries each one as it comes",
         args: &[Arg {
             name: "session",
             ty: "string",
@@ -405,6 +405,24 @@ pub const CALLS: &[Call] = &[
             },
         ],
         ok: "calibration_dropped",
+    },
+    Call {
+        name: "calibration.view",
+        module: Module::Calibration,
+        summary: "One kept view's corners as it was kept and reprojected through the last solve that fitted it, with the preview image of its frame, paired by `timestamp_ns`",
+        args: &[
+            Arg {
+                name: "session",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "view_id",
+                ty: "u32",
+                default: None,
+            },
+        ],
+        ok: "calibration_view",
     },
     Call {
         name: "calibration.reset",
@@ -1135,7 +1153,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.pipeline.detections",
         module: Module::Vision,
-        summary: "The active pipeline's latest detections and poses",
+        summary: "The active pipeline's newest result: what the detections topic carried last",
         args: &[],
         ok: "pipeline_detections",
     },
@@ -1162,6 +1180,16 @@ pub const TOPICS: &[Topic] = &[
         name: "board_fast:*",
         module: Module::Board,
         data: "board_fast",
+    },
+    Topic {
+        name: "detections:*",
+        module: Module::Vision,
+        data: "pipeline_detections",
+    },
+    Topic {
+        name: "calibration:*",
+        module: Module::Calibration,
+        data: "calibration_update",
     },
 ];
 
@@ -1369,6 +1397,35 @@ pub const SHAPES: &[Shape] = &[
         ],
     },
     Shape {
+        name: "calibration_image",
+        fields: &[
+            Field {
+                name: "mime",
+                ty: "string",
+            },
+            Field {
+                name: "data_base64",
+                ty: "string",
+            },
+            Field {
+                name: "bytes",
+                ty: "u64",
+            },
+            Field {
+                name: "timestamp_ns",
+                ty: "?u64",
+            },
+            Field {
+                name: "width",
+                ty: "?u32",
+            },
+            Field {
+                name: "height",
+                ty: "?u32",
+            },
+        ],
+    },
+    Shape {
         name: "calibration_saved",
         fields: &[
             Field {
@@ -1432,6 +1489,76 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "socket",
                 ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "calibration_update",
+        fields: &[
+            Field {
+                name: "session",
+                ty: "string",
+            },
+            Field {
+                name: "camera",
+                ty: "string",
+            },
+            Field {
+                name: "timestamp_ns",
+                ty: "?u64",
+            },
+            Field {
+                name: "sequence",
+                ty: "?u64",
+            },
+            Field {
+                name: "frame",
+                ty: "?json",
+            },
+            Field {
+                name: "result",
+                ty: "?json",
+            },
+        ],
+    },
+    Shape {
+        name: "calibration_view",
+        fields: &[
+            Field {
+                name: "session",
+                ty: "string",
+            },
+            Field {
+                name: "view_id",
+                ty: "u32",
+            },
+            Field {
+                name: "tag",
+                ty: "?u32",
+            },
+            Field {
+                name: "timestamp_ns",
+                ty: "?u64",
+            },
+            Field {
+                name: "detected",
+                ty: "[json]",
+            },
+            Field {
+                name: "reprojected",
+                ty: "[json]",
+            },
+            Field {
+                name: "rms_px",
+                ty: "?f64",
+            },
+            Field {
+                name: "error",
+                ty: "?string",
+            },
+            Field {
+                name: "image",
+                ty: "?calibration_image",
             },
         ],
     },
@@ -2053,6 +2180,10 @@ pub const SHAPES: &[Shape] = &[
                 ty: "?u64",
             },
             Field {
+                name: "camera",
+                ty: "?string",
+            },
+            Field {
                 name: "family",
                 ty: "?string",
             },
@@ -2061,12 +2192,28 @@ pub const SHAPES: &[Shape] = &[
                 ty: "?bool",
             },
             Field {
+                name: "sequence",
+                ty: "?u64",
+            },
+            Field {
+                name: "timestamp_ns",
+                ty: "?u64",
+            },
+            Field {
                 name: "frame_width",
-                ty: "?json",
+                ty: "?u64",
             },
             Field {
                 name: "frame_height",
-                ty: "?json",
+                ty: "?u64",
+            },
+            Field {
+                name: "rate_hz",
+                ty: "?f64",
+            },
+            Field {
+                name: "at_ms",
+                ty: "?u64",
             },
             Field {
                 name: "detections",

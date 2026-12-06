@@ -10,12 +10,21 @@
 //! peeks both. One session runs at a time, on its own connection to daedalusd, so a solve that
 //! takes a while never holds up the live tag graph.
 //!
+//! Every frame's message and every solve's result also go out on the `calibration` topic
+//! (Orion `<resource>.calibration`), from a daedalusd watch of the session run's outputs: each
+//! one as the graph gives it, woken as it comes. While it watches, the session keeps the preview
+//! image of each kept view's frame, paired with it by `timestamp_ns` (the capture time both
+//! carry), for `calibration.view`, which feeds the node's `view_id` input (a consume input, like
+//! `drop_views`) and answers its `view_json` with that image.
+//!
 //! A saved calibration is the `eidos:camera_calibration` JSON of the solve, one file per camera
 //! stream and resolution: `/data/calibrations/<stream>/<width>x<height>.json`
 //! (`HELIOS_CALIBRATIONS` names another root), where `<stream>` is the Styx socket's name
 //! without `.sock` (`cam0.isp1`). The tag graph takes the newest one of its stream as its
 //! `camera` (pipeline_bridge).
 
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::env;
 use std::fs::{self, File};
 use std::io::Write as _;
@@ -24,14 +33,22 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use daedalus_client::protocol::{ErrorCode, RunId, Severity, StartConfig, StopMode, TypedValue};
-use daedalus_client::{Client, ClientError, Endpoint, Options, WireType, WireValue};
+use daedalus_client::protocol::{
+    ErrorCode, EventBody, EventKinds, RunId, Severity, StartConfig, StopMode, TypedValue,
+    WatchTarget,
+};
+use daedalus_client::{
+    Client, ClientError, Endpoint, Options, Watch, WatchPoll, WireType, WireValue,
+};
 use daedalus_graph::{
     EdgeDoc, EdgePolicyDoc, GraphBody, GraphDoc, HostInputPolicy, Lit, LitField, NodeDoc,
     NodeKindDoc, PortRefDoc,
 };
 use daedalus_types::Scalar;
 use serde_json::{Map, Value, json};
+
+use crate::describe::base64_encode;
+use crate::orion_bridge::RawCameraFrame;
 
 /// Where saved calibrations are kept unless `HELIOS_CALIBRATIONS` says otherwise.
 pub const DEFAULT_DIR: &str = "/data/calibrations";
@@ -45,6 +62,36 @@ const CAPTURE_WAIT: Duration = Duration::from_secs(3);
 const CALL_WAIT: Duration = Duration::from_secs(5);
 /// How long a solve is waited for before the call says it is still running.
 const SOLVE_WAIT: Duration = Duration::from_secs(30);
+/// How long the session watcher waits for an output before it looks again whether its run is
+/// still the session's.
+const WATCH_WAIT: Duration = Duration::from_millis(500);
+/// How long a kept view's image is waited for while the preview has not yet published its frame
+/// (it encodes on its own thread, so it may come after the frame's message).
+const PREVIEW_CATCH_UP: Duration = Duration::from_millis(500);
+
+/// Where each frame's message and solve's result go: the `calibration` topic.
+pub type Sink = Box<dyn Fn(&Value) + Send + Sync>;
+/// Where a kept view's image comes from: the preview of the stream (`cam0.isp1`) at a capture
+/// time, the exact frame or the nearest one the preview holds.
+pub type PreviewSource =
+    Arc<dyn Fn(&str, u64) -> Result<Option<RawCameraFrame>, String> + Send + Sync>;
+
+/// A kept view's preview image.
+#[derive(Clone)]
+struct ViewImage {
+    mime: &'static str,
+    bytes: Arc<Vec<u8>>,
+    timestamp_ns: Option<u64>,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+/// What the session's watcher gives its updates to and takes images from.
+#[derive(Default)]
+struct Hooks {
+    sink: Mutex<Option<Sink>>,
+    preview: Mutex<Option<PreviewSource>>,
+}
 
 /// The saved calibrations' root.
 pub fn dir() -> PathBuf {
@@ -62,6 +109,9 @@ struct Session {
     capture: String,
     solve_count: u64,
     capture_count: u64,
+    /// Each kept view's preview image, by view id: `None` while it is fetched, or when the
+    /// preview had none. Views dropped from `kept` lose theirs.
+    images: BTreeMap<u64, Option<ViewImage>>,
 }
 
 /// The two connections to daedalusd. daedalusd answers one connection's requests in order, and a
@@ -82,7 +132,8 @@ pub struct CalibrationBridge {
     root: PathBuf,
     /// Only the session's state and the connections, each taken out and let go at once: no call to
     /// daedalusd is made while it is held, so no call waits on another.
-    inner: Mutex<Inner>,
+    inner: Arc<Mutex<Inner>>,
+    hooks: Arc<Hooks>,
 }
 
 /// What `calibration.save` did, for the tag graph to take it up.
@@ -104,12 +155,23 @@ impl CalibrationBridge {
             sock_path,
             styx_dir,
             root,
-            inner: Mutex::new(Inner::default()),
+            inner: Arc::default(),
+            hooks: Arc::default(),
         }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        lock(&self.inner)
+    }
+
+    /// Gives every frame's message and solve's result to `sink` (the `calibration` topic).
+    pub fn set_sink(&self, sink: Sink) {
+        *lock(&self.hooks.sink) = Some(sink);
+    }
+
+    /// Takes kept views' images from `preview`.
+    pub fn set_preview_source(&self, preview: PreviewSource) {
+        *lock(&self.hooks.preview) = Some(preview);
     }
 
     /// Every `calibration.*` call but `calibration.save`, which [`Self::save`] answers.
@@ -119,6 +181,7 @@ impl CalibrationBridge {
             "calibration.frames" => self.frames(args),
             "calibration.capture" => self.capture(args),
             "calibration.drop_views" => self.drop_views(args),
+            "calibration.view" => self.view(args),
             "calibration.reset" => self.reset(args),
             "calibration.solve" => self.solve(args),
             "calibration.get" => get(&self.root, &self.styx_dir, args),
@@ -278,7 +341,9 @@ impl CalibrationBridge {
             capture: capture.clone(),
             solve_count: 0,
             capture_count: 0,
+            images: BTreeMap::new(),
         });
+        self.watch_session(id.clone(), run_id, stream.clone());
         // A calibration is for one frame size: the camera's, from its first frame.
         let first = self
             .next_frame(run_id, 0, CAPTURE_WAIT)
@@ -410,6 +475,10 @@ impl CalibrationBridge {
                 session.run_id = run;
                 session.solve_count = 0;
                 session.capture_count = 0;
+                session.images.clear();
+                let stream = session.stream.clone();
+                drop(inner);
+                self.watch_session(id, run, stream);
                 Ok(Value::Null)
             }
             // Stopped or started over while this reset ran: the new run is not the session's.
@@ -463,6 +532,121 @@ impl CalibrationBridge {
             }
             thread::sleep(Duration::from_millis(100));
         }
+    }
+
+    /// `calibration.view`: one kept view's corners (`view_json`: as kept, and reprojected through
+    /// the last solve that fitted it) with the preview image of its frame.
+    fn view(&self, args: &Value) -> Result<Value, String> {
+        let (id, run_id, stream) = {
+            let inner = self.lock();
+            let (id, run_id) = session_of(&inner, args)?;
+            let stream = inner.session.as_ref().expect("checked").stream.clone();
+            (id, run_id, stream)
+        };
+        let view_id = args
+            .get("view_id")
+            .and_then(Value::as_u64)
+            .ok_or("`view_id` names no view")?;
+        // A watch made before the feed sees the answer to it.
+        let watch = self
+            .client(Line::Control)?
+            .watch(WatchTarget::Run(run_id), EventKinds::OUTPUT)
+            .map_err(|e| format!("the calibration graph's outputs could not be watched: {e}"))?;
+        let fed = self.call(Line::Commands, "`view_id`", move |client| {
+            client
+                .feed(
+                    run_id,
+                    "view_id",
+                    TypedValue::new(WireType::Scalar(Scalar::U64), WireValue::U64(view_id)),
+                )
+                .map(|_| ())
+                .map_err(|e| format!("`view_id` did not reach the calibration graph: {e}"))
+        });
+        let answer = fed.and_then(|()| view_answer(&watch, view_id));
+        watch.close();
+        let mut answer = answer?;
+        if let Some(error) = answer["error"].as_str() {
+            return Err(match error {
+                "not_kept" => format!("no kept view has the id {view_id}"),
+                other => format!("view {view_id}: {other}"),
+            });
+        }
+        let image = answer["timestamp_ns"]
+            .as_u64()
+            .and_then(|at| self.view_image(&id, &stream, view_id, at));
+        answer["session"] = Value::String(id);
+        answer["image"] = image.map_or(Value::Null, |image| image_json(&image));
+        Ok(answer)
+    }
+
+    /// The image of the kept view `view_id`, captured at `at`: the one the watcher kept, else one
+    /// looked up now.
+    fn view_image(&self, id: &str, stream: &str, view_id: u64, at: u64) -> Option<ViewImage> {
+        let kept = self
+            .lock()
+            .session
+            .as_ref()
+            .filter(|session| session.id == id)
+            .and_then(|session| session.images.get(&view_id).cloned().flatten());
+        if kept.is_some() {
+            return kept;
+        }
+        let image = fetch_image(&self.hooks, stream, at);
+        if let Some(session) = self.lock().session.as_mut().filter(|s| s.id == id) {
+            session.images.insert(view_id, image.clone());
+        }
+        image
+    }
+
+    /// Watches the session's run `run_id` on a connection of its own until the session ends or
+    /// runs another: every frame's message and solve's result go to the sink, and each newly kept
+    /// view's image is kept.
+    fn watch_session(&self, id: String, run_id: RunId, stream: String) {
+        let sock = self.sock_path.clone();
+        let inner = Arc::clone(&self.inner);
+        let hooks = Arc::clone(&self.hooks);
+        let _ = thread::Builder::new()
+            .name("calibration-watch".into())
+            .spawn(move || {
+                let Ok(client) = Client::connect(Endpoint::Unix(sock), Options::default()) else {
+                    return;
+                };
+                let Ok(watch) = client.watch(WatchTarget::Run(run_id), EventKinds::OUTPUT) else {
+                    return;
+                };
+                let ours = || {
+                    lock(&inner)
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.id == id && s.run_id == run_id)
+                };
+                while ours() {
+                    match watch.next_event_timeout(WATCH_WAIT) {
+                        WatchPoll::Event(event) => {
+                            let EventBody::Output(output) = event.body else {
+                                continue;
+                            };
+                            let Some(json) = output
+                                .value
+                                .ok()
+                                .and_then(|value| text_of(value.value))
+                                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                            else {
+                                continue;
+                            };
+                            if output.port == "frame_json" {
+                                give(&hooks, &update(&id, &stream, Some(&json), None));
+                                keep_images(&inner, &hooks, &id, &stream, &json);
+                            } else if output.port == "result_json" {
+                                give(&hooks, &update(&id, &stream, None, Some(&json)));
+                            }
+                        }
+                        WatchPoll::Timeout => {}
+                        WatchPoll::Ended => break,
+                    }
+                }
+                watch.close();
+            });
     }
 
     /// `calibration.save`: writes the last solve's calibration for its stream and resolution.
@@ -540,6 +724,160 @@ impl CalibrationBridge {
 }
 
 /// The connection `line` is held in.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The `view_json` that answers a feed of `view_id`, waited for on `watch` up to [`CAPTURE_WAIT`].
+fn view_answer(watch: &Watch, view_id: u64) -> Result<Value, String> {
+    let started = Instant::now();
+    loop {
+        let left = CAPTURE_WAIT.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return Err(format!(
+                "the calibration graph gave no view within {} s: is the camera running?",
+                CAPTURE_WAIT.as_secs()
+            ));
+        }
+        match watch.next_event_timeout(left) {
+            WatchPoll::Event(event) => {
+                if let EventBody::Output(output) = event.body
+                    && output.port == "view_json"
+                    && let Some(json) = output
+                        .value
+                        .ok()
+                        .and_then(|value| text_of(value.value))
+                        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                    && (json["view_id"].as_u64() == Some(view_id) || json["error"].is_string())
+                {
+                    return Ok(json);
+                }
+            }
+            WatchPoll::Timeout => {}
+            WatchPoll::Ended => return Err("the calibration graph stopped".into()),
+        }
+    }
+}
+
+/// An update of the `calibration` topic: a frame's message or a solve's result, with the
+/// frame's stamps beside it (`timestamp_ns` pairs it with its frame, as a tag result does).
+fn update(id: &str, stream: &str, frame: Option<&Value>, result: Option<&Value>) -> Value {
+    json!({
+        "session": id,
+        "camera": stream,
+        "timestamp_ns": frame.and_then(|f| f["timestamp_ns"].as_u64()),
+        "sequence": frame.and_then(|f| f["sequence"].as_u64()),
+        "frame": frame,
+        "result": result,
+    })
+}
+
+fn give(hooks: &Hooks, update: &Value) {
+    if let Some(sink) = lock(&hooks.sink).as_ref() {
+        sink(update);
+    }
+}
+
+/// Fetches, off the watcher, the image of each view `frame` lists as kept that has none yet, and
+/// lets go of the images of views it no longer lists.
+fn keep_images(
+    inner: &Arc<Mutex<Inner>>,
+    hooks: &Arc<Hooks>,
+    id: &str,
+    stream: &str,
+    frame: &Value,
+) {
+    let Some(kept) = frame["kept"].as_array() else {
+        return;
+    };
+    let kept: Vec<(u64, u64)> = kept
+        .iter()
+        .filter_map(|view| Some((view["view_id"].as_u64()?, view["timestamp_ns"].as_u64()?)))
+        .collect();
+    let wanted: Vec<(u64, u64)> = {
+        let mut guard = lock(inner);
+        let Some(session) = guard.session.as_mut().filter(|s| s.id == id) else {
+            return;
+        };
+        session
+            .images
+            .retain(|view, _| kept.iter().any(|(id, _)| id == view));
+        // A view is fetched once: it is marked as being fetched here.
+        kept.into_iter()
+            .filter(|(view, _)| match session.images.entry(*view) {
+                Entry::Vacant(slot) => {
+                    slot.insert(None);
+                    true
+                }
+                Entry::Occupied(_) => false,
+            })
+            .collect()
+    };
+    if wanted.is_empty() {
+        return;
+    }
+    let (inner, hooks, id, stream) = (
+        Arc::clone(inner),
+        Arc::clone(hooks),
+        id.to_owned(),
+        stream.to_owned(),
+    );
+    let _ = thread::Builder::new()
+        .name("calibration-image".into())
+        .spawn(move || {
+            for (view, at) in wanted {
+                let image = fetch_image(&hooks, &stream, at);
+                if let Some(session) = lock(&inner).session.as_mut().filter(|s| s.id == id)
+                    && let Some(slot) = session.images.get_mut(&view)
+                {
+                    *slot = image;
+                }
+            }
+        });
+}
+
+/// The preview image of the frame `stream` captured at `at`: the exact one when the preview
+/// published it, else the nearest it holds once it has gone past `at`, waited for up to
+/// [`PREVIEW_CATCH_UP`] while it has not.
+fn fetch_image(hooks: &Hooks, stream: &str, at: u64) -> Option<ViewImage> {
+    let preview = lock(&hooks.preview).clone()?;
+    let started = Instant::now();
+    loop {
+        let frame = preview(stream, at).ok().flatten();
+        let captured = frame
+            .as_ref()
+            .and_then(|f| f.facts.and_then(|f| f.timestamp_ns));
+        let waited = started.elapsed() >= PREVIEW_CATCH_UP;
+        if let Some(frame) = frame
+            && (captured.is_some_and(|c| c >= at) || waited)
+        {
+            let facts = frame.facts.unwrap_or_default();
+            return Some(ViewImage {
+                mime: frame.mime,
+                bytes: Arc::new(frame.bytes),
+                timestamp_ns: facts.timestamp_ns,
+                width: facts.width,
+                height: facts.height,
+            });
+        }
+        if waited {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn image_json(image: &ViewImage) -> Value {
+    json!({
+        "mime": image.mime,
+        "data_base64": base64_encode(&image.bytes),
+        "bytes": image.bytes.len(),
+        "timestamp_ns": image.timestamp_ns,
+        "width": image.width,
+        "height": image.height,
+    })
+}
+
 fn slot(inner: &mut Inner, line: Line) -> &mut Option<Arc<Client>> {
     match line {
         Line::Control => &mut inner.control,
@@ -701,7 +1039,8 @@ fn edge(from: u32, from_port: &str, to: u32, to_port: &str) -> EdgeDoc {
 }
 
 /// The calibration graph: the stream's frames into `eidos:calibration.camera`, the commands from
-/// the host (the counters held, `drop_views` consumed), and its frame and result JSON back to it.
+/// the host (the counters held, `drop_views` and `view_id` consumed), and its frame, result and
+/// view JSON back to it.
 pub fn build_calibration_graph_json(
     socket: &str,
     target: Lit,
@@ -715,12 +1054,14 @@ pub fn build_calibration_graph_json(
         host.host_inputs
             .insert(command.to_owned(), HostInputPolicy::Held);
     }
-    // A consume input, the default: each feed wakes the node.
+    // Consume inputs, the default: each feed wakes the node.
     host.port_types.insert(
         "drop_views".to_owned(),
         "eidos:calibration_view_ids".to_owned(),
     );
-    for out in ["frame_json", "result_json"] {
+    host.port_types
+        .insert("view_id".to_owned(), "u64".to_owned());
+    for out in ["frame_json", "result_json", "view_json"] {
         host.port_types.insert(out.to_owned(), "string".to_owned());
     }
 
@@ -752,12 +1093,15 @@ pub fn build_calibration_graph_json(
     for command in ["solve", "capture", "reset"] {
         edges.push(edge(0, command, 2, command));
     }
-    // Each drop is its own: two given within one tick both reach the node, a tick apart.
-    edges.push(EdgeDoc {
-        policy: EdgePolicyDoc::Fifo,
-        ..edge(0, "drop_views", 2, "drop_views")
-    });
-    for out in ["frame_json", "result_json"] {
+    // Each drop and view request is its own: two given within one tick both reach the node, a
+    // tick apart.
+    for port in ["drop_views", "view_id"] {
+        edges.push(EdgeDoc {
+            policy: EdgePolicyDoc::Fifo,
+            ..edge(0, port, 2, port)
+        });
+    }
+    for out in ["frame_json", "result_json", "view_json"] {
         edges.push(edge(2, out, 0, out));
     }
     GraphDoc::new(GraphBody {
@@ -1092,7 +1436,7 @@ mod tests {
         let parsed = GraphDoc::parse(&doc).expect("a graph document");
         let ids: Vec<&str> = parsed.graph.nodes.iter().map(|n| n.id.as_str()).collect();
         assert_eq!(ids, ["host", "styx.source", "eidos:calibration.camera"]);
-        assert_eq!(parsed.graph.edges.len(), 7);
+        assert_eq!(parsed.graph.edges.len(), 9);
         assert_eq!(
             parsed.graph.nodes[0].host_inputs.get("solve"),
             Some(&HostInputPolicy::Held)

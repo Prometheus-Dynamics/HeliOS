@@ -189,7 +189,7 @@ ok = "calibration_session"
 [[call]]
 name = "calibration.frames"
 module = "calibration"
-summary = "The newest frame's state (timestamp, corners, detected, acceptable, accepted, reason, views, coverage, tilt spread, solving) and the last solve's result; ask again for the next"
+summary = "The newest frame's state (timestamp, corners, detected, acceptable, accepted, reason, views, coverage, tilt spread, solving, and `kept`: every kept view's id, tag, corner count, tilt and frame timestamp_ns) and the last solve's result; ask again for the next. The calibration topic carries each one as it comes"
 args = [{ name = "session", type = "string", default = "" }]
 ok = "calibration_frames"
 
@@ -206,6 +206,13 @@ module = "calibration"
 summary = "Drops the kept views `views` (their ids)"
 args = [{ name = "session", type = "string", default = "" }, { name = "views", type = "[u32]" }]
 ok = "calibration_dropped"
+
+[[call]]
+name = "calibration.view"
+module = "calibration"
+summary = "One kept view's corners as it was kept and reprojected through the last solve that fitted it, with the preview image of its frame, paired by `timestamp_ns`"
+args = [{ name = "session", type = "string", default = "" }, { name = "view_id", type = "u32" }]
+ok = "calibration_view"
 
 [[call]]
 name = "calibration.reset"
@@ -525,7 +532,7 @@ ok = "pipeline_heatmap"
 [[call]]
 name = "board.pipeline.detections"
 module = "vision"
-summary = "The active pipeline's latest detections and poses"
+summary = "The active pipeline's newest result: what the detections topic carried last"
 args = []
 ok = "pipeline_detections"
 
@@ -549,6 +556,20 @@ data = "board"
 name = "board_fast:*"
 module = "board"
 data = "board_fast"
+
+# Each result of the running tag graph, once, as it is made (Orion: `<resource>.detections`, the last 8 kept). A
+# Linux board's: an MCU board's tags are in its `board_fast`.
+[[topic]]
+name = "detections:*"
+module = "vision"
+data = "pipeline_detections"
+
+# Each frame message and solve result of the running calibration session, once, as it is made (Orion:
+# `<resource>.calibration`, the last 8 kept).
+[[topic]]
+name = "calibration:*"
+module = "calibration"
+data = "calibration_update"
 
 # -------------------------------------------------------------------------------------------------------- shapes
 [shape.snapshot]
@@ -639,6 +660,50 @@ fields = [{ name = "session", type = "string" }, { name = "width", type = "?u32"
 
 [shape.calibration_frames]
 fields = [{ name = "session", type = "string" }, { name = "frame", type = "json" }, { name = "result", type = "json" }]
+
+# A kept view (calibration.view): Eidos's `view_json` with the session and the frame's image. `detected` are the corners
+# the view was kept with, in pixels of the camera frame (the session's width and height); `reprojected`, parallel to
+# it, where the last solve that fitted the view puts each (null for a corner behind the camera), empty with `rms_px`
+# null before one. `timestamp_ns` is the frame's capture time. `image` is the camera's preview frame of that time,
+# null when the preview holds none: its own `timestamp_ns` equals the view's when the preview kept that very frame,
+# else it is the nearest one (the preview's rate cap skips frames); its `width` and `height` are the preview's, which
+# may be scaled down from the frame's, so a viewer scales the corners by them.
+[shape.calibration_view]
+fields = [
+  { name = "session", type = "string" },
+  { name = "view_id", type = "u32" },
+  { name = "tag", type = "?u32" },
+  { name = "timestamp_ns", type = "?u64" },
+  { name = "detected", type = "[json]" },
+  { name = "reprojected", type = "[json]" },
+  { name = "rms_px", type = "?f64" },
+  { name = "error", type = "?string" },
+  { name = "image", type = "?calibration_image" },
+]
+
+[shape.calibration_image]
+fields = [
+  { name = "mime", type = "string" },
+  { name = "data_base64", type = "string" },
+  { name = "bytes", type = "u64" },
+  { name = "timestamp_ns", type = "?u64" },
+  { name = "width", type = "?u32" },
+  { name = "height", type = "?u32" },
+]
+
+# An update of the calibration topic: a session's frame message (`frame`, as calibration.frames gives it, its `kept`
+# views listed with their `timestamp_ns`) or a solve's result (`result`), the other null. `timestamp_ns` and
+# `sequence` are the frame's (null for a result): `timestamp_ns` the capture time, the key that pairs it with its
+# preview frame, exactly; `sequence` the camera's frame sequence.
+[shape.calibration_update]
+fields = [
+  { name = "session", type = "string" },
+  { name = "camera", type = "string" },
+  { name = "timestamp_ns", type = "?u64" },
+  { name = "sequence", type = "?u64" },
+  { name = "frame", type = "?json" },
+  { name = "result", type = "?json" },
+]
 
 [shape.calibration_dropped]
 fields = [{ name = "dropped", type = "[u32]" }]
@@ -796,15 +861,27 @@ fields = [
   { name = "plan_explain", type = "?json" },
 ]
 
+# A tag graph's result. `timestamp_ns` and `sequence` are its source frame's, from the frame's Styx meta: the
+# capture time (CLOCK_MONOTONIC ns of the board) and the camera's frame sequence. `timestamp_ns` is the pairing key:
+# the same Styx entry field the frame's SPV1 preview carries (bytes 16..24) and Web Mode's `/stream` parts carry as
+# `X-Timestamp-Ns`, so a viewer pairs a result with its frame by an exact match. (SPV1's own sequence is the preview
+# publisher's counter, not the camera's: never pair by it.) Both null from an Eidos that does not stamp them.
+# `rate_hz` is the rate results come at (on the frames' times), beside the
+# camera's own in its preview. `camera` is the Styx stream it reads; `at_ms` when helios-api took it (wall clock).
 [shape.pipeline_detections]
 fields = [
   { name = "active", type = "bool" },
   { name = "graph", type = "?string" },
   { name = "run_id", type = "?u64" },
+  { name = "camera", type = "?string" },
   { name = "family", type = "?string" },
   { name = "tracked", type = "?bool" },
-  { name = "frame_width", type = "?json" },
-  { name = "frame_height", type = "?json" },
+  { name = "sequence", type = "?u64" },
+  { name = "timestamp_ns", type = "?u64" },
+  { name = "frame_width", type = "?u64" },
+  { name = "frame_height", type = "?u64" },
+  { name = "rate_hz", type = "?f64" },
+  { name = "at_ms", type = "?u64" },
   { name = "detections", type = "[json]" },
   { name = "poses", type = "[json]" },
 ]

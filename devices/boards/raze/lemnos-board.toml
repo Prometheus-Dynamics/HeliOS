@@ -268,6 +268,29 @@ driver = "usb-gadget"
 uses = { function = "udc:1000480000.usb" }
 config = { vendor = 0x1d6b, product = 0x0104, manufacturer = "Prometheus Dynamics", product_name = "Raze", identity = "identity" }
 
+# The network interfaces, read only, as SystemCore's board file has them (systemcore-config's systemcore.toml): one
+# linux-netdev device per interface, owned by the host (systemd-networkd brings them up; lemnosd only reports them).
+# The interfaces are the ones Raze #2 has (its systemd-networkd journal on helios-next dev.1151, 2026-12-05): lemnos0,
+# the gadget's NCM interface above, and end0, the wired Ethernet (the kernel's eth0, renamed by udev). It has no
+# wireless interface, so no wlan0.
+[[devices]]
+id = "net-lemnos0"
+driver = "linux-netdev"
+owner = "host"
+config = { interface = "lemnos0" }
+
+[[devices]]
+id = "net-end0"
+driver = "linux-netdev"
+owner = "host"
+config = { interface = "end0" }
+
+# The USB summary (the buses, ports and what is plugged in), read only, as on SystemCore.
+[[devices]]
+id = "usb"
+driver = "linux-usb"
+owner = "host"
+
 # The fan (coordinator's ruling 2026-11-20, D1 build 15): NO PWM fan. At Lemnos b78e5317 and still at the pinned
 # 7d91d645, lemnosd's pwm-channel-fan never binds under the real unit (the sysfs pwm export is root-only; Lemnos
 # PWM-SYSFS-UNIT, coordinator 2026-11-21: /sys itself is rw in lemnosd's namespace, so the earlier EROFS reading was wrong) and the

@@ -260,6 +260,10 @@ pub struct PreviewFacts {
     pub exposure_us: Option<u64>,
     /// The analog gain (bytes 48..52, in thousandths).
     pub gain: Option<f64>,
+    /// The image's width and height in pixels (bytes 8..12 and 12..16): the preview's, which may
+    /// be scaled down from the camera frame's.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
 }
 
 /// The facts of a Styx preview sample's header; `None` for a payload that is no `SPV1` preview.
@@ -285,6 +289,8 @@ pub fn preview_facts(bytes: &[u8]) -> Option<PreviewFacts> {
         fps: set(u64::from(u32_at(40))).map(|m| m as f64 / 1000.0),
         exposure_us: set(u64::from(u32_at(44))),
         gain: set(u64::from(u32_at(48))).map(|m| m as f64 / 1000.0),
+        width: Some(u32_at(8)).filter(|&w| w != 0),
+        height: Some(u32_at(12)).filter(|&h| h != 0),
     })
 }
 
@@ -490,6 +496,8 @@ mod tests {
             );
         }
         let mut stamped = preview(2, 64);
+        stamped[8..12].copy_from_slice(&4u32.to_le_bytes());
+        stamped[12..16].copy_from_slice(&2u32.to_le_bytes());
         stamped[16..24].copy_from_slice(&1_234_567_890_123u64.to_le_bytes());
         stamped[24..32].copy_from_slice(&7u64.to_le_bytes());
         stamped[40..44].copy_from_slice(&29_970u32.to_le_bytes());
@@ -504,6 +512,8 @@ mod tests {
                 fps: Some(29.97),
                 exposure_us: Some(8_000),
                 gain: Some(1.5),
+                width: Some(4),
+                height: Some(2),
             })
         );
         assert_eq!(

@@ -12,7 +12,7 @@ publish = false
 # and holds LINKED in src/lib.rs to the revs here).
 # comm-app with the features the image's binary has (Orion's crates/bins/orion: the defaults and the three links):
 # a key of a part that is not built in is unknown to the board, so it must be unknown here too.
-orion-comm-app = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "56a5fedf106800707590ec7e0cafac86d66b496e", features = ["link-serial", "link-can", "link-usb"] }
-orion-node-app = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "56a5fedf106800707590ec7e0cafac86d66b496e" }
-orion-config = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "56a5fedf106800707590ec7e0cafac86d66b496e" }
+orion-comm-app = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "8437b6adb091de4c20a1e1c121b00e60ddc73faa", features = ["link-serial", "link-can", "link-usb"] }
+orion-node-app = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "8437b6adb091de4c20a1e1c121b00e60ddc73faa" }
+orion-config = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "8437b6adb091de4c20a1e1c121b00e60ddc73faa" }
 toml = "0.8"

@@ -7,8 +7,10 @@
 //! - Each call of the board API (`api::CALLS`) is an action of the same name with the resource as its
 //!   target. Its arguments are a JSON object (none is no arguments) and its output the call's result as
 //!   JSON; a failed call fails, with its error as the detail.
-//! - The live data is on topics `<resource>.board_fast`, `.board`, `.settings` and `.jobs`, each with one
-//!   text field `json`: the data the update topic of the same name carries (`GET /updates`).
+//! - The live data is on topics `<resource>.board_fast`, `.board`, `.settings`, `.jobs`, `.detections` and
+//!   `.calibration`, each with one text field `json`: the data the update topic of the same name carries
+//!   (`GET /updates`). `.detections` is one sample per tag result and `.calibration` one per calibration
+//!   frame message or solve result, each as it comes, keeping the last few for a late subscriber.
 //!
 //! - The name is made once the board's id is known (the bridge waits for the board's serial fact), and
 //!   if the id changes, the session ends: the old resource's record is removed, so no Lost record is
@@ -45,12 +47,14 @@ use crate::orion_bridge::Update;
 pub const NAME_MAX: usize = 48;
 /// The record's kind: the device gateway's word for an MCU board.
 const KIND: &str = "device";
-/// The topics: their names after the resource's, and their largest sample.
-const TOPICS: [(&str, u32); 4] = [
-    ("board_fast", 64 * 1024),
-    ("board", 512 * 1024),
-    ("settings", 64 * 1024),
-    ("jobs", 256 * 1024),
+/// The topics: their names after the resource's, their largest sample, and the samples each keeps.
+const TOPICS: [(&str, u32, u32); 6] = [
+    ("board_fast", 64 * 1024, 2),
+    ("board", 512 * 1024, 2),
+    ("settings", 64 * 1024, 2),
+    ("jobs", 256 * 1024, 2),
+    ("detections", 64 * 1024, 8),
+    ("calibration", 256 * 1024, 8),
 ];
 const FIELDS: [Field<'static>; 1] = [Field {
     name: "json",
@@ -58,8 +62,9 @@ const FIELDS: [Field<'static>; 1] = [Field {
     unit: "",
     type_name: "",
 }];
-/// How long the loop waits for a run before it looks at the updates again.
-const TICK: Duration = Duration::from_millis(30);
+/// How long the loop waits for a run before it looks at the updates again: the most an update waits to go out
+/// (a tag result comes at the camera's rate, and a viewer draws it on its frame).
+const TICK: Duration = Duration::from_millis(5);
 
 /// What the Orion side serves: the bridge, or a test's stand-in.
 pub trait Served: Send + Sync + 'static {
@@ -96,12 +101,17 @@ pub fn resource_name(board_id: &str) -> String {
 fn topic_for(topic: &str, board_id: &str) -> Option<usize> {
     let name = match topic.split_once(':') {
         // Another board's, from a peer this bridge watches: that board serves its own.
-        Some((kind, id)) if id == board_id && matches!(kind, "board" | "board_fast") => kind,
+        Some((kind, id))
+            if id == board_id
+                && matches!(kind, "board" | "board_fast" | "detections" | "calibration") =>
+        {
+            kind
+        }
         Some(_) => return None,
         None if matches!(topic, "settings" | "jobs") => topic,
         None => return None,
     };
-    TOPICS.iter().position(|(t, _)| *t == name)
+    TOPICS.iter().position(|(t, _, _)| *t == name)
 }
 
 /// Serves `served` over Orion at `address`, on a thread of its own, until `shutdown`; a lost session is
@@ -159,14 +169,14 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
     let mut registration = registration.ok_or("the board API has no calls")?;
 
     let mut publishers: Vec<Publisher> = Vec::with_capacity(TOPICS.len());
-    for (topic, max_payload) in TOPICS {
+    for (topic, max_payload, history) in TOPICS {
         let full = format!("{name}.{topic}");
         publishers.push(
             orion
                 .declare(&TopicDecl {
                     name: &full,
                     fields: &FIELDS,
-                    history: 2,
+                    history,
                     expiry_ms: 0,
                     max_payload,
                     on_subscribe: OnSubscribe::Latest,
@@ -318,7 +328,7 @@ fn write_record(
         .collect();
     let topics: Vec<String> = TOPICS
         .iter()
-        .map(|(topic, _)| format!("{name}.{topic}"))
+        .map(|(topic, _, _)| format!("{name}.{topic}"))
         .collect();
     let actions: Vec<Offered<'_>> = actions.iter().map(|name| Offered { name }).collect();
     let topics: Vec<Offered<'_>> = topics.iter().map(|name| Offered { name }).collect();
@@ -501,6 +511,9 @@ mod tests {
         assert_eq!(topic_for("board_fast:raze:T1", BOARD), Some(0));
         assert_eq!(topic_for("board:raze:T1", BOARD), Some(1));
         assert_eq!(topic_for("board:raze:T2", BOARD), None);
+        assert_eq!(topic_for("detections:raze:T1", BOARD), Some(4));
+        assert_eq!(topic_for("detections:raze:T2", BOARD), None);
+        assert_eq!(topic_for("calibration:raze:T1", BOARD), Some(5));
         assert_eq!(topic_for("settings", BOARD), Some(2));
         assert_eq!(topic_for("inventory", BOARD), None);
     }

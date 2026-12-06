@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use orion::actions::{ActionCall, Outcome, Target};
 use orion::node::{Fact, HostNameNow, Nt4ConfigNow, Nt4ConfigUpdate};
 use orion::provider::ResourceState;
-use orion::topics::{Back, FieldId, FieldType, Status, Subscriber};
+use orion::topics::{Back, FieldId, FieldType, SampleTime, Status, Subscriber};
 use orion::types::ResourceName;
 use orion::{Address, Options, Orion, Patience};
 use orion_msg_topics::Declare;
@@ -155,6 +155,11 @@ enum WorkerCmd {
         topic: String,
         field: String,
         last_seq: u64,
+        reply: mpsc::Sender<Result<Option<RawCameraFrame>, String>>,
+    },
+    PreviewAt {
+        stream: String,
+        timestamp_ns: u64,
         reply: mpsc::Sender<Result<Option<RawCameraFrame>, String>>,
     },
     Action {
@@ -346,6 +351,52 @@ impl Bridge {
             ),
             shutdown: Arc::clone(&shutdown),
         });
+        // Each tag result goes out as it is taken, on `detections:<this board's id>`: through the feed alone
+        // (not the snapshot's topics, which a result at the camera's rate would only grow), so `/updates` and
+        // Orion's `<resource>.detections` carry every one.
+        {
+            let (feed, fleet) = (Arc::clone(&feed), Arc::clone(&fleet));
+            bridge.pipelines.set_result_sink(Box::new(move |result| {
+                let id = fleet
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .local_id
+                    .clone();
+                if let Some(id) = id {
+                    feed.push(Update {
+                        topic: format!("detections:{id}"),
+                        data: result.clone(),
+                    });
+                }
+            }));
+        }
+
+        // Each calibration frame's message and solve's result, on `calibration:<this board's id>` the same way
+        // (Orion's `<resource>.calibration`); a kept view's image comes from this board's camera preview.
+        {
+            let (feed, fleet) = (Arc::clone(&feed), Arc::clone(&fleet));
+            bridge.calibration.set_sink(Box::new(move |update| {
+                let id = fleet
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .local_id
+                    .clone();
+                if let Some(id) = id {
+                    feed.push(Update {
+                        topic: format!("calibration:{id}"),
+                        data: update.clone(),
+                    });
+                }
+            }));
+            let weak = Arc::downgrade(&bridge);
+            bridge
+                .calibration
+                .set_preview_source(Arc::new(move |stream, timestamp_ns| {
+                    weak.upgrade()
+                        .ok_or_else(|| "the board is shutting down".to_owned())?
+                        .preview_at(stream, timestamp_ns)
+                }));
+        }
 
         if let Some(said) = settings_said {
             eprintln!("helios-api: settings: {said}");
@@ -584,6 +635,25 @@ impl Bridge {
             .map_err(|_| "Orion bridge worker is not running".to_owned())?;
         rx.recv_timeout(Duration::from_secs(3))
             .map_err(|_| "timed out reading raw camera frame".to_owned())?
+    }
+
+    /// This board's preview image of the frame `stream` captured at `timestamp_ns`, or the nearest
+    /// one its preview still holds (see [`handle_preview_at`]).
+    pub fn preview_at(
+        &self,
+        stream: &str,
+        timestamp_ns: u64,
+    ) -> Result<Option<RawCameraFrame>, String> {
+        let (tx, rx) = mpsc::channel();
+        self.local_tx
+            .send(WorkerCmd::PreviewAt {
+                stream: stream.to_owned(),
+                timestamp_ns,
+                reply: tx,
+            })
+            .map_err(|_| "Orion bridge worker is not running".to_owned())?;
+        rx.recv_timeout(Duration::from_secs(3))
+            .map_err(|_| "timed out reading the preview".to_owned())?
     }
 
     pub fn handle_call(&self, name: &str, args: Value) -> Value {
@@ -1489,6 +1559,18 @@ fn run_orion_worker(
                             handle_camera_frame_raw(&orion, &mut state, &topic, &field, last_seq);
                         let _ = reply.send(res);
                     }
+                    WorkerCmd::PreviewAt {
+                        stream,
+                        timestamp_ns,
+                        reply,
+                    } => {
+                        let _ = reply.send(handle_preview_at(
+                            &orion,
+                            &mut state,
+                            &stream,
+                            timestamp_ns,
+                        ));
+                    }
                     WorkerCmd::Action {
                         action,
                         args,
@@ -1687,7 +1769,7 @@ fn drain_cmds_disconnected(rx: &mpsc::Receiver<WorkerCmd>) {
             | WorkerCmd::HostnameSet { reply, .. } => {
                 let _ = reply.send(Err(msg));
             }
-            WorkerCmd::CameraFrameRaw { reply, .. } => {
+            WorkerCmd::CameraFrameRaw { reply, .. } | WorkerCmd::PreviewAt { reply, .. } => {
                 let _ = reply.send(Err(msg));
             }
             WorkerCmd::Action { reply, .. }
@@ -2646,6 +2728,8 @@ fn preview_topic_for(state: &SessionState, asked: &str) -> Result<String, String
 struct StyxCamera {
     id: String,
     preview_topic: String,
+    /// The camera's stream sockets (`socket`, `isp0_socket`, `isp1_socket`), as Styx lists them.
+    sockets: Vec<String>,
 }
 
 /// The cameras with a preview out of Styx's camera list, in its order. The list is the one `styx.list` returns
@@ -2665,9 +2749,16 @@ fn styx_cameras_from(cameras_json: &str) -> Vec<StyxCamera> {
                 .get("id")
                 .and_then(Value::as_str)
                 .unwrap_or(preview_topic);
+            let sockets = ["socket", "isp0_socket", "isp1_socket"]
+                .iter()
+                .filter_map(|key| camera.get(key).and_then(Value::as_str))
+                .filter(|socket| !socket.is_empty())
+                .map(str::to_owned)
+                .collect();
             Some(StyxCamera {
                 id: id.to_owned(),
                 preview_topic: preview_topic.to_owned(),
+                sockets,
             })
         })
         .collect()
@@ -2796,6 +2887,91 @@ fn handle_camera_frame_raw(
         seq,
         facts: preview_facts(sample.payload),
     }))
+}
+
+/// How many preview samples a lookup by capture time walks back over: more than a preview ring
+/// holds (Styx declares 8).
+const PREVIEW_WALK: usize = 16;
+
+/// The preview image of the frame captured at `timestamp_ns` on the camera whose stream `stream`
+/// is (`cam0.isp1`; Styx's camera list names each camera's stream sockets, and every stream of a
+/// camera shares its preview). A preview sample is stamped when it is published, after its frame
+/// was captured, so the ring is walked back from the newest by the capture time its header
+/// states: the exact frame when the preview kept it (its rate cap skips some), else the nearest
+/// one the ring holds; the image's own `timestamp_ns` says which. `None` when the camera has no
+/// preview or it holds no frame.
+fn handle_preview_at(
+    orion: &Orion,
+    state: &mut SessionState,
+    stream: &str,
+    timestamp_ns: u64,
+) -> Result<Option<RawCameraFrame>, String> {
+    let _ = orion.pump(Duration::ZERO);
+    let listed = styx_camera_list(orion, state);
+    let Some(topic) = listed
+        .into_iter()
+        .find(|camera| {
+            camera
+                .sockets
+                .iter()
+                .any(|socket| crate::calibration::stream_of(socket) == stream)
+        })
+        .map(|camera| camera.preview_topic)
+    else {
+        return Ok(None);
+    };
+    if !state.topics.contains_key(&topic) {
+        let sub = orion.subscribe(&topic).map_err(|e| e.to_string())?;
+        state.topics.insert(topic.clone(), sub);
+    }
+    let Some(sub) = state.topics.get_mut(&topic) else {
+        return Ok(None);
+    };
+    let declared: Vec<FieldType> = sub.with_declaration(|decl| {
+        decl.and_then(|bytes| Declare::decode(bytes).ok())
+            .map(|d| d.fields.iter().flatten().map(|f| f.ty).collect())
+            .unwrap_or_default()
+    });
+    let Some(idx) = declared.iter().position(|ty| *ty == FieldType::Bytes) else {
+        return Ok(None);
+    };
+    let field = FieldId(idx as u16);
+    let mut best: Option<(u64, RawCameraFrame)> = None;
+    let mut before: Option<SampleTime> = None;
+    for _ in 0..PREVIEW_WALK {
+        let sample = match before {
+            None => sub.latest(field),
+            Some(time) => sub.at_or_before(field, time).sample(),
+        };
+        let Some(sample) = sample else { break };
+        let Some(facts) = preview_facts(sample.payload) else {
+            break;
+        };
+        let Some(captured) = facts.timestamp_ns else {
+            break;
+        };
+        let distance = captured.abs_diff(timestamp_ns);
+        if best.as_ref().is_none_or(|(nearest, _)| distance < *nearest)
+            && sample.payload.len() <= MAX_FRAME_BYTES
+            && let Some((mime, img)) = extract_image_payload(sample.payload)
+        {
+            best = Some((
+                distance,
+                RawCameraFrame {
+                    mime,
+                    bytes: img.to_vec(),
+                    seq: sample.seq,
+                    facts: Some(facts),
+                },
+            ));
+        }
+        let published = sample.time.as_nanos();
+        if captured <= timestamp_ns || published == 0 {
+            break;
+        }
+        before = Some(SampleTime::from_nanos(published - 1));
+    }
+    Ok(best.map(|(_, frame)| frame))
 }
 
 fn handle_camera_frame(
@@ -3730,7 +3906,8 @@ mod tests {
         // Two entries as `styx.list` gives them: one with a preview, one without.
         let cameras = r#"[
             {"id":"lemnos:cam0-sensor","resource":"styx.lemnos:cam0-sensor","state":"streaming",
-             "preview_topic":"styx.lemnos:cam0-sensor.preview","preview_viewers":0,"recording":false},
+             "preview_topic":"styx.lemnos:cam0-sensor.preview","preview_viewers":0,"recording":false,
+             "socket":"/run/styx/cam0.sock","isp0_socket":null,"isp1_socket":"/run/styx/cam0.isp1.sock"},
             {"id":"usb:cam1","resource":"styx.usb:cam1","state":"stopped","recording":false}
         ]"#;
         assert_eq!(
@@ -3738,6 +3915,10 @@ mod tests {
             [StyxCamera {
                 id: "lemnos:cam0-sensor".into(),
                 preview_topic: "styx.lemnos:cam0-sensor.preview".into(),
+                sockets: vec![
+                    "/run/styx/cam0.sock".into(),
+                    "/run/styx/cam0.isp1.sock".into()
+                ],
             }]
         );
         assert!(styx_cameras_from("[]").is_empty());

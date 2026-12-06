@@ -14,7 +14,7 @@ description = "Lemnos packaging for systemd: the lemnosd, lemnos-orion and lemno
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "1ac5bf97fdc941a7f063ae7829381890c8761e70"  # Lemnos next, round 10 (coordinator, 2026-12-05); before: ca72f3a4
+ref = "67152c123844b0115ddec128ef245d632dbd5d80"  # Lemnos next, round 10 (coordinator, 2026-12-05); before: ca72f3a4
 
 [[install]]
 from = { source = "src", path = "packaging/systemd/lemnosd.service" }
