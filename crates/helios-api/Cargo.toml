@@ -36,7 +36,7 @@ daedalus-host = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", r
 # stand-in's Styx frame socket.
 daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "520c49b7510c73eadb5e7160f24ff46e783b3380" }
 daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "520c49b7510c73eadb5e7160f24ff46e783b3380" }
-eidos-daedalus-plugin = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "6de6f6bb973893dae7af809f70fc46db93664b25" }
+eidos-daedalus-plugin = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "e9477a5e73c98db923ce57fe3fee7e3b12c40889" }
 styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "93bf85990c3453546612c478c6bb869095dcda8f", features = ["daedalus"] }
 styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "93bf85990c3453546612c478c6bb869095dcda8f" }
 styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "93bf85990c3453546612c478c6bb869095dcda8f" }

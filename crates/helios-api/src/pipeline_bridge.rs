@@ -682,7 +682,9 @@ impl PipelineBridge {
             inner.auto_booted = true;
         }
         let Some(active) = inner.active.clone() else {
-            return Ok(json!({ "active": false, "detections": [], "poses": [] }));
+            return Ok(
+                json!({ "active": false, "detections": [], "poses": [], "robot_pose": Value::Null }),
+            );
         };
         let latest = self
             .latest
@@ -771,6 +773,7 @@ fn result_json(
             .map_or(0, |d| d.as_millis() as u64),
         "detections": field("detections").unwrap_or_else(|| json!([])),
         "poses": field("poses").unwrap_or_else(|| json!([])),
+        "robot_pose": field("robot_pose"),
     })
 }
 
@@ -865,6 +868,215 @@ fn default_camera_lit(socket: &str) -> Lit {
     ])
 }
 
+/// Default 2026 FRC AprilTag 36h11 field layout `(id, x, y, z, roll_deg, pitch_deg, yaw_deg)` in
+/// WPILib field coordinates (`+X` field length, `+Y` field width, `+Z` up, metres).
+const DEFAULT_FIELD_TAGS: &[(u32, f64, f64, f64, f64, f64, f64)] = &[
+    (1, 15.07, 0.25, 1.35, 0.0, 0.0, 120.0),
+    (2, 16.18, 0.88, 1.35, 0.0, 0.0, 120.0),
+    (3, 16.58, 4.98, 1.45, 0.0, 0.0, 180.0),
+    (4, 16.58, 5.54, 1.45, 0.0, 0.0, 180.0),
+    (5, 14.70, 8.20, 1.35, 0.0, 0.0, -90.0),
+    (6, 1.84, 8.20, 1.35, 0.0, 0.0, -90.0),
+    (7, -0.04, 5.54, 1.45, 0.0, 0.0, 0.0),
+    (8, -0.04, 4.98, 1.45, 0.0, 0.0, 0.0),
+    (9, 0.36, 0.88, 1.35, 0.0, 0.0, 60.0),
+    (10, 1.46, 0.25, 1.35, 0.0, 0.0, 60.0),
+    (11, 11.90, 3.71, 1.32, 0.0, 0.0, -60.0),
+    (12, 11.90, 4.50, 1.32, 0.0, 0.0, 60.0),
+    (13, 11.22, 4.10, 1.32, 0.0, 0.0, 180.0),
+    (14, 5.32, 4.10, 1.32, 0.0, 0.0, 0.0),
+    (15, 4.64, 4.50, 1.32, 0.0, 0.0, 120.0),
+    (16, 4.64, 3.71, 1.32, 0.0, 0.0, -120.0),
+];
+
+/// Converts a WPILib tag pose `(roll, pitch, yaw)` in degrees (`+X` out of marker face, `+Y` left
+/// from behind marker = right facing marker, `+Z` up) into the unit quaternion `[w, x, y, z]` of
+/// `reference_from_tag` in Eidos's marker frame (`+x` right on face, `+y` down on face, `+z` into
+/// marker).
+fn wpilib_tag_to_eidos_quat(roll_deg: f64, pitch_deg: f64, yaw_deg: f64) -> [f64; 4] {
+    let (sr, cr) = roll_deg.to_radians().sin_cos();
+    let (sp, cp) = pitch_deg.to_radians().sin_cos();
+    let (sy, cy) = yaw_deg.to_radians().sin_cos();
+    // R_field_wpilib = Rz(yaw) * Ry(pitch) * Rx(roll)
+    let r = [
+        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+        [-sp, cp * sr, cp * cr],
+    ];
+    // R_wpilib_from_eidos_tag: col0 = +Y_w, col1 = -Z_w, col2 = -X_w
+    let m = [
+        [r[0][1], -r[0][2], -r[0][0]],
+        [r[1][1], -r[1][2], -r[1][0]],
+        [r[2][1], -r[2][2], -r[2][0]],
+    ];
+    rot3_to_quat_wxyz(m)
+}
+
+fn rot3_to_quat_wxyz(m: [[f64; 3]; 3]) -> [f64; 4] {
+    let tr = m[0][0] + m[1][1] + m[2][2];
+    let (w, x, y, z) = if tr > 0.0 {
+        let s = (tr + 1.0).sqrt() * 2.0;
+        (
+            0.25 * s,
+            (m[2][1] - m[1][2]) / s,
+            (m[0][2] - m[2][0]) / s,
+            (m[1][0] - m[0][1]) / s,
+        )
+    } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
+        let s = (1.0 + m[0][0] - m[1][1] - m[2][2]).sqrt() * 2.0;
+        (
+            (m[2][1] - m[1][2]) / s,
+            0.25 * s,
+            (m[0][1] + m[1][0]) / s,
+            (m[0][2] + m[2][0]) / s,
+        )
+    } else if m[1][1] > m[2][2] {
+        let s = (1.0 + m[1][1] - m[0][0] - m[2][2]).sqrt() * 2.0;
+        (
+            (m[0][2] - m[2][0]) / s,
+            (m[0][1] + m[1][0]) / s,
+            0.25 * s,
+            (m[1][2] + m[2][1]) / s,
+        )
+    } else {
+        let s = (1.0 + m[2][2] - m[0][0] - m[1][1]).sqrt() * 2.0;
+        (
+            (m[1][0] - m[0][1]) / s,
+            (m[0][2] + m[2][0]) / s,
+            (m[1][2] + m[2][1]) / s,
+            0.25 * s,
+        )
+    };
+    let n = (w * w + x * x + y * y + z * z).sqrt().max(1e-12);
+    [w / n, x / n, y / n, z / n]
+}
+
+/// Default `CameraExtrinsics` placing the camera at the robot origin facing `+X` (FLU): maps
+/// camera optical (`x` right, `y` down, `z` forward) into robot FLU (`x` forward, `y` left, `z` up)
+/// so `eidos:aruco.multi_tag_pose` outputs `reference_from_rig` in WPILib FLU coordinates even
+/// before a custom `camera.mount.set` transform is configured.
+fn default_flu_extrinsics_lit() -> Lit {
+    Lit::Struct(vec![LitField {
+        name: "rig_from_camera".to_owned(),
+        value: Lit::Struct(vec![
+            LitField {
+                name: "translation".to_owned(),
+                value: Lit::Struct(vec![
+                    LitField {
+                        name: "x".to_owned(),
+                        value: Lit::Float(0.0),
+                    },
+                    LitField {
+                        name: "y".to_owned(),
+                        value: Lit::Float(0.0),
+                    },
+                    LitField {
+                        name: "z".to_owned(),
+                        value: Lit::Float(0.0),
+                    },
+                ]),
+            },
+            LitField {
+                name: "rotation".to_owned(),
+                value: Lit::Struct(vec![
+                    LitField {
+                        name: "w".to_owned(),
+                        value: Lit::Float(0.5),
+                    },
+                    LitField {
+                        name: "x".to_owned(),
+                        value: Lit::Float(-0.5),
+                    },
+                    LitField {
+                        name: "y".to_owned(),
+                        value: Lit::Float(0.5),
+                    },
+                    LitField {
+                        name: "z".to_owned(),
+                        value: Lit::Float(-0.5),
+                    },
+                ]),
+            },
+        ]),
+    }])
+}
+
+fn default_known_tags_lit(tag_size_m: f64) -> Lit {
+    Lit::List(
+        DEFAULT_FIELD_TAGS
+            .iter()
+            .map(|&(id, x, y, z, roll, pitch, yaw)| {
+                let [qw, qx, qy, qz] = wpilib_tag_to_eidos_quat(roll, pitch, yaw);
+                Lit::Struct(vec![
+                    LitField {
+                        name: "id".to_owned(),
+                        value: Lit::Int(i64::from(id)),
+                    },
+                    LitField {
+                        name: "side".to_owned(),
+                        value: Lit::Float(tag_size_m),
+                    },
+                    LitField {
+                        name: "reference_from_tag".to_owned(),
+                        value: Lit::Struct(vec![
+                            LitField {
+                                name: "translation".to_owned(),
+                                value: Lit::Struct(vec![
+                                    LitField {
+                                        name: "x".to_owned(),
+                                        value: Lit::Float(x),
+                                    },
+                                    LitField {
+                                        name: "y".to_owned(),
+                                        value: Lit::Float(y),
+                                    },
+                                    LitField {
+                                        name: "z".to_owned(),
+                                        value: Lit::Float(z),
+                                    },
+                                ]),
+                            },
+                            LitField {
+                                name: "rotation".to_owned(),
+                                value: Lit::Struct(vec![
+                                    LitField {
+                                        name: "w".to_owned(),
+                                        value: Lit::Float(qw),
+                                    },
+                                    LitField {
+                                        name: "x".to_owned(),
+                                        value: Lit::Float(qx),
+                                    },
+                                    LitField {
+                                        name: "y".to_owned(),
+                                        value: Lit::Float(qy),
+                                    },
+                                    LitField {
+                                        name: "z".to_owned(),
+                                        value: Lit::Float(qz),
+                                    },
+                                ]),
+                            },
+                        ]),
+                    },
+                    LitField {
+                        name: "placement_covariance".to_owned(),
+                        value: Lit::Unit,
+                    },
+                    LitField {
+                        name: "placement_sigma_m".to_owned(),
+                        value: Lit::Unit,
+                    },
+                    LitField {
+                        name: "placement_sigma_rad".to_owned(),
+                        value: Lit::Unit,
+                    },
+                ])
+            })
+            .collect(),
+    )
+}
+
 pub fn build_apriltag_graph_json(
     socket: &str,
     family: &str,
@@ -906,11 +1118,25 @@ pub fn build_apriltag_graph_json(
     detector
         .consts
         .insert("draw_overlay".to_owned(), Lit::Bool(false));
-    detector.consts.insert("camera".to_owned(), camera);
+    detector.consts.insert("camera".to_owned(), camera.clone());
     // Where the camera sits on the robot (camera.mount.set): the pose gains the robot's frame.
-    if let Some(extrinsics) = extrinsics {
-        detector.consts.insert("extrinsics".to_owned(), extrinsics);
+    if let Some(ref ext) = extrinsics {
+        detector.consts.insert("extrinsics".to_owned(), ext.clone());
     }
+
+    // Real on-board multi-tag field localization solver (eidos:aruco.multi_tag_pose):
+    // consumes subpixel detections directly from AprilTag Pose + known field tag map + camera
+    // calibration + rig extrinsics, emitting the solved 6-DOF robot pose in WPILib field frame.
+    let mut localizer = NodeDoc::new("eidos:aruco.multi_tag_pose");
+    localizer.label = Some("Multi-Tag Localization".to_owned());
+    localizer
+        .consts
+        .insert("known_tags".to_owned(), default_known_tags_lit(tag_size_m));
+    localizer.consts.insert("camera".to_owned(), camera);
+    localizer.consts.insert(
+        "extrinsics".to_owned(),
+        extrinsics.unwrap_or_else(default_flu_extrinsics_lit),
+    );
 
     let mut exporter = NodeDoc::new("eidos:export.apriltag_json");
     exporter.label = Some("AprilTag JSON".to_owned());
@@ -941,10 +1167,21 @@ pub fn build_apriltag_graph_json(
         EdgeDoc {
             from: PortRefDoc {
                 node: 2,
+                port: "detections".to_owned(),
+            },
+            to: PortRefDoc {
+                node: 4,
+                port: "detections".to_owned(),
+            },
+            policy: EdgePolicyDoc::LatestOnly,
+        },
+        EdgeDoc {
+            from: PortRefDoc {
+                node: 2,
                 port: "poses".to_owned(),
             },
             to: PortRefDoc {
-                node: 3,
+                node: 4,
                 port: "poses".to_owned(),
             },
             policy: EdgePolicyDoc::LatestOnly,
@@ -952,6 +1189,17 @@ pub fn build_apriltag_graph_json(
         EdgeDoc {
             from: PortRefDoc {
                 node: 3,
+                port: "camera_pose".to_owned(),
+            },
+            to: PortRefDoc {
+                node: 4,
+                port: "camera_pose".to_owned(),
+            },
+            policy: EdgePolicyDoc::LatestOnly,
+        },
+        EdgeDoc {
+            from: PortRefDoc {
+                node: 4,
                 port: "json".to_owned(),
             },
             to: PortRefDoc {
@@ -963,7 +1211,7 @@ pub fn build_apriltag_graph_json(
     ];
 
     let body = GraphBody {
-        nodes: vec![host, source, detector, exporter],
+        nodes: vec![host, source, detector, localizer, exporter],
         edges,
         groups: Vec::new(),
     };
@@ -1039,11 +1287,37 @@ mod tests {
         .expect("graph json");
         let mounted = GraphDoc::parse(&mounted).expect("valid GraphDoc");
         assert!(mounted.graph.nodes[2].consts.contains_key("extrinsics"));
-        assert_eq!(parsed.graph.nodes.len(), 4);
-        assert_eq!(parsed.graph.edges.len(), 4);
+        assert_eq!(parsed.graph.nodes.len(), 5);
+        assert_eq!(parsed.graph.edges.len(), 6);
         assert_eq!(parsed.graph.nodes[1].id, "styx.source");
         assert_eq!(parsed.graph.nodes[2].id, "eidos:detectors.apriltag_pose");
-        assert_eq!(parsed.graph.nodes[3].id, "eidos:export.apriltag_json");
+        assert_eq!(parsed.graph.nodes[3].id, "eidos:aruco.multi_tag_pose");
+        assert!(parsed.graph.nodes[3].consts.contains_key("known_tags"));
+        assert!(parsed.graph.nodes[3].consts.contains_key("extrinsics"));
+        assert_eq!(parsed.graph.nodes[4].id, "eidos:export.apriltag_json");
+    }
+
+    #[test]
+    fn wpilib_tag_quat_maps_blue_wall_tag_into_eidos_marker_axes() {
+        // Tag facing +X_field (yaw=0): +x_tag = +Y_field, +y_tag = -Z_field, +z_tag = -X_field.
+        let [w, x, y, z] = wpilib_tag_to_eidos_quat(0.0, 0.0, 0.0);
+        let rot = |v: [f64; 3]| -> [f64; 3] {
+            let [vx, vy, vz] = v;
+            let tx = 2.0 * (y * vz - z * vy);
+            let ty = 2.0 * (z * vx - x * vz);
+            let tz = 2.0 * (x * vy - y * vx);
+            [
+                vx + w * tx + (y * tz - z * ty),
+                vy + w * ty + (z * tx - x * tz),
+                vz + w * tz + (x * ty - y * tx),
+            ]
+        };
+        let ex = rot([1.0, 0.0, 0.0]);
+        let ey = rot([0.0, 1.0, 0.0]);
+        let ez = rot([0.0, 0.0, 1.0]);
+        assert!((ex[1] - 1.0).abs() < 1e-9 && ex[0].abs() < 1e-9 && ex[2].abs() < 1e-9);
+        assert!((ey[2] + 1.0).abs() < 1e-9 && ey[0].abs() < 1e-9 && ey[1].abs() < 1e-9);
+        assert!((ez[0] + 1.0).abs() < 1e-9 && ez[1].abs() < 1e-9 && ez[2].abs() < 1e-9);
     }
 
     #[test]

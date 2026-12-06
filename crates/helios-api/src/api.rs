@@ -2256,6 +2256,10 @@ pub const SHAPES: &[Shape] = &[
                 name: "poses",
                 ty: "[json]",
             },
+            Field {
+                name: "robot_pose",
+                ty: "?json",
+            },
         ],
     },
     Shape {
