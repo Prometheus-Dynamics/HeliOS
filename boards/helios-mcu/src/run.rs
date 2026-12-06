@@ -26,6 +26,8 @@ use crate::camera::{Camera, FrameShape, frame_json, preview_bmp};
 use crate::board::Screen;
 #[cfg(all(feature = "screen", feature = "vision"))]
 use crate::dashboard::{DashboardSnapshot, draw_luma_live_frame_parallel};
+#[cfg(all(feature = "screen", feature = "vision", feature = "camera"))]
+use crate::dashboard::{BoardCaps, draw_viewport_overlays_in_rect, viewport_rect};
 #[cfg(feature = "screen")]
 use crate::dashboard::draw_chrome;
 #[cfg(feature = "vision")]
@@ -490,10 +492,17 @@ impl<B: Board, E: Executor> Core<B, E> {
         self.prev_button = button;
         force_redraw |= core::mem::take(&mut self.redraw_pending);
 
-        #[cfg(feature = "vision")]
-        let (step, fresh) = self.pipeline.run(&clock, &self.exec);
+        #[cfg(all(feature = "vision", feature = "screen", feature = "camera"))]
+        let (step, fresh, hw_blit) =
+            self.pipeline
+                .run_with_hw_blit(&clock, &self.exec, self.board.screen(), &B::CAPS);
+        #[cfg(all(feature = "vision", not(all(feature = "screen", feature = "camera"))))]
+        let (step, fresh, hw_blit) = {
+            let (step, fresh) = self.pipeline.run(&clock, &self.exec);
+            (step, fresh, false)
+        };
         #[cfg(not(feature = "vision"))]
-        let (step, fresh) = (LiveStepReport::default(), true);
+        let (step, fresh, hw_blit) = (LiveStepReport::default(), true, false);
 
         if fresh && self.frame_count.is_multiple_of(IMU_EVERY) {
             let dt_us = frame_start_us
@@ -542,9 +551,9 @@ impl<B: Board, E: Executor> Core<B, E> {
             let period_us = frame_start_us.saturating_sub(self.last_frame_start_us) as u32;
             self.last_frame_start_us = frame_start_us;
             #[cfg(feature = "screen")]
-            self.draw(&step, frame_start_us, force_redraw, sensor_temp_c_x10);
+            self.draw(&step, frame_start_us, force_redraw, sensor_temp_c_x10, hw_blit);
             #[cfg(not(feature = "screen"))]
-            let _ = force_redraw;
+            let _ = (force_redraw, hw_blit);
 
             let frame_end_us = clock.now_us();
             let active_us = frame_end_us.saturating_sub(frame_start_us) as u32;
@@ -647,14 +656,40 @@ impl<B: Board, E: Executor> Core<B, E> {
         _frame_start_us: u64,
         _force_redraw: bool,
         _sensor_temp_c_x10: i16,
+        hw_blit: bool,
     ) {
         #[cfg(not(feature = "vision"))]
         {
-            let _ = step;
+            let _ = (step, hw_blit);
         }
         #[cfg(feature = "vision")]
         {
             let caps = &B::CAPS;
+            #[cfg(feature = "camera")]
+            if hw_blit && self.board.screen().finish_hw_blit_viewport() {
+                let (vx, vy, vw, vh) = viewport_rect(caps);
+                let p = &self.pipeline;
+                let screen = self.board.screen();
+                if !p.tag_out.validated.kept.items.is_empty() {
+                    let (_, disp_w, disp_h, _, _) = p.viewport();
+                    let fb = screen.back_buffer();
+                    draw_viewport_overlays_in_rect(
+                        fb,
+                        caps,
+                        vx,
+                        vy,
+                        vw,
+                        vh,
+                        disp_w,
+                        disp_h,
+                        &p.tag_out,
+                    );
+                }
+                screen.present(vy, vy + vh);
+                return;
+            }
+            #[cfg(not(feature = "camera"))]
+            let _ = hw_blit;
             let snap = DashboardSnapshot {
                 fps_x10: 0,
                 avg_us: 0,
@@ -700,6 +735,7 @@ impl Pipeline {
     /// The live frame through the pipeline: tag detection when the graph has it, its pixel stages on the `80x60`
     /// copy when it has those. The frame is the camera's newest with one, else the next rendered scene. Gives
     /// the report and whether there was a new frame (always, on the scene).
+    #[cfg(not(all(feature = "screen", feature = "camera")))]
     fn run<C: Clock, E: Executor>(&mut self, clock: &C, exec: &E) -> (LiveStepReport, bool) {
         #[cfg(feature = "camera")]
         if self.feed.is_some() {
@@ -708,8 +744,53 @@ impl Pipeline {
         (self.run_scene(clock, exec), true)
     }
 
+    /// Runs the live frame through the pipeline, kicking an optional asynchronous hardware viewport
+    /// blit right when a camera frame arrives so hardware 2D scaling overlaps with CPU tag detection.
+    #[cfg(all(feature = "screen", feature = "camera"))]
+    fn run_with_hw_blit<C: Clock, E: Executor, S: Screen>(
+        &mut self,
+        clock: &C,
+        exec: &E,
+        screen: &mut S,
+        caps: &BoardCaps,
+    ) -> (LiveStepReport, bool, bool) {
+        let Some(feed) = self.feed.as_mut() else {
+            return (self.run_scene(clock, exec), true, false);
+        };
+        if !feed.camera.poll(&mut feed.frame) {
+            let last = LiveStepReport {
+                render_us: 0,
+                detect_us: 0,
+                is_full_search: false,
+                ..feed.last
+            };
+            return (last, false, false);
+        }
+        let shape = feed.shape;
+        let frame: &mut [u8] = feed.frame.as_deref_mut().expect("the frame the camera gave");
+        let has_px = self.proto.graph.has_pixel_ops();
+        let hw_blit = if !has_px {
+            let (vx, vy, vw, vh) = viewport_rect(caps);
+            screen.wait_pending();
+            screen.start_hw_blit_viewport(
+                frame,
+                shape.width,
+                shape.height,
+                shape.pixels.bytes(),
+                vx,
+                vy,
+                vw,
+                vh,
+            )
+        } else {
+            false
+        };
+        let step = self.run_camera_loaded(clock, exec, shape, has_px);
+        (step, true, hw_blit)
+    }
+
     /// The camera's newest frame through the pipeline, read where the camera wrote it.
-    #[cfg(feature = "camera")]
+    #[cfg(all(feature = "camera", not(feature = "screen")))]
     fn run_camera<C: Clock, E: Executor>(&mut self, clock: &C, exec: &E) -> (LiveStepReport, bool) {
         let feed = self.feed.as_mut().expect("a camera");
         if !feed.camera.poll(&mut feed.frame) {
@@ -722,8 +803,22 @@ impl Pipeline {
             return (last, false);
         }
         let shape = feed.shape;
-        let frame: &mut [u8] = feed.frame.as_deref_mut().expect("the frame the camera gave");
         let has_px = self.proto.graph.has_pixel_ops();
+        let step = self.run_camera_loaded(clock, exec, shape, has_px);
+        (step, true)
+    }
+
+    /// Runs detection and optional pixel stages on the frame currently held in `self.feed`.
+    #[cfg(feature = "camera")]
+    fn run_camera_loaded<C: Clock, E: Executor>(
+        &mut self,
+        clock: &C,
+        exec: &E,
+        shape: FrameShape,
+        has_px: bool,
+    ) -> LiveStepReport {
+        let feed = self.feed.as_mut().expect("a camera");
+        let frame: &mut [u8] = feed.frame.as_deref_mut().expect("the frame the camera gave");
         let mut step = if self.proto.graph.has_apriltag() {
             self.runner.detect(
                 clock,
@@ -759,7 +854,7 @@ impl Pipeline {
             }
         }
         feed.last = step;
-        (step, true)
+        step
     }
 
     /// A new preview for `board.camera.frame` when it was asked since the last one, at most every

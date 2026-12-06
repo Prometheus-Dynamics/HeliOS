@@ -118,6 +118,29 @@ pub trait Screen {
     fn present(&mut self, y0: usize, y1: usize);
     /// Waits until the last presented frame is shown, so the back buffer can be drawn into.
     fn wait_pending(&mut self);
+    /// Starts an optional hardware-accelerated viewport blit (e.g. ESP32-P4 2D PPA SRM scaling
+    /// `1280x720 UYVY -> 640x360 RGB565` in full color directly in PSRAM in parallel with CPU
+    /// detection). Returns `true` when hardware is blitting into the back buffer.
+    #[allow(clippy::too_many_arguments)]
+    fn start_hw_blit_viewport(
+        &mut self,
+        _src: &[u8],
+        _src_w: usize,
+        _src_h: usize,
+        _bytes_per_px: usize,
+        _vx: usize,
+        _vy: usize,
+        _vw: usize,
+        _vh: usize,
+    ) -> bool {
+        false
+    }
+    /// Waits for an in-flight [`Screen::start_hw_blit_viewport`] to finish before overlays or
+    /// [`Screen::present`]. Returns `true` when the hardware blit succeeded; `false` falls back
+    /// to the CPU viewport blitter.
+    fn finish_hw_blit_viewport(&mut self) -> bool {
+        false
+    }
     /// The backlight at `level` percent (0 off, 100 full). A backlight that is only on or off is on above 0.
     fn set_backlight(&mut self, level: u8);
 }

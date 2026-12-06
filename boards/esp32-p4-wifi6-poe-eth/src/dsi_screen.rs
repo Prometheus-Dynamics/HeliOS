@@ -7,8 +7,9 @@ use embedded_hal_bus::i2c::RefCellDevice;
 use esp_hal::{Blocking, i2c::master::I2c, mipi_dsi::dpi::DsiDpi, peripherals::MIPI_DSI_BRIDGE};
 use helios_mcu::{Clock, Screen, esp::EspClock};
 
-use crate::csi::{cache_writeback_psram, with_cache_sync_lock};
+use crate::csi::{cache_invalidate_psram, cache_writeback_psram, with_cache_sync_lock};
 use crate::jd9365::{LCD_HEIGHT, LCD_WIDTH};
+use crate::ppa_srm::PpaSrm;
 
 /// Bytes per RGB565 scanline.
 const ROW_BYTES: usize = LCD_WIDTH * 2;
@@ -29,24 +30,30 @@ fn clear_vsync() {
 /// The panel's I2C controller's bus: I2C0, which the panel shares with the camera.
 pub type PanelBus<'d> = RefCellDevice<'d, I2c<'d, Blocking>>;
 
-/// The panel's framebuffers, the DMA that scans them, and the panel's I2C controller when it answered.
+/// The panel's framebuffers, the DMA that scans them, the hardware 2D PPA SRM scaler, and the
+/// panel's I2C controller when it answered.
 pub struct DsiScreen<'d> {
     dpi: DsiDpi<'d>,
+    ppa: PpaSrm,
     panel_i2c: Option<PanelBus<'d>>,
     /// A commit no vertical sync has followed yet.
     latch_pending: bool,
+    /// Whether the CPU wrote into the current back buffer (overlays, chrome, or fallback blit).
+    cpu_dirty: bool,
     /// Vertical syncs that did not come in time.
     vsync_timeouts: u32,
 }
 
 impl<'d> DsiScreen<'d> {
-    /// Takes the running DPI (three framebuffers) and the bus of the panel's controller, and turns the
-    /// backlight off until the first frames are drawn.
+    /// Takes the running DPI (three framebuffers) and the bus of the panel's controller, initializes
+    /// hardware `DMA2D + PPA SRM`, and turns the backlight off until the first frames are drawn.
     pub fn new(dpi: DsiDpi<'d>, panel_i2c: Option<PanelBus<'d>>) -> Self {
         let mut screen = Self {
             dpi,
+            ppa: PpaSrm::init(),
             panel_i2c,
             latch_pending: false,
+            cpu_dirty: false,
             vsync_timeouts: 0,
         };
         screen.set_backlight(0);
@@ -58,6 +65,14 @@ impl<'d> DsiScreen<'d> {
         let y1 = y1.min(LCD_HEIGHT);
         if y0 < y1 {
             cache_writeback_psram(&self.dpi.framebuffer_mut()[y0 * ROW_BYTES..y1 * ROW_BYTES]);
+        }
+    }
+
+    fn invalidate_rows(&mut self, y0: usize, y1: usize) {
+        let y0 = y0.min(LCD_HEIGHT);
+        let y1 = y1.min(LCD_HEIGHT);
+        if y0 < y1 {
+            cache_invalidate_psram(&self.dpi.framebuffer_mut()[y0 * ROW_BYTES..y1 * ROW_BYTES]);
         }
     }
 
@@ -87,11 +102,49 @@ impl Screen for DsiScreen<'_> {
     const BUFFERS: usize = 3;
 
     fn back_buffer(&mut self) -> &mut [u8] {
+        self.cpu_dirty = true;
         self.dpi.framebuffer_mut()
     }
 
     fn blit_rows_sync(&mut self, y0: usize, y1: usize) {
         self.writeback_rows(y0, y1);
+    }
+
+    fn start_hw_blit_viewport(
+        &mut self,
+        src: &[u8],
+        src_w: usize,
+        src_h: usize,
+        bytes_per_px: usize,
+        vx: usize,
+        vy: usize,
+        vw: usize,
+        vh: usize,
+    ) -> bool {
+        if bytes_per_px != 2 || src_w != vw * 2 || src_h != vh * 2 || src_w == 0 || src_h == 0 {
+            return false;
+        }
+        let src_phys = src.as_ptr() as u32;
+        let dst_phys = self.dpi.framebuffer_mut().as_ptr() as u32;
+        let in_psram = |a: u32| (0x4800_0000..0x4C00_0000).contains(&a) && (a & 0x3F) == 0;
+        if !in_psram(src_phys) || !in_psram(dst_phys) {
+            return false;
+        }
+        self.ppa.start_scale_half_yuv422_to_rgb565(
+            src_phys,
+            src_w as u32,
+            src_h as u32,
+            dst_phys,
+            LCD_WIDTH as u32,
+            LCD_HEIGHT as u32,
+            vx as u32,
+            vy as u32,
+        );
+        true
+    }
+
+    fn finish_hw_blit_viewport(&mut self) -> bool {
+        self.ppa.wait_done(&EspClock, 25_000).is_ok()
     }
 
     fn present(&mut self, y0: usize, y1: usize) {
@@ -106,9 +159,14 @@ impl Screen for DsiScreen<'_> {
             self.wait_vsync_bounded();
         }
         if !self.latch_pending {
+            if self.cpu_dirty {
+                // Flush CPU-drawn rows (boot chrome, overlays, or fallback blit) and drop them
+                // from L1+L2 so future hardware DMA2D/PPA writes never race stale CPU cache lines.
+                self.writeback_rows(y0, y1);
+                self.invalidate_rows(y0, y1);
+                self.cpu_dirty = false;
+            }
             clear_vsync();
-            // `commit` writes the back buffer back from the cache before latching it on the bridge;
-            // skipping a separate `writeback_rows` avoids flushing PSRAM cache lines twice per frame.
             with_cache_sync_lock(|| self.dpi.commit());
             self.latch_pending = true;
         }

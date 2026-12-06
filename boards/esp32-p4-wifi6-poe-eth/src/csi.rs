@@ -165,6 +165,24 @@ pub fn cache_writeback_psram(buf: &[u8]) {
     }
 }
 
+/// Writes back L1 D-Cache lines ONLY for an internal L2MEM buffer (`0x4FF0_0000..`) in 16 KiB
+/// IRQ-safe chunks so `DMA2D` / `PPA` reads fresh CPU writes from L2MEM.
+pub fn cache_writeback_l1(buf: &[u8]) {
+    unsafe extern "C" {
+        fn Cache_WriteBack_Addr(bus: u32, addr: u32, size: u32);
+    }
+    let mut addr = buf.as_ptr() as usize;
+    let mut rem = buf.len();
+    while rem > 0 {
+        let chunk = rem.min(CACHE_SYNC_CHUNK_BYTES);
+        CACHE_SYNC_LOCK.lock(|| unsafe {
+            Cache_WriteBack_Addr(CACHE_MAP_L1_DCACHE, addr as u32, chunk as u32);
+        });
+        addr += chunk;
+        rem -= chunk;
+    }
+}
+
 /// Invalidates L1+L2 cache lines for an external PSRAM buffer in 16 KiB IRQ-safe chunks after CSI
 /// DMA completes so the CPU reads fresh camera pixels from PSRAM without ever risking
 /// `vdma_block_done_isr` clobbering `CACHE_SYNC_ADDR_REG` onto L2MEM.

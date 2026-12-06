@@ -30,6 +30,7 @@ mod dual_core;
 #[cfg(any(feature = "hires-probe", feature = "clip-capture"))]
 mod hires_and_clip;
 mod jd9365;
+mod ppa_srm;
 
 use alloc::{boxed::Box, vec::Vec};
 use core::cell::RefCell;
