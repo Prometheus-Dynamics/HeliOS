@@ -940,12 +940,37 @@ pub fn stream_of(socket: &str) -> String {
     name.strip_suffix(".sock").unwrap_or(name).to_owned()
 }
 
-/// The socket of `camera` in `styx_dir`: a stream (`cam0.isp1`) or a camera (`cam0`), whose
-/// streams are taken in the tag graph's order (the fast `isp1`, then `isp0`, then the rest), so
-/// a calibration is made at the size the tag graph runs at. An empty camera is the first camera.
+/// Styx's socket stem for a camera id (`styx-service::camera_socket`): every byte that is not an
+/// ASCII letter, digit, `-` or `_` becomes `_`, truncated to 40 bytes, followed by `-` and the
+/// 64-bit FNV-1a hash of the whole id (`<sanitized>-<16hex>`).
+fn styx_socket_stem(id: &str) -> String {
+    let mut name: String = id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    name.truncate(40);
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in id.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{name}-{hash:016x}")
+}
+
+/// The socket of `camera` in `styx_dir`: a stream (`cam0.isp1`), a socket stem (`cam0`), or a
+/// Styx camera id (`lemnos:cam0-sensor`), whose streams are taken in the tag graph's order (the
+/// fast `isp1`, then `isp0`, then the rest), so a calibration is made at the size the tag graph
+/// runs at. An empty camera is the first camera.
 pub fn resolve_socket(styx_dir: &Path, camera: &str) -> Result<String, String> {
     let entries = fs::read_dir(styx_dir)
         .map_err(|e| format!("no camera streams: {}: {e}", styx_dir.display()))?;
+    let stem = (!camera.is_empty()).then(|| styx_socket_stem(camera));
     let mut found: Vec<String> = entries
         .flatten()
         .filter_map(|e| e.file_name().to_str().map(str::to_owned))
@@ -954,6 +979,9 @@ pub fn resolve_socket(styx_dir: &Path, camera: &str) -> Result<String, String> {
             camera.is_empty()
                 || *name == format!("{camera}.sock")
                 || name.starts_with(&format!("{camera}."))
+                || stem.as_deref().is_some_and(|s| {
+                    *name == format!("{s}.sock") || name.starts_with(&format!("{s}."))
+                })
         })
         .collect();
     let rank = |name: &str| {
@@ -1409,6 +1437,9 @@ mod tests {
             "cam0.isp0.sock",
             "cam0.isp1.sock",
             "cam1.isp0.sock",
+            "lemnos_cam0-sensor-b46698758b984a67.sock",
+            "lemnos_cam0-sensor-b46698758b984a67.isp0.sock",
+            "lemnos_cam0-sensor-b46698758b984a67.isp1.sock",
         ] {
             fs::write(styx.join(name), b"").unwrap();
         }
@@ -1416,6 +1447,10 @@ mod tests {
         assert_eq!(pick("cam0").unwrap(), "cam0.isp1");
         assert_eq!(pick("cam0.isp0").unwrap(), "cam0.isp0");
         assert_eq!(pick("cam1").unwrap(), "cam1.isp0");
+        assert_eq!(
+            pick("lemnos:cam0-sensor").unwrap(),
+            "lemnos_cam0-sensor-b46698758b984a67.isp1"
+        );
         assert_eq!(pick("").unwrap(), "cam0.isp1");
         assert!(pick("cam2").unwrap_err().contains("not a camera stream"));
         let _ = fs::remove_dir_all(&styx);

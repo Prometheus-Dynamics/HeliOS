@@ -40,6 +40,9 @@ const IDENTITY_TICK: Duration = Duration::from_secs(10);
 const SERIAL_POLL: Duration = Duration::from_millis(500);
 const SERIAL_SAY: Duration = Duration::from_secs(10);
 const PEER_SCAN_TICK: Duration = Duration::from_secs(5);
+/// Drop an on-demand Styx camera preview subscription once nobody has read a frame for this long,
+/// so Styx's viewer count returns to 0 and idle JPEG encoding stops.
+const PREVIEW_IDLE_DROP: Duration = Duration::from_secs(5);
 const MAX_FRAME_BYTES: usize = 1024 * 1024;
 const MAX_EDITOR_BYTES: usize = 256 * 1024;
 const HISTORY_LEN: usize = 60;
@@ -1464,6 +1467,9 @@ struct SessionState {
     is_local: bool,
     device_json: Value,
     topics: BTreeMap<String, Subscriber>,
+    /// On-demand camera preview subscriptions and when each was last read, dropped after
+    /// `PREVIEW_IDLE_DROP` so Styx stops JPEG-encoding previews when no HTTP viewer is attached.
+    preview_subs: BTreeMap<String, (Subscriber, Instant)>,
     descriptions: BTreeMap<String, DeviceDesc>,
     history: BTreeMap<(String, String), VecDeque<f64>>,
     styx_cameras: Vec<String>,
@@ -1719,6 +1725,12 @@ fn run_orion_worker(
             {
                 publish_fast(&bridge, &mut state);
                 last_fast = Instant::now();
+            }
+
+            if !state.preview_subs.is_empty() {
+                state
+                    .preview_subs
+                    .retain(|_, (_, last_used)| last_used.elapsed() < PREVIEW_IDLE_DROP);
             }
 
             let wait = Duration::from_millis(if is_primary { 8 } else { 15 });
@@ -1982,6 +1994,7 @@ fn init_session(
         is_local,
         device_json,
         topics: BTreeMap::new(),
+        preview_subs: BTreeMap::new(),
         descriptions: BTreeMap::new(),
         history: BTreeMap::new(),
         styx_cameras: Vec::new(),
@@ -2351,7 +2364,10 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
     }
 
     // A camera is what Styx lists, in its order: each entry with a preview topic, named by its id. Nothing is
-    // guessed from a topic's name, so an LED's or a sensor's topic is never shown as a camera.
+    // guessed from a topic's name, so an LED's or a sensor's topic is never shown as a camera. Do NOT subscribe
+    // to `preview_topic` here — subscribing keeps Styx's `preview_viewers` at >= 1 forever and burns CPU
+    // JPEG-encoding 120 FPS even with no viewer attached. `handle_camera_frame_raw` / `handle_preview_at`
+    // subscribe on demand and drop idle preview subscriptions after `PREVIEW_IDLE_DROP`.
     let styx_listed = styx_camera_list(orion, state);
     state.preview_topics = styx_listed
         .iter()
@@ -2359,26 +2375,16 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         .collect();
     for camera in styx_listed {
         let topic = camera.preview_topic;
-        if !state.topics.contains_key(&topic)
-            && let Ok(sub) = orion.subscribe(&topic)
-        {
-            state.topics.insert(topic.clone(), sub);
-        }
-        if let Some(sub) = state.topics.get_mut(&topic) {
-            let (_, bytes_fields) = read_topic_fields(sub);
-            for bfield in bytes_fields {
-                if seen_cam_topics.insert((topic.clone(), bfield.clone())) {
-                    cameras.push(json!({
-                        "id": topic,
-                        "name": camera.id,
-                        "camera": camera.id,
-                        "kind": "topic",
-                        "topic": topic,
-                        "field": bfield,
-                        "live": sub.status() == Status::Live,
-                    }));
-                }
-            }
+        if seen_cam_topics.insert((topic.clone(), "preview".to_owned())) {
+            cameras.push(json!({
+                "id": topic,
+                "name": camera.id,
+                "camera": camera.id,
+                "kind": "topic",
+                "topic": topic,
+                "field": "preview",
+                "live": camera.live,
+            }));
         }
     }
 
@@ -2736,6 +2742,8 @@ fn preview_topic_for(state: &SessionState, asked: &str) -> Result<String, String
 struct StyxCamera {
     id: String,
     preview_topic: String,
+    /// Whether Styx reports the camera as actively streaming.
+    live: bool,
     /// The camera's stream sockets (`socket`, `isp0_socket`, `isp1_socket`), as Styx lists them.
     sockets: Vec<String>,
 }
@@ -2757,6 +2765,7 @@ fn styx_cameras_from(cameras_json: &str) -> Vec<StyxCamera> {
                 .get("id")
                 .and_then(Value::as_str)
                 .unwrap_or(preview_topic);
+            let live = camera.get("state").and_then(Value::as_str) == Some("streaming");
             let sockets = ["socket", "isp0_socket", "isp1_socket"]
                 .iter()
                 .filter_map(|key| camera.get(key).and_then(Value::as_str))
@@ -2766,6 +2775,7 @@ fn styx_cameras_from(cameras_json: &str) -> Vec<StyxCamera> {
             Some(StyxCamera {
                 id: id.to_owned(),
                 preview_topic: preview_topic.to_owned(),
+                live,
                 sockets,
             })
         })
@@ -2851,13 +2861,23 @@ fn handle_camera_frame_raw(
     last_seq: u64,
 ) -> Result<Option<RawCameraFrame>, String> {
     let _ = orion.pump(Duration::ZERO);
-    let topic = &preview_topic_for(state, topic)?;
-    if !state.topics.contains_key(topic) {
-        let sub = orion.subscribe(topic).map_err(|e| e.to_string())?;
-        state.topics.insert(topic.to_owned(), sub);
-    }
-    let Some(sub) = state.topics.get_mut(topic) else {
-        return Ok(None);
+    let topic = preview_topic_for(state, topic)?;
+    let now = Instant::now();
+    let sub = if let Some(sub) = state.topics.get_mut(&topic) {
+        sub
+    } else {
+        let fresh = !state.preview_subs.contains_key(&topic);
+        if fresh {
+            let sub = orion.subscribe(&topic).map_err(|e| e.to_string())?;
+            state.preview_subs.insert(topic.clone(), (sub, now));
+            // Give Styx one frame interval to start encoding and deliver the first preview frame.
+            let _ = orion.pump(Duration::from_millis(25));
+        }
+        let Some((sub, last_used)) = state.preview_subs.get_mut(&topic) else {
+            return Ok(None);
+        };
+        *last_used = now;
+        sub
     };
     let declared: Vec<(String, FieldType)> = sub.with_declaration(|decl| {
         decl.and_then(|bytes| Declare::decode(bytes).ok())
@@ -2928,12 +2948,20 @@ fn handle_preview_at(
     else {
         return Ok(None);
     };
-    if !state.topics.contains_key(&topic) {
-        let sub = orion.subscribe(&topic).map_err(|e| e.to_string())?;
-        state.topics.insert(topic.clone(), sub);
-    }
-    let Some(sub) = state.topics.get_mut(&topic) else {
-        return Ok(None);
+    let now = Instant::now();
+    let sub = if let Some(sub) = state.topics.get_mut(&topic) {
+        sub
+    } else {
+        if !state.preview_subs.contains_key(&topic) {
+            let sub = orion.subscribe(&topic).map_err(|e| e.to_string())?;
+            state.preview_subs.insert(topic.clone(), (sub, now));
+            let _ = orion.pump(Duration::from_millis(25));
+        }
+        let Some((sub, last_used)) = state.preview_subs.get_mut(&topic) else {
+            return Ok(None);
+        };
+        *last_used = now;
+        sub
     };
     let declared: Vec<FieldType> = sub.with_declaration(|decl| {
         decl.and_then(|bytes| Declare::decode(bytes).ok())
@@ -3741,6 +3769,7 @@ mod tests {
                 "identity": { "versions": { "version": "2026.1.0-dev.1137" } },
             }),
             topics: BTreeMap::new(),
+            preview_subs: BTreeMap::new(),
             descriptions: BTreeMap::new(),
             history: BTreeMap::new(),
             styx_cameras: Vec::new(),
@@ -3923,6 +3952,7 @@ mod tests {
             [StyxCamera {
                 id: "lemnos:cam0-sensor".into(),
                 preview_topic: "styx.lemnos:cam0-sensor.preview".into(),
+                live: true,
                 sockets: vec![
                     "/run/styx/cam0.sock".into(),
                     "/run/styx/cam0.isp1.sock".into()
