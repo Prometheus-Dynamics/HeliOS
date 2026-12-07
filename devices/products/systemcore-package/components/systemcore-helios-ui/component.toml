@@ -9,7 +9,7 @@ path = "../../../../components/helios-ui/make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "5cf7d289b739035e1573149932012b9136cc0a93"  # Atlas dev: PBR SystemCore + Tag Space fix + Robot Space stereo + LED Studio + Docs + frameless TitleBar (2026-12-06); before: fe21f206
+ref = "5487f4b841a07a4bdae5468d1955a0ef42733652"  # Atlas dev: official Prometheus flame + full-bleed Atlas-themed 25-page interactive Docs (2026-12-07); before: 5cf7d289
 subdir = "apps/desktop"
 
 [sources.root]
