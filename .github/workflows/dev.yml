@@ -1,17 +1,17 @@
-# The `api` lane of scripts/check.sh on every push to `next`. The devices and boards lanes are run
+# The `api` lane of scripts/check.sh on every push to `dev`. The devices and boards lanes are run
 # locally (scripts/check.sh): they need Gaia at the pinned commit and the firmware toolchains.
-name: Next
+name: Dev
 
 on:
   push:
-    branches: [next]
+    branches: [dev]
   pull_request:
 
 permissions:
   contents: read
 
 concurrency:
-  group: next-${{ github.ref }}
+  group: dev-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
