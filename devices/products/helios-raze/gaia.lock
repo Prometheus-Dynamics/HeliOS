@@ -81,8 +81,8 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."eidos-plugin.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Eidos.git"
-ref = "3d4392dcfbaa1c65536cfdace5f78bf72d953ae5"
-commit = "3d4392dcfbaa1c65536cfdace5f78bf72d953ae5"
+ref = "bc8e71dda77e91308d1e1db3777f1fbd4bba7cd5"
+commit = "bc8e71dda77e91308d1e1db3777f1fbd4bba7cd5"
 
 [source."eidos-plugin.toolchain.cargo"]
 kind = "download"
@@ -112,7 +112,7 @@ digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f9323
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:e25054df3653ed6e7e6c223221aaecb25048acfdd5d9dc6a12240650f3535795"
+digest = "sha256:7fe3458536aadeac20a2e1fdb4526b8e393931f7cb9c9b59fc7e2c8dfa15f7b2"
 
 [source."helios-api.root"]
 kind = "image"
@@ -122,7 +122,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:8eacdf9255f7b8caf5c6a47a93ef6b61ea6cb09ff6dfaebe353ba50981390204"
+digest = "sha256:a98ba04b0efc37e90e284e891924033dfb27a9a74dffe5d74997022fce0d4f73"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
@@ -144,6 +144,41 @@ kind = "download"
 url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
 digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
 
+[source."helios-fusion-source.root"]
+kind = "dockerfile"
+path = "components/lemnos-source-plugin/docker/Dockerfile"
+digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd9"
+
+[source."helios-fusion-source.src"]
+kind = "tree"
+path = "../../../crates"
+digest = "sha256:a98ba04b0efc37e90e284e891924033dfb27a9a74dffe5d74997022fce0d4f73"
+
+[source."helios-fusion-source.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."helios-fusion-source.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."helios-fusion-source.toolchain.std.aarch64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz"
+digest = "sha256:0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26"
+
+[source."helios-fusion-source.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."helios-fusion-source.tools"]
+kind = "download"
+url = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239"
+
 [source."helios-raze.buildroot"]
 kind = "git"
 url = "https://gitlab.com/buildroot.org/buildroot.git"
@@ -153,8 +188,8 @@ commit = "d5180309b1b66ef3b8eaccca70ad69be8e0729a1"
 [source."helios-ui.atlas"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "fe21f20699aab263e79738ad9d9abc69a7781253"
-commit = "fe21f20699aab263e79738ad9d9abc69a7781253"
+ref = "5cf7d289b739035e1573149932012b9136cc0a93"
+commit = "5cf7d289b739035e1573149932012b9136cc0a93"
 
 [source."helios-ui.make"]
 kind = "tree"
@@ -163,7 +198,7 @@ digest = "sha256:db9d4930a59703efd0e83be4333d698790ee00a2c08587e29f0ed611ccbc5da
 
 [source."helios-ui.prefetch"]
 kind = "fixed"
-inputs = "sha256:e7f5428ff69e32ba6c845cb688befc4d9f83d68e6d666ec01c0b31e81fd16b21"
+inputs = "sha256:974e0f3cbb950f6df99b264d6f4c71d87ee105bb29954a5132969430e7d3a012"
 digest = "sha256:d065030e9f136e313f99718f79857dad27947a61428e031978f04d37682089ca"
 
 [source."helios-ui.root"]
@@ -577,8 +612,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."styx-orion-bridge.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "5d8bbc04732f289254e060ea14b07097b6029ee7"
-commit = "5d8bbc04732f289254e060ea14b07097b6029ee7"
+ref = "cac5f66f0319f50fc9b934913ba3509c6001ae2c"
+commit = "cac5f66f0319f50fc9b934913ba3509c6001ae2c"
 
 [source."styx-orion-bridge.toolchain.cargo"]
 kind = "download"
@@ -608,8 +643,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."styx-record.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "5d8bbc04732f289254e060ea14b07097b6029ee7"
-commit = "5d8bbc04732f289254e060ea14b07097b6029ee7"
+ref = "cac5f66f0319f50fc9b934913ba3509c6001ae2c"
+commit = "cac5f66f0319f50fc9b934913ba3509c6001ae2c"
 
 [source."styx-record.toolchain.cargo"]
 kind = "download"
@@ -639,8 +674,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."styx-service.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "5d8bbc04732f289254e060ea14b07097b6029ee7"
-commit = "5d8bbc04732f289254e060ea14b07097b6029ee7"
+ref = "cac5f66f0319f50fc9b934913ba3509c6001ae2c"
+commit = "cac5f66f0319f50fc9b934913ba3509c6001ae2c"
 
 [source."styx-service.toolchain.cargo"]
 kind = "download"
@@ -670,8 +705,8 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."styx-source-plugin.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "5d8bbc04732f289254e060ea14b07097b6029ee7"
-commit = "5d8bbc04732f289254e060ea14b07097b6029ee7"
+ref = "cac5f66f0319f50fc9b934913ba3509c6001ae2c"
+commit = "cac5f66f0319f50fc9b934913ba3509c6001ae2c"
 
 [source."styx-source-plugin.toolchain.cargo"]
 kind = "download"

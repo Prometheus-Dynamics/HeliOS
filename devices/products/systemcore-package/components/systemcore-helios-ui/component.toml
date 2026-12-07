@@ -9,7 +9,7 @@ path = "../../../../components/helios-ui/make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "fe21f20699aab263e79738ad9d9abc69a7781253"  # Atlas dev: official SystemCore CAD + 6-DOF Field/Robot/Tag localization + mount solve (2026-12-06); before: 40d720fe
+ref = "5cf7d289b739035e1573149932012b9136cc0a93"  # Atlas dev: PBR SystemCore + Tag Space fix + Robot Space stereo + LED Studio + Docs + frameless TitleBar (2026-12-06); before: fe21f206
 subdir = "apps/desktop"
 
 [sources.root]

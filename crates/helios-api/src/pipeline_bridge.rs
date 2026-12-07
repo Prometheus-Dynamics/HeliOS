@@ -36,6 +36,7 @@ const DEFAULT_GRAPH_NAME: &str = "apriltag-live";
 const MAPPING_3D_GRAPH_NAME: &str = "mapping-3d-live";
 const MONO_DEPTH_GRAPH_NAME: &str = "mono-depth-live";
 const STEREO_DEPTH_GRAPH_NAME: &str = "stereo-depth-live";
+const STEREO_MAPPING_3D_GRAPH_NAME: &str = "stereo-mapping-3d-live";
 /// How long the result watcher waits for the next result before it looks again at which run is
 /// active (a deploy or a stop changes it).
 const WATCH_WAIT: Duration = Duration::from_millis(500);
@@ -403,10 +404,24 @@ impl PipelineBridge {
             MONO_DEPTH_GRAPH_NAME => {
                 build_mono_depth_graph_json(socket, tag_size_m, cam_lit, ext_lit)?
             }
-            STEREO_DEPTH_GRAPH_NAME => {
-                let (left_sock, right_sock) = discover_styx_stereo_sockets(socket)?;
-                build_stereo_depth_graph_json(&left_sock, &right_sock, cam_lit)?
-            }
+            STEREO_DEPTH_GRAPH_NAME => match discover_stereo_source(socket) {
+                StereoSourceMode::Dual { left, right } => {
+                    build_stereo_depth_graph_json(&left, &right, cam_lit)?
+                }
+                StereoSourceMode::SideBySide { socket: sbs } => {
+                    build_stereo_depth_sbs_graph_json(&sbs, cam_lit, 2, false)?
+                }
+            },
+            STEREO_MAPPING_3D_GRAPH_NAME => match discover_stereo_source(socket) {
+                StereoSourceMode::Dual { left, right } => build_stereo_mapping_3d_dual_graph_json(
+                    &left, &right, tag_size_m, cam_lit, ext_lit,
+                )?,
+                StereoSourceMode::SideBySide { socket: sbs } => {
+                    build_stereo_mapping_3d_sbs_graph_json(
+                        &sbs, tag_size_m, cam_lit, ext_lit, 2, false,
+                    )?
+                }
+            },
             _ => build_apriltag_graph_json_with_sensors(
                 socket,
                 &canonical_family,
@@ -516,6 +531,7 @@ impl PipelineBridge {
             MAPPING_3D_GRAPH_NAME,
             MONO_DEPTH_GRAPH_NAME,
             STEREO_DEPTH_GRAPH_NAME,
+            STEREO_MAPPING_3D_GRAPH_NAME,
         ] {
             if !graphs.iter().any(|g| g.as_str() == Some(preset)) {
                 graphs.push(Value::String(preset.to_owned()));
@@ -551,12 +567,20 @@ impl PipelineBridge {
             .and_then(Value::as_f64)
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(0.1651);
+        let is_stereo_preset =
+            matches!(name, STEREO_DEPTH_GRAPH_NAME | STEREO_MAPPING_3D_GRAPH_NAME);
         let socket = args
             .get("socket")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
-            .or_else(discover_styx_socket)
+            .or_else(|| {
+                if is_stereo_preset {
+                    discover_preferred_stereo_socket().or_else(discover_styx_socket)
+                } else {
+                    discover_styx_socket()
+                }
+            })
             .ok_or_else(|| "no live Styx camera socket found under /run/styx/cameras".to_owned())?;
 
         let active = self.deploy_and_start_apriltag(
@@ -1048,11 +1072,19 @@ fn camera_lit(calibrations: &std::path::Path, socket: &str) -> Lit {
         .unwrap_or_else(|| default_camera_lit(socket))
 }
 
+fn is_usb_or_v4l2_socket(socket: &str) -> bool {
+    let base = socket.rsplit('/').next().unwrap_or(socket);
+    base.starts_with("usb") || base.starts_with("v4l2")
+}
+
 fn default_camera_lit(socket: &str) -> Lit {
-    // Nominal Raze OV9782 intrinsics (width=0, height=0 accepts any resolution);
-    // scaled for 640x400 (isp1) vs 1280x800 (isp0) so 6-DOF poses work immediately
-    // out of the box before a per-unit calibration is uploaded.
-    let (fx, fy, cx, cy) = if socket.ends_with(".isp1.sock") {
+    // Nominal intrinsics (width=0, height=0 accepts any resolution).
+    // For USB/V4L2 stereo cameras (e.g. side-by-side UVC stereo after split_sbs), set cx=cy=0.0
+    // so eidos:export.depth_json centers the optical axis dynamically on the per-eye resolution.
+    // For Raze CSI OV9782 streams, scale for 640x400 (isp1) vs 1280x800 (isp0).
+    let (fx, fy, cx, cy) = if is_usb_or_v4l2_socket(socket) {
+        (600.0, 600.0, 0.0, 0.0)
+    } else if socket.ends_with(".isp1.sock") {
         (580.0, 580.0, 320.0, 200.0)
     } else {
         (1160.0, 1160.0, 640.0, 400.0)
@@ -1481,42 +1513,105 @@ pub fn build_apriltag_graph_json_with_sensors(
         .map_err(|e| format!("failed to serialize apriltag graph: {e}"))
 }
 
-/// Discovers a `(left, right)` stereo socket pair from `/run/styx/cameras`. Prefers two distinct
-/// `.isp1.sock` streams (then `.isp0.sock`, then any `.sock`) so dual-camera Raze boards pair
-/// `cam0` and `cam1` automatically.
-fn discover_styx_stereo_sockets(primary: &str) -> Result<(String, String), String> {
-    let entries = fs::read_dir(STYX_CAMERA_DIR)
-        .map_err(|_| format!("cannot inspect {STYX_CAMERA_DIR} for stereo camera pair"))?;
-    let mut isp1 = Vec::new();
-    let mut isp0 = Vec::new();
-    let mut other = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        if !name.ends_with(".sock") {
-            continue;
-        }
-        let full = path.to_string_lossy().into_owned();
-        if name.ends_with(".isp1.sock") {
-            isp1.push(full);
-        } else if name.ends_with(".isp0.sock") {
-            isp0.push(full);
-        } else {
-            other.push(full);
-        }
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StereoSourceMode {
+    Dual { left: String, right: String },
+    SideBySide { socket: String },
+}
+
+fn list_styx_camera_sockets() -> Vec<String> {
+    let Ok(entries) = fs::read_dir(STYX_CAMERA_DIR) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_name()?.to_str()?;
+            if name.ends_with(".sock") {
+                Some(path.to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
+/// Prefers a hot-plugged USB/V4L2 stereo camera socket when activating stereo presets without an
+/// explicit `socket` argument, unless two native CSI `.isp1.sock` / `.isp0.sock` cameras are paired.
+fn discover_preferred_stereo_socket() -> Option<String> {
+    let sockets = list_styx_camera_sockets();
+    preferred_stereo_socket_from_paths(&sockets)
+}
+
+fn preferred_stereo_socket_from_paths(sockets: &[String]) -> Option<String> {
+    let mut isp1: Vec<&String> = sockets
+        .iter()
+        .filter(|s| s.ends_with(".isp1.sock"))
+        .collect();
     isp1.sort();
-    isp0.sort();
-    other.sort();
-    for list in [&isp1, &isp0, &other] {
-        if list.len() >= 2 {
-            return Ok((list[0].clone(), list[1].clone()));
-        }
+    if isp1.len() >= 2 {
+        return Some(isp1[0].clone());
     }
-    let _ = primary;
-    Err("stereo-depth-live requires two live Styx camera sockets under /run/styx/cameras".into())
+    let mut isp0: Vec<&String> = sockets
+        .iter()
+        .filter(|s| s.ends_with(".isp0.sock"))
+        .collect();
+    isp0.sort();
+    if isp0.len() >= 2 {
+        return Some(isp0[0].clone());
+    }
+    let mut usb: Vec<&String> = sockets
+        .iter()
+        .filter(|s| is_usb_or_v4l2_socket(s))
+        .collect();
+    usb.sort();
+    usb.into_iter().next().cloned()
+}
+
+/// Resolves whether a stereo preset should run dual-camera (`styx.stereo_source`) or single-camera
+/// side-by-side stereo (`styx.source -> eidos:stereo.split_sbs`).
+fn discover_stereo_source(primary: &str) -> StereoSourceMode {
+    let sockets = list_styx_camera_sockets();
+    select_stereo_source_from_paths(primary, &sockets)
+}
+
+fn select_stereo_source_from_paths(primary: &str, sockets: &[String]) -> StereoSourceMode {
+    // Explicit USB/V4L2 cameras are treated as single-socket side-by-side stereo (e.g. UVC stereo).
+    if is_usb_or_v4l2_socket(primary) {
+        return StereoSourceMode::SideBySide {
+            socket: primary.to_owned(),
+        };
+    }
+    let mut isp1: Vec<&String> = sockets
+        .iter()
+        .filter(|s| s.ends_with(".isp1.sock"))
+        .collect();
+    isp1.sort();
+    if isp1.len() >= 2 {
+        return StereoSourceMode::Dual {
+            left: isp1[0].clone(),
+            right: isp1[1].clone(),
+        };
+    }
+    let mut isp0: Vec<&String> = sockets
+        .iter()
+        .filter(|s| s.ends_with(".isp0.sock"))
+        .collect();
+    isp0.sort();
+    if isp0.len() >= 2 {
+        return StereoSourceMode::Dual {
+            left: isp0[0].clone(),
+            right: isp0[1].clone(),
+        };
+    }
+    // Single CSI + USB stereo camera: never pair raw CSI Bayer with a USB camera; use SBS on the
+    // requested socket (or USB stereo camera).
+    StereoSourceMode::SideBySide {
+        socket: primary.to_owned(),
+    }
 }
 
 /// Live 3D SLAM + dense depth + multi-tag localization graph (`mapping-3d-live`):
@@ -1816,10 +1911,22 @@ pub fn build_stereo_depth_graph_json(
     let mut stereo = NodeDoc::new("eidos:depth.stereo");
     stereo.label = Some("Stereo Depth (SGBM)".to_owned());
     stereo.consts.insert("camera".to_owned(), camera.clone());
+    stereo
+        .consts
+        .insert("algorithm".to_owned(), Lit::Str("sgbm".to_owned()));
+    stereo
+        .consts
+        .insert("num_disparities".to_owned(), Lit::Int(64));
+    stereo
+        .consts
+        .insert("baseline_m".to_owned(), Lit::Float(0.06));
 
     let mut depth_export = NodeDoc::new("eidos:export.depth_json");
     depth_export.label = Some("Depth Cloud JSON".to_owned());
     depth_export.consts.insert("camera".to_owned(), camera);
+    depth_export
+        .consts
+        .insert("world_frame".to_owned(), Lit::Bool(false));
 
     let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
         from: PortRefDoc {
@@ -1848,6 +1955,309 @@ pub fn build_stereo_depth_graph_json(
     GraphDoc::new(body)
         .to_json()
         .map_err(|e| format!("failed to serialize stereo-depth graph: {e}"))
+}
+
+/// Single-camera side-by-side stereo depth graph (`stereo-depth-live` on USB UVC SBS cameras):
+/// `styx.source -> eidos:stereo.split_sbs -> eidos:depth.stereo -> eidos:export.depth_json -> host:depth_json`.
+pub fn build_stereo_depth_sbs_graph_json(
+    socket: &str,
+    camera: Lit,
+    downscale: i64,
+    swap_eyes: bool,
+) -> Result<String, String> {
+    let mut host = NodeDoc::new("host");
+    host.kind = NodeKindDoc::HostBridge;
+    host.port_types
+        .insert("depth_json".to_owned(), "string".to_owned());
+
+    let mut source = NodeDoc::new("styx.source");
+    source.label = Some("Stereo SBS Camera".to_owned());
+    source
+        .consts
+        .insert("socket".to_owned(), Lit::Str(socket.to_owned()));
+    source.consts.insert("latest".to_owned(), Lit::Bool(true));
+    source.consts.insert("wait_ms".to_owned(), Lit::Int(16));
+
+    let mut split = NodeDoc::new("eidos:stereo.split_sbs");
+    split.label = Some("Split Side-by-Side".to_owned());
+    split
+        .consts
+        .insert("swap_eyes".to_owned(), Lit::Bool(swap_eyes));
+    split
+        .consts
+        .insert("downscale".to_owned(), Lit::Int(downscale.clamp(1, 4)));
+
+    let mut stereo = NodeDoc::new("eidos:depth.stereo");
+    stereo.label = Some("Stereo Depth (SGBM)".to_owned());
+    stereo.consts.insert("camera".to_owned(), camera.clone());
+    stereo
+        .consts
+        .insert("algorithm".to_owned(), Lit::Str("sgbm".to_owned()));
+    stereo
+        .consts
+        .insert("num_disparities".to_owned(), Lit::Int(64));
+    stereo
+        .consts
+        .insert("baseline_m".to_owned(), Lit::Float(0.06));
+
+    let mut depth_export = NodeDoc::new("eidos:export.depth_json");
+    depth_export.label = Some("Depth Cloud JSON".to_owned());
+    depth_export.consts.insert("camera".to_owned(), camera);
+    depth_export
+        .consts
+        .insert("world_frame".to_owned(), Lit::Bool(false));
+    depth_export.consts.insert("stride".to_owned(), Lit::Int(4));
+    depth_export
+        .consts
+        .insert("max_points".to_owned(), Lit::Int(1536));
+
+    let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
+        from: PortRefDoc {
+            node: from_node,
+            port: from_port.to_owned(),
+        },
+        to: PortRefDoc {
+            node: to_node,
+            port: to_port.to_owned(),
+        },
+        policy: EdgePolicyDoc::LatestOnly,
+    };
+
+    // 0: host, 1: source, 2: split, 3: stereo, 4: depth_export
+    let edges = vec![
+        edge(1, "frame", 2, "frame"),
+        edge(2, "left", 3, "left"),
+        edge(2, "right", 3, "right"),
+        edge(3, "depth", 4, "depth"),
+        edge(4, "json", 0, "depth_json"),
+    ];
+
+    let body = GraphBody {
+        nodes: vec![host, source, split, stereo, depth_export],
+        edges,
+        groups: Vec::new(),
+    };
+    GraphDoc::new(body)
+        .to_json()
+        .map_err(|e| format!("failed to serialize stereo-depth-sbs graph: {e}"))
+}
+
+/// Live Stereo 3D Reconstruction graph for single-camera side-by-side USB stereo cameras
+/// (`stereo-mapping-3d-live`):
+/// `styx.source -> eidos:stereo.split_sbs -> {left -> eidos:mapping.live_map, (left, right) -> eidos:depth.stereo}`
+/// emitting both `map_json` and pose-fused `depth_json`.
+pub fn build_stereo_mapping_3d_sbs_graph_json(
+    socket: &str,
+    tag_size_m: f64,
+    camera: Lit,
+    extrinsics: Option<Lit>,
+    downscale: i64,
+    swap_eyes: bool,
+) -> Result<String, String> {
+    let mut host = NodeDoc::new("host");
+    host.kind = NodeKindDoc::HostBridge;
+    host.port_types
+        .insert("map_json".to_owned(), "string".to_owned());
+    host.port_types
+        .insert("depth_json".to_owned(), "string".to_owned());
+
+    let mut source = NodeDoc::new("styx.source");
+    source.label = Some("Stereo SBS Camera".to_owned());
+    source
+        .consts
+        .insert("socket".to_owned(), Lit::Str(socket.to_owned()));
+    source.consts.insert("latest".to_owned(), Lit::Bool(true));
+    source.consts.insert("wait_ms".to_owned(), Lit::Int(16));
+
+    let mut split = NodeDoc::new("eidos:stereo.split_sbs");
+    split.label = Some("Split Side-by-Side".to_owned());
+    split
+        .consts
+        .insert("swap_eyes".to_owned(), Lit::Bool(swap_eyes));
+    split
+        .consts
+        .insert("downscale".to_owned(), Lit::Int(downscale.clamp(1, 4)));
+
+    let known_tags = default_known_tags_lit(tag_size_m);
+    let rig_ext = extrinsics.unwrap_or_else(default_flu_extrinsics_lit);
+
+    let mut mapper = NodeDoc::new("eidos:mapping.live_map");
+    mapper.label = Some("Live 3D Mapper".to_owned());
+    mapper
+        .consts
+        .insert("calibration".to_owned(), camera.clone());
+    mapper.consts.insert("extrinsics".to_owned(), rig_ext);
+    mapper.consts.insert("layout".to_owned(), known_tags);
+
+    let mut stereo = NodeDoc::new("eidos:depth.stereo");
+    stereo.label = Some("Stereo Depth (SGBM)".to_owned());
+    stereo.consts.insert("camera".to_owned(), camera.clone());
+    stereo
+        .consts
+        .insert("algorithm".to_owned(), Lit::Str("sgbm".to_owned()));
+    stereo
+        .consts
+        .insert("num_disparities".to_owned(), Lit::Int(64));
+    stereo
+        .consts
+        .insert("baseline_m".to_owned(), Lit::Float(0.06));
+
+    let mut map_export = NodeDoc::new("eidos:export.map_json");
+    map_export.label = Some("3D Map JSON".to_owned());
+
+    let mut depth_export = NodeDoc::new("eidos:export.depth_json");
+    depth_export.label = Some("Depth Cloud JSON".to_owned());
+    depth_export.consts.insert("camera".to_owned(), camera);
+    depth_export
+        .consts
+        .insert("world_frame".to_owned(), Lit::Bool(true));
+    depth_export.consts.insert("stride".to_owned(), Lit::Int(4));
+    depth_export
+        .consts
+        .insert("max_points".to_owned(), Lit::Int(1536));
+
+    let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
+        from: PortRefDoc {
+            node: from_node,
+            port: from_port.to_owned(),
+        },
+        to: PortRefDoc {
+            node: to_node,
+            port: to_port.to_owned(),
+        },
+        policy: EdgePolicyDoc::LatestOnly,
+    };
+
+    // 0: host, 1: source, 2: split, 3: mapper, 4: stereo, 5: map_export, 6: depth_export
+    let edges = vec![
+        edge(1, "frame", 2, "frame"),
+        edge(2, "left", 3, "frame"),
+        edge(2, "left", 4, "left"),
+        edge(2, "right", 4, "right"),
+        edge(3, "pose", 5, "pose"),
+        edge(3, "snapshot", 5, "snapshot"),
+        edge(3, "delta", 5, "delta"),
+        edge(3, "pose", 6, "pose"),
+        edge(4, "depth", 6, "depth"),
+        edge(5, "json", 0, "map_json"),
+        edge(6, "json", 0, "depth_json"),
+    ];
+
+    let body = GraphBody {
+        nodes: vec![
+            host,
+            source,
+            split,
+            mapper,
+            stereo,
+            map_export,
+            depth_export,
+        ],
+        edges,
+        groups: Vec::new(),
+    };
+    GraphDoc::new(body)
+        .to_json()
+        .map_err(|e| format!("failed to serialize stereo-mapping-3d-sbs graph: {e}"))
+}
+
+/// Live Stereo 3D Reconstruction graph for dual-camera stereo pairs (`stereo-mapping-3d-live`).
+pub fn build_stereo_mapping_3d_dual_graph_json(
+    left_socket: &str,
+    right_socket: &str,
+    tag_size_m: f64,
+    camera: Lit,
+    extrinsics: Option<Lit>,
+) -> Result<String, String> {
+    let mut host = NodeDoc::new("host");
+    host.kind = NodeKindDoc::HostBridge;
+    host.port_types
+        .insert("map_json".to_owned(), "string".to_owned());
+    host.port_types
+        .insert("depth_json".to_owned(), "string".to_owned());
+
+    let mut source = NodeDoc::new("styx.stereo_source");
+    source.label = Some("Stereo Camera Input".to_owned());
+    source
+        .consts
+        .insert("left_socket".to_owned(), Lit::Str(left_socket.to_owned()));
+    source
+        .consts
+        .insert("right_socket".to_owned(), Lit::Str(right_socket.to_owned()));
+    source
+        .consts
+        .insert("max_skew_ns".to_owned(), Lit::Int(4_000_000));
+    source.consts.insert("latest".to_owned(), Lit::Bool(true));
+    source.consts.insert("wait_ms".to_owned(), Lit::Int(16));
+
+    let known_tags = default_known_tags_lit(tag_size_m);
+    let rig_ext = extrinsics.unwrap_or_else(default_flu_extrinsics_lit);
+
+    let mut mapper = NodeDoc::new("eidos:mapping.live_map");
+    mapper.label = Some("Live 3D Mapper".to_owned());
+    mapper
+        .consts
+        .insert("calibration".to_owned(), camera.clone());
+    mapper.consts.insert("extrinsics".to_owned(), rig_ext);
+    mapper.consts.insert("layout".to_owned(), known_tags);
+
+    let mut stereo = NodeDoc::new("eidos:depth.stereo");
+    stereo.label = Some("Stereo Depth (SGBM)".to_owned());
+    stereo.consts.insert("camera".to_owned(), camera.clone());
+    stereo
+        .consts
+        .insert("algorithm".to_owned(), Lit::Str("sgbm".to_owned()));
+    stereo
+        .consts
+        .insert("num_disparities".to_owned(), Lit::Int(64));
+    stereo
+        .consts
+        .insert("baseline_m".to_owned(), Lit::Float(0.06));
+
+    let mut map_export = NodeDoc::new("eidos:export.map_json");
+    map_export.label = Some("3D Map JSON".to_owned());
+
+    let mut depth_export = NodeDoc::new("eidos:export.depth_json");
+    depth_export.label = Some("Depth Cloud JSON".to_owned());
+    depth_export.consts.insert("camera".to_owned(), camera);
+    depth_export
+        .consts
+        .insert("world_frame".to_owned(), Lit::Bool(true));
+
+    let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
+        from: PortRefDoc {
+            node: from_node,
+            port: from_port.to_owned(),
+        },
+        to: PortRefDoc {
+            node: to_node,
+            port: to_port.to_owned(),
+        },
+        policy: EdgePolicyDoc::LatestOnly,
+    };
+
+    // 0: host, 1: source, 2: mapper, 3: stereo, 4: map_export, 5: depth_export
+    let edges = vec![
+        edge(1, "left", 2, "frame"),
+        edge(1, "left", 3, "left"),
+        edge(1, "right", 3, "right"),
+        edge(2, "pose", 4, "pose"),
+        edge(2, "snapshot", 4, "snapshot"),
+        edge(2, "delta", 4, "delta"),
+        edge(2, "pose", 5, "pose"),
+        edge(3, "depth", 5, "depth"),
+        edge(4, "json", 0, "map_json"),
+        edge(5, "json", 0, "depth_json"),
+    ];
+
+    let body = GraphBody {
+        nodes: vec![host, source, mapper, stereo, map_export, depth_export],
+        edges,
+        groups: Vec::new(),
+    };
+    GraphDoc::new(body)
+        .to_json()
+        .map_err(|e| format!("failed to serialize stereo-mapping-3d-dual graph: {e}"))
 }
 
 #[cfg(test)]
@@ -2006,6 +2416,97 @@ mod tests {
         assert_eq!(mono_doc.graph.nodes[2].id, "eidos:mapping.live_map");
         assert_eq!(mono_doc.graph.nodes[3].id, "eidos:dense.map");
         assert_eq!(mono_doc.graph.nodes[5].id, "eidos:export.depth_json");
+
+        let sbs_depth_json = build_stereo_depth_sbs_graph_json(
+            "/run/styx/cameras/usb_3-1-deadbeef.sock",
+            default_camera_lit("/run/styx/cameras/usb_3-1-deadbeef.sock"),
+            2,
+            false,
+        )
+        .expect("sbs stereo-depth graph json");
+        let sbs_depth_doc =
+            GraphDoc::parse(&sbs_depth_json).expect("valid sbs stereo-depth GraphDoc");
+        assert_eq!(sbs_depth_doc.graph.nodes.len(), 5);
+        assert_eq!(sbs_depth_doc.graph.nodes[1].id, "styx.source");
+        assert_eq!(sbs_depth_doc.graph.nodes[2].id, "eidos:stereo.split_sbs");
+        assert_eq!(sbs_depth_doc.graph.nodes[3].id, "eidos:depth.stereo");
+        assert_eq!(sbs_depth_doc.graph.nodes[4].id, "eidos:export.depth_json");
+
+        let sbs_map_json = build_stereo_mapping_3d_sbs_graph_json(
+            "/run/styx/cameras/usb_3-1-deadbeef.sock",
+            0.1651,
+            default_camera_lit("/run/styx/cameras/usb_3-1-deadbeef.sock"),
+            None,
+            2,
+            false,
+        )
+        .expect("sbs stereo-mapping-3d graph json");
+        let sbs_map_doc =
+            GraphDoc::parse(&sbs_map_json).expect("valid sbs stereo-mapping-3d GraphDoc");
+        assert_eq!(sbs_map_doc.graph.nodes.len(), 7);
+        assert_eq!(sbs_map_doc.graph.nodes[1].id, "styx.source");
+        assert_eq!(sbs_map_doc.graph.nodes[2].id, "eidos:stereo.split_sbs");
+        assert_eq!(sbs_map_doc.graph.nodes[3].id, "eidos:mapping.live_map");
+        assert_eq!(sbs_map_doc.graph.nodes[4].id, "eidos:depth.stereo");
+        assert_eq!(sbs_map_doc.graph.nodes[5].id, "eidos:export.map_json");
+        assert_eq!(sbs_map_doc.graph.nodes[6].id, "eidos:export.depth_json");
+
+        let dual_map_json = build_stereo_mapping_3d_dual_graph_json(
+            "/run/styx/cameras/cam0.isp1.sock",
+            "/run/styx/cameras/cam1.isp1.sock",
+            0.1651,
+            default_camera_lit("/run/styx/cameras/cam0.isp1.sock"),
+            None,
+        )
+        .expect("dual stereo-mapping-3d graph json");
+        let dual_map_doc =
+            GraphDoc::parse(&dual_map_json).expect("valid dual stereo-mapping-3d GraphDoc");
+        assert_eq!(dual_map_doc.graph.nodes.len(), 6);
+        assert_eq!(dual_map_doc.graph.nodes[1].id, "styx.stereo_source");
+        assert_eq!(dual_map_doc.graph.nodes[2].id, "eidos:mapping.live_map");
+        assert_eq!(dual_map_doc.graph.nodes[3].id, "eidos:depth.stereo");
+    }
+
+    #[test]
+    fn stereo_source_selection_prefers_usb_sbs_over_raw_csi_and_pairs_dual_csi() {
+        let single_csi_plus_usb = vec![
+            "/run/styx/cameras/lemnos_cam0-1111.sock".to_owned(),
+            "/run/styx/cameras/lemnos_cam0-1111.isp0.sock".to_owned(),
+            "/run/styx/cameras/lemnos_cam0-1111.isp1.sock".to_owned(),
+            "/run/styx/cameras/usb_3-1-2222.sock".to_owned(),
+        ];
+        assert_eq!(
+            preferred_stereo_socket_from_paths(&single_csi_plus_usb).as_deref(),
+            Some("/run/styx/cameras/usb_3-1-2222.sock")
+        );
+        assert_eq!(
+            select_stereo_source_from_paths(
+                "/run/styx/cameras/usb_3-1-2222.sock",
+                &single_csi_plus_usb
+            ),
+            StereoSourceMode::SideBySide {
+                socket: "/run/styx/cameras/usb_3-1-2222.sock".to_owned(),
+            }
+        );
+
+        let dual_csi = vec![
+            "/run/styx/cameras/lemnos_cam0-1111.isp1.sock".to_owned(),
+            "/run/styx/cameras/lemnos_cam1-2222.isp1.sock".to_owned(),
+        ];
+        assert_eq!(
+            preferred_stereo_socket_from_paths(&dual_csi).as_deref(),
+            Some("/run/styx/cameras/lemnos_cam0-1111.isp1.sock")
+        );
+        assert_eq!(
+            select_stereo_source_from_paths(
+                "/run/styx/cameras/lemnos_cam0-1111.isp1.sock",
+                &dual_csi
+            ),
+            StereoSourceMode::Dual {
+                left: "/run/styx/cameras/lemnos_cam0-1111.isp1.sock".to_owned(),
+                right: "/run/styx/cameras/lemnos_cam1-2222.isp1.sock".to_owned(),
+            }
+        );
     }
 
     #[test]

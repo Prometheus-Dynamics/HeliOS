@@ -26,6 +26,7 @@ lemnos-source-plugin = "components/lemnos-source-plugin/component.toml"
 daedalusd = "components/daedalusd/component.toml"
 daedalus-ctl = "components/daedalus-ctl/component.toml"
 eidos-plugin = "components/eidos-plugin/component.toml"
+helios-fusion-source = "components/helios-fusion-source/component.toml"
 helios-api = "components/helios-api/component.toml"
 helios-ui = "../../components/helios-ui/component.toml"
 
@@ -39,6 +40,7 @@ components = [
   "daedalusd",
   "daedalus-ctl",
   "eidos-plugin",
+  "helios-fusion-source",
   "helios-api",
   "helios-ui",
 ]

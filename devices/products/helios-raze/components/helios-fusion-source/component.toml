@@ -1,0 +1,36 @@
+# HeliOS external vision & IMU fusion Daedalus plugin (libhelios_fusion_source.so) for helios-raze.
+# Exposes non-blocking NT4 (Limelight, PhotonVision) and Orion (peer HeliOS/Raze/SystemCore pose & IMU)
+# source nodes so stock daedalusd can dlopen() it alongside Eidos, Styx, and Lemnos plugins.
+version = 1
+name = "helios-fusion-source"
+description = "HeliOS NT4/Orion external pose and IMU Daedalus plugin (libhelios_fusion_source.so, glibc cdylib)"
+
+[sources.src]
+path = "../../../../../crates"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-gnu"]
+
+[sources.root]
+image = { dockerfile = "../lemnos-source-plugin/docker/Dockerfile", context = "../lemnos-source-plugin/docker" }
+platform = "host"
+
+[sources.tools]
+download = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "helios-fusion-source"
+profile = "release"
+triple = "aarch64-unknown-linux-gnu"
+linker = "/usr/local/bin/zigcc-aarch64-gnu"
+env = "ZIG_TARGET=aarch64-linux-gnu.2.36\nZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache"
+
+[[install]]
+from = "lib/libhelios_fusion_source.so"
+to = "/usr/lib/daedalusd/plugins/libhelios_fusion_source.so"
+mode = "0755"

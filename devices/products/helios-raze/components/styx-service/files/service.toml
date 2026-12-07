@@ -1,15 +1,23 @@
 # Styx camera service config for helios-raze.
-# Empty `cameras` serves every native camera lemnosd exposes, with explicit Raze OV9782 defaults.
+# Empty `cameras` serves every native Lemnos CSI camera AND hot-plugged USB UVC camera
+# (e.g. side-by-side stereo UVC cameras), with explicit Raze OV9782 CSI defaults.
 socket_dir = "/run/styx"
 socket_group = "styx"
 socket_mode = "660"
 lemnos_socket = "/run/lemnos/lemnosd.sock"
-backends = ["native"]
+backends = ["native", "v4l2"]
+scan_ms = 2000
 cameras = []
-force = "native"
 tuning_dirs = ["/etc/styx/tuning"]
 
+[default_preview]
+fps_milli = 15000
+max_width = 640
+quality = 60
+max_bytes = 98304
+
 [camera."lemnos:cam0-sensor"]
+force = "native"
 width = 1280
 height = 800
 fps_milli = 120000

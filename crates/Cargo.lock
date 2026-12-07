@@ -1073,6 +1073,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "helios-fusion-source"
+version = "0.1.0-next"
+dependencies = [
+ "daedalus-cpu",
+ "daedalus-cpu-author",
+ "daedalus-cpu-plugin",
+ "daedalus-derive",
+ "daedalus-macros",
+ "daedalus-registry",
+ "daedalus-types",
+ "orion",
+ "orion-msg-topics",
+ "orion-nt4",
+ "orion-test-board",
+ "orion-wire",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "helios-orion-settings"
 version = "0.1.0-next"
 dependencies = [
@@ -3331,17 +3351,16 @@ dependencies = [
 [[package]]
 name = "styx-controls"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=cac5f66f0319f50fc9b934913ba3509c6001ae2c#cac5f66f0319f50fc9b934913ba3509c6001ae2c"
 
 [[package]]
 name = "styx-daedalus"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=cac5f66f0319f50fc9b934913ba3509c6001ae2c#cac5f66f0319f50fc9b934913ba3509c6001ae2c"
 dependencies = [
  "daedalus",
  "daedalus-abi",
  "daedalus-dmabuf",
- "daedalus-loader",
  "daedalus-types",
  "styx-controls",
  "styx-format",
@@ -3352,7 +3371,7 @@ dependencies = [
 [[package]]
 name = "styx-daedalus-source"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=cac5f66f0319f50fc9b934913ba3509c6001ae2c#cac5f66f0319f50fc9b934913ba3509c6001ae2c"
 dependencies = [
  "daedalus",
  "daedalus-abi",
@@ -3362,18 +3381,22 @@ dependencies = [
  "daedalus-registry",
  "daedalus-types",
  "styx-daedalus",
+ "styx-format",
+ "styx-frame",
  "styx-socket",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
 name = "styx-format"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=cac5f66f0319f50fc9b934913ba3509c6001ae2c#cac5f66f0319f50fc9b934913ba3509c6001ae2c"
 
 [[package]]
 name = "styx-frame"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=cac5f66f0319f50fc9b934913ba3509c6001ae2c#cac5f66f0319f50fc9b934913ba3509c6001ae2c"
 dependencies = [
  "lemnos-linux-sys",
  "styx-format",
@@ -3382,7 +3405,7 @@ dependencies = [
 [[package]]
 name = "styx-socket"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=93bf85990c3453546612c478c6bb869095dcda8f#93bf85990c3453546612c478c6bb869095dcda8f"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=cac5f66f0319f50fc9b934913ba3509c6001ae2c#cac5f66f0319f50fc9b934913ba3509c6001ae2c"
 dependencies = [
  "shm-fdpass",
  "shm-ring",
@@ -3929,3 +3952,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zune-core"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+dependencies = [
+ "zune-core",
+]
