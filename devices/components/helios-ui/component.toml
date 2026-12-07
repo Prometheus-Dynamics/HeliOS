@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "5487f4b841a07a4bdae5468d1955a0ef42733652"  # Atlas dev: official Prometheus flame + full-bleed Atlas-themed 25-page interactive Docs (2026-12-07); before: 5cf7d289
+ref = "033c276180a9146865a7564d0d3abde33528a230"  # Atlas dev: direct-mounted iframe-free Prometheus Docs + CSP-safe standalone docs (2026-12-07); before: 5487f4b8
 subdir = "apps/desktop"
 
 [sources.root]
