@@ -14,10 +14,10 @@ path = "src/main.rs"
 daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "520c49b7510c73eadb5e7160f24ff46e783b3380", features = ["json"] }
 daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "520c49b7510c73eadb5e7160f24ff46e783b3380", default-features = false, features = ["alloc"] }
 daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "520c49b7510c73eadb5e7160f24ff46e783b3380" }
-orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "880ab1c2bd58d90f7d2996b2b5bc3f62cf2dd946", features = ["provider", "topics", "records", "actions", "files"] }
-orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "880ab1c2bd58d90f7d2996b2b5bc3f62cf2dd946" }
-orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "880ab1c2bd58d90f7d2996b2b5bc3f62cf2dd946" }
-orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "880ab1c2bd58d90f7d2996b2b5bc3f62cf2dd946" }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "108ef2d4a616780728c571929f15dcefe11e99da", features = ["provider", "topics", "records", "actions", "files"] }
+orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "108ef2d4a616780728c571929f15dcefe11e99da" }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "108ef2d4a616780728c571929f15dcefe11e99da" }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "108ef2d4a616780728c571929f15dcefe11e99da" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -42,4 +42,4 @@ styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "9
 styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "93bf85990c3453546612c478c6bb869095dcda8f" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "880ab1c2bd58d90f7d2996b2b5bc3f62cf2dd946" }
+orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "108ef2d4a616780728c571929f15dcefe11e99da" }

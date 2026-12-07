@@ -19,7 +19,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -247,6 +247,7 @@ struct StreamRequest {
     topic: String,
     field: String,
     target_id: Option<String>,
+    max_fps: Option<u32>,
 }
 
 fn parse_stream_request(raw_headers: &str) -> Option<StreamRequest> {
@@ -258,16 +259,37 @@ fn parse_stream_request(raw_headers: &str) -> Option<StreamRequest> {
         return None;
     }
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    if path != "/stream" && !path.starts_with("/stream/") {
+    let normalized = path
+        .strip_prefix("/camera")
+        .filter(|rest| {
+            *rest == "/stream"
+                || *rest == "/stream.mjpg"
+                || *rest == "/stream.mjpeg"
+                || rest.starts_with("/stream/")
+        })
+        .unwrap_or(path);
+    if normalized != "/stream"
+        && normalized != "/stream.mjpg"
+        && normalized != "/stream.mjpeg"
+        && !normalized.starts_with("/stream/")
+    {
         return None;
     }
-    let mut topic = path
+    let mut topic = normalized
         .strip_prefix("/stream/")
-        .map(|s| s.trim_end_matches(".mjpeg").to_owned())
+        .map(|s| {
+            let decoded = percent_decode(s);
+            decoded
+                .strip_suffix(".mjpeg")
+                .or_else(|| decoded.strip_suffix(".mjpg"))
+                .unwrap_or(&decoded)
+                .to_owned()
+        })
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| orion_bridge::DEFAULT_PREVIEW.to_owned());
     let mut field = String::new();
     let mut target_id = None;
+    let mut max_fps = None;
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             let decoded = percent_decode(v);
@@ -275,6 +297,13 @@ fn parse_stream_request(raw_headers: &str) -> Option<StreamRequest> {
                 "topic" if !decoded.is_empty() => topic = decoded,
                 "field" => field = decoded,
                 "id" if !decoded.is_empty() => target_id = Some(decoded),
+                "fps" => {
+                    if let Ok(n) = decoded.parse::<u32>()
+                        && n > 0
+                    {
+                        max_fps = Some(n.clamp(1, 120));
+                    }
+                }
                 _ => {}
             }
         }
@@ -283,6 +312,7 @@ fn parse_stream_request(raw_headers: &str) -> Option<StreamRequest> {
         topic,
         field,
         target_id,
+        max_fps,
     })
 }
 
@@ -343,11 +373,23 @@ fn serve_mjpeg_stream(
     )?;
     stream.flush()?;
 
+    let min_interval = req
+        .max_fps
+        .map(|fps| Duration::from_nanos(1_000_000_000 / u64::from(fps.max(1))));
+    let mut last_sent: Option<Instant> = None;
     let mut last_seq = 0_u64;
     while !shutdown.load(Ordering::Relaxed) && !SHUTDOWN.load(Ordering::Relaxed) {
+        if let (Some(interval), Some(prev)) = (min_interval, last_sent) {
+            let elapsed = prev.elapsed();
+            if elapsed < interval {
+                thread::sleep((interval - elapsed).min(Duration::from_millis(20)));
+                continue;
+            }
+        }
         match bridge.camera_frame_raw(req.target_id.as_deref(), &req.topic, &req.field, last_seq) {
             Ok(Some(frame)) => {
                 last_seq = frame.seq;
+                last_sent = Some(Instant::now());
                 // The capture time goes with each part: the key a viewer pairs the frame by with a
                 // tag result's `timestamp_ns` (`<resource>.detections`).
                 let stamp = frame
@@ -921,5 +963,30 @@ mod tests {
             .join()
             .expect("server thread panicked")
             .expect("server returned error");
+    }
+
+    #[test]
+    fn stream_request_parses_mjpg_paths_percent_encoding_and_fps() {
+        let plain = parse_stream_request("GET /stream HTTP/1.1\r\nHost: raze").expect("plain");
+        assert_eq!(plain.topic, orion_bridge::DEFAULT_PREVIEW);
+        assert_eq!(plain.max_fps, None);
+
+        let elastic = parse_stream_request("GET /stream.mjpg?fps=30 HTTP/1.1\r\nHost: raze")
+            .expect("elastic mjpg");
+        assert_eq!(elastic.topic, orion_bridge::DEFAULT_PREVIEW);
+        assert_eq!(elastic.max_fps, Some(30));
+
+        let cam = parse_stream_request(
+            "GET /camera/stream/styx.lemnos%3Acam0-sensor.preview.mjpg?fps=15 HTTP/1.1\r\n",
+        )
+        .expect("named camera mjpg");
+        assert_eq!(cam.topic, "styx.lemnos:cam0-sensor.preview");
+        assert_eq!(cam.max_fps, Some(15));
+
+        let clamped = parse_stream_request("GET /stream.mjpeg?fps=500 HTTP/1.1\r\n").expect("fps");
+        assert_eq!(clamped.max_fps, Some(120));
+
+        assert!(parse_stream_request("POST /stream.mjpg HTTP/1.1\r\n").is_none());
+        assert!(parse_stream_request("GET /health HTTP/1.1\r\n").is_none());
     }
 }

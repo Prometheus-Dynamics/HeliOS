@@ -24,6 +24,7 @@ download = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
 [build]
 builder = "rust"
 source = "src"
+env = { LEMNOS_SOURCE_REV = "@source-rev:src@", LEMNOS_REQUIRE_SOURCE_REV = "1" }
 
 [build.settings]
 package = "lemnos-daedalus-source"

@@ -139,8 +139,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "880ab1c2bd58d90f7d2996b2b5bc3f62cf2dd946"
-commit = "880ab1c2bd58d90f7d2996b2b5bc3f62cf2dd946"
+ref = "108ef2d4a616780728c571929f15dcefe11e99da"
+commit = "108ef2d4a616780728c571929f15dcefe11e99da"
 
 [source."orion.toolchain.cargo"]
 kind = "download"

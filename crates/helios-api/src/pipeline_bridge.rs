@@ -13,6 +13,7 @@
 //! The results come on a daedalusd watch of the running tag graph's outputs (`EventKinds::OUTPUT`):
 //! every value its `apriltag_json` port produces, in order, woken as it comes, with no polling.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -96,6 +97,8 @@ pub struct PipelineBridge {
     /// The newest result (`board.pipeline.detections`, and `board_fast`'s `pipeline`).
     latest: Mutex<Option<Value>>,
     sink: Mutex<Option<ResultSink>>,
+    /// Where each custom Daedalus host output port event goes (`outputs:<id>` / `<resource>.outputs`).
+    output_sink: Mutex<Option<ResultSink>>,
     /// When the poller started, for results' times when their frames carry none.
     started: Instant,
 }
@@ -123,6 +126,7 @@ impl PipelineBridge {
             inner: Mutex::new(Inner::default()),
             latest: Mutex::new(None),
             sink: Mutex::new(None),
+            output_sink: Mutex::new(None),
             started: Instant::now(),
         })
     }
@@ -132,12 +136,18 @@ impl PipelineBridge {
         *self.sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
     }
 
+    /// Sends each custom host output port event, as it arrives, to `sink`.
+    pub fn set_output_sink(&self, sink: ResultSink) {
+        *self.output_sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    }
+
     fn run_poller(&self, shutdown: Arc<AtomicBool>) {
         let mut rate = RateMeter::default();
         let mut watching: Option<(RunId, Watch)> = None;
         let mut last_run_id: Option<RunId> = None;
         let mut latest_map: Option<Value> = None;
         let mut latest_depth: Option<Value> = None;
+        let mut latest_custom_ports: BTreeMap<String, Value> = BTreeMap::new();
         let mut has_apriltag_port = false;
         while !shutdown.load(Ordering::Relaxed) {
             if !self.sock_path.exists() {
@@ -150,6 +160,7 @@ impl PipelineBridge {
                 last_run_id = None;
                 latest_map = None;
                 latest_depth = None;
+                latest_custom_ports.clear();
                 has_apriltag_port = false;
                 thread::sleep(Duration::from_secs(2));
                 continue;
@@ -158,6 +169,7 @@ impl PipelineBridge {
                 last_run_id = Some(active.run_id);
                 latest_map = None;
                 latest_depth = None;
+                latest_custom_ports.clear();
                 has_apriltag_port = false;
             }
             let Some((_, watch)) = watching.as_ref() else {
@@ -168,49 +180,69 @@ impl PipelineBridge {
                 WatchPoll::Event(event) => {
                     if let EventBody::Output(output) = event.body
                         && let Ok(value) = output.value
-                        && let Some(payload) = apriltag_payload(value)
                     {
                         let taken_ns = self.started.elapsed().as_nanos() as u64;
                         match output.port.as_str() {
                             "apriltag_json" => {
-                                has_apriltag_port = true;
-                                let mut res = result_json(&active, &payload, &mut rate, taken_ns);
-                                if let Some(ref m) = latest_map {
-                                    res["map"] = m.clone();
-                                }
-                                if let Some(ref d) = latest_depth {
-                                    res["depth"] = d.clone();
-                                }
-                                self.give(res);
-                            }
-                            "map_json" => {
-                                latest_map = Some(payload.clone());
-                                if !has_apriltag_port {
+                                if let Some(payload) = apriltag_payload(value) {
+                                    has_apriltag_port = true;
                                     let mut res =
-                                        result_json(&active, &json!({}), &mut rate, taken_ns);
-                                    if let Some(p) = payload.get("pose").filter(|v| !v.is_null()) {
-                                        res["robot_pose"] = p.clone();
+                                        result_json(&active, &payload, &mut rate, taken_ns);
+                                    if let Some(ref m) = latest_map {
+                                        res["map"] = m.clone();
                                     }
-                                    res["map"] = payload;
                                     if let Some(ref d) = latest_depth {
                                         res["depth"] = d.clone();
                                     }
                                     self.give(res);
                                 }
                             }
-                            "depth_json" => {
-                                latest_depth = Some(payload.clone());
-                                if !has_apriltag_port {
-                                    let mut res =
-                                        result_json(&active, &json!({}), &mut rate, taken_ns);
-                                    if let Some(ref m) = latest_map {
-                                        res["map"] = m.clone();
+                            "map_json" => {
+                                if let Some(payload) = apriltag_payload(value) {
+                                    latest_map = Some(payload.clone());
+                                    if !has_apriltag_port {
+                                        let mut res =
+                                            result_json(&active, &json!({}), &mut rate, taken_ns);
+                                        if let Some(p) =
+                                            payload.get("pose").filter(|v| !v.is_null())
+                                        {
+                                            res["robot_pose"] = p.clone();
+                                        }
+                                        res["map"] = payload;
+                                        if let Some(ref d) = latest_depth {
+                                            res["depth"] = d.clone();
+                                        }
+                                        self.give(res);
                                     }
-                                    res["depth"] = payload;
-                                    self.give(res);
                                 }
                             }
-                            _ => {}
+                            "depth_json" => {
+                                if let Some(payload) = apriltag_payload(value) {
+                                    latest_depth = Some(payload.clone());
+                                    if !has_apriltag_port {
+                                        let mut res =
+                                            result_json(&active, &json!({}), &mut rate, taken_ns);
+                                        if let Some(ref m) = latest_map {
+                                            res["map"] = m.clone();
+                                        }
+                                        res["depth"] = payload;
+                                        self.give(res);
+                                    }
+                                }
+                            }
+                            port => {
+                                if let Some((ty, decoded)) = custom_output_parts(value) {
+                                    let msg = custom_output_json(
+                                        &active,
+                                        port,
+                                        &ty,
+                                        decoded,
+                                        taken_ns,
+                                        &mut latest_custom_ports,
+                                    );
+                                    self.give_output(msg);
+                                }
+                            }
                         }
                     }
                 }
@@ -250,6 +282,18 @@ impl PipelineBridge {
         *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(result.clone());
         if let Some(sink) = self.sink.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             sink(&result);
+        }
+    }
+
+    /// Forwards a custom host output port sample to `output_sink` (`outputs:<id>` / `<resource>.outputs`).
+    fn give_output(&self, output: Value) {
+        if let Some(sink) = self
+            .output_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            sink(&output);
         }
     }
 
@@ -838,6 +882,80 @@ fn apriltag_payload(value: TypedValue) -> Option<Value> {
     let wrapped = djson::typed(&Some(value));
     let text = wrapped.get("value")?.get("value")?.as_str()?;
     serde_json::from_str::<Value>(text).ok()
+}
+
+/// Extracts `(daedalus_type, json_value)` from any `TypedValue` produced on a custom Daedalus host
+/// output port. JSON objects/arrays encoded inside a string output are parsed into structured JSON
+/// so downstream Orion/PDLib consumers can read fields directly; plain strings stay strings.
+fn custom_output_parts(value: TypedValue) -> Option<(String, Value)> {
+    let wrapped = djson::typed(&Some(value));
+    custom_output_from_typed_json(&wrapped)
+}
+
+fn custom_output_from_typed_json(wrapped: &Value) -> Option<(String, Value)> {
+    let inner = wrapped.get("value")?;
+    let ty = inner.get("type")?.as_str()?.to_owned();
+    let val = inner.get("value")?.clone();
+    let decoded = match &val {
+        Value::String(s) if s.starts_with('{') || s.starts_with('[') => {
+            serde_json::from_str::<Value>(s).unwrap_or(val)
+        }
+        _ => val,
+    };
+    Some((ty, decoded))
+}
+
+/// Maximum serialized byte size of a single custom port value cached in the `ports` summary map.
+const MAX_CACHED_CUSTOM_PORT_BYTES: usize = 8 * 1024;
+/// Maximum number of cached custom ports kept in the `ports` summary map per run.
+const MAX_CACHED_CUSTOM_PORTS: usize = 32;
+
+/// Formats a custom Daedalus host output port event for `<resource>.outputs`, updating the
+/// per-run `latest_ports` snapshot so late Orion subscribers can immediately inspect all active
+/// custom ports (`pipeline.ports()`) and their latest values.
+fn custom_output_json(
+    active: &ActivePipeline,
+    port: &str,
+    ty: &str,
+    value: Value,
+    taken_ns: u64,
+    latest_ports: &mut BTreeMap<String, Value>,
+) -> Value {
+    let at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let timestamp_ns = value
+        .get("timestamp_ns")
+        .and_then(Value::as_u64)
+        .unwrap_or(taken_ns);
+    let entry_size = serde_json::to_vec(&value).map_or(usize::MAX, |b| b.len());
+    if entry_size <= MAX_CACHED_CUSTOM_PORT_BYTES
+        && (latest_ports.contains_key(port) || latest_ports.len() < MAX_CACHED_CUSTOM_PORTS)
+    {
+        latest_ports.insert(
+            port.to_owned(),
+            json!({
+                "type": ty,
+                "value": value,
+                "timestamp_ns": timestamp_ns,
+                "at_ms": at_ms,
+            }),
+        );
+    }
+    let ports: serde_json::Map<String, Value> = latest_ports
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    json!({
+        "graph": active.graph,
+        "run_id": active.run_id,
+        "port": port,
+        "type": ty,
+        "value": value,
+        "timestamp_ns": timestamp_ns,
+        "at_ms": at_ms,
+        "ports": Value::Object(ports),
+    })
 }
 
 /// A result as the `detections` topic and `board.pipeline.detections` give it (api/board.toml,
@@ -1918,5 +2036,52 @@ mod tests {
         assert_eq!(normalize_family("tag36h11"), "apriltag_36h11");
         assert_eq!(normalize_family("16h5"), "apriltag_16h5");
         assert_eq!(normalize_family("aruco4x4"), "aruco_4x4_50");
+    }
+
+    #[test]
+    fn custom_output_decodes_primitives_json_and_tracks_ports_snapshot() {
+        let (ty_num, val_num) = custom_output_from_typed_json(&json!({
+            "value": { "type": "f64", "value": 0.42 }
+        }))
+        .expect("f64");
+        assert_eq!(ty_num, "f64");
+        assert_eq!(val_num, json!(0.42));
+
+        let (ty_json, val_json) = custom_output_from_typed_json(&json!({
+            "value": { "type": "string", "value": r#"{"x":1.5,"timestamp_ns":999}"# }
+        }))
+        .expect("json string");
+        assert_eq!(ty_json, "string");
+        assert_eq!(val_json, json!({ "x": 1.5, "timestamp_ns": 999 }));
+
+        let (ty_plain, val_plain) = custom_output_from_typed_json(&json!({
+            "value": { "type": "string", "value": "algae" }
+        }))
+        .expect("plain string");
+        assert_eq!(ty_plain, "string");
+        assert_eq!(val_plain, json!("algae"));
+
+        let active = ActivePipeline {
+            graph: "algae-tracker".into(),
+            run_id: 7,
+            family: "apriltag_36h11".into(),
+            tracked: true,
+            pyramid_level: 1,
+            tag_size_m: 0.1651,
+            socket: "/run/styx/cameras/cam0.isp1.sock".into(),
+        };
+        let mut latest = BTreeMap::new();
+        let first = custom_output_json(&active, "algae_x", &ty_num, val_num, 123, &mut latest);
+        assert_eq!(first["graph"], "algae-tracker");
+        assert_eq!(first["port"], "algae_x");
+        assert_eq!(first["value"], 0.42);
+        assert_eq!(first["timestamp_ns"], 123);
+        assert_eq!(first["ports"]["algae_x"]["value"], 0.42);
+
+        let second = custom_output_json(&active, "target", &ty_json, val_json, 456, &mut latest);
+        assert_eq!(second["port"], "target");
+        assert_eq!(second["timestamp_ns"], 999);
+        assert_eq!(second["ports"]["algae_x"]["value"], 0.42);
+        assert_eq!(second["ports"]["target"]["value"]["x"], 1.5);
     }
 }

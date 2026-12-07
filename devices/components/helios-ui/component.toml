@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "40d720fee4c3a0198739261ec5fd7a920c1e71b7"  # Atlas next (coordinator, 2026-12-04)
+ref = "fe21f20699aab263e79738ad9d9abc69a7781253"  # Atlas dev: official SystemCore CAD + 6-DOF Field/Robot/Tag localization + mount solve (2026-12-06); before: 40d720fe
 subdir = "apps/desktop"
 
 [sources.root]

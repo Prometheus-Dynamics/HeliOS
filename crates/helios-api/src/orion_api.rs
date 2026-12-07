@@ -7,10 +7,11 @@
 //! - Each call of the board API (`api::CALLS`) is an action of the same name with the resource as its
 //!   target. Its arguments are a JSON object (none is no arguments) and its output the call's result as
 //!   JSON; a failed call fails, with its error as the detail.
-//! - The live data is on topics `<resource>.board_fast`, `.board`, `.settings`, `.jobs`, `.detections` and
-//!   `.calibration`, each with one text field `json`: the data the update topic of the same name carries
-//!   (`GET /updates`). `.detections` is one sample per tag result and `.calibration` one per calibration
-//!   frame message or solve result, each as it comes, keeping the last few for a late subscriber.
+//! - The live data is on topics `<resource>.board_fast`, `.board`, `.settings`, `.jobs`, `.detections`,
+//!   `.calibration`, and `.outputs`, each with one text field `json`: the data the update topic of the
+//!   same name carries (`GET /updates`). `.detections` is one sample per tag result, `.calibration` one
+//!   per calibration frame message or solve result, and `.outputs` one per custom Daedalus host output
+//!   port event, each as it comes, keeping the last few for a late subscriber.
 //!
 //! - The name is made once the board's id is known (the bridge waits for the board's serial fact), and
 //!   if the id changes, the session ends: the old resource's record is removed, so no Lost record is
@@ -48,13 +49,14 @@ pub const NAME_MAX: usize = 48;
 /// The record's kind: the device gateway's word for an MCU board.
 const KIND: &str = "device";
 /// The topics: their names after the resource's, their largest sample, and the samples each keeps.
-const TOPICS: [(&str, u32, u32); 6] = [
+const TOPICS: [(&str, u32, u32); 7] = [
     ("board_fast", 64 * 1024, 2),
     ("board", 512 * 1024, 2),
     ("settings", 64 * 1024, 2),
     ("jobs", 256 * 1024, 2),
     ("detections", 64 * 1024, 8),
     ("calibration", 256 * 1024, 8),
+    ("outputs", 64 * 1024, 16),
 ];
 const FIELDS: [Field<'static>; 1] = [Field {
     name: "json",
@@ -103,7 +105,10 @@ fn topic_for(topic: &str, board_id: &str) -> Option<usize> {
         // Another board's, from a peer this bridge watches: that board serves its own.
         Some((kind, id))
             if id == board_id
-                && matches!(kind, "board" | "board_fast" | "detections" | "calibration") =>
+                && matches!(
+                    kind,
+                    "board" | "board_fast" | "detections" | "calibration" | "outputs"
+                ) =>
         {
             kind
         }
@@ -251,8 +256,8 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
         seen = last;
         pending.extend(updates);
         // Coalesce latest-only snapshot topics (indices 0..4: board_fast, board, settings, jobs)
-        // when multiple updates arrive in one tick, while keeping every per-frame detection and
-        // calibration update (indices 4..6) in order.
+        // when multiple updates arrive in one tick, while keeping every per-frame detection,
+        // calibration, and custom pipeline output update (indices 4..7) in order.
         let mut latest_snapshot: [Option<Update>; 4] = [None, None, None, None];
         let mut ordered: Vec<(usize, Update)> = Vec::new();
         for update in pending.drain(..) {
