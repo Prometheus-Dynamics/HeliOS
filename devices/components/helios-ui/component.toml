@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "2d150838aeb00965fc4b0c021b8ec895e611992b"  # Atlas dev: dedicated Depth & 3D Map tab + optional Localization environment & Camera POV (2026-12-07); before: c197e2cf
+ref = "ae3d656c976e4e7e0004ed41d3f6ac877a23115f"  # Atlas dev: AI & ML nodes + /api/models Models Manager + Vision Benchmarks & AI Docs + ui-depth3d (2026-12-07); before: 2d150838
 subdir = "apps/desktop"
 
 [sources.root]
