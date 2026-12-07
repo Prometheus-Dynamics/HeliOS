@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "033c276180a9146865a7564d0d3abde33528a230"  # Atlas dev: direct-mounted iframe-free Prometheus Docs + CSP-safe standalone docs (2026-12-07); before: 5487f4b8
+ref = "1f96b1d387b6505e00fccf4156e4e0c9249166c4"  # Atlas dev: 13 real 3D/UI WebP renders + lightbox + 5-domain scalable Docs + full PDLib SDK API Reference (2026-12-07); before: 033c2761
 subdir = "apps/desktop"
 
 [sources.root]
