@@ -31,12 +31,11 @@ daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.g
 daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "520c49b7510c73eadb5e7160f24ff46e783b3380" }
 # The conformance test serves a Daedalus host on a socket of its own, as daedalusd does.
 daedalus-host = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "520c49b7510c73eadb5e7160f24ff46e783b3380", features = ["listen"] }
-# ... loading what daedalusd loads on a board: the Eidos and Styx-source plugins, as their cdylibs
-# (cargo builds each with the test), through a loader as daedalusd's. `styx.source` reads a camera
-# stand-in's Styx frame socket.
+# ... loading what daedalusd loads on a board: Styx's `styx.source` cdylib (public), plus
+# Eidos's cdylib when `HELIOS_EIDOS_PLUGIN` is supplied locally (Eidos is a private repo, so
+# keeping it out of public `crates/Cargo.lock` lets GitHub Actions `Next` CI run cleanly).
 daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "520c49b7510c73eadb5e7160f24ff46e783b3380" }
 daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "520c49b7510c73eadb5e7160f24ff46e783b3380" }
-eidos-daedalus-plugin = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "cd0d9e0fd3811e308f43a3cb7e2a041938c8aee9" }
 styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "93bf85990c3453546612c478c6bb869095dcda8f", features = ["daedalus"] }
 styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "93bf85990c3453546612c478c6bb869095dcda8f" }
 styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "93bf85990c3453546612c478c6bb869095dcda8f" }

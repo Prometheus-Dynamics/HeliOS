@@ -46,7 +46,7 @@ const TOPIC_SETTINGS: usize = 2;
 const TOPIC_COUNT: usize = 3;
 static TOPIC_FIELDS: [Field; 1] = [Field::new("json", FieldType::Text, "")];
 /// The modules whose calls this core answers.
-#[cfg(all(feature = "vision", feature = "camera"))]
+#[cfg(feature = "vision")]
 const ANSWERED: &[Module] = &[
     Module::Core,
     Module::Board,
@@ -54,11 +54,7 @@ const ANSWERED: &[Module] = &[
     Module::Camera,
     Module::Vision,
 ];
-#[cfg(all(feature = "vision", not(feature = "camera")))]
-const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots, Module::Vision];
-#[cfg(all(not(feature = "vision"), feature = "camera"))]
-const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots, Module::Camera];
-#[cfg(all(not(feature = "vision"), not(feature = "camera")))]
+#[cfg(not(feature = "vision"))]
 const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots];
 /// The journal's one unit.
 const UNIT: &str = "helios-mcu";
@@ -456,11 +452,11 @@ pub struct Calls {
     /// The text of the panic that ended the boot before, for the whole of this boot (the `board` topic's
     /// `last_panic`).
     last_panic: Option<String>,
-    /// The answer of `board.camera.frame`: the newest preview the loop made (with `camera`).
-    #[cfg(feature = "camera")]
+    /// The answer of `board.camera.frame`: the newest preview the loop made (hardware or virtual camera).
+    #[cfg(feature = "vision")]
     camera_frame: Option<String>,
     /// `board.camera.frame` was asked since the loop last made a preview.
-    #[cfg(feature = "camera")]
+    #[cfg(feature = "vision")]
     camera_frame_asked: bool,
     /// The board's firmware slots (`None`: it keeps none), and the install under way.
     slots: Option<Box<dyn SlotStore>>,
@@ -491,9 +487,9 @@ impl Calls {
             pipeline_cmd: None,
             answer_max: TX - ANSWER_OVERHEAD,
             last_panic: None,
-            #[cfg(feature = "camera")]
+            #[cfg(feature = "vision")]
             camera_frame: None,
-            #[cfg(feature = "camera")]
+            #[cfg(feature = "vision")]
             camera_frame_asked: false,
             slots: None,
             install: None,
@@ -692,13 +688,13 @@ impl Calls {
 
     /// Whether `board.camera.frame` was asked since the last call of this: the loop then makes a new preview,
     /// so a client that keeps asking gets frames no older than its last ask.
-    #[cfg(feature = "camera")]
+    #[cfg(feature = "vision")]
     pub fn take_camera_frame_ask(&mut self) -> bool {
         core::mem::take(&mut self.camera_frame_asked)
     }
 
     /// The newest preview, as `board.camera.frame` answers it ([`crate::camera::frame_json`]).
-    #[cfg(feature = "camera")]
+    #[cfg(feature = "vision")]
     pub fn set_camera_frame(&mut self, frame_json: String) {
         self.camera_frame = Some(frame_json);
     }
@@ -1060,8 +1056,8 @@ impl Calls {
             "board.software.restart" => {
                 Err("board.software.restart is not on this board".to_string())
             }
-            // The board's one camera, whatever topic or field is named: null until the loop made a preview.
-            #[cfg(feature = "camera")]
+            // The board's one camera (hardware or virtual): null until the loop made a preview.
+            #[cfg(feature = "vision")]
             "board.camera.frame" => {
                 self.camera_frame_asked = true;
                 Ok(self
@@ -1370,7 +1366,66 @@ impl Calls {
                 corners[3][1]
             );
         }
-        out.push_str("],\"poses\":[]}");
+        out.push_str("],\"poses\":[");
+        let w = p.width.max(1) as f32;
+        let h = p.height.max(1) as f32;
+        let focal = 0.85 * if w > h { w } else { h };
+        let calib = eidos_aruco::CameraCalibrationF32::pinhole(focal, focal, w * 0.5, h * 0.5);
+        let mut pose_first = true;
+        for &(id, corners) in &p.detections {
+            let pts = [
+                eidos_aruco::PointF {
+                    x: corners[0][0] as f32,
+                    y: corners[0][1] as f32,
+                },
+                eidos_aruco::PointF {
+                    x: corners[1][0] as f32,
+                    y: corners[1][1] as f32,
+                },
+                eidos_aruco::PointF {
+                    x: corners[2][0] as f32,
+                    y: corners[2][1] as f32,
+                },
+                eidos_aruco::PointF {
+                    x: corners[3][0] as f32,
+                    y: corners[3][1] as f32,
+                },
+            ];
+            let Some(pose) = eidos_aruco::estimate_tag_pose_f32(u32::from(id), pts, &calib, 0.1651)
+            else {
+                continue;
+            };
+            if !pose_first {
+                out.push(',');
+            }
+            pose_first = false;
+            let [tx, ty, tz] = pose.translation;
+            // `TagPose.rotation` is `[x, y, z, w]`; JSON `"quat"` is `[w, x, y, z]`.
+            let [qx, qy, qz, qw] = pose.rotation;
+            let to_milli = |v: f32| -> i32 {
+                if v.is_finite() {
+                    (v.clamp(-1000.0, 1000.0) * 1000.0) as i32
+                } else {
+                    0
+                }
+            };
+            let _ = write!(out, "{{\"id\":{id},\"translation\":[");
+            crate::push_milli(&mut out, to_milli(tx));
+            out.push(',');
+            crate::push_milli(&mut out, to_milli(ty));
+            out.push(',');
+            crate::push_milli(&mut out, to_milli(tz));
+            out.push_str("],\"quat\":[");
+            crate::push_milli(&mut out, to_milli(qw));
+            out.push(',');
+            crate::push_milli(&mut out, to_milli(qx));
+            out.push(',');
+            crate::push_milli(&mut out, to_milli(qy));
+            out.push(',');
+            crate::push_milli(&mut out, to_milli(qz));
+            out.push_str("],\"reprojection_error\":0,\"ambiguity\":0}");
+        }
+        out.push_str("]}");
         out
     }
 }

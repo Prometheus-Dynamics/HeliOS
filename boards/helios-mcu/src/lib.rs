@@ -26,7 +26,7 @@ extern crate std;
 
 pub mod api;
 pub mod board;
-#[cfg(feature = "camera")]
+#[cfg(feature = "vision")]
 pub mod camera;
 pub mod dashboard;
 pub mod esp;
@@ -42,7 +42,7 @@ pub mod stored;
 pub mod vision;
 
 pub use board::{Attitude, Board, HardwareSpec, HeapUse, Screen};
-#[cfg(feature = "camera")]
+#[cfg(feature = "vision")]
 pub use camera::{Camera, FrameShape, Pixels};
 pub use orion::{Identity, OrionLink, SerialPort};
 #[cfg(feature = "vision")]
@@ -52,7 +52,7 @@ pub use stored::SettingsStore;
 
 /// The board API's modules this build serves, in the description's order: what `/v1/info` and the board's
 /// Orion resource report.
-#[cfg(all(feature = "vision", feature = "camera"))]
+#[cfg(feature = "vision")]
 pub const MODULES: &[api::Module] = &[
     api::Module::Core,
     api::Module::Board,
@@ -60,21 +60,7 @@ pub const MODULES: &[api::Module] = &[
     api::Module::Camera,
     api::Module::Vision,
 ];
-#[cfg(all(feature = "vision", not(feature = "camera")))]
-pub const MODULES: &[api::Module] = &[
-    api::Module::Core,
-    api::Module::Board,
-    api::Module::Slots,
-    api::Module::Vision,
-];
-#[cfg(all(not(feature = "vision"), feature = "camera"))]
-pub const MODULES: &[api::Module] = &[
-    api::Module::Core,
-    api::Module::Board,
-    api::Module::Slots,
-    api::Module::Camera,
-];
-#[cfg(all(not(feature = "vision"), not(feature = "camera")))]
+#[cfg(not(feature = "vision"))]
 pub const MODULES: &[api::Module] = &[api::Module::Core, api::Module::Board, api::Module::Slots];
 
 /// The most bytes of settings a board keeps ([`SettingsStore::store`]): a user's choices as JSON.
@@ -154,6 +140,16 @@ pub(crate) fn push_ms(out: &mut alloc::string::String, us: u32) {
     let _ = write!(out, "{}.{:02}", us / 1000, (us % 1000) / 10);
 }
 
+/// `milli` thousandths as a decimal number with three digits (e.g. `-1234` -> `-1.234`), without
+/// pulling in `core::fmt::float` bloat on RV32IMC.
+#[cfg(feature = "vision")]
+pub(crate) fn push_milli(out: &mut alloc::string::String, milli: i32) {
+    use core::fmt::Write;
+    let sign = if milli < 0 { "-" } else { "" };
+    let abs = milli.unsigned_abs();
+    let _ = write!(out, "{sign}{}.{:03}", abs / 1000, abs % 1000);
+}
+
 impl Telemetry<'_> {
     /// The API's `board_fast` shape: `ts_ms`, `live`, `imu`, `scalars` (the numbers), `pipeline`.
     pub fn board_fast_json(&self, ts_ms: u64) -> alloc::string::String {
@@ -171,11 +167,11 @@ impl Telemetry<'_> {
                 push_tenths(&mut out, i32::from(pitch));
                 out.push(',');
                 push_tenths(&mut out, i32::from(yaw));
-                out.push_str("],\"euler_fused\":true");
+                out.push_str("],\"euler_fused\":true,\"rate_hz\":20");
             }
-            None => out.push_str("null,\"euler_fused\":false"),
+            None => out.push_str("null,\"euler_fused\":false,\"rate_hz\":null"),
         }
-        out.push_str(",\"rate_hz\":null},\"scalars\":{\"fps\":");
+        out.push_str("},\"scalars\":{\"fps\":");
         push_tenths(&mut out, self.fps_x10 as i32);
         for (key, us) in [
             ("avg_ms", self.avg_us),

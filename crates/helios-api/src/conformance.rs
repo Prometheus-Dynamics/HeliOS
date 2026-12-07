@@ -198,12 +198,33 @@ fn cdylib(name: &str) -> PathBuf {
 // Linked only so cargo builds its cdylib with the test; the host loads that.
 use styx_daedalus_source as _;
 
-/// The plugins a board's daedalusd loads, as their libraries.
-const PLUGINS: [&str; 2] = ["eidos_daedalus_plugin", "styx_daedalus_source"];
+/// Optional Eidos plugin path from `HELIOS_EIDOS_PLUGIN` (or beside the test binary when built locally).
+fn optional_eidos_plugin() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("HELIOS_EIDOS_PLUGIN") {
+        let p = PathBuf::from(path);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    let file = format!(
+        "{}eidos_daedalus_plugin{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    );
+    let exe = std::env::current_exe().ok()?;
+    for dir in exe.ancestors().skip(1).take(6) {
+        for cand in [dir.join(&file), dir.join("deps").join(&file)] {
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
 
 /// A Daedalus host on a socket in `dir`, as daedalusd: the board's plugins loaded, and for the
 /// test the doubling node on the CPU backend and catalog nodes.
-fn daedalus_host(dir: &Path) -> (Arc<ServiceHost>, Listener, PathBuf) {
+fn daedalus_host(dir: &Path) -> (Arc<ServiceHost>, Listener, PathBuf, bool) {
     let mut registry = Registry::new();
     registry.register_all(&[&DOUBLE_NODE]).unwrap();
     for i in 0..CATALOG_NODES {
@@ -230,15 +251,21 @@ fn daedalus_host(dir: &Path) -> (Arc<ServiceHost>, Listener, PathBuf) {
         }))
         .codecs(WireCodecs::byte_form())
         .build();
-    for name in PLUGINS {
-        let path = cdylib(name);
-        if let Err(err) = host.load_plugin(&path.to_string_lossy()) {
-            panic!("{}: {}", path.display(), err.message);
-        }
+    let styx_path = cdylib("styx_daedalus_source");
+    if let Err(err) = host.load_plugin(&styx_path.to_string_lossy()) {
+        panic!("{}: {}", styx_path.display(), err.message);
     }
+    let has_eidos = if let Some(eidos_path) = optional_eidos_plugin() {
+        if let Err(err) = host.load_plugin(&eidos_path.to_string_lossy()) {
+            panic!("{}: {}", eidos_path.display(), err.message);
+        }
+        true
+    } else {
+        false
+    };
     let sock = dir.join("daedalusd.sock");
     let listener = host.listen_unix(&sock).unwrap();
-    (host, listener, sock)
+    (host, listener, sock, has_eidos)
 }
 
 /// A graph document the host plans: the host feeds `n`, the node doubles it, the host takes `out`.
@@ -697,7 +724,7 @@ fn calibration_updates(
 #[test]
 fn every_answer_is_what_board_toml_says() {
     let dir = scratch("up");
-    let (_daedalus, _listener, sock) = daedalus_host(&dir);
+    let (_daedalus, _listener, sock, has_eidos) = daedalus_host(&dir);
     let board = TestBoard::start_with(
         "helios-conformance",
         Options {
@@ -858,12 +885,14 @@ fn every_answer_is_what_board_toml_says() {
         .filter(|id| id.starts_with("test.catalog."))
         .count();
     assert_eq!(catalog, CATALOG_NODES, "every catalog node listed");
-    for id in [
-        "test.conformance.double",
-        "styx.source",
-        "eidos:calibration.camera",
-    ] {
+    for id in ["test.conformance.double", "styx.source"] {
         assert!(listed.iter().any(|n| n == id), "{id} is listed");
+    }
+    if has_eidos {
+        assert!(
+            listed.iter().any(|n| n == "eidos:calibration.camera"),
+            "eidos:calibration.camera is listed"
+        );
     }
     assert!(
         pages > 1,
@@ -887,7 +916,9 @@ fn every_answer_is_what_board_toml_says() {
         "board.pipeline.detections",
         &bridge.call("board.pipeline.detections", json!({})),
     );
-    tag_results_go_out_one_by_one(&bridge, &camera_socket);
+    if has_eidos {
+        tag_results_go_out_one_by_one(&bridge, &camera_socket);
+    }
     answer(&bridge, "board.pipeline.stop", json!({}));
     answer(
         &bridge,
@@ -918,8 +949,11 @@ fn every_answer_is_what_board_toml_says() {
         &bridge.call("board.journal.units", json!({})),
     );
 
-    // A camera calibration on the camera stand-in, through Eidos's node.
-    calibrate(&bridge, &showing, &sock, &camera_socket);
+    // A camera calibration on the camera stand-in, through Eidos's node (when the private Eidos
+    // cdylib is available via HELIOS_EIDOS_PLUGIN or beside the test binary).
+    if has_eidos {
+        calibrate(&bridge, &showing, &sock, &camera_socket);
+    }
 
     shutdown.store(true, Ordering::Relaxed);
     camera_thread.join().unwrap();

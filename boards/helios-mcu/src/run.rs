@@ -27,7 +27,9 @@ use eidos_detectors::aruco::TrackedTagOutput;
 use crate::board::Screen;
 use crate::board::{Attitude, Board, HeapUse};
 #[cfg(feature = "camera")]
-use crate::camera::{Camera, FrameShape, frame_json, preview_bmp};
+use crate::camera::Camera;
+#[cfg(feature = "vision")]
+use crate::camera::{FrameShape, Pixels, frame_json, preview_bmp};
 #[cfg(feature = "screen")]
 use crate::dashboard::draw_chrome;
 #[cfg(all(feature = "screen", feature = "vision"))]
@@ -80,9 +82,11 @@ const NO_CAMERA: &str = "none";
 /// Kept far below OV5647's 828 us 720p@63.6 Hz vertical blanking so capture re-arm never misses VBLANK.
 #[cfg(feature = "camera")]
 const CAMERA_IDLE_US: u32 = 20;
-/// The shortest time between two previews (`board.camera.frame`), whatever the asking rate.
-#[cfg(feature = "camera")]
-const PREVIEW_MIN_US: u64 = 200_000;
+/// Fast telemetry + live IMU + detection snapshot cadence (20 Hz = 50 ms) over Orion.
+const FAST_TELEMETRY_US: u64 = 50_000;
+/// The shortest time between two previews (`board.camera.frame`), whatever the asking rate (up to 20 FPS).
+#[cfg(feature = "vision")]
+const PREVIEW_MIN_US: u64 = 50_000;
 
 /// A board's USB serial port, as the Orion link uses it.
 struct BoardPort<'a, B: Board>(&'a mut B);
@@ -243,6 +247,8 @@ struct Pipeline {
     /// The camera the pipeline runs on, when the board has one that came up.
     #[cfg(feature = "camera")]
     feed: Option<CameraFeed>,
+    /// When the last `board.camera.frame` preview was made (hardware or virtual camera).
+    preview_us: Option<u64>,
 }
 
 /// The camera module's state: the camera, the frame the loop holds, and what was done with it.
@@ -254,8 +260,6 @@ struct CameraFeed {
     frame: Option<&'static mut [u8]>,
     /// The pipeline's report on it, given again by a pass that found no new frame.
     last: LiveStepReport,
-    /// When the last preview was made.
-    preview_us: Option<u64>,
 }
 
 /// The loop's state between two frames.
@@ -291,6 +295,7 @@ pub struct Core<B: Board, E: Executor> {
     last_frame_start_us: u64,
     /// A redraw a button asked for on a pass with no new camera frame.
     redraw_pending: bool,
+    last_fast_us: u64,
     last_log_us: u64,
     log_seq: u32,
     frame_count: u32,
@@ -412,7 +417,6 @@ impl<B: Board, E: Executor> Core<B, E> {
             camera,
             frame: None,
             last: LiveStepReport::default(),
-            preview_us: None,
         });
         #[cfg(feature = "camera")]
         let camera = feed.as_ref().map_or(vision.camera, |f| f.camera.name());
@@ -432,6 +436,7 @@ impl<B: Board, E: Executor> Core<B, E> {
             camera,
             #[cfg(feature = "camera")]
             feed,
+            preview_us: None,
         };
         #[cfg(feature = "vision")]
         serve_link_at_boot(&mut link, &mut board, &clock);
@@ -493,6 +498,7 @@ impl<B: Board, E: Executor> Core<B, E> {
             boot_us,
             last_frame_start_us: boot_us,
             redraw_pending: false,
+            last_fast_us: boot_us,
             last_log_us: boot_us,
             log_seq: 0,
             frame_count: 0,
@@ -730,13 +736,19 @@ impl<B: Board, E: Executor> Core<B, E> {
             self.board.delay_us(CAMERA_IDLE_US);
             clock.now_us()
         };
-        #[cfg(feature = "camera")]
+        #[cfg(feature = "vision")]
         self.pipeline.refresh_preview(&mut self.link, frame_end_us);
 
-        if frame_end_us.saturating_sub(self.last_log_us) >= 1_000_000 {
+        let slow_due = frame_end_us.saturating_sub(self.last_log_us) >= 1_000_000;
+        let fast_due =
+            slow_due || frame_end_us.saturating_sub(self.last_fast_us) >= FAST_TELEMETRY_US;
+        if slow_due {
             self.last_log_us = frame_end_us;
-            self.log_seq = self.log_seq.wrapping_add(1);
             self.soc_temp_c_x10 = self.board.soc_temp_c_x10();
+        }
+        if fast_due {
+            self.last_fast_us = frame_end_us;
+            self.log_seq = self.log_seq.wrapping_add(1);
             let sram = B::heap();
             let psram = B::psram_heap();
             let heap = all_heap::<B>();
@@ -789,12 +801,21 @@ impl<B: Board, E: Executor> Core<B, E> {
             };
             self.link
                 .set_telemetry(tel.board_fast_json(frame_end_us / 1000), tel.readings());
-            self.publish_hardware_and_pipeline(frame_end_us);
+            self.publish_pipeline_snapshot(frame_end_us);
+            if slow_due {
+                self.publish_hardware_snapshot(frame_end_us);
+            }
         }
     }
 
-    /// Refreshes the cached `board.hardware` array and `board.pipeline.*` snapshot (at boot and 1 Hz).
+    /// Refreshes both `board.hardware` and `board.pipeline.*` snapshots (at boot and on pipeline cmds).
     fn publish_hardware_and_pipeline(&mut self, now_us: u64) {
+        self.publish_hardware_snapshot(now_us);
+        self.publish_pipeline_snapshot(now_us);
+    }
+
+    /// Refreshes the cached `board.hardware` array (at boot and 1 Hz).
+    fn publish_hardware_snapshot(&mut self, now_us: u64) {
         if !B::HARDWARE.is_empty() {
             let sram = B::heap();
             let psram = B::psram_heap();
@@ -932,9 +953,13 @@ impl<B: Board, E: Executor> Core<B, E> {
             out.push(']');
             self.link.set_hardware_array_json(out);
         }
+    }
 
+    /// Refreshes the cached `board.pipeline.*` snapshot (at 20 Hz so live detections + 3D poses stay fresh).
+    fn publish_pipeline_snapshot(&mut self, _now_us: u64) {
         #[cfg(feature = "vision")]
         {
+            let now_us = _now_us;
             let (fw, fh) = self.pipeline.live_size();
             let fam = match self.pipeline.proto.cfg.family {
                 crate::node_proto::TagFamily::April16h5 => "apriltag_16h5",
@@ -1200,25 +1225,42 @@ impl Pipeline {
     }
 
     /// A new preview for `board.camera.frame` when it was asked since the last one, at most every
-    /// [`PREVIEW_MIN_US`]: the newest frame's luma at `80x60`, as a 4-bit grey BMP.
-    #[cfg(feature = "camera")]
+    /// [`PREVIEW_MIN_US`]: the newest frame's luma at `80x60`, as a 4-bit grey BMP. Serves the live
+    /// hardware camera when attached, else the live virtual camera scene so every vision MCU streams.
     fn refresh_preview(&mut self, link: &mut OrionLink, now_us: u64) {
-        let Some(feed) = self.feed.as_mut() else {
-            return;
-        };
-        let Some(frame) = feed.frame.as_deref() else {
-            return;
-        };
-        if feed
+        if self
             .preview_us
             .is_some_and(|at| now_us.saturating_sub(at) < PREVIEW_MIN_US)
-            || !link.calls.take_camera_frame_ask()
         {
             return;
         }
-        feed.preview_us = Some(now_us);
-        // The graph's scratch is free between two frames.
-        feed.shape.luma_80x60(frame, self.graph_scratch);
+        #[cfg(feature = "camera")]
+        if let Some(feed) = self.feed.as_ref() {
+            let Some(frame) = feed.frame.as_deref() else {
+                return;
+            };
+            if !link.calls.take_camera_frame_ask() {
+                return;
+            }
+            self.preview_us = Some(now_us);
+            // The graph's scratch is free between two frames.
+            feed.shape.luma_80x60(frame, self.graph_scratch);
+            let bmp = preview_bmp(self.graph_scratch);
+            link.calls.set_camera_frame(frame_json(&bmp, now_us / 1000));
+            return;
+        }
+        let scene_bytes = self.live_w.saturating_mul(self.live_h);
+        if scene_bytes == 0 || self.scene.len() < scene_bytes || !link.calls.take_camera_frame_ask()
+        {
+            return;
+        }
+        self.preview_us = Some(now_us);
+        let shape = FrameShape {
+            pixels: Pixels::R8,
+            width: self.live_w,
+            height: self.live_h,
+        };
+        shape.luma_80x60(&self.scene[..scene_bytes], self.graph_scratch);
         let bmp = preview_bmp(self.graph_scratch);
         link.calls.set_camera_frame(frame_json(&bmp, now_us / 1000));
     }
