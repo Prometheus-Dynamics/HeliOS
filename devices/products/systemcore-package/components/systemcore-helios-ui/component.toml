@@ -9,7 +9,7 @@ path = "../../../../components/helios-ui/make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "1f96b1d387b6505e00fccf4156e4e0c9249166c4"  # Atlas dev: 13 real 3D/UI WebP renders + lightbox + 5-domain scalable Docs + full PDLib SDK API Reference (2026-12-07); before: 033c2761
+ref = "c197e2cf2f2e37fd64c9176ff43a62deeafe714b"  # Atlas dev: clean SystemCore CAD, collapsible Sidebar, 62-page single-tree Docs w/ syntax highlighting & annotated Raze port renders (2026-12-07); before: 1f96b1d3
 subdir = "apps/desktop"
 
 [sources.root]
