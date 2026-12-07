@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "c197e2cf2f2e37fd64c9176ff43a62deeafe714b"  # Atlas dev: clean SystemCore CAD, collapsible Sidebar, 62-page single-tree Docs w/ syntax highlighting & annotated Raze port renders (2026-12-07); before: 1f96b1d3
+ref = "2d150838aeb00965fc4b0c021b8ec895e611992b"  # Atlas dev: dedicated Depth & 3D Map tab + optional Localization environment & Camera POV (2026-12-07); before: c197e2cf
 subdir = "apps/desktop"
 
 [sources.root]

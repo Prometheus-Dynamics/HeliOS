@@ -6,6 +6,7 @@ mod calibration;
 mod conformance;
 mod describe;
 mod journal;
+mod models;
 mod orion_api;
 mod orion_bridge;
 mod pipeline_bridge;
@@ -207,8 +208,13 @@ fn handle_connection(
     };
     let header_str = String::from_utf8_lossy(hdr_bytes).into_owned();
     let content_len = parse_content_length(&header_str);
+    let max_body = if is_model_upload_request(&header_str) {
+        models::MAX_MODEL_BYTES
+    } else {
+        MAX_BODY_BYTES
+    };
 
-    if content_len > MAX_BODY_BYTES {
+    if content_len > max_body {
         let resp = Response::json(
             413,
             "Payload Too Large",
@@ -546,6 +552,10 @@ fn dispatch_request(
         return (Response::json(200, "OK", reply.to_string()), true);
     }
 
+    if path == "/api/models" || path.starts_with("/api/models/") {
+        return handle_models_request(method, path, body);
+    }
+
     let include_body = match method {
         "GET" => true,
         "HEAD" => false,
@@ -577,6 +587,77 @@ fn dispatch_request(
     }
 
     (route_path(path, web_dir, bridge.is_some()), include_body)
+}
+
+fn is_model_upload_request(raw_headers: &str) -> bool {
+    let Some(first_line) = raw_headers.lines().next() else {
+        return false;
+    };
+    let mut parts = first_line.split_whitespace();
+    let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
+        return false;
+    };
+    let path = target.split_once('?').map_or(target, |(p, _)| p);
+    matches!(method, "PUT" | "POST") && path.starts_with("/api/models/")
+}
+
+fn handle_models_request(method: &str, path: &str, body: &[u8]) -> (Response, bool) {
+    let dir = models::models_dir();
+    if path == "/api/models" {
+        return match method {
+            "GET" => (
+                Response::json(200, "OK", models::list_models(&dir).to_string()),
+                true,
+            ),
+            "HEAD" => (
+                Response::json(200, "OK", models::list_models(&dir).to_string()),
+                false,
+            ),
+            _ => {
+                let mut resp = Response::json(
+                    405,
+                    "Method Not Allowed",
+                    r#"{"error":"method_not_allowed"}"#.to_owned(),
+                );
+                resp.allow = Some("GET, HEAD");
+                (resp, true)
+            }
+        };
+    }
+    let raw_name = path.trim_start_matches("/api/models/");
+    let decoded = percent_decode(raw_name);
+    let result = match method {
+        "PUT" | "POST" => models::save_model(&dir, &decoded, body),
+        "DELETE" => models::delete_model(&dir, &decoded),
+        _ => {
+            let mut resp = Response::json(
+                405,
+                "Method Not Allowed",
+                r#"{"error":"method_not_allowed"}"#.to_owned(),
+            );
+            resp.allow = Some("PUT, POST, DELETE");
+            return (resp, true);
+        }
+    };
+    match result {
+        Ok(val) => (Response::json(200, "OK", val.to_string()), true),
+        Err((code, msg)) => {
+            let reason = match code {
+                400 => "Bad Request",
+                404 => "Not Found",
+                413 => "Payload Too Large",
+                _ => "Internal Server Error",
+            };
+            (
+                Response::json(
+                    code,
+                    reason,
+                    serde_json::json!({ "ok": false, "error": msg }).to_string(),
+                ),
+                true,
+            )
+        }
+    }
 }
 
 fn parse_after_query(query: Option<&str>) -> u64 {

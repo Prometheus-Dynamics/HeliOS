@@ -14,7 +14,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:a98ba04b0efc37e90e284e891924033dfb27a9a74dffe5d74997022fce0d4f73"
+digest = "sha256:1f2b22744a7ac03c12fac2ea7da52d8ea61060b3df363317431bc69afe7cac0b"
 
 [source."systemcore-helios-api.toolchain.cargo"]
 kind = "download"
@@ -39,8 +39,8 @@ digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc
 [source."systemcore-helios-ui.atlas"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "c197e2cf2f2e37fd64c9176ff43a62deeafe714b"
-commit = "c197e2cf2f2e37fd64c9176ff43a62deeafe714b"
+ref = "2d150838aeb00965fc4b0c021b8ec895e611992b"
+commit = "2d150838aeb00965fc4b0c021b8ec895e611992b"
 
 [source."systemcore-helios-ui.make"]
 kind = "tree"
@@ -49,7 +49,7 @@ digest = "sha256:db9d4930a59703efd0e83be4333d698790ee00a2c08587e29f0ed611ccbc5da
 
 [source."systemcore-helios-ui.prefetch"]
 kind = "fixed"
-inputs = "sha256:ba764f54d410ff6d7a1520aa71998e0128fa85a06c3a387581713baf8556a945"
+inputs = "sha256:81348eb746e5f66e96268a83b4f397755362371078818fbb1b0e55872651a1a5"
 digest = "sha256:d065030e9f136e313f99718f79857dad27947a61428e031978f04d37682089ca"
 
 [source."systemcore-helios-ui.root"]

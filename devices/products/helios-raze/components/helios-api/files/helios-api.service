@@ -17,6 +17,8 @@ SupplementaryGroups=appdata orion styx daedalusd systemd-journal apprestart
 Environment=HELIOS_BIND=0.0.0.0:5800
 # The UI settings are kept in /data/helios/settings.json (made by tmpfiles, 00-helios-api.conf).
 ReadWritePaths=-/data/helios
+# Uploaded AI models (.tflite / .onnx / labels) read by daedalusd / eidos-ml (00-helios-api.conf).
+ReadWritePaths=-/data/models
 # Saved camera calibrations (calibration.save), root:appdata 2770 (raze-base-files).
 ReadWritePaths=-/data/calibrations
 # board.software.restart writes /run/raze-apps/restart (raze-apps-restart.path).
