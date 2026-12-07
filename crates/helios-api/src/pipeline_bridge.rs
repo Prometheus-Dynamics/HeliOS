@@ -33,6 +33,7 @@ use serde_json::{Value, json};
 pub(crate) const STYX_CAMERA_DIR: &str = "/run/styx/cameras";
 const DEFAULT_GRAPH_NAME: &str = "apriltag-live";
 const MAPPING_3D_GRAPH_NAME: &str = "mapping-3d-live";
+const MONO_DEPTH_GRAPH_NAME: &str = "mono-depth-live";
 const STEREO_DEPTH_GRAPH_NAME: &str = "stereo-depth-live";
 /// How long the result watcher waits for the next result before it looks again at which run is
 /// active (a deploy or a stop changes it).
@@ -355,6 +356,9 @@ impl PipelineBridge {
                 ext_lit,
                 fuse_sensors,
             )?,
+            MONO_DEPTH_GRAPH_NAME => {
+                build_mono_depth_graph_json(socket, tag_size_m, cam_lit, ext_lit)?
+            }
             STEREO_DEPTH_GRAPH_NAME => {
                 let (left_sock, right_sock) = discover_styx_stereo_sockets(socket)?;
                 build_stereo_depth_graph_json(&left_sock, &right_sock, cam_lit)?
@@ -466,6 +470,7 @@ impl PipelineBridge {
         for preset in [
             DEFAULT_GRAPH_NAME,
             MAPPING_3D_GRAPH_NAME,
+            MONO_DEPTH_GRAPH_NAME,
             STEREO_DEPTH_GRAPH_NAME,
         ] {
             if !graphs.iter().any(|g| g.as_str() == Some(preset)) {
@@ -1580,6 +1585,90 @@ pub fn build_mapping_3d_graph_json_with_sensors(
         .map_err(|e| format!("failed to serialize mapping-3d graph: {e}"))
 }
 
+/// Single-camera monocular keyframe depth & 3D SLAM graph (`mono-depth-live`):
+/// `styx.source -> eidos:mapping.live_map -> eidos:dense.map -> eidos:export.depth_json`
+/// plus `eidos:export.map_json -> host:map_json` (no stereo pair required; sweeps depth over keyframes).
+pub fn build_mono_depth_graph_json(
+    socket: &str,
+    tag_size_m: f64,
+    camera: Lit,
+    extrinsics: Option<Lit>,
+) -> Result<String, String> {
+    let mut host = NodeDoc::new("host");
+    host.kind = NodeKindDoc::HostBridge;
+    host.port_types
+        .insert("map_json".to_owned(), "string".to_owned());
+    host.port_types
+        .insert("depth_json".to_owned(), "string".to_owned());
+
+    let mut source = NodeDoc::new("styx.source");
+    source.label = Some("Camera Input".to_owned());
+    source
+        .consts
+        .insert("socket".to_owned(), Lit::Str(socket.to_owned()));
+    source.consts.insert("latest".to_owned(), Lit::Bool(true));
+    source.consts.insert("wait_ms".to_owned(), Lit::Int(16));
+
+    let known_tags = default_known_tags_lit(tag_size_m);
+    let rig_ext = extrinsics.unwrap_or_else(default_flu_extrinsics_lit);
+
+    let mut mapper = NodeDoc::new("eidos:mapping.live_map");
+    mapper.label = Some("Live 3D Mapper".to_owned());
+    mapper
+        .consts
+        .insert("calibration".to_owned(), camera.clone());
+    mapper.consts.insert("extrinsics".to_owned(), rig_ext);
+    mapper.consts.insert("layout".to_owned(), known_tags);
+
+    let mut dense = NodeDoc::new("eidos:dense.map");
+    dense.label = Some("Monocular Keyframe Depth".to_owned());
+    dense
+        .consts
+        .insert("calibration".to_owned(), camera.clone());
+
+    let mut map_export = NodeDoc::new("eidos:export.map_json");
+    map_export.label = Some("3D Map JSON".to_owned());
+
+    let mut depth_export = NodeDoc::new("eidos:export.depth_json");
+    depth_export.label = Some("Depth Cloud JSON".to_owned());
+    depth_export.consts.insert("camera".to_owned(), camera);
+
+    let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
+        from: PortRefDoc {
+            node: from_node,
+            port: from_port.to_owned(),
+        },
+        to: PortRefDoc {
+            node: to_node,
+            port: to_port.to_owned(),
+        },
+        policy: EdgePolicyDoc::LatestOnly,
+    };
+
+    // 0: host, 1: source, 2: mapper, 3: dense, 4: map_export, 5: depth_export
+    let edges = vec![
+        edge(1, "frame", 2, "frame"),
+        edge(1, "frame", 3, "frame"),
+        edge(2, "pose", 3, "pose"),
+        edge(2, "pose", 4, "pose"),
+        edge(2, "snapshot", 4, "snapshot"),
+        edge(2, "delta", 4, "delta"),
+        edge(2, "pose", 5, "pose"),
+        edge(3, "depth", 5, "depth"),
+        edge(4, "json", 0, "map_json"),
+        edge(5, "json", 0, "depth_json"),
+    ];
+
+    let body = GraphBody {
+        nodes: vec![host, source, mapper, dense, map_export, depth_export],
+        edges,
+        groups: Vec::new(),
+    };
+    GraphDoc::new(body)
+        .to_json()
+        .map_err(|e| format!("failed to serialize mono-depth graph: {e}"))
+}
+
 /// Dual-camera timestamp-paired stereo vision & depth graph (`stereo-depth-live`):
 /// `styx.stereo_source -> eidos:depth.stereo -> eidos:export.depth_json -> host:depth_json`.
 pub fn build_stereo_depth_graph_json(
@@ -1786,6 +1875,19 @@ mod tests {
             fused_map_doc.graph.nodes[11].id,
             "eidos:localization.imu_fuse"
         );
+
+        let mono_json = build_mono_depth_graph_json(
+            "/run/styx/cameras/cam0.isp1.sock",
+            0.1651,
+            default_camera_lit("/run/styx/cameras/cam0.isp1.sock"),
+            None,
+        )
+        .expect("mono-depth graph json");
+        let mono_doc = GraphDoc::parse(&mono_json).expect("valid mono-depth GraphDoc");
+        assert_eq!(mono_doc.graph.nodes.len(), 6);
+        assert_eq!(mono_doc.graph.nodes[2].id, "eidos:mapping.live_map");
+        assert_eq!(mono_doc.graph.nodes[3].id, "eidos:dense.map");
+        assert_eq!(mono_doc.graph.nodes[5].id, "eidos:export.depth_json");
     }
 
     #[test]

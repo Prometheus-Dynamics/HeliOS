@@ -6,7 +6,7 @@ description = "Styx recording CLI (styx-record)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "d6c1118079d2caf0e4f35fb983150df35fd201aa"  # Styx next, round 12 (coordinator, 2026-12-05); before: f515855b
+ref = "5d8bbc04732f289254e060ea14b07097b6029ee7"  # Styx next, round 12 (coordinator, 2026-12-05); before: f515855b
 
 [sources.toolchain]
 rust = "1.100.1"

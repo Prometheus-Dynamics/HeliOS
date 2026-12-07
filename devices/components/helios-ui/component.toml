@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "c068befdb9118622dfcef104b6be2218de183fb1"  # Atlas next (coordinator, 2026-12-04)
+ref = "40d720fee4c3a0198739261ec5fd7a920c1e71b7"  # Atlas next (coordinator, 2026-12-04)
 subdir = "apps/desktop"
 
 [sources.root]
