@@ -1,6 +1,5 @@
 //! Non-blocking background feeds for NT4 (Limelight / PhotonVision) and Orion (peer HeliOS/Raze/SystemCore).
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -324,6 +323,15 @@ fn parse_orion_address(raw: &str) -> Address {
     })
 }
 
+fn drain_orion(orion: &Orion, max: usize) -> Result<(), orion::Error> {
+    for _ in 0..max {
+        if !orion.pump(Duration::ZERO)? {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn run_orion_pose_worker(
     address: String,
     topic: String,
@@ -363,9 +371,18 @@ fn run_orion_pose_worker(
 
         let mut last_sample_seq: Option<u64> = None;
         while !stop.load(Ordering::Relaxed) {
-            if orion.pump(Duration::from_millis(20)).is_err() {
-                shared.lock().unwrap_or_else(|e| e.into_inner()).connected = false;
-                break;
+            match orion.pump(Duration::from_millis(20)) {
+                Ok(true) => {
+                    if drain_orion(&orion, 64).is_err() {
+                        shared.lock().unwrap_or_else(|e| e.into_inner()).connected = false;
+                        break;
+                    }
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    shared.lock().unwrap_or_else(|e| e.into_inner()).connected = false;
+                    break;
+                }
             }
             if let Some(sample) = sub.latest(FieldId(0))
                 && last_sample_seq != Some(sample.seq)
@@ -454,26 +471,18 @@ impl Drop for OrionImuFeed {
     }
 }
 
-fn read_numeric_fields(sub: &mut Subscriber) -> (u64, BTreeMap<String, f64>) {
-    let declared: Vec<(String, FieldType)> = sub.with_declaration(|decl| {
-        decl.and_then(|bytes| Declare::decode(bytes).ok())
-            .map(|d| {
-                d.fields
-                    .iter()
-                    .flatten()
-                    .map(|f| (f.name.to_owned(), f.ty))
-                    .collect()
-            })
-            .unwrap_or_default()
-    });
-    let mut newest_ns = 0_u64;
-    let mut vals = BTreeMap::new();
-    for (idx, (name, ty)) in declared.into_iter().enumerate() {
-        let Some(sample) = sub.latest(FieldId(idx as u16)) else {
-            continue;
-        };
-        newest_ns = newest_ns.max(sample.time.as_nanos());
-        let num = match ty {
+#[derive(Clone, Copy)]
+struct NumericSlot {
+    id: FieldId,
+    ty: FieldType,
+}
+
+impl NumericSlot {
+    #[inline]
+    fn read(self, sub: &mut Subscriber, newest_ns: &mut u64, any: &mut bool) -> Option<f64> {
+        let sample = sub.latest(self.id)?;
+        *newest_ns = (*newest_ns).max(sample.time.as_nanos());
+        let num = match self.ty {
             FieldType::Float => sample.payload.try_into().ok().map(f64::from_le_bytes),
             FieldType::Int => sample
                 .payload
@@ -481,14 +490,247 @@ fn read_numeric_fields(sub: &mut Subscriber) -> (u64, BTreeMap<String, f64>) {
                 .ok()
                 .map(|b| i64::from_le_bytes(b) as f64),
             _ => None,
-        };
-        if let Some(v) = num
-            && v.is_finite()
-        {
-            vals.insert(name.to_ascii_lowercase(), v);
+        }?;
+        if num.is_finite() {
+            *any = true;
+            Some(num)
+        } else {
+            None
         }
     }
-    (newest_ns, vals)
+}
+
+#[derive(Default)]
+struct ImuFieldMap {
+    resolved: bool,
+    ax: Option<NumericSlot>,
+    ay: Option<NumericSlot>,
+    az: Option<NumericSlot>,
+    gx: Option<NumericSlot>,
+    gy: Option<NumericSlot>,
+    gz: Option<NumericSlot>,
+    temp_c: Option<NumericSlot>,
+}
+
+impl ImuFieldMap {
+    fn resolve(&mut self, sub: &mut Subscriber) {
+        if self.resolved {
+            return;
+        }
+        let ok = sub.with_declaration(|decl| {
+            let Some(parsed) = decl.and_then(|bytes| Declare::decode(bytes).ok()) else {
+                return false;
+            };
+            let matches_any =
+                |name: &str, keys: &[&str]| keys.iter().any(|k| name.eq_ignore_ascii_case(k));
+            for (idx, field) in parsed.fields.iter().flatten().enumerate() {
+                if !matches!(field.ty, FieldType::Float | FieldType::Int) {
+                    continue;
+                }
+                let slot = NumericSlot {
+                    id: FieldId(idx as u16),
+                    ty: field.ty,
+                };
+                if self.ax.is_none()
+                    && matches_any(field.name, &["acceleration.x", "accel_x", "accel.x", "ax"])
+                {
+                    self.ax = Some(slot);
+                } else if self.ay.is_none()
+                    && matches_any(field.name, &["acceleration.y", "accel_y", "accel.y", "ay"])
+                {
+                    self.ay = Some(slot);
+                } else if self.az.is_none()
+                    && matches_any(field.name, &["acceleration.z", "accel_z", "accel.z", "az"])
+                {
+                    self.az = Some(slot);
+                } else if self.gx.is_none()
+                    && matches_any(field.name, &["angular_rate.x", "gyro_x", "gyro.x", "gx"])
+                {
+                    self.gx = Some(slot);
+                } else if self.gy.is_none()
+                    && matches_any(field.name, &["angular_rate.y", "gyro_y", "gyro.y", "gy"])
+                {
+                    self.gy = Some(slot);
+                } else if self.gz.is_none()
+                    && matches_any(field.name, &["angular_rate.z", "gyro_z", "gyro.z", "gz"])
+                {
+                    self.gz = Some(slot);
+                } else if self.temp_c.is_none()
+                    && matches_any(field.name, &["temperature", "temp_c", "die_temp"])
+                {
+                    self.temp_c = Some(slot);
+                }
+            }
+            true
+        });
+        if ok {
+            self.resolved = true;
+        }
+    }
+
+    fn read(&mut self, sub: &mut Subscriber) -> Option<(u64, ImuSample)> {
+        self.resolve(sub);
+        if !self.resolved {
+            return None;
+        }
+        let mut ts = 0_u64;
+        let mut any = false;
+        let ax = self
+            .ax
+            .and_then(|s| s.read(sub, &mut ts, &mut any))
+            .unwrap_or(0.0);
+        let ay = self
+            .ay
+            .and_then(|s| s.read(sub, &mut ts, &mut any))
+            .unwrap_or(0.0);
+        let az = self
+            .az
+            .and_then(|s| s.read(sub, &mut ts, &mut any))
+            .unwrap_or(0.0);
+        let gx = self
+            .gx
+            .and_then(|s| s.read(sub, &mut ts, &mut any))
+            .unwrap_or(0.0);
+        let gy = self
+            .gy
+            .and_then(|s| s.read(sub, &mut ts, &mut any))
+            .unwrap_or(0.0);
+        let gz = self
+            .gz
+            .and_then(|s| s.read(sub, &mut ts, &mut any))
+            .unwrap_or(0.0);
+        let temp_c = self
+            .temp_c
+            .and_then(|s| s.read(sub, &mut ts, &mut any))
+            .unwrap_or(0.0);
+        if !any {
+            return None;
+        }
+        Some((
+            ts,
+            ImuSample {
+                timestamp_ns: if ts > 0 { ts } else { now_ns() },
+                ax,
+                ay,
+                az,
+                gx,
+                gy,
+                gz,
+                temp_c,
+                valid: true,
+            },
+        ))
+    }
+}
+
+#[derive(Default)]
+struct OriFieldMap {
+    resolved: bool,
+    roll: Option<NumericSlot>,
+    pitch: Option<NumericSlot>,
+    yaw: Option<NumericSlot>,
+    qw: Option<NumericSlot>,
+    qx: Option<NumericSlot>,
+    qy: Option<NumericSlot>,
+    qz: Option<NumericSlot>,
+}
+
+impl OriFieldMap {
+    fn resolve(&mut self, sub: &mut Subscriber) {
+        if self.resolved {
+            return;
+        }
+        let ok = sub.with_declaration(|decl| {
+            let Some(parsed) = decl.and_then(|bytes| Declare::decode(bytes).ok()) else {
+                return false;
+            };
+            let matches_any =
+                |name: &str, keys: &[&str]| keys.iter().any(|k| name.eq_ignore_ascii_case(k));
+            for (idx, field) in parsed.fields.iter().flatten().enumerate() {
+                if !matches!(field.ty, FieldType::Float | FieldType::Int) {
+                    continue;
+                }
+                let slot = NumericSlot {
+                    id: FieldId(idx as u16),
+                    ty: field.ty,
+                };
+                if self.roll.is_none() && matches_any(field.name, &["roll", "roll_rad"]) {
+                    self.roll = Some(slot);
+                } else if self.pitch.is_none() && matches_any(field.name, &["pitch", "pitch_rad"]) {
+                    self.pitch = Some(slot);
+                } else if self.yaw.is_none() && matches_any(field.name, &["yaw", "yaw_rad"]) {
+                    self.yaw = Some(slot);
+                } else if self.qw.is_none()
+                    && matches_any(field.name, &["quaternion.w", "qw", "orientation.w"])
+                {
+                    self.qw = Some(slot);
+                } else if self.qx.is_none()
+                    && matches_any(field.name, &["quaternion.x", "qx", "orientation.x"])
+                {
+                    self.qx = Some(slot);
+                } else if self.qy.is_none()
+                    && matches_any(field.name, &["quaternion.y", "qy", "orientation.y"])
+                {
+                    self.qy = Some(slot);
+                } else if self.qz.is_none()
+                    && matches_any(field.name, &["quaternion.z", "qz", "orientation.z"])
+                {
+                    self.qz = Some(slot);
+                }
+            }
+            true
+        });
+        if ok {
+            self.resolved = true;
+        }
+    }
+
+    fn read(&mut self, sub: &mut Subscriber) -> Option<(u64, OrientationSample)> {
+        self.resolve(sub);
+        if !self.resolved {
+            return None;
+        }
+        let mut ts = 0_u64;
+        let mut any = false;
+        let roll = self
+            .roll
+            .and_then(|s| s.read(sub, &mut ts, &mut any))
+            .unwrap_or(0.0);
+        let pitch = self
+            .pitch
+            .and_then(|s| s.read(sub, &mut ts, &mut any))
+            .unwrap_or(0.0);
+        let yaw = self
+            .yaw
+            .and_then(|s| s.read(sub, &mut ts, &mut any))
+            .unwrap_or(0.0);
+        let (qw, qx, qy, qz) = match (
+            self.qw.and_then(|s| s.read(sub, &mut ts, &mut any)),
+            self.qx.and_then(|s| s.read(sub, &mut ts, &mut any)),
+            self.qy.and_then(|s| s.read(sub, &mut ts, &mut any)),
+            self.qz.and_then(|s| s.read(sub, &mut ts, &mut any)),
+        ) {
+            (Some(w), Some(x), Some(y), Some(z)) => (w, x, y, z),
+            _ => euler_to_quat(roll, pitch, yaw),
+        };
+        if !any {
+            return None;
+        }
+        Some((
+            ts,
+            OrientationSample {
+                timestamp_ns: if ts > 0 { ts } else { now_ns() },
+                qw,
+                qx,
+                qy,
+                qz,
+                roll,
+                pitch,
+                yaw,
+                valid: true,
+            },
+        ))
+    }
 }
 
 fn run_orion_imu_worker(
@@ -536,66 +778,44 @@ fn run_orion_imu_worker(
         };
         shared.lock().unwrap_or_else(|e| e.into_inner()).connected = true;
 
+        let mut imu_map = ImuFieldMap::default();
+        let mut ori_map = OriFieldMap::default();
+        let mut last_imu_ts = 0_u64;
+        let mut last_ori_ts = 0_u64;
+        let mut need_initial_read = true;
+
         while !stop.load(Ordering::Relaxed) {
-            if orion.pump(Duration::from_millis(10)).is_err() {
-                shared.lock().unwrap_or_else(|e| e.into_inner()).connected = false;
-                break;
-            }
-            let mut next_imu = None;
-            if let Some(sub) = imu_sub.as_mut() {
-                let (ts, map) = read_numeric_fields(sub);
-                if !map.is_empty() {
-                    let pick = |keys: &[&str]| keys.iter().find_map(|k| map.get(*k).copied());
-                    let ax = pick(&["acceleration.x", "accel_x", "accel.x", "ax"]).unwrap_or(0.0);
-                    let ay = pick(&["acceleration.y", "accel_y", "accel.y", "ay"]).unwrap_or(0.0);
-                    let az = pick(&["acceleration.z", "accel_z", "accel.z", "az"]).unwrap_or(0.0);
-                    let gx = pick(&["angular_rate.x", "gyro_x", "gyro.x", "gx"]).unwrap_or(0.0);
-                    let gy = pick(&["angular_rate.y", "gyro_y", "gyro.y", "gy"]).unwrap_or(0.0);
-                    let gz = pick(&["angular_rate.z", "gyro_z", "gyro.z", "gz"]).unwrap_or(0.0);
-                    let temp_c = pick(&["temperature", "temp_c", "die_temp"]).unwrap_or(0.0);
-                    next_imu = Some(ImuSample {
-                        timestamp_ns: if ts > 0 { ts } else { now_ns() },
-                        ax,
-                        ay,
-                        az,
-                        gx,
-                        gy,
-                        gz,
-                        temp_c,
-                        valid: true,
-                    });
+            match orion.pump(Duration::from_millis(10)) {
+                Ok(true) => {
+                    if drain_orion(&orion, 64).is_err() {
+                        shared.lock().unwrap_or_else(|e| e.into_inner()).connected = false;
+                        break;
+                    }
+                }
+                Ok(false) if !need_initial_read => continue,
+                Ok(false) => {}
+                Err(_) => {
+                    shared.lock().unwrap_or_else(|e| e.into_inner()).connected = false;
+                    break;
                 }
             }
-            let mut next_ori = None;
-            if let Some(sub) = ori_sub.as_mut() {
-                let (ts, map) = read_numeric_fields(sub);
-                if !map.is_empty() {
-                    let pick = |keys: &[&str]| keys.iter().find_map(|k| map.get(*k).copied());
-                    let roll = pick(&["roll", "roll_rad"]).unwrap_or(0.0);
-                    let pitch = pick(&["pitch", "pitch_rad"]).unwrap_or(0.0);
-                    let yaw = pick(&["yaw", "yaw_rad"]).unwrap_or(0.0);
-                    let (qw, qx, qy, qz) = match (
-                        pick(&["quaternion.w", "qw", "orientation.w"]),
-                        pick(&["quaternion.x", "qx", "orientation.x"]),
-                        pick(&["quaternion.y", "qy", "orientation.y"]),
-                        pick(&["quaternion.z", "qz", "orientation.z"]),
-                    ) {
-                        (Some(w), Some(x), Some(y), Some(z)) => (w, x, y, z),
-                        _ => euler_to_quat(roll, pitch, yaw),
-                    };
-                    next_ori = Some(OrientationSample {
-                        timestamp_ns: if ts > 0 { ts } else { now_ns() },
-                        qw,
-                        qx,
-                        qy,
-                        qz,
-                        roll,
-                        pitch,
-                        yaw,
-                        valid: true,
-                    });
+            need_initial_read = false;
+            let next_imu = imu_sub.as_mut().and_then(|sub| {
+                let (ts, sample) = imu_map.read(sub)?;
+                if ts > 0 && ts == last_imu_ts {
+                    return None;
                 }
-            }
+                last_imu_ts = ts;
+                Some(sample)
+            });
+            let next_ori = ori_sub.as_mut().and_then(|sub| {
+                let (ts, sample) = ori_map.read(sub)?;
+                if ts > 0 && ts == last_ori_ts {
+                    return None;
+                }
+                last_ori_ts = ts;
+                Some(sample)
+            });
             if next_imu.is_some() || next_ori.is_some() {
                 let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
                 guard.connected = true;

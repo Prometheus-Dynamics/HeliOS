@@ -54,7 +54,7 @@ const TOPICS: [(&str, u32, u32); 7] = [
     ("board", 512 * 1024, 2),
     ("settings", 64 * 1024, 2),
     ("jobs", 256 * 1024, 2),
-    ("detections", 64 * 1024, 8),
+    ("detections", 512 * 1024, 8),
     ("calibration", 256 * 1024, 8),
     ("outputs", 64 * 1024, 16),
 ];
@@ -203,6 +203,8 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
 
     let (done_tx, done_rx) = mpsc::channel::<(u64, Result<Value, String>)>();
     let mut too_large = [false; TOPICS.len()];
+    let mut ordered: Vec<(usize, Update)> = Vec::with_capacity(16);
+    let mut encode_buf: Vec<u8> = Vec::with_capacity(8 * 1024);
     // Every topic's data now, then what changes after it.
     let (mut seen, mut pending) = served.current();
     loop {
@@ -254,12 +256,17 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
 
         let (last, updates) = served.updates_since(seen);
         seen = last;
-        pending.extend(updates);
+        if !updates.is_empty() {
+            pending.extend(updates);
+        }
+        if pending.is_empty() {
+            continue;
+        }
         // Coalesce latest-only snapshot topics (indices 0..4: board_fast, board, settings, jobs)
         // when multiple updates arrive in one tick, while keeping every per-frame detection,
         // calibration, and custom pipeline output update (indices 4..7) in order.
         let mut latest_snapshot: [Option<Update>; 4] = [None, None, None, None];
-        let mut ordered: Vec<(usize, Update)> = Vec::new();
+        ordered.clear();
         for update in pending.drain(..) {
             let Some(index) = topic_for(&update.topic, &board_id) else {
                 continue;
@@ -275,22 +282,23 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
                 ordered.push((index, update));
             }
         }
-        for (index, update) in ordered {
-            let bytes = serde_json::to_vec(&update.data).unwrap_or_default();
-            if bytes.len() > TOPICS[index].1 as usize {
+        for (index, update) in ordered.drain(..) {
+            encode_buf.clear();
+            let _ = serde_json::to_writer(&mut encode_buf, &update.data);
+            if encode_buf.len() > TOPICS[index].1 as usize {
                 if !too_large[index] {
                     too_large[index] = true;
                     served.log_line(&format!(
                         "orion api: {name}.{} skipped a value of {} bytes (at most {})",
                         TOPICS[index].0,
-                        bytes.len(),
+                        encode_buf.len(),
                         TOPICS[index].1
                     ));
                 }
                 continue;
             }
             publishers[index]
-                .publish(FieldId(0), SampleTime::from_nanos(now_ns()), &bytes)
+                .publish(FieldId(0), SampleTime::from_nanos(now_ns()), &encode_buf)
                 .map_err(|err| format!("publish {name}.{}: {err}", TOPICS[index].0))?;
         }
     }
