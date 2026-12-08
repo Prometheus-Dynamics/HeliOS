@@ -114,8 +114,15 @@ impl Default for MlParams {
 struct Inner {
     client: Option<Client>,
     last_connect_attempt: Option<Instant>,
-    active: Option<ActivePipeline>,
+    /// All concurrently running pipelines managed by this bridge (newest/primary last).
+    active_runs: Vec<ActivePipeline>,
     auto_booted: bool,
+}
+
+impl Inner {
+    fn primary_active(&self) -> Option<&ActivePipeline> {
+        self.active_runs.last()
+    }
 }
 
 pub struct PipelineBridge {
@@ -171,174 +178,273 @@ impl PipelineBridge {
     }
 
     fn run_poller(&self, shutdown: Arc<AtomicBool>) {
-        let mut rate = RateMeter::default();
-        let mut watching: Option<(RunId, Watch)> = None;
-        let mut last_run_id: Option<RunId> = None;
-        let mut latest_map: Option<Value> = None;
-        let mut latest_depth: Option<Value> = None;
-        let mut latest_ml: Option<Value> = None;
+        let mut rates: BTreeMap<RunId, RateMeter> = BTreeMap::new();
+        let mut last_rate_hz: BTreeMap<RunId, f64> = BTreeMap::new();
+        let mut watches: Vec<(RunId, Watch)> = Vec::new();
+        let mut latest_apriltag: Option<(RunId, Value)> = None;
+        let mut latest_map: Option<(RunId, Value)> = None;
+        let mut latest_depth: Option<(RunId, Value)> = None;
+        let mut latest_ml: Option<(RunId, Value)> = None;
         let mut latest_custom_ports: BTreeMap<String, Value> = BTreeMap::new();
-        let mut has_apriltag_port = false;
+        let mut prev_run_ids: Vec<RunId> = Vec::new();
+
         while !shutdown.load(Ordering::Relaxed) {
             if !self.sock_path.exists() {
-                watching = None;
+                for (_, w) in watches.drain(..) {
+                    w.close();
+                }
                 thread::sleep(Duration::from_secs(2));
                 continue;
             }
-            let Some(active) = self.watch_active(&mut watching) else {
+            let active_runs = self.sync_watches(&mut watches);
+            if active_runs.is_empty() {
                 *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                last_run_id = None;
+                rates.clear();
+                last_rate_hz.clear();
+                latest_apriltag = None;
                 latest_map = None;
                 latest_depth = None;
                 latest_ml = None;
                 latest_custom_ports.clear();
-                has_apriltag_port = false;
+                prev_run_ids.clear();
                 thread::sleep(Duration::from_secs(2));
                 continue;
-            };
-            if last_run_id != Some(active.run_id) {
-                last_run_id = Some(active.run_id);
-                latest_map = None;
-                latest_depth = None;
-                latest_ml = None;
-                latest_custom_ports.clear();
-                has_apriltag_port = false;
             }
-            let Some((_, watch)) = watching.as_ref() else {
+
+            let cur_ids: Vec<RunId> = active_runs.iter().map(|r| r.run_id).collect();
+            if cur_ids != prev_run_ids {
+                let alive = |rid: RunId| cur_ids.contains(&rid);
+                let mut pruned = false;
+                if latest_apriltag.as_ref().is_some_and(|(id, _)| !alive(*id)) {
+                    latest_apriltag = None;
+                    pruned = true;
+                }
+                if latest_map.as_ref().is_some_and(|(id, _)| !alive(*id)) {
+                    latest_map = None;
+                    pruned = true;
+                }
+                if latest_depth.as_ref().is_some_and(|(id, _)| !alive(*id)) {
+                    latest_depth = None;
+                    pruned = true;
+                }
+                if latest_ml.as_ref().is_some_and(|(id, _)| !alive(*id)) {
+                    latest_ml = None;
+                    pruned = true;
+                }
+                rates.retain(|id, _| alive(*id));
+                last_rate_hz.retain(|id, _| alive(*id));
+                if cur_ids.iter().all(|id| !prev_run_ids.contains(id)) {
+                    latest_custom_ports.clear();
+                }
+                prev_run_ids = cur_ids;
+                // Immediately publish a clean merged state whenever a run stops/replaces so stale
+                // modalities (e.g. ML or Depth from a stopped pipeline) vanish right away.
+                if pruned && let Some(primary) = active_runs.last() {
+                    let taken_ns = self.started.elapsed().as_nanos() as u64;
+                    let base = latest_apriltag
+                        .as_ref()
+                        .map(|(_, v)| v.clone())
+                        .unwrap_or_else(|| json!({}));
+                    let res = merged_result_json(
+                        primary,
+                        &active_runs,
+                        &base,
+                        latest_map.as_ref().map(|(_, v)| v),
+                        latest_depth.as_ref().map(|(_, v)| v),
+                        latest_ml.as_ref().map(|(_, v)| v),
+                        &last_rate_hz,
+                        taken_ns,
+                    );
+                    self.give(res);
+                }
+            }
+
+            if watches.is_empty() {
                 thread::sleep(Duration::from_millis(250));
                 continue;
+            }
+
+            // Use a tight per-watch slice when running multiple pipelines concurrently so high-rate
+            // pipelines (120 Hz AprilTag, 50 Hz ML, 20 Hz Stereo Depth) never starve one another.
+            let poll_wait = if watches.len() == 1 {
+                WATCH_WAIT
+            } else {
+                Duration::from_millis(12)
             };
-            match watch.next_event_timeout(WATCH_WAIT) {
-                WatchPoll::Event(event) => {
-                    if let EventBody::Output(output) = event.body
-                        && let Ok(value) = output.value
-                    {
-                        let taken_ns = self.started.elapsed().as_nanos() as u64;
-                        match output.port.as_str() {
-                            "apriltag_json" => {
-                                if let Some(payload) = apriltag_payload(value) {
-                                    has_apriltag_port = true;
-                                    let mut res =
-                                        result_json(&active, &payload, &mut rate, taken_ns);
-                                    if let Some(ref m) = latest_map {
-                                        res["map"] = m.clone();
-                                    }
-                                    if let Some(ref d) = latest_depth {
-                                        res["depth"] = d.clone();
-                                    }
-                                    if let Some(ref ml) = latest_ml {
-                                        res["ml"] = ml.clone();
-                                    }
-                                    self.give(res);
-                                }
-                            }
-                            "map_json" => {
-                                if let Some(payload) = apriltag_payload(value) {
-                                    latest_map = Some(payload.clone());
-                                    if !has_apriltag_port {
-                                        let mut res =
-                                            result_json(&active, &json!({}), &mut rate, taken_ns);
-                                        if let Some(p) =
-                                            payload.get("pose").filter(|v| !v.is_null())
-                                        {
-                                            res["robot_pose"] = p.clone();
+            let mut ended_runs: Vec<RunId> = Vec::new();
+            for (run_id, watch) in watches.iter() {
+                let Some(run) = active_runs.iter().find(|r| r.run_id == *run_id) else {
+                    continue;
+                };
+                match watch.next_event_timeout(poll_wait) {
+                    WatchPoll::Event(event) => {
+                        if let EventBody::Output(output) = event.body
+                            && let Ok(value) = output.value
+                        {
+                            let taken_ns = self.started.elapsed().as_nanos() as u64;
+                            let meter = rates.entry(*run_id).or_default();
+                            match output.port.as_str() {
+                                "apriltag_json" => {
+                                    if let Some(payload) = apriltag_payload(value) {
+                                        let ts = payload
+                                            .get("timestamp_ns")
+                                            .and_then(Value::as_u64)
+                                            .unwrap_or(taken_ns);
+                                        if let Some(hz) = meter.sample(*run_id, ts) {
+                                            last_rate_hz.insert(*run_id, hz);
                                         }
-                                        res["map"] = payload;
-                                        if let Some(ref d) = latest_depth {
-                                            res["depth"] = d.clone();
-                                        }
-                                        if let Some(ref ml) = latest_ml {
-                                            res["ml"] = ml.clone();
-                                        }
+                                        latest_apriltag = Some((*run_id, payload.clone()));
+                                        let res = merged_result_json(
+                                            run,
+                                            &active_runs,
+                                            &payload,
+                                            latest_map.as_ref().map(|(_, v)| v),
+                                            latest_depth.as_ref().map(|(_, v)| v),
+                                            latest_ml.as_ref().map(|(_, v)| v),
+                                            &last_rate_hz,
+                                            taken_ns,
+                                        );
                                         self.give(res);
                                     }
                                 }
-                            }
-                            "depth_json" => {
-                                if let Some(payload) = apriltag_payload(value) {
-                                    latest_depth = Some(payload.clone());
-                                    if !has_apriltag_port {
-                                        let mut res =
-                                            result_json(&active, &json!({}), &mut rate, taken_ns);
-                                        if let Some(ref m) = latest_map {
-                                            res["map"] = m.clone();
+                                "map_json" => {
+                                    if let Some(payload) = apriltag_payload(value) {
+                                        if let Some(hz) = meter.sample(*run_id, taken_ns) {
+                                            last_rate_hz.insert(*run_id, hz);
                                         }
-                                        res["depth"] = payload;
-                                        if let Some(ref ml) = latest_ml {
-                                            res["ml"] = ml.clone();
-                                        }
+                                        latest_map = Some((*run_id, payload));
+                                        let base = latest_apriltag
+                                            .as_ref()
+                                            .map(|(_, v)| v.clone())
+                                            .unwrap_or_else(|| json!({}));
+                                        let res = merged_result_json(
+                                            run,
+                                            &active_runs,
+                                            &base,
+                                            latest_map.as_ref().map(|(_, v)| v),
+                                            latest_depth.as_ref().map(|(_, v)| v),
+                                            latest_ml.as_ref().map(|(_, v)| v),
+                                            &last_rate_hz,
+                                            taken_ns,
+                                        );
                                         self.give(res);
                                     }
                                 }
-                            }
-                            "ml_json" | "detections_2d_json" => {
-                                if let Some(payload) = apriltag_payload(value) {
-                                    latest_ml = Some(payload.clone());
-                                    if !has_apriltag_port {
-                                        let meta = json!({
-                                            "sequence": payload.get("sequence").cloned().unwrap_or(Value::Null),
-                                            "timestamp_ns": payload.get("timestamp_ns").cloned().unwrap_or(Value::Null),
-                                            "frame_width": payload.get("width").cloned().unwrap_or(Value::Null),
-                                            "frame_height": payload.get("height").cloned().unwrap_or(Value::Null),
-                                        });
-                                        let mut res =
-                                            result_json(&active, &meta, &mut rate, taken_ns);
-                                        if let Some(ref m) = latest_map {
-                                            res["map"] = m.clone();
+                                "depth_json" => {
+                                    if let Some(payload) = apriltag_payload(value) {
+                                        if let Some(hz) = meter.sample(*run_id, taken_ns) {
+                                            last_rate_hz.insert(*run_id, hz);
                                         }
-                                        if let Some(ref d) = latest_depth {
-                                            res["depth"] = d.clone();
-                                        }
-                                        res["ml"] = payload;
+                                        latest_depth = Some((*run_id, payload));
+                                        let base = latest_apriltag
+                                            .as_ref()
+                                            .map(|(_, v)| v.clone())
+                                            .unwrap_or_else(|| json!({}));
+                                        let res = merged_result_json(
+                                            run,
+                                            &active_runs,
+                                            &base,
+                                            latest_map.as_ref().map(|(_, v)| v),
+                                            latest_depth.as_ref().map(|(_, v)| v),
+                                            latest_ml.as_ref().map(|(_, v)| v),
+                                            &last_rate_hz,
+                                            taken_ns,
+                                        );
                                         self.give(res);
                                     }
                                 }
-                            }
-                            port => {
-                                if let Some((ty, decoded)) = custom_output_parts(value) {
-                                    let msg = custom_output_json(
-                                        &active,
-                                        port,
-                                        &ty,
-                                        decoded,
-                                        taken_ns,
-                                        &mut latest_custom_ports,
-                                    );
-                                    self.give_output(msg);
+                                "ml_json" | "detections_2d_json" => {
+                                    if let Some(payload) = apriltag_payload(value) {
+                                        let ts = payload
+                                            .get("timestamp_ns")
+                                            .and_then(Value::as_u64)
+                                            .unwrap_or(taken_ns);
+                                        if let Some(hz) = meter.sample(*run_id, ts) {
+                                            last_rate_hz.insert(*run_id, hz);
+                                        }
+                                        latest_ml = Some((*run_id, payload.clone()));
+                                        let base = latest_apriltag
+                                            .as_ref()
+                                            .map(|(_, v)| v.clone())
+                                            .unwrap_or_else(|| {
+                                                json!({
+                                                    "sequence": payload.get("sequence").cloned().unwrap_or(Value::Null),
+                                                    "timestamp_ns": payload.get("timestamp_ns").cloned().unwrap_or(Value::Null),
+                                                    "frame_width": payload.get("width").cloned().unwrap_or(Value::Null),
+                                                    "frame_height": payload.get("height").cloned().unwrap_or(Value::Null),
+                                                })
+                                            });
+                                        let res = merged_result_json(
+                                            run,
+                                            &active_runs,
+                                            &base,
+                                            latest_map.as_ref().map(|(_, v)| v),
+                                            latest_depth.as_ref().map(|(_, v)| v),
+                                            latest_ml.as_ref().map(|(_, v)| v),
+                                            &last_rate_hz,
+                                            taken_ns,
+                                        );
+                                        self.give(res);
+                                    }
+                                }
+                                port => {
+                                    if let Some((ty, decoded)) = custom_output_parts(value) {
+                                        let msg = custom_output_json(
+                                            run,
+                                            port,
+                                            &ty,
+                                            decoded,
+                                            taken_ns,
+                                            &mut latest_custom_ports,
+                                        );
+                                        self.give_output(msg);
+                                    }
                                 }
                             }
                         }
                     }
+                    WatchPoll::Timeout => {}
+                    WatchPoll::Ended => ended_runs.push(*run_id),
                 }
-                WatchPoll::Timeout => {}
-                WatchPoll::Ended => watching = None,
+            }
+            if !ended_runs.is_empty() {
+                watches.retain(|(id, _)| !ended_runs.contains(id));
             }
         }
     }
 
-    /// The active tag graph, with `watching` on its run's outputs (starting the default tag graph
-    /// once, when daedalusd and Styx are up). `None` when no graph runs.
-    fn watch_active(&self, watching: &mut Option<(RunId, Watch)>) -> Option<ActivePipeline> {
+    /// Synchronizes `watches` to cover every active run (starting the default tag graph once,
+    /// when daedalusd and Styx are up). Returns the snapshot of currently active runs.
+    fn sync_watches(&self, watches: &mut Vec<(RunId, Watch)>) -> Vec<ActivePipeline> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if !guard.auto_booted && self.ensure_default_running(&mut guard).is_ok() {
             guard.auto_booted = true;
         }
-        let (Some(active), Some(client)) = (guard.active.clone(), guard.client.as_ref()) else {
-            if let Some((_, old)) = watching.take() {
+        let runs = guard.active_runs.clone();
+        let Some(client) = guard.client.as_ref() else {
+            for (_, old) in watches.drain(..) {
                 old.close();
             }
-            return None;
+            return Vec::new();
         };
-        if watching.as_ref().map(|(run, _)| *run) != Some(active.run_id) {
-            if let Some((_, old)) = watching.take() {
+        let keep_ids: Vec<RunId> = runs.iter().map(|r| r.run_id).collect();
+        let mut i = 0;
+        while i < watches.len() {
+            if !keep_ids.contains(&watches[i].0) {
+                let (_, old) = watches.remove(i);
                 old.close();
+            } else {
+                i += 1;
             }
-            *watching = client
-                .watch(WatchTarget::Run(active.run_id), EventKinds::OUTPUT)
-                .ok()
-                .map(|watch| (active.run_id, watch));
         }
-        Some(active)
+        for run in &runs {
+            if !watches.iter().any(|(id, _)| *id == run.run_id)
+                && let Ok(watch) = client.watch(WatchTarget::Run(run.run_id), EventKinds::OUTPUT)
+            {
+                watches.push((run.run_id, watch));
+            }
+        }
+        runs
     }
 
     /// The newest result is `result`: `board.pipeline.detections` answers it, and it goes to the sink.
@@ -372,12 +478,12 @@ impl PipelineBridge {
             "board.pipeline.list" => self.cmd_list(&mut guard),
             "board.pipeline.catalog" => self.cmd_catalog(&mut guard, args),
             "board.pipeline.activate" => self.cmd_activate(&mut guard, args),
-            "board.pipeline.stop" => self.cmd_stop(&mut guard),
+            "board.pipeline.stop" => self.cmd_stop(&mut guard, args),
             "board.pipeline.deploy" => self.cmd_deploy(&mut guard, args),
             "board.pipeline.patch" => self.cmd_patch(&mut guard, args),
             "board.pipeline.rename" => self.cmd_rename(&mut guard, args),
             "board.pipeline.delete" => self.cmd_delete(&mut guard, args),
-            "board.pipeline.heatmap" => self.cmd_heatmap(&mut guard),
+            "board.pipeline.heatmap" => self.cmd_heatmap(&mut guard, args),
             "board.pipeline.detections" => self.cmd_detections(&mut guard),
             _ => Err(format!("unknown pipeline call `{name}`")),
         }
@@ -410,7 +516,7 @@ impl PipelineBridge {
     }
 
     fn ensure_default_running(&self, inner: &mut Inner) -> Result<(), String> {
-        if inner.active.is_some() {
+        if !inner.active_runs.is_empty() {
             return Ok(());
         }
         let Some(socket) = discover_styx_socket() else {
@@ -425,6 +531,8 @@ impl PipelineBridge {
             0.1651,
             &socket,
             &MlParams::default(),
+            false,
+            None,
         )?;
         Ok(())
     }
@@ -440,11 +548,33 @@ impl PipelineBridge {
         tag_size_m: f64,
         socket: &str,
         ml: &MlParams,
+        additive: bool,
+        swap_eyes: Option<bool>,
     ) -> Result<ActivePipeline, String> {
-        if let Some(prev) = inner.active.take()
-            && let Some(c) = inner.client.as_ref()
-        {
-            let _ = c.stop(prev.run_id, StopMode::Immediate);
+        // When `additive` is true, keep other concurrent pipelines running and only replace any
+        // existing run of the same graph name. Otherwise stop all previous runs (exclusive mode).
+        if additive {
+            let mut to_stop = Vec::new();
+            inner.active_runs.retain(|r| {
+                if r.graph == graph_name {
+                    to_stop.push(r.run_id);
+                    false
+                } else {
+                    true
+                }
+            });
+            if let Some(c) = inner.client.as_ref() {
+                for rid in to_stop {
+                    let _ = c.stop(rid, StopMode::Immediate);
+                }
+            }
+        } else {
+            let prev_runs = std::mem::take(&mut inner.active_runs);
+            if let Some(c) = inner.client.as_ref() {
+                for prev in prev_runs {
+                    let _ = c.stop(prev.run_id, StopMode::Immediate);
+                }
+            }
         }
 
         let client = self.ensure_client(inner)?;
@@ -457,6 +587,7 @@ impl PipelineBridge {
                 .and_then(|transform| crate::calibration::extrinsics_lit(&transform));
         let mut resolved_model = ml.model_path.clone();
         let mut resolved_labels = ml.labels_path.clone();
+        let sbs_swap = swap_eyes.unwrap_or(true);
         let graph_json = match graph_name {
             MAPPING_3D_GRAPH_NAME => build_mapping_3d_graph_json_with_sensors(
                 socket,
@@ -476,7 +607,9 @@ impl PipelineBridge {
                     build_stereo_depth_graph_json(&left, &right, cam_lit)?
                 }
                 StereoSourceMode::SideBySide { socket: sbs } => {
-                    build_stereo_depth_sbs_graph_json(&sbs, cam_lit, 2, false)?
+                    // Use downscale=1 so 640x240 SBS cameras keep full 320x240 per-eye detail,
+                    // and default swap_eyes=true for reversed UVC stereo modules (auto-verified).
+                    build_stereo_depth_sbs_graph_json(&sbs, cam_lit, 1, sbs_swap)?
                 }
             },
             STEREO_MAPPING_3D_GRAPH_NAME => match discover_stereo_source(socket) {
@@ -485,7 +618,7 @@ impl PipelineBridge {
                 )?,
                 StereoSourceMode::SideBySide { socket: sbs } => {
                     build_stereo_mapping_3d_sbs_graph_json(
-                        &sbs, tag_size_m, cam_lit, ext_lit, 2, false,
+                        &sbs, tag_size_m, cam_lit, ext_lit, 1, sbs_swap,
                     )?
                 }
             },
@@ -568,39 +701,57 @@ impl PipelineBridge {
             top_k: ml.top_k,
             accelerator: ml.accelerator.clone(),
         };
-        inner.active = Some(active.clone());
+        inner.active_runs.push(active.clone());
         Ok(active)
     }
 
-    /// After a calibration or the mount of `stream` is stored: runs the tag graph again when it
-    /// reads that stream, so it takes them (its camera, its extrinsics). Says which it did.
+    /// After a calibration or the mount of `stream` is stored: runs the matching graph(s) again
+    /// when they read that stream, so they pick up the new camera/extrinsics. Says which it did.
     pub fn reload_for_stream(&self, stream: &str) -> &'static str {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(active) = guard.active.clone() else {
+        if guard.active_runs.is_empty() {
             return "not running";
-        };
-        if crate::calibration::stream_of(&active.socket) != stream {
+        }
+        let matching: Vec<ActivePipeline> = guard
+            .active_runs
+            .iter()
+            .filter(|a| crate::calibration::stream_of(&a.socket) == stream)
+            .cloned()
+            .collect();
+        if matching.is_empty() {
             return "running on another camera";
         }
-        let ml = MlParams {
-            model_path: active.model_path.clone(),
-            labels_path: active.labels_path.clone(),
-            confidence: active.confidence,
-            top_k: active.top_k,
-            accelerator: active.accelerator.clone(),
-        };
-        match self.deploy_and_start_apriltag(
-            &mut guard,
-            &active.graph,
-            &active.family,
-            active.tracked,
-            active.pyramid_level,
-            active.tag_size_m,
-            &active.socket,
-            &ml,
-        ) {
-            Ok(_) => "reloaded with it",
-            Err(_) => "not reloaded",
+        let mut ok_any = false;
+        for active in matching {
+            let ml = MlParams {
+                model_path: active.model_path.clone(),
+                labels_path: active.labels_path.clone(),
+                confidence: active.confidence,
+                top_k: active.top_k,
+                accelerator: active.accelerator.clone(),
+            };
+            if self
+                .deploy_and_start_apriltag(
+                    &mut guard,
+                    &active.graph,
+                    &active.family,
+                    active.tracked,
+                    active.pyramid_level,
+                    active.tag_size_m,
+                    &active.socket,
+                    &ml,
+                    true,
+                    None,
+                )
+                .is_ok()
+            {
+                ok_any = true;
+            }
+        }
+        if ok_any {
+            "reloaded with it"
+        } else {
+            "not reloaded"
         }
     }
 
@@ -618,6 +769,7 @@ impl PipelineBridge {
                     "graphs": [],
                     "runs": [],
                     "active": Value::Null,
+                    "active_runs": [],
                     "camera_socket": discover_styx_socket(),
                 }));
             }
@@ -626,7 +778,7 @@ impl PipelineBridge {
             Ok(insp) => djson::inspection(&insp),
             Err(e) => return Err(format!("daedalusd inspect host failed: {e}")),
         };
-        let active_val = inner.active.as_ref().map(|a| {
+        let to_active_val = |a: &ActivePipeline| {
             json!({
                 "graph": a.graph,
                 "run_id": a.run_id,
@@ -641,7 +793,9 @@ impl PipelineBridge {
                 "top_k": a.top_k,
                 "accelerator": a.accelerator,
             })
-        });
+        };
+        let active_val = inner.primary_active().map(to_active_val);
+        let active_runs_val: Vec<Value> = inner.active_runs.iter().map(to_active_val).collect();
         // The host's stored graphs (plus built-in live 3D mapping, stereo depth, and AI/ML presets), runs, and plugins.
         let part = |key: &str| host_json.get(key).cloned().unwrap_or_else(|| json!([]));
         let mut graphs = part("graphs").as_array().cloned().unwrap_or_default();
@@ -664,6 +818,7 @@ impl PipelineBridge {
             "runs": part("runs"),
             "plugins": part("plugins"),
             "active": active_val,
+            "active_runs": active_runs_val,
             "camera_socket": discover_styx_socket(),
         }))
     }
@@ -688,6 +843,11 @@ impl PipelineBridge {
             .and_then(Value::as_f64)
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(0.1651);
+        let additive = args
+            .get("additive")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let swap_eyes = args.get("swap_eyes").and_then(Value::as_bool);
         let ml = ml_params_from_args(args, None);
         let is_stereo_preset =
             matches!(name, STEREO_DEPTH_GRAPH_NAME | STEREO_MAPPING_3D_GRAPH_NAME);
@@ -714,6 +874,8 @@ impl PipelineBridge {
             tag_size_m,
             &socket,
             &ml,
+            additive,
+            swap_eyes,
         )?;
         Ok(json!({
             "ok": true,
@@ -732,12 +894,33 @@ impl PipelineBridge {
         }))
     }
 
-    fn cmd_stop(&self, inner: &mut Inner) -> Result<Value, String> {
-        if let Some(prev) = inner.active.take()
-            && let Some(client) = inner.client.as_ref()
-        {
-            let _ = client.stop(prev.run_id, StopMode::Immediate);
-            return Ok(json!({ "ok": true, "stopped": prev.graph, "run_id": prev.run_id }));
+    fn cmd_stop(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
+        let target_name = args
+            .get("name")
+            .or_else(|| args.get("graph"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+
+        if let Some(name) = target_name {
+            if let Some(idx) = inner.active_runs.iter().position(|r| r.graph == name) {
+                let prev = inner.active_runs.remove(idx);
+                if let Some(client) = inner.client.as_ref() {
+                    let _ = client.stop(prev.run_id, StopMode::Immediate);
+                }
+                return Ok(json!({ "ok": true, "stopped": prev.graph, "run_id": prev.run_id }));
+            }
+            return Ok(json!({ "ok": true, "stopped": Value::Null }));
+        }
+
+        let prev_runs = std::mem::take(&mut inner.active_runs);
+        if let Some(client) = inner.client.as_ref() {
+            for prev in &prev_runs {
+                let _ = client.stop(prev.run_id, StopMode::Immediate);
+            }
+        }
+        if let Some(last) = prev_runs.last() {
+            return Ok(json!({ "ok": true, "stopped": last.graph, "run_id": last.run_id }));
         }
         Ok(json!({ "ok": true, "stopped": Value::Null }))
     }
@@ -752,20 +935,39 @@ impl PipelineBridge {
                 .get("activate")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
-            let prev_active = if activate { inner.active.take() } else { None };
+            let additive = args
+                .get("additive")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let prev_runs = if activate {
+                if additive {
+                    let mut removed = Vec::new();
+                    inner.active_runs.retain(|r| {
+                        if r.graph == name {
+                            removed.push(r.clone());
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    removed
+                } else {
+                    std::mem::take(&mut inner.active_runs)
+                }
+            } else {
+                Vec::new()
+            };
             let client = self.ensure_client(inner)?;
             let diags = client
                 .put_graph(name, raw_json)
                 .map_err(|e| format!("put_graph failed: {e}"))?;
             let diag_json = djson::diagnostics(&diags);
             if diags.iter().any(|d| d.severity == Severity::Error) {
-                if let Some(prev) = prev_active {
-                    inner.active = Some(prev);
-                }
+                inner.active_runs.extend(prev_runs);
                 return Ok(json!({ "ok": false, "diagnostics": diag_json }));
             }
             if activate {
-                if let Some(prev) = prev_active {
+                for prev in prev_runs {
                     let _ = client.stop(prev.run_id, StopMode::Immediate);
                 }
                 let cfg = StartConfig {
@@ -779,7 +981,7 @@ impl PipelineBridge {
                 let run_id = client
                     .start(name, cfg)
                     .map_err(|e| format!("start failed: {e}"))?;
-                inner.active = Some(ActivePipeline {
+                inner.active_runs.push(ActivePipeline {
                     graph: name.to_owned(),
                     run_id,
                     family: "apriltag_36h11".to_owned(),
@@ -801,10 +1003,14 @@ impl PipelineBridge {
     }
 
     fn cmd_patch(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
-        let cur = inner.active.clone();
-        let name = args
+        let req_name = args
             .get("name")
             .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let cur = req_name
+            .and_then(|n| inner.active_runs.iter().find(|r| r.graph == n).cloned())
+            .or_else(|| inner.primary_active().cloned());
+        let name = req_name
             .or_else(|| cur.as_ref().map(|a| a.graph.as_str()))
             .unwrap_or(DEFAULT_GRAPH_NAME)
             .to_owned();
@@ -831,6 +1037,7 @@ impl PipelineBridge {
             .filter(|v| v.is_finite() && *v > 0.0)
             .or_else(|| cur.as_ref().map(|a| a.tag_size_m))
             .unwrap_or(0.1651);
+        let swap_eyes = args.get("swap_eyes").and_then(Value::as_bool);
         let ml = ml_params_from_args(args, cur.as_ref());
         let socket = cur
             .as_ref()
@@ -839,6 +1046,8 @@ impl PipelineBridge {
             .or_else(discover_styx_socket)
             .ok_or_else(|| "no Styx camera socket found".to_owned())?;
 
+        // Patching preserves other concurrent runs when more than one pipeline is active.
+        let keep_others = inner.active_runs.len() > 1;
         let active = self.deploy_and_start_apriltag(
             inner,
             &name,
@@ -848,6 +1057,8 @@ impl PipelineBridge {
             tag_size_m,
             &socket,
             &ml,
+            keep_others,
+            swap_eyes,
         )?;
         Ok(json!({
             "ok": true,
@@ -878,10 +1089,10 @@ impl PipelineBridge {
         client
             .rename_graph(from, to)
             .map_err(|e| format!("rename_graph failed: {e}"))?;
-        if let Some(active) = inner.active.as_mut()
-            && active.graph == from
-        {
-            active.graph = to.to_owned();
+        for active in &mut inner.active_runs {
+            if active.graph == from {
+                active.graph = to.to_owned();
+            }
         }
         Ok(json!({ "ok": true, "from": from, "to": to }))
     }
@@ -898,11 +1109,19 @@ impl PipelineBridge {
         Ok(json!({ "ok": true, "deleted": name }))
     }
 
-    fn cmd_heatmap(&self, inner: &mut Inner) -> Result<Value, String> {
+    fn cmd_heatmap(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
         if !inner.auto_booted && self.ensure_default_running(inner).is_ok() {
             inner.auto_booted = true;
         }
-        let Some(active) = inner.active.clone() else {
+        let target_name = args
+            .get("name")
+            .or_else(|| args.get("graph"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty());
+        let active = target_name
+            .and_then(|n| inner.active_runs.iter().find(|r| r.graph == n).cloned())
+            .or_else(|| inner.primary_active().cloned());
+        let Some(active) = active else {
             return Ok(json!({ "active": false, "heatmap": [], "plan_explain": Value::Null }));
         };
         let client = self.ensure_client(inner)?;
@@ -975,13 +1194,13 @@ impl PipelineBridge {
         }))
     }
 
-    /// The newest result of the running tag graph, as the `detections` topic carried it; before its first,
-    /// the graph with no detections.
+    /// The newest merged result across all running pipelines, as the `detections` topic carried it;
+    /// before its first, the primary graph with no detections.
     fn cmd_detections(&self, inner: &mut Inner) -> Result<Value, String> {
         if !inner.auto_booted && self.ensure_default_running(inner).is_ok() {
             inner.auto_booted = true;
         }
-        let Some(active) = inner.active.clone() else {
+        let Some(active) = inner.primary_active().cloned() else {
             return Ok(json!({
                 "active": false,
                 "detections": [],
@@ -990,17 +1209,32 @@ impl PipelineBridge {
                 "map": Value::Null,
                 "depth": Value::Null,
                 "ml": Value::Null,
+                "runs": [],
             }));
         };
+        let active_ids: Vec<RunId> = inner.active_runs.iter().map(|r| r.run_id).collect();
         let latest = self
             .latest
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
         Ok(latest
-            .filter(|r| r["run_id"] == json!(active.run_id))
+            .filter(|r| {
+                r.get("run_id")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|id| active_ids.contains(&id))
+            })
             .unwrap_or_else(|| {
-                let mut none = result_json(&active, &json!({}), &mut RateMeter::default(), 0);
+                let mut none = merged_result_json(
+                    &active,
+                    &inner.active_runs,
+                    &json!({}),
+                    None,
+                    None,
+                    None,
+                    &BTreeMap::new(),
+                    0,
+                );
                 none["at_ms"] = Value::Null;
                 none
             }))
@@ -1123,26 +1357,49 @@ fn custom_output_json(
     })
 }
 
-/// A result as the `detections` topic and `board.pipeline.detections` give it (api/board.toml,
-/// `pipeline_detections`): the run, its camera, the source frame's Styx `sequence` and `timestamp_ns` as
-/// Eidos stamps them (null from an Eidos that does not), the frame's size, what was found, and the rate
-/// results come at. `taken_ns` is when it was read, the rate's clock when the frame gives no time.
-fn result_json(
-    active: &ActivePipeline,
-    payload: &Value,
-    rate: &mut RateMeter,
+/// Unified merged result across all concurrently active pipelines, carrying `apriltag`/`poses`/
+/// `robot_pose`, `map`, `depth`, `ml`, and per-run `runs[]` status + FPS.
+#[allow(clippy::too_many_arguments)]
+fn merged_result_json(
+    trigger: &ActivePipeline,
+    active_runs: &[ActivePipeline],
+    base_payload: &Value,
+    map: Option<&Value>,
+    depth: Option<&Value>,
+    ml: Option<&Value>,
+    rates: &BTreeMap<RunId, f64>,
     taken_ns: u64,
 ) -> Value {
-    let field = |name: &str| payload.get(name).filter(|v| !v.is_null()).cloned();
-    let timestamp_ns = field("timestamp_ns").and_then(|v| v.as_u64());
-    let rate_hz = rate.sample(active.run_id, timestamp_ns.unwrap_or(taken_ns));
+    let field = |name: &str| base_payload.get(name).filter(|v| !v.is_null()).cloned();
+    let timestamp_ns = field("timestamp_ns")
+        .and_then(|v| v.as_u64())
+        .or_else(|| (taken_ns > 0).then_some(taken_ns));
+    let rate_hz = rates.get(&trigger.run_id).copied();
+    let robot_pose = field("robot_pose").or_else(|| {
+        map.and_then(|m| m.get("pose"))
+            .filter(|v| !v.is_null())
+            .cloned()
+    });
+    let runs_json: Vec<Value> = active_runs
+        .iter()
+        .map(|r| {
+            json!({
+                "graph": r.graph,
+                "run_id": r.run_id,
+                "camera": crate::calibration::stream_of(&r.socket),
+                "rate_hz": rates.get(&r.run_id).copied(),
+                "model_path": r.model_path,
+                "accelerator": r.accelerator,
+            })
+        })
+        .collect();
     json!({
         "active": true,
-        "graph": active.graph,
-        "run_id": active.run_id,
-        "camera": crate::calibration::stream_of(&active.socket),
-        "family": active.family,
-        "tracked": active.tracked,
+        "graph": trigger.graph,
+        "run_id": trigger.run_id,
+        "camera": crate::calibration::stream_of(&trigger.socket),
+        "family": trigger.family,
+        "tracked": trigger.tracked,
         "sequence": field("sequence"),
         "timestamp_ns": timestamp_ns,
         "frame_width": field("frame_width"),
@@ -1153,10 +1410,11 @@ fn result_json(
             .map_or(0, |d| d.as_millis() as u64),
         "detections": field("detections").unwrap_or_else(|| json!([])),
         "poses": field("poses").unwrap_or_else(|| json!([])),
-        "robot_pose": field("robot_pose"),
-        "map": field("map"),
-        "depth": field("depth"),
-        "ml": field("ml"),
+        "robot_pose": robot_pose,
+        "map": map.cloned(),
+        "depth": depth.cloned(),
+        "ml": ml.cloned(),
+        "runs": runs_json,
     })
 }
 
@@ -1225,7 +1483,7 @@ fn default_camera_lit(socket: &str) -> Lit {
     // so eidos:export.depth_json centers the optical axis dynamically on the per-eye resolution.
     // For Raze CSI OV9782 streams, scale for 640x400 (isp1) vs 1280x800 (isp0).
     let (fx, fy, cx, cy) = if is_usb_or_v4l2_socket(socket) {
-        (600.0, 600.0, 0.0, 0.0)
+        (300.0, 300.0, 0.0, 0.0)
     } else if socket.ends_with(".isp1.sock") {
         (580.0, 580.0, 320.0, 200.0)
     } else {

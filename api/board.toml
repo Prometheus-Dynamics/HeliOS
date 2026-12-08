@@ -475,7 +475,7 @@ ok = "pipeline_catalog"
 [[call]]
 name = "board.pipeline.activate"
 module = "vision"
-summary = "Runs a pipeline on the camera"
+summary = "Runs a pipeline on the camera; set `additive = true` to run alongside other active pipelines"
 args = [
   { name = "name", type = "string", default = "apriltag-live" },
   { name = "graph", type = "string", default = "" },
@@ -489,14 +489,19 @@ args = [
   { name = "confidence", type = "f64", default = "0.25" },
   { name = "top_k", type = "u32", default = "5" },
   { name = "accelerator", type = "string", default = "auto" },
+  { name = "additive", type = "bool", default = "false" },
+  { name = "swap_eyes", type = "bool", default = "true" },
 ]
 ok = "pipeline_active"
 
 [[call]]
 name = "board.pipeline.stop"
 module = "vision"
-summary = "Stops the active pipeline"
-args = []
+summary = "Stops the named active pipeline, or all active pipelines when `name` is empty"
+args = [
+  { name = "name", type = "string", default = "" },
+  { name = "graph", type = "string", default = "" },
+]
 ok = "pipeline_stopped"
 
 [[call]]
@@ -517,6 +522,8 @@ args = [
   { name = "confidence", type = "f64", default = "0.25" },
   { name = "top_k", type = "u32", default = "5" },
   { name = "accelerator", type = "string", default = "auto" },
+  { name = "additive", type = "bool", default = "false" },
+  { name = "swap_eyes", type = "bool", default = "true" },
 ]
 ok = "pipeline_deployed"
 
@@ -535,6 +542,7 @@ args = [
   { name = "confidence", type = "f64", default = "0.25" },
   { name = "top_k", type = "u32", default = "5" },
   { name = "accelerator", type = "string", default = "auto" },
+  { name = "swap_eyes", type = "bool", default = "true" },
 ]
 ok = "pipeline_patched"
 
@@ -555,8 +563,11 @@ ok = "pipeline_deleted"
 [[call]]
 name = "board.pipeline.heatmap"
 module = "vision"
-summary = "Per-node timing of the active pipeline"
-args = []
+summary = "Per-node timing of the named or primary active pipeline"
+args = [
+  { name = "name", type = "string", default = "" },
+  { name = "graph", type = "string", default = "" },
+]
 ok = "pipeline_heatmap"
 
 [[call]]
@@ -854,6 +865,7 @@ fields = [
   { name = "graphs", type = "?[json]" },
   { name = "runs", type = "?[json]" },
   { name = "active", type = "?pipeline_active" },
+  { name = "active_runs", type = "?[pipeline_active]" },
   { name = "camera_socket", type = "?string" },
 ]
 
@@ -946,6 +958,7 @@ fields = [
   { name = "map", type = "?json" },
   { name = "depth", type = "?json" },
   { name = "ml", type = "?json" },
+  { name = "runs", type = "?[json]" },
 ]
 
 # The board's entry (`board:<id>`), at least every second. Every board says who it is: `shown` (its name for people),

@@ -1019,7 +1019,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.pipeline.activate",
         module: Module::Vision,
-        summary: "Runs a pipeline on the camera",
+        summary: "Runs a pipeline on the camera; set `additive = true` to run alongside other active pipelines",
         args: &[
             Arg {
                 name: "name",
@@ -1081,14 +1081,35 @@ pub const CALLS: &[Call] = &[
                 ty: "string",
                 default: Some("auto"),
             },
+            Arg {
+                name: "additive",
+                ty: "bool",
+                default: Some("false"),
+            },
+            Arg {
+                name: "swap_eyes",
+                ty: "bool",
+                default: Some("true"),
+            },
         ],
         ok: "pipeline_active",
     },
     Call {
         name: "board.pipeline.stop",
         module: Module::Vision,
-        summary: "Stops the active pipeline",
-        args: &[],
+        summary: "Stops the named active pipeline, or all active pipelines when `name` is empty",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "graph",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
         ok: "pipeline_stopped",
     },
     Call {
@@ -1161,6 +1182,16 @@ pub const CALLS: &[Call] = &[
                 ty: "string",
                 default: Some("auto"),
             },
+            Arg {
+                name: "additive",
+                ty: "bool",
+                default: Some("false"),
+            },
+            Arg {
+                name: "swap_eyes",
+                ty: "bool",
+                default: Some("true"),
+            },
         ],
         ok: "pipeline_deployed",
     },
@@ -1219,6 +1250,11 @@ pub const CALLS: &[Call] = &[
                 ty: "string",
                 default: Some("auto"),
             },
+            Arg {
+                name: "swap_eyes",
+                ty: "bool",
+                default: Some("true"),
+            },
         ],
         ok: "pipeline_patched",
     },
@@ -1254,8 +1290,19 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.pipeline.heatmap",
         module: Module::Vision,
-        summary: "Per-node timing of the active pipeline",
-        args: &[],
+        summary: "Per-node timing of the named or primary active pipeline",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "graph",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
         ok: "pipeline_heatmap",
     },
     Call {
@@ -2387,6 +2434,10 @@ pub const SHAPES: &[Shape] = &[
                 name: "ml",
                 ty: "?json",
             },
+            Field {
+                name: "runs",
+                ty: "?[json]",
+            },
         ],
     },
     Shape {
@@ -2452,6 +2503,10 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "active",
                 ty: "?pipeline_active",
+            },
+            Field {
+                name: "active_runs",
+                ty: "?[pipeline_active]",
             },
             Field {
                 name: "camera_socket",
