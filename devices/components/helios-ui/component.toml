@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "da1ab4033abec542ec917c9128ac9de5bf8efff4"  # Atlas dev: ActivePipelinesBar concurrent multi-pipeline UI, SBS single-eye Depth Overlay, stale-ML fix + stage timing strip, 72px stacked icon rail (2026-12-07); before: a40d9487
+ref = "6ae366db502538e567287aa79f1288017b86d2f3"  # Atlas dev: strict per-camera overlays + dark depth stage + real multi-active pipeline graphs + 8.4k-line deep Prometheus Docs & NAPA/NEON benchmarks (2026-12-07); before: da1ab403
 subdir = "apps/desktop"
 
 [sources.root]
