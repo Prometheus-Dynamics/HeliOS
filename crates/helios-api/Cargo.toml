@@ -11,13 +11,13 @@ name = "helios-api"
 path = "src/main.rs"
 
 [dependencies]
-daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0bca3c8225b6a7ed02c21ce79a81bc3baf9b27d6", features = ["json"] }
-daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0bca3c8225b6a7ed02c21ce79a81bc3baf9b27d6", default-features = false, features = ["alloc"] }
-daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0bca3c8225b6a7ed02c21ce79a81bc3baf9b27d6" }
-orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "2f7740c194c1b19dbec354b7da6fe1dc244cb6cd", features = ["provider", "topics", "records", "actions", "files"] }
-orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "2f7740c194c1b19dbec354b7da6fe1dc244cb6cd" }
-orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "2f7740c194c1b19dbec354b7da6fe1dc244cb6cd" }
-orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "2f7740c194c1b19dbec354b7da6fe1dc244cb6cd" }
+daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "7d1cf8abe8a5c464e95123cdb47f5b175a02d93a", features = ["json"] }
+daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "7d1cf8abe8a5c464e95123cdb47f5b175a02d93a", default-features = false, features = ["alloc"] }
+daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "7d1cf8abe8a5c464e95123cdb47f5b175a02d93a" }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e51e6dcdee8ae30292cc57dafad33f2937e3b805", features = ["provider", "topics", "records", "actions", "files"] }
+orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e51e6dcdee8ae30292cc57dafad33f2937e3b805" }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e51e6dcdee8ae30292cc57dafad33f2937e3b805" }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e51e6dcdee8ae30292cc57dafad33f2937e3b805" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -25,21 +25,21 @@ serde_json = "1"
 [dev-dependencies]
 # The calibration test runs the graph's `drop_views` input on a Daedalus host, with a stand-in node
 # written with `#[node]` (which names the registry and the CPU backend's authoring crate).
-daedalus = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0bca3c8225b6a7ed02c21ce79a81bc3baf9b27d6", features = ["std"] }
-daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0bca3c8225b6a7ed02c21ce79a81bc3baf9b27d6" }
-daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0bca3c8225b6a7ed02c21ce79a81bc3baf9b27d6" }
-daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0bca3c8225b6a7ed02c21ce79a81bc3baf9b27d6" }
+daedalus = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "7d1cf8abe8a5c464e95123cdb47f5b175a02d93a", features = ["std"] }
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "7d1cf8abe8a5c464e95123cdb47f5b175a02d93a" }
+daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "7d1cf8abe8a5c464e95123cdb47f5b175a02d93a" }
+daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "7d1cf8abe8a5c464e95123cdb47f5b175a02d93a" }
 # The conformance test serves a Daedalus host on a socket of its own, as daedalusd does.
-daedalus-host = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0bca3c8225b6a7ed02c21ce79a81bc3baf9b27d6", features = ["listen"] }
+daedalus-host = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "7d1cf8abe8a5c464e95123cdb47f5b175a02d93a", features = ["listen"] }
 # ... loading what daedalusd loads on a board: Styx's `styx.source` cdylib (public), plus
 # Eidos's cdylib when `HELIOS_EIDOS_PLUGIN` is supplied locally (Eidos is a private repo, so
 # keeping it out of public `crates/Cargo.lock` lets GitHub Actions `Next` CI run cleanly).
-daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0bca3c8225b6a7ed02c21ce79a81bc3baf9b27d6" }
-daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0bca3c8225b6a7ed02c21ce79a81bc3baf9b27d6" }
-styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "7604ae43ac4b5e63b2b5aa14e261483109181954", features = ["daedalus"] }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "7604ae43ac4b5e63b2b5aa14e261483109181954" }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "7604ae43ac4b5e63b2b5aa14e261483109181954" }
-styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "7604ae43ac4b5e63b2b5aa14e261483109181954" }
+daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "7d1cf8abe8a5c464e95123cdb47f5b175a02d93a" }
+daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "7d1cf8abe8a5c464e95123cdb47f5b175a02d93a" }
+styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e5f697e2f8789c2a0dd12459f62d3cf5a9f84337", features = ["daedalus"] }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e5f697e2f8789c2a0dd12459f62d3cf5a9f84337" }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e5f697e2f8789c2a0dd12459f62d3cf5a9f84337" }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e5f697e2f8789c2a0dd12459f62d3cf5a9f84337" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "2f7740c194c1b19dbec354b7da6fe1dc244cb6cd" }
+orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e51e6dcdee8ae30292cc57dafad33f2937e3b805" }

@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "b8678e6b3cc1590559dfc628dc5b6fcde4de0566"  # Atlas dev: collapsed header + 5-tab nav (Cameras & Pipelines, Results), zero-lag keep-alive 3D views + GLB cache, dense 200x150 30k-pt depth cloud (2026-12-08); before: 9e1a6661
+ref = "ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c"  # Atlas dev: collapsed header + 5-tab nav (Cameras & Pipelines, Results), zero-lag keep-alive 3D views + GLB cache, dense 200x150 30k-pt depth cloud (2026-12-08); before: 9e1a6661
 subdir = "apps/desktop"
 
 [sources.root]

@@ -8,7 +8,7 @@ description = "Lemnos native Daedalus sensor plugin (liblemnos_daedalus_source.s
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "a0e861fbaed2e48c10327cd6a6d5918171bfcd62"  # Lemnos next, 2026-12-06 (lemnos-daedalus-source)
+ref = "6716ee047143f4bc9b7e794918f0c5d2f05d5c36"  # Lemnos next, 2026-12-06 (lemnos-daedalus-source)
 
 [sources.toolchain]
 rust = "1.100.1"

@@ -7,7 +7,7 @@ description = "Orion comm core and node logic binary (/usr/bin/orion) for System
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "2f7740c194c1b19dbec354b7da6fe1dc244cb6cd"  # Orion dev: NT4 string[] /CameraPublisher support (2026-12-06); before: 880ab1c2
+ref = "e51e6dcdee8ae30292cc57dafad33f2937e3b805"  # Orion dev: NT4 string[] /CameraPublisher support (2026-12-06); before: 880ab1c2
 
 [sources.toolchain]
 rust = "1.100.1"
@@ -28,7 +28,7 @@ source = "src"
 package = "orion-bin"
 profile = "service"
 cc = "/src/scripts/zigcc"
-env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=2f7740c194c1b19dbec354b7da6fe1dc244cb6cd"
+env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=e51e6dcdee8ae30292cc57dafad33f2937e3b805"
 
 [package]
 name = "systemcore-orion"

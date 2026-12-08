@@ -16,7 +16,7 @@ dependencies = [
 [[package]]
 name = "atlas-bundle"
 version = "2026.1.0-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=b8678e6b3cc1590559dfc628dc5b6fcde4de0566#b8678e6b3cc1590559dfc628dc5b6fcde4de0566"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c#ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c"
 dependencies = [
  "atlas-image",
  "atlas-release",
@@ -31,7 +31,7 @@ dependencies = [
 [[package]]
 name = "atlas-image"
 version = "2026.1.0-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=b8678e6b3cc1590559dfc628dc5b6fcde4de0566#b8678e6b3cc1590559dfc628dc5b6fcde4de0566"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c#ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c"
 dependencies = [
  "atlas-xzdec",
  "ext4-view",
@@ -44,7 +44,7 @@ dependencies = [
 [[package]]
 name = "atlas-release"
 version = "2026.1.0-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=b8678e6b3cc1590559dfc628dc5b6fcde4de0566#b8678e6b3cc1590559dfc628dc5b6fcde4de0566"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c#ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c"
 dependencies = [
  "async-trait",
  "atlas-types",
@@ -62,7 +62,7 @@ dependencies = [
 [[package]]
 name = "atlas-types"
 version = "2026.1.0-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=b8678e6b3cc1590559dfc628dc5b6fcde4de0566#b8678e6b3cc1590559dfc628dc5b6fcde4de0566"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c#ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c"
 dependencies = [
  "serde",
 ]
@@ -70,7 +70,7 @@ dependencies = [
 [[package]]
 name = "atlas-xzdec"
 version = "2026.1.0-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=b8678e6b3cc1590559dfc628dc5b6fcde4de0566#b8678e6b3cc1590559dfc628dc5b6fcde4de0566"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c#ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c"
 dependencies = [
  "thiserror",
  "xz2",
@@ -199,9 +199,9 @@ checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
 name = "combine"
-version = "4.6.9"
+version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4356eba6976435498d05a311ee9fc486da3bc81c200d3f0d7dd9703b41913f92"
+checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
 dependencies = [
  "bytes",
  "memchr",
@@ -360,7 +360,7 @@ dependencies = [
 [[package]]
 name = "ext4-view"
 version = "1.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=b8678e6b3cc1590559dfc628dc5b6fcde4de0566#b8678e6b3cc1590559dfc628dc5b6fcde4de0566"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c#ca1a9cf16a0c221d0d8db2cd7ab2765fc9bacc4c"
 dependencies = [
  "bitflags",
  "crc",
@@ -775,7 +775,7 @@ dependencies = [
 [[package]]
 name = "lemnos-slot-store"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=a0e861fbaed2e48c10327cd6a6d5918171bfcd62#a0e861fbaed2e48c10327cd6a6d5918171bfcd62"
+source = "git+https://github.com/Prometheus-Dynamics/Lemnos.git?rev=6716ee047143f4bc9b7e794918f0c5d2f05d5c36#6716ee047143f4bc9b7e794918f0c5d2f05d5c36"
 dependencies = [
  "sha2",
 ]
@@ -1153,12 +1153,9 @@ dependencies = [
 
 [[package]]
 name = "schannel"
-version = "0.1.30"
+version = "0.1.31"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9cb23c424d8ee841bb4d813677ca237e2a610067d594fec130f87d6093495ab5"
-dependencies = [
- "windows-sys 0.61.2",
-]
+checksum = "9d6a5ee0111f29595ffb95fc780133e0761a4482075b081b45b35a75aa526078"
 
 [[package]]
 name = "security-framework"
