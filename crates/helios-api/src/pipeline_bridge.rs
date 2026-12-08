@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -130,8 +130,13 @@ pub struct PipelineBridge {
     /// The saved calibrations' root: the tag graph takes its camera's newest.
     calibrations: PathBuf,
     inner: Mutex<Inner>,
-    /// The newest result (`board.pipeline.detections`, and `board_fast`'s `pipeline`).
+    /// Bumped whenever `active_runs` or `client` mutates so `run_poller` avoids locking `inner`
+    /// and calling `stat()` on every 120 Hz output batch.
+    runs_gen: AtomicU64,
+    /// The newest full result (`board.pipeline.detections`).
     latest: Mutex<Option<Value>>,
+    /// Compact ~400 B pipeline summary (without 30k-pt `depth`/`map` blobs) for 60 Hz `board_fast`.
+    latest_summary: Mutex<Option<Value>>,
     sink: Mutex<Option<ResultSink>>,
     /// Where each custom Daedalus host output port event goes (`outputs:<id>` / `<resource>.outputs`).
     output_sink: Mutex<Option<ResultSink>>,
@@ -160,7 +165,9 @@ impl PipelineBridge {
             sock_path,
             calibrations,
             inner: Mutex::new(Inner::default()),
+            runs_gen: AtomicU64::new(1),
             latest: Mutex::new(None),
+            latest_summary: Mutex::new(None),
             sink: Mutex::new(None),
             output_sink: Mutex::new(None),
             started: Instant::now(),
@@ -197,152 +204,183 @@ impl PipelineBridge {
         let mut latest_depth: Option<(RunId, Value)> = None;
         let mut latest_ml: Option<(RunId, Value)> = None;
         let mut latest_custom_ports: BTreeMap<String, Value> = BTreeMap::new();
+        let mut active_runs: Vec<ActivePipeline> = Vec::new();
         let mut prev_run_ids: Vec<RunId> = Vec::new();
+        let mut seen_gen = 0_u64;
+        let mut last_sync = Instant::now() - Duration::from_secs(10);
+        let mut force_sync = true;
         let mut last_give_at = Instant::now() - Duration::from_secs(1);
+        let mut last_heavy_emit = Instant::now() - Duration::from_secs(10);
         let mut dirty_modal = false;
+        let mut depth_dirty = false;
+        let mut map_dirty = false;
         let mut last_trigger: Option<ActivePipeline> = None;
+        let mut batch: Vec<WatchMsg> = Vec::with_capacity(64);
 
         while !shutdown.load(Ordering::Relaxed) {
-            if !self.sock_path.exists() {
-                for (_, stop) in std::mem::take(&mut watch_stops) {
-                    stop.store(true, Ordering::Relaxed);
-                }
-                thread::sleep(Duration::from_secs(2));
-                continue;
-            }
-            let active_runs = {
-                let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                if !guard.auto_booted && self.ensure_default_running(&mut guard).is_ok() {
-                    guard.auto_booted = true;
-                }
-                let runs = guard.active_runs.clone();
-                if let Some(client) = guard.client.as_ref() {
-                    let keep_ids: Vec<RunId> = runs.iter().map(|r| r.run_id).collect();
-                    watch_stops.retain(|rid, stop| {
-                        if !keep_ids.contains(rid) {
-                            stop.store(true, Ordering::Relaxed);
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                    for run in &runs {
-                        if !watch_stops.contains_key(&run.run_id)
-                            && let Ok(watch) =
-                                client.watch(WatchTarget::Run(run.run_id), EventKinds::OUTPUT)
-                        {
-                            let stop = Arc::new(AtomicBool::new(false));
-                            let stop_c = Arc::clone(&stop);
-                            let shutdown_c = Arc::clone(&shutdown);
-                            let tx_c = tx.clone();
-                            let rid = run.run_id;
-                            let started_c = self.started;
-                            let _ = thread::Builder::new()
-                                .name(format!("helios-watch-{rid}"))
-                                .spawn(move || {
-                                    while !stop_c.load(Ordering::Relaxed)
-                                        && !shutdown_c.load(Ordering::Relaxed)
-                                    {
-                                        match watch.next_event_timeout(Duration::from_millis(200)) {
-                                            WatchPoll::Event(event) => {
-                                                if let EventBody::Output(output) = event.body
-                                                    && let Ok(value) = output.value
-                                                {
-                                                    let received_ns =
-                                                        started_c.elapsed().as_nanos() as u64;
-                                                    let _ = tx_c.try_send(WatchMsg::Output {
-                                                        run_id: rid,
-                                                        port: output.port,
-                                                        value,
-                                                        received_ns,
-                                                    });
-                                                }
-                                            }
-                                            WatchPoll::Timeout => {}
-                                            WatchPoll::Ended => {
-                                                let _ = tx_c.try_send(WatchMsg::Ended(rid));
-                                                break;
-                                            }
-                                        }
-                                    }
-                                    watch.close();
-                                });
-                            watch_stops.insert(rid, stop);
-                        }
-                    }
-                } else {
+            let cur_gen = self.runs_gen.load(Ordering::Acquire);
+            let need_sync = force_sync
+                || cur_gen != seen_gen
+                || active_runs.is_empty()
+                || last_sync.elapsed() >= Duration::from_millis(500);
+            if need_sync {
+                if !self.sock_path.exists() {
                     for (_, stop) in std::mem::take(&mut watch_stops) {
                         stop.store(true, Ordering::Relaxed);
                     }
+                    active_runs.clear();
+                    force_sync = true;
+                    thread::sleep(Duration::from_secs(2));
+                    continue;
                 }
-                runs
-            };
+                seen_gen = cur_gen;
+                force_sync = false;
+                last_sync = Instant::now();
+                active_runs = {
+                    let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    if !guard.auto_booted && self.ensure_default_running(&mut guard).is_ok() {
+                        guard.auto_booted = true;
+                    }
+                    let runs = guard.active_runs.clone();
+                    if let Some(client) = guard.client.as_ref() {
+                        let keep_ids: Vec<RunId> = runs.iter().map(|r| r.run_id).collect();
+                        watch_stops.retain(|rid, stop| {
+                            if !keep_ids.contains(rid) {
+                                stop.store(true, Ordering::Relaxed);
+                                false
+                            } else {
+                                true
+                            }
+                        });
+                        for run in &runs {
+                            if !watch_stops.contains_key(&run.run_id)
+                                && let Ok(watch) =
+                                    client.watch(WatchTarget::Run(run.run_id), EventKinds::OUTPUT)
+                            {
+                                let stop = Arc::new(AtomicBool::new(false));
+                                let stop_c = Arc::clone(&stop);
+                                let shutdown_c = Arc::clone(&shutdown);
+                                let tx_c = tx.clone();
+                                let rid = run.run_id;
+                                let started_c = self.started;
+                                let _ = thread::Builder::new()
+                                    .name(format!("helios-watch-{rid}"))
+                                    .spawn(move || {
+                                        while !stop_c.load(Ordering::Relaxed)
+                                            && !shutdown_c.load(Ordering::Relaxed)
+                                        {
+                                            match watch
+                                                .next_event_timeout(Duration::from_millis(200))
+                                            {
+                                                WatchPoll::Event(event) => {
+                                                    if let EventBody::Output(output) = event.body
+                                                        && let Ok(value) = output.value
+                                                    {
+                                                        let received_ns =
+                                                            started_c.elapsed().as_nanos() as u64;
+                                                        let _ = tx_c.try_send(WatchMsg::Output {
+                                                            run_id: rid,
+                                                            port: output.port,
+                                                            value,
+                                                            received_ns,
+                                                        });
+                                                    }
+                                                }
+                                                WatchPoll::Timeout => {}
+                                                WatchPoll::Ended => {
+                                                    let _ = tx_c.try_send(WatchMsg::Ended(rid));
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        watch.close();
+                                    });
+                                watch_stops.insert(rid, stop);
+                            }
+                        }
+                    } else {
+                        for (_, stop) in std::mem::take(&mut watch_stops) {
+                            stop.store(true, Ordering::Relaxed);
+                        }
+                    }
+                    runs
+                };
 
-            if active_runs.is_empty() {
-                *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                rates.clear();
-                last_rate_hz.clear();
-                latest_apriltag = None;
-                latest_map = None;
-                latest_depth = None;
-                latest_ml = None;
-                latest_custom_ports.clear();
-                prev_run_ids.clear();
-                dirty_modal = false;
-                last_trigger = None;
-                thread::sleep(Duration::from_secs(2));
-                continue;
-            }
-
-            let cur_ids: Vec<RunId> = active_runs.iter().map(|r| r.run_id).collect();
-            if cur_ids != prev_run_ids {
-                let alive = |rid: RunId| cur_ids.contains(&rid);
-                let mut pruned = false;
-                if latest_apriltag.as_ref().is_some_and(|(id, _)| !alive(*id)) {
+                if active_runs.is_empty() {
+                    *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    *self
+                        .latest_summary
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = None;
+                    rates.clear();
+                    last_rate_hz.clear();
                     latest_apriltag = None;
-                    pruned = true;
-                }
-                if latest_map.as_ref().is_some_and(|(id, _)| !alive(*id)) {
                     latest_map = None;
-                    pruned = true;
-                }
-                if latest_depth.as_ref().is_some_and(|(id, _)| !alive(*id)) {
                     latest_depth = None;
-                    pruned = true;
-                }
-                if latest_ml.as_ref().is_some_and(|(id, _)| !alive(*id)) {
                     latest_ml = None;
-                    pruned = true;
-                }
-                rates.retain(|id, _| alive(*id));
-                last_rate_hz.retain(|id, _| alive(*id));
-                if cur_ids.iter().all(|id| !prev_run_ids.contains(id)) {
                     latest_custom_ports.clear();
+                    prev_run_ids.clear();
+                    dirty_modal = false;
+                    depth_dirty = false;
+                    map_dirty = false;
+                    last_trigger = None;
+                    thread::sleep(Duration::from_secs(2));
+                    continue;
                 }
-                prev_run_ids = cur_ids;
-                // Immediately publish a clean merged state whenever a run stops/replaces so stale
-                // modalities (e.g. ML or Depth from a stopped pipeline) vanish right away.
-                if pruned && let Some(primary) = active_runs.last() {
-                    let taken_ns = self.started.elapsed().as_nanos() as u64;
-                    let base = latest_apriltag
-                        .as_ref()
-                        .map(|(_, v)| v.clone())
-                        .unwrap_or_else(|| json!({}));
-                    let res = merged_result_json(
-                        primary,
-                        &active_runs,
-                        &base,
-                        latest_apriltag
+
+                let cur_ids: Vec<RunId> = active_runs.iter().map(|r| r.run_id).collect();
+                if cur_ids != prev_run_ids {
+                    let alive = |rid: RunId| cur_ids.contains(&rid);
+                    let mut pruned = false;
+                    if latest_apriltag.as_ref().is_some_and(|(id, _)| !alive(*id)) {
+                        latest_apriltag = None;
+                        pruned = true;
+                    }
+                    if latest_map.as_ref().is_some_and(|(id, _)| !alive(*id)) {
+                        latest_map = None;
+                        pruned = true;
+                    }
+                    if latest_depth.as_ref().is_some_and(|(id, _)| !alive(*id)) {
+                        latest_depth = None;
+                        pruned = true;
+                    }
+                    if latest_ml.as_ref().is_some_and(|(id, _)| !alive(*id)) {
+                        latest_ml = None;
+                        pruned = true;
+                    }
+                    rates.retain(|id, _| alive(*id));
+                    last_rate_hz.retain(|id, _| alive(*id));
+                    if cur_ids.iter().all(|id| !prev_run_ids.contains(id)) {
+                        latest_custom_ports.clear();
+                    }
+                    prev_run_ids = cur_ids;
+                    // Immediately publish a clean merged state whenever a run stops/replaces so stale
+                    // modalities (e.g. ML or Depth from a stopped pipeline) vanish right away.
+                    if pruned && let Some(primary) = active_runs.last() {
+                        let taken_ns = self.started.elapsed().as_nanos() as u64;
+                        let base = latest_apriltag
                             .as_ref()
-                            .and_then(|(id, _)| active_runs.iter().find(|r| r.run_id == *id)),
-                        latest_map.as_ref().map(|(_, v)| v),
-                        latest_depth.as_ref().map(|(_, v)| v),
-                        latest_ml.as_ref().map(|(_, v)| v),
-                        &last_rate_hz,
-                        taken_ns,
-                    );
-                    self.give(res);
-                    last_give_at = Instant::now();
+                            .map(|(_, v)| v.clone())
+                            .unwrap_or_else(|| json!({}));
+                        let res = merged_result_json(
+                            primary,
+                            &active_runs,
+                            &base,
+                            latest_apriltag
+                                .as_ref()
+                                .and_then(|(id, _)| active_runs.iter().find(|r| r.run_id == *id)),
+                            latest_map.as_ref().map(|(_, v)| v),
+                            latest_depth.as_ref().map(|(_, v)| v),
+                            latest_ml.as_ref().map(|(_, v)| v),
+                            &last_rate_hz,
+                            taken_ns,
+                        );
+                        self.give(res, true);
+                        last_give_at = Instant::now();
+                        last_heavy_emit = Instant::now();
+                        depth_dirty = false;
+                        map_dirty = false;
+                    }
                 }
             }
 
@@ -351,7 +389,7 @@ impl PipelineBridge {
             } else {
                 WATCH_WAIT
             };
-            let mut batch = Vec::new();
+            batch.clear();
             if let Ok(first) = rx.recv_timeout(wait) {
                 batch.push(first);
                 while let Ok(msg) = rx.try_recv() {
@@ -362,12 +400,13 @@ impl PipelineBridge {
                 }
             }
 
-            for msg in batch {
+            for msg in batch.drain(..) {
                 match msg {
                     WatchMsg::Ended(rid) => {
                         if let Some(stop) = watch_stops.remove(&rid) {
                             stop.store(true, Ordering::Relaxed);
                         }
+                        force_sync = true;
                     }
                     WatchMsg::Output {
                         run_id,
@@ -406,6 +445,7 @@ impl PipelineBridge {
                                     latest_map = Some((run_id, payload));
                                     last_trigger = Some(run.clone());
                                     dirty_modal = true;
+                                    map_dirty = true;
                                 }
                             }
                             "depth_json" => {
@@ -419,6 +459,7 @@ impl PipelineBridge {
                                     latest_depth = Some((run_id, payload));
                                     last_trigger = Some(run.clone());
                                     dirty_modal = true;
+                                    depth_dirty = true;
                                 }
                             }
                             "ml_json" | "detections_2d_json" => {
@@ -482,6 +523,9 @@ impl PipelineBridge {
                         })
                     })
                     .unwrap_or_else(|| json!({}));
+                let refresh_heavy = last_heavy_emit.elapsed() >= Duration::from_secs(2);
+                let include_depth = depth_dirty || refresh_heavy;
+                let include_map = map_dirty || refresh_heavy;
                 let res = merged_result_json(
                     &trigger,
                     &active_runs,
@@ -489,15 +533,28 @@ impl PipelineBridge {
                     latest_apriltag
                         .as_ref()
                         .and_then(|(id, _)| active_runs.iter().find(|r| r.run_id == *id)),
-                    latest_map.as_ref().map(|(_, v)| v),
-                    latest_depth.as_ref().map(|(_, v)| v),
+                    if include_map {
+                        latest_map.as_ref().map(|(_, v)| v)
+                    } else {
+                        None
+                    },
+                    if include_depth {
+                        latest_depth.as_ref().map(|(_, v)| v)
+                    } else {
+                        None
+                    },
                     latest_ml.as_ref().map(|(_, v)| v),
                     &last_rate_hz,
                     taken_ns,
                 );
-                self.give(res);
+                self.give(res, include_depth || include_map);
                 last_give_at = Instant::now();
+                if include_depth || include_map {
+                    last_heavy_emit = Instant::now();
+                }
                 dirty_modal = false;
+                depth_dirty = false;
+                map_dirty = false;
             }
         }
 
@@ -506,9 +563,43 @@ impl PipelineBridge {
         }
     }
 
-    /// The newest result is `result`: `board.pipeline.detections` answers it, and it goes to the sink.
-    fn give(&self, result: Value) {
-        *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(result.clone());
+    /// Updates cached snapshots (`latest` for `board.pipeline.detections`, `latest_summary` for
+    /// 60 Hz `board_fast`) and pushes `result` to the live `detections:<id>` sink.
+    ///
+    /// When `has_heavy` is false, any previously cached `depth` / `map` blobs in `self.latest` are
+    /// preserved for `board.pipeline.detections` without cloning/re-sending them on pure
+    /// AprilTag/ML ticks.
+    fn give(&self, result: Value, has_heavy: bool) {
+        let summary = pipeline_summary_from(&result);
+        *self
+            .latest_summary
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(summary);
+        {
+            let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+            if has_heavy {
+                *latest = Some(result.clone());
+            } else {
+                let prev_depth = latest
+                    .as_mut()
+                    .and_then(Value::as_object_mut)
+                    .and_then(|o| o.remove("depth"));
+                let prev_map = latest
+                    .as_mut()
+                    .and_then(Value::as_object_mut)
+                    .and_then(|o| o.remove("map"));
+                let mut stored = result.clone();
+                if let Some(obj) = stored.as_object_mut() {
+                    if let Some(d) = prev_depth {
+                        obj.insert("depth".to_owned(), d);
+                    }
+                    if let Some(m) = prev_map {
+                        obj.insert("map".to_owned(), m);
+                    }
+                }
+                *latest = Some(stored);
+            }
+        }
         if let Some(sink) = self.sink.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             sink(&result);
         }
@@ -526,14 +617,15 @@ impl PipelineBridge {
         }
     }
 
-    /// The newest result, for `board_fast:<id>`; never waits.
+    /// Compact live pipeline summary for 60 Hz `board_fast:<id>` (omits heavy 30k-pt `depth`/`map`
+    /// blobs already streamed on `detections:<id>` and `board.pipeline.detections`); never waits.
     pub fn cached_live(&self) -> Option<Value> {
-        self.latest.try_lock().ok().and_then(|g| g.clone())
+        self.latest_summary.try_lock().ok().and_then(|g| g.clone())
     }
 
     pub fn handle_call(&self, name: &str, args: &Value) -> Result<Value, String> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        match name {
+        let res = match name {
             "board.pipeline.list" => self.cmd_list(&mut guard),
             "board.pipeline.catalog" => self.cmd_catalog(&mut guard, args),
             "board.pipeline.activate" => self.cmd_activate(&mut guard, args),
@@ -545,7 +637,19 @@ impl PipelineBridge {
             "board.pipeline.heatmap" => self.cmd_heatmap(&mut guard, args),
             "board.pipeline.detections" => self.cmd_detections(&mut guard),
             _ => Err(format!("unknown pipeline call `{name}`")),
+        };
+        if matches!(
+            name,
+            "board.pipeline.activate"
+                | "board.pipeline.stop"
+                | "board.pipeline.deploy"
+                | "board.pipeline.patch"
+                | "board.pipeline.rename"
+                | "board.pipeline.delete"
+        ) {
+            self.runs_gen.fetch_add(1, Ordering::Release);
         }
+        res
     }
 
     fn ensure_client<'a>(&self, inner: &'a mut Inner) -> Result<&'a Client, String> {
@@ -808,6 +912,7 @@ impl PipelineBridge {
             }
         }
         if ok_any {
+            self.runs_gen.fetch_add(1, Ordering::Release);
             "reloaded with it"
         } else {
             "not reloaded"
@@ -1415,6 +1520,40 @@ fn custom_output_json(
         "at_ms": at_ms,
         "ports": Value::Object(ports),
     })
+}
+
+/// Builds a compact ~400 B pipeline summary from a merged pipeline result for 60 Hz `board_fast`,
+/// omitting heavy `depth` (30k-pt grid) and `map` (3D cloud) payloads that stream on `detections:`.
+fn pipeline_summary_from(full: &Value) -> Value {
+    let Some(obj) = full.as_object() else {
+        return Value::Null;
+    };
+    let mut out = serde_json::Map::with_capacity(14);
+    for key in [
+        "active",
+        "graph",
+        "run_id",
+        "camera",
+        "apriltag_camera",
+        "family",
+        "tracked",
+        "sequence",
+        "timestamp_ns",
+        "frame_width",
+        "frame_height",
+        "rate_hz",
+        "at_ms",
+        "robot_pose",
+        "runs",
+    ] {
+        if let Some(v) = obj.get(key) {
+            out.insert(key.to_owned(), v.clone());
+        }
+    }
+    if let Some(dets) = obj.get("detections").and_then(Value::as_array) {
+        out.insert("detection_count".to_owned(), json!(dets.len()));
+    }
+    Value::Object(out)
 }
 
 /// Unified merged result across all concurrently active pipelines, carrying `apriltag`/`poses`/
@@ -3398,5 +3537,33 @@ mod tests {
         assert_eq!(cls_doc.graph.edges.len(), 3);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pipeline_summary_strips_heavy_blobs_and_preserves_metadata() {
+        let full = json!({
+            "active": true,
+            "graph": "stereo-depth-live",
+            "run_id": 7,
+            "camera": "cam0.isp1",
+            "rate_hz": 25.0,
+            "detections": [{"id": 1}, {"id": 2}],
+            "depth": {"width": 200, "height": 150, "values_mm": vec![1500_u16; 30_000]},
+            "map": {"points": vec![[1.0_f32, 2.0, 3.0]; 4_000]},
+            "runs": [{"graph": "apriltag-live", "rate_hz": 120.0}],
+        });
+        let summary = pipeline_summary_from(&full);
+        assert!(summary.get("depth").is_none());
+        assert!(summary.get("map").is_none());
+        assert_eq!(summary["graph"], json!("stereo-depth-live"));
+        assert_eq!(summary["rate_hz"], json!(25.0));
+        assert_eq!(summary["detection_count"], json!(2));
+        assert_eq!(summary["runs"][0]["rate_hz"], json!(120.0));
+        let full_len = serde_json::to_string(&full).expect("full").len();
+        let sum_len = serde_json::to_string(&summary).expect("summary").len();
+        assert!(
+            sum_len * 100 < full_len,
+            "summary ({sum_len} B) should be >100x smaller than full ({full_len} B)"
+        );
     }
 }
