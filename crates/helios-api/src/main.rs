@@ -597,8 +597,8 @@ fn dispatch_request(
             );
         };
         let after = parse_after_query(query);
-        let reply = bridge.updates_after(after, shutdown);
-        return (Response::json(200, "OK", reply.to_string()), include_body);
+        let reply = bridge.updates_after_json(after, shutdown);
+        return (Response::json(200, "OK", reply), include_body);
     }
 
     (route_path(path, web_dir, bridge.is_some()), include_body)

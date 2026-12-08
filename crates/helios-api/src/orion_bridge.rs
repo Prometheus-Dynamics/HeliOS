@@ -59,10 +59,25 @@ pub struct Update {
     pub data: Value,
 }
 
+struct FeedEntry {
+    seq: u64,
+    update: Update,
+    /// Pre-serialized `{"topic":...,"data":...}` JSON encoded once outside the mutex so `/updates`
+    /// never clones `serde_json::Value` trees or re-serializes per client under lock.
+    json: Arc<str>,
+}
+
+/// Snapshot-style board topics where each entry replaces the previous snapshot of the same board
+/// (superseded older ticks are coalesced on read so clients never burn CPU/bandwidth on stale frames).
+#[inline]
+fn is_coalescable_topic(topic: &str) -> bool {
+    topic.starts_with("board_fast:") || topic.starts_with("board:")
+}
+
 #[derive(Default)]
 struct FeedState {
     last: u64,
-    kept: VecDeque<(u64, Update)>,
+    kept: VecDeque<FeedEntry>,
 }
 
 #[derive(Default)]
@@ -73,10 +88,13 @@ struct Feed {
 
 impl Feed {
     fn push(&self, update: Update) -> u64 {
+        let json: Arc<str> = serde_json::to_string(&update)
+            .unwrap_or_else(|_| String::from(r#"{"topic":"","data":null}"#))
+            .into();
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.last += 1;
         let seq = state.last;
-        state.kept.push_back((seq, update));
+        state.kept.push_back(FeedEntry { seq, update, json });
         while state.kept.len() > FEED_KEPT {
             state.kept.pop_front();
         }
@@ -92,48 +110,89 @@ impl Feed {
     /// them are no longer kept.
     fn since(&self, after: u64) -> (u64, Option<Vec<Update>>) {
         let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let oldest = state
-            .kept
-            .front()
-            .map_or(state.last + 1, |(number, _)| *number);
+        let oldest = state.kept.front().map_or(state.last + 1, |e| e.seq);
         if after > state.last || after + 1 < oldest {
             return (state.last, None);
         }
         let updates = state
             .kept
             .iter()
-            .filter(|(n, _)| *n > after)
-            .map(|(_, u)| u.clone())
+            .filter(|e| e.seq > after)
+            .map(|e| e.update.clone())
             .collect();
         (state.last, Some(updates))
     }
 
-    fn after(&self, after: u64, shutdown: &AtomicBool) -> Value {
+    /// Returns a pre-encoded JSON body for `GET /updates?after=<n>` without cloning `Value` trees
+    /// or running JSON serialization while holding the `Feed` mutex.
+    fn after_json(&self, after: u64, shutdown: &AtomicBool) -> String {
         let deadline = Instant::now() + POLL_WAIT;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut num = core::fmt::NumBuffer::new();
         loop {
-            let oldest = state
-                .kept
-                .front()
-                .map_or(state.last + 1, |(number, _)| *number);
+            let oldest = state.kept.front().map_or(state.last + 1, |e| e.seq);
             if after > state.last || after + 1 < oldest {
-                return json!({ "resync": true, "last": state.last });
+                let last = state.last;
+                drop(state);
+                let mut out = String::with_capacity(48);
+                out.push_str(r#"{"resync":true,"last":"#);
+                out.push_str(last.format_into(&mut num));
+                out.push('}');
+                return out;
             }
             if after < state.last {
-                let updates: Vec<&Update> = state
-                    .kept
-                    .iter()
-                    .filter(|(n, _)| *n > after)
-                    .map(|(_, u)| u)
-                    .collect();
-                return json!({ "last": state.last, "updates": updates });
+                let last = state.last;
+                // Collect cheap Arc<str> handles under lock, coalescing superseded high-rate live
+                // topics when multiple updates of the same topic arrived in one poll window.
+                let start = state.kept.partition_point(|e| e.seq <= after);
+                let count = state.kept.len() - start;
+                let mut picked: Vec<Arc<str>> = Vec::with_capacity(count);
+                let mut total_bytes = 32usize;
+                for idx in start..state.kept.len() {
+                    let entry = &state.kept[idx];
+                    if is_coalescable_topic(&entry.update.topic) {
+                        let superseded = ((idx + 1)..state.kept.len())
+                            .any(|j| state.kept[j].update.topic == entry.update.topic);
+                        if superseded {
+                            continue;
+                        }
+                    }
+                    total_bytes += entry.json.len() + 1;
+                    picked.push(Arc::clone(&entry.json));
+                }
+                drop(state);
+
+                let mut out = String::with_capacity(total_bytes);
+                out.push_str(r#"{"last":"#);
+                out.push_str(last.format_into(&mut num));
+                out.push_str(r#","updates":["#);
+                for (i, raw) in picked.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(raw);
+                }
+                out.push_str("]}");
+                return out;
             }
             if shutdown.load(Ordering::Relaxed) {
-                return json!({ "last": state.last, "updates": [] });
+                let last = state.last;
+                drop(state);
+                let mut out = String::with_capacity(40);
+                out.push_str(r#"{"last":"#);
+                out.push_str(last.format_into(&mut num));
+                out.push_str(r#","updates":[]}"#);
+                return out;
             }
             let now = Instant::now();
             if now >= deadline {
-                return json!({ "last": state.last, "updates": [] });
+                let last = state.last;
+                drop(state);
+                let mut out = String::with_capacity(40);
+                out.push_str(r#"{"last":"#);
+                out.push_str(last.format_into(&mut num));
+                out.push_str(r#","updates":[]}"#);
+                return out;
             }
             let wait = (deadline - now).min(Duration::from_millis(500));
             state = self
@@ -640,8 +699,8 @@ impl Bridge {
         });
     }
 
-    pub fn updates_after(&self, after: u64, shutdown: &AtomicBool) -> Value {
-        self.feed.after(after, shutdown)
+    pub fn updates_after_json(&self, after: u64, shutdown: &AtomicBool) -> String {
+        self.feed.after_json(after, shutdown)
     }
 
     pub fn camera_frame_raw(
@@ -4493,5 +4552,53 @@ Local:\n\
             parse_local_ipv4s_from_fib_trie(trie),
             vec!["10.63.90.11", "172.31.209.217", "172.17.0.1"]
         );
+    }
+
+    #[test]
+    fn feed_after_json_coalesces_high_rate_topics_and_preserves_events() {
+        let feed = Feed::default();
+        let shutdown = AtomicBool::new(false);
+        feed.push(Update {
+            topic: "board_fast:raze".into(),
+            data: json!({ "seq": 1 }),
+        });
+        feed.push(Update {
+            topic: "detections:raze".into(),
+            data: json!({ "tags": 1 }),
+        });
+        feed.push(Update {
+            topic: "board_fast:raze".into(),
+            data: json!({ "seq": 2 }),
+        });
+        feed.push(Update {
+            topic: "board:raze".into(),
+            data: json!({ "snap": 1 }),
+        });
+        feed.push(Update {
+            topic: "board:raze".into(),
+            data: json!({ "snap": 2 }),
+        });
+        feed.push(Update {
+            topic: "detections:raze".into(),
+            data: json!({ "tags": 2 }),
+        });
+
+        let raw = feed.after_json(0, &shutdown);
+        let parsed: Value = serde_json::from_str(&raw).expect("valid json");
+        assert_eq!(parsed["last"], json!(6));
+        let updates = parsed["updates"].as_array().expect("updates array");
+        assert_eq!(updates.len(), 4);
+        assert_eq!(updates[0]["topic"], json!("detections:raze"));
+        assert_eq!(updates[0]["data"]["tags"], json!(1));
+        assert_eq!(updates[1]["topic"], json!("board_fast:raze"));
+        assert_eq!(updates[1]["data"]["seq"], json!(2));
+        assert_eq!(updates[2]["topic"], json!("board:raze"));
+        assert_eq!(updates[2]["data"]["snap"], json!(2));
+        assert_eq!(updates[3]["topic"], json!("detections:raze"));
+        assert_eq!(updates[3]["data"]["tags"], json!(2));
+
+        let resync = feed.after_json(99, &shutdown);
+        let resync_val: Value = serde_json::from_str(&resync).expect("valid resync json");
+        assert_eq!(resync_val, json!({ "resync": true, "last": 6 }));
     }
 }
