@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "73fb204b4ec90042f50f07da42e2cc8c014f37e0"  # Atlas dev: zero-base64 loopback MJPEG, default Simple pipeline view + strict modality overlays, 6-tab board nav, fixed SystemCore GLB, verified prometheus-dynamics.ca Raze specs + UI-first responsive Docs (2026-12-07); before: 6ae366db
+ref = "02d054e440b0ad108b4b2c6e241cc007018076ef"  # Atlas dev: SystemCore realistic 3D RJ45 Ethernet port, 6-tab :5800 sidebar, live AI FPS/model_path in Simple view, monotonic 50 Hz IMU glide (2026-12-07); before: 73fb204b
 subdir = "apps/desktop"
 
 [sources.root]
