@@ -7,7 +7,7 @@ description = "Eidos native Daedalus plugin (libeidos_daedalus_plugin.so, NEON, 
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Eidos.git"
-ref = "e175f00af7e370baedbaed111a5ab44eb5f57893"  # Eidos dev: depth_json 2D inverse-depth grid + U8/YOLOv8n/MobileNetV1 eidos-ml (2026-12-07); before: 9466e3eb
+ref = "be14a54980bdcc59bc88fe350c31cbeee85e1d30"  # Eidos dev: NAPA-beating AprilTag (d6370937) + stereo auto_swap_eyes & SGBM P1/P2 fix (7fd392dd) + ML stage timing & 4x4 NEON Conv2d + Lemnos npu/1 (be14a549) (2026-12-07); before: e175f00a
 
 [sources.toolchain]
 rust = "1.100.1"
