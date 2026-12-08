@@ -206,10 +206,250 @@ impl Feed {
 
 pub struct RawCameraFrame {
     pub mime: &'static str,
-    pub bytes: Vec<u8>,
+    pub bytes: Arc<[u8]>,
     pub seq: u64,
     /// What the frame's Styx preview header says (its capture time first); `None` for a bare image.
     pub facts: Option<PreviewFacts>,
+}
+
+#[derive(Default)]
+struct PreviewSlotState {
+    latest: Option<Arc<RawCameraFrame>>,
+    viewers: usize,
+    worker_alive: bool,
+}
+
+#[derive(Default)]
+struct PreviewSlot {
+    state: Mutex<PreviewSlotState>,
+    changed: Condvar,
+}
+
+impl PreviewSlot {
+    fn publish(&self, frame: Arc<RawCameraFrame>) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.latest = Some(frame);
+        self.changed.notify_all();
+    }
+
+    fn wait_next(
+        &self,
+        last_seq: u64,
+        shutdown: &AtomicBool,
+        timeout: Duration,
+    ) -> Option<Arc<RawCameraFrame>> {
+        let deadline = Instant::now() + timeout;
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(frame) = guard.latest.as_ref()
+                && (last_seq == 0 || frame.seq != last_seq)
+            {
+                return Some(Arc::clone(frame));
+            }
+            if shutdown.load(Ordering::Relaxed) {
+                return None;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let wait = (deadline - now).min(Duration::from_millis(100));
+            guard = self
+                .changed
+                .wait_timeout(guard, wait)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+}
+
+/// Active MJPEG viewer subscription handle backed by a dedicated non-blocking Orion preview pump.
+/// Dropping the guard decrements the viewer count so idle Styx preview subscriptions drop after
+/// `PREVIEW_IDLE_DROP`.
+pub struct PreviewStreamGuard {
+    slot: Arc<PreviewSlot>,
+}
+
+impl PreviewStreamGuard {
+    pub fn wait_next(
+        &self,
+        last_seq: u64,
+        shutdown: &AtomicBool,
+        timeout: Duration,
+    ) -> Option<Arc<RawCameraFrame>> {
+        self.slot.wait_next(last_seq, shutdown, timeout)
+    }
+}
+
+impl Drop for PreviewStreamGuard {
+    fn drop(&mut self) {
+        let mut guard = self.slot.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.viewers = guard.viewers.saturating_sub(1);
+        self.slot.changed.notify_all();
+    }
+}
+
+#[derive(Default)]
+struct PreviewHub {
+    slots: Mutex<BTreeMap<(String, String, String), Arc<PreviewSlot>>>,
+}
+
+impl PreviewHub {
+    fn open(
+        &self,
+        addr: Address,
+        topic: String,
+        field: String,
+        shutdown: Arc<AtomicBool>,
+    ) -> PreviewStreamGuard {
+        let key = (addr.to_string(), topic.clone(), field.clone());
+        let slot = {
+            let mut map = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+            Arc::clone(map.entry(key).or_default())
+        };
+        let spawn = {
+            let mut st = slot.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.viewers += 1;
+            if !st.worker_alive {
+                st.worker_alive = true;
+                true
+            } else {
+                false
+            }
+        };
+        if spawn {
+            let worker_slot = Arc::clone(&slot);
+            let _ = thread::Builder::new()
+                .name("helios-preview".into())
+                .spawn(move || {
+                    run_preview_worker(addr, topic, field, worker_slot, shutdown);
+                });
+        }
+        PreviewStreamGuard { slot }
+    }
+}
+
+struct PreviewWorkerExitGuard<'a>(&'a PreviewSlot);
+
+impl Drop for PreviewWorkerExitGuard<'_> {
+    fn drop(&mut self) {
+        let mut st = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.worker_alive = false;
+        self.0.changed.notify_all();
+    }
+}
+
+/// Drains up to `max` already-queued Orion frames without blocking so high-rate streams never build
+/// up a backlog behind a single-frame-per-tick pump.
+fn drain_orion(orion: &Orion, max: usize) -> Result<bool, orion::Error> {
+    let mut any = false;
+    for _ in 0..max {
+        if !orion.pump(Duration::ZERO)? {
+            break;
+        }
+        any = true;
+    }
+    Ok(any)
+}
+
+fn find_bytes_field_id(sub: &mut Subscriber, field: &str) -> Option<FieldId> {
+    sub.with_declaration(|decl| {
+        let parsed = decl.and_then(|bytes| Declare::decode(bytes).ok())?;
+        parsed
+            .fields
+            .iter()
+            .flatten()
+            .enumerate()
+            .find(|(_, f)| f.ty == FieldType::Bytes && (field.is_empty() || f.name == field))
+            .map(|(idx, _)| FieldId(idx as u16))
+    })
+}
+
+fn run_preview_worker(
+    addr: Address,
+    topic: String,
+    field: String,
+    slot: Arc<PreviewSlot>,
+    shutdown: Arc<AtomicBool>,
+) {
+    let _exit = PreviewWorkerExitGuard(&slot);
+    let mut idle_since: Option<Instant> = None;
+
+    while !shutdown.load(Ordering::Relaxed) {
+        let viewers = slot.state.lock().unwrap_or_else(|e| e.into_inner()).viewers;
+        if viewers == 0 {
+            let since = *idle_since.get_or_insert_with(Instant::now);
+            if since.elapsed() >= PREVIEW_IDLE_DROP {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        idle_since = None;
+
+        let opts = Options {
+            patience: Patience::Within(Duration::from_secs(3)),
+            ..Options::default()
+        };
+        let Ok(orion) = Orion::connect_with(&addr, "helios-preview", opts) else {
+            thread::sleep(Duration::from_millis(500));
+            continue;
+        };
+        let Ok(mut sub) = orion.subscribe(&topic) else {
+            thread::sleep(Duration::from_millis(500));
+            continue;
+        };
+        let mut field_id: Option<FieldId> = None;
+        let mut last_seq = 0_u64;
+
+        while !shutdown.load(Ordering::Relaxed) {
+            let viewers = slot.state.lock().unwrap_or_else(|e| e.into_inner()).viewers;
+            if viewers == 0 {
+                let since = *idle_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= PREVIEW_IDLE_DROP {
+                    return;
+                }
+            } else {
+                idle_since = None;
+            }
+
+            match orion.pump(Duration::from_millis(25)) {
+                Ok(true) => {
+                    if drain_orion(&orion, 64).is_err() {
+                        break;
+                    }
+                }
+                Ok(false) => {}
+                Err(_) => break,
+            }
+
+            if field_id.is_none() {
+                field_id = find_bytes_field_id(&mut sub, &field);
+            }
+            let Some(fid) = field_id else {
+                continue;
+            };
+            let Some(sample) = sub.latest(fid) else {
+                continue;
+            };
+            if sample.seq == last_seq {
+                continue;
+            }
+            last_seq = sample.seq;
+            if sample.payload.len() > MAX_FRAME_BYTES {
+                continue;
+            }
+            let Some((mime, img)) = extract_image_payload(sample.payload) else {
+                continue;
+            };
+            slot.publish(Arc::new(RawCameraFrame {
+                mime,
+                bytes: Arc::from(img),
+                seq: sample.seq,
+                facts: preview_facts(sample.payload),
+            }));
+        }
+    }
 }
 
 enum WorkerCmd {
@@ -217,12 +457,6 @@ enum WorkerCmd {
         topic: String,
         field: String,
         reply: mpsc::Sender<Result<Value, String>>,
-    },
-    CameraFrameRaw {
-        topic: String,
-        field: String,
-        last_seq: u64,
-        reply: mpsc::Sender<Result<Option<RawCameraFrame>, String>>,
     },
     PreviewAt {
         stream: String,
@@ -277,6 +511,8 @@ struct FleetRegistry {
     local_id: Option<String>,
     devices: BTreeMap<String, Value>,
     senders: BTreeMap<String, mpsc::Sender<WorkerCmd>>,
+    addrs: BTreeMap<String, Address>,
+    default_previews: BTreeMap<String, String>,
     peer_urls: BTreeSet<String>,
 }
 
@@ -290,7 +526,9 @@ pub struct Bridge {
     settings: Arc<Mutex<crate::settings_store::Settings>>,
     /// Where `settings` is kept across a restart (settings_store).
     settings_path: PathBuf,
+    local_addr: Address,
     local_tx: mpsc::Sender<WorkerCmd>,
+    preview_hub: Arc<PreviewHub>,
     pipelines: Arc<PipelineBridge>,
     calibration: crate::calibration::CalibrationBridge,
     shutdown: Arc<AtomicBool>,
@@ -409,7 +647,9 @@ impl Bridge {
             orion_logs: Arc::clone(&orion_logs),
             settings: Arc::clone(&settings),
             settings_path,
+            local_addr: places.orion.clone(),
             local_tx: local_tx.clone(),
+            preview_hub: Arc::new(PreviewHub::default()),
             pipelines,
             calibration: crate::calibration::CalibrationBridge::new(
                 places.daedalus_sock,
@@ -543,6 +783,7 @@ impl Bridge {
         &self,
         board_id: &str,
         device_json: Value,
+        addr: Address,
         tx: mpsc::Sender<WorkerCmd>,
         is_primary: bool,
     ) {
@@ -553,6 +794,7 @@ impl Bridge {
             }
             fleet.devices.insert(board_id.to_owned(), device_json);
             fleet.senders.insert(board_id.to_owned(), tx);
+            fleet.addrs.insert(board_id.to_owned(), addr);
             fleet.devices.values().cloned().collect()
         };
         self.publish(
@@ -565,12 +807,30 @@ impl Bridge {
         );
     }
 
+    fn set_default_preview(&self, board_id: &str, topic: Option<&str>) {
+        let mut fleet = self.fleet.lock().unwrap_or_else(|e| e.into_inner());
+        match topic {
+            Some(t) if !t.is_empty() => {
+                if fleet.default_previews.get(board_id).map(String::as_str) != Some(t) {
+                    fleet
+                        .default_previews
+                        .insert(board_id.to_owned(), t.to_owned());
+                }
+            }
+            _ => {
+                fleet.default_previews.remove(board_id);
+            }
+        }
+    }
+
     /// Drops a board the bridge knew under an id it no longer has.
     fn forget_device(&self, board_id: &str) {
         let devices: Vec<Value> = {
             let mut fleet = self.fleet.lock().unwrap_or_else(|e| e.into_inner());
             fleet.devices.remove(board_id);
             fleet.senders.remove(board_id);
+            fleet.addrs.remove(board_id);
+            fleet.default_previews.remove(board_id);
             if fleet.local_id.as_deref() == Some(board_id) {
                 fleet.local_id = None;
             }
@@ -703,24 +963,35 @@ impl Bridge {
         self.feed.after_json(after, shutdown)
     }
 
-    pub fn camera_frame_raw(
+    pub fn open_preview_stream(
         &self,
         target_id: Option<&str>,
         topic: &str,
         field: &str,
-        last_seq: u64,
-    ) -> Result<Option<RawCameraFrame>, String> {
-        let (tx, rx) = mpsc::channel();
-        self.sender_for(target_id)
-            .send(WorkerCmd::CameraFrameRaw {
-                topic: topic.to_owned(),
-                field: field.to_owned(),
-                last_seq,
-                reply: tx,
-            })
-            .map_err(|_| "Orion bridge worker is not running".to_owned())?;
-        rx.recv_timeout(Duration::from_secs(3))
-            .map_err(|_| "timed out reading raw camera frame".to_owned())?
+    ) -> Result<PreviewStreamGuard, String> {
+        let (addr, resolved_topic) = {
+            let fleet = self.fleet.lock().unwrap_or_else(|e| e.into_inner());
+            let board_key = target_id
+                .filter(|s| !s.trim().is_empty())
+                .or(fleet.local_id.as_deref());
+            let addr = board_key
+                .and_then(|id| fleet.addrs.get(id).cloned())
+                .unwrap_or_else(|| self.local_addr.clone());
+            let resolved_topic = if topic != DEFAULT_PREVIEW {
+                topic.to_owned()
+            } else if let Some(t) = board_key.and_then(|id| fleet.default_previews.get(id)) {
+                t.clone()
+            } else {
+                return Err("Styx lists no camera with a preview".to_owned());
+            };
+            (addr, resolved_topic)
+        };
+        Ok(self.preview_hub.open(
+            addr,
+            resolved_topic,
+            field.to_owned(),
+            Arc::clone(&self.shutdown),
+        ))
     }
 
     /// This board's preview image of the frame `stream` captured at `timestamp_ns`, or the nearest
@@ -1707,16 +1978,6 @@ fn run_orion_worker(
                         let res = handle_camera_frame(&orion, &mut state, &topic, &field);
                         let _ = reply.send(res);
                     }
-                    WorkerCmd::CameraFrameRaw {
-                        topic,
-                        field,
-                        last_seq,
-                        reply,
-                    } => {
-                        let res =
-                            handle_camera_frame_raw(&orion, &mut state, &topic, &field, last_seq);
-                        let _ = reply.send(res);
-                    }
                     WorkerCmd::PreviewAt {
                         stream,
                         timestamp_ns,
@@ -1816,7 +2077,7 @@ fn run_orion_worker(
                 }
             }
 
-            if let Err(err) = orion.pump(Duration::ZERO) {
+            if let Err(err) = drain_orion(&orion, 64) {
                 bridge.log_line(&format!("orion connection lost ({addr}): {err}"));
                 if !is_primary {
                     bridge.mark_peer_offline(&state.board_id);
@@ -1895,16 +2156,6 @@ fn run_orion_worker(
                         let res = handle_camera_frame(&orion, &mut state, &topic, &field);
                         let _ = reply.send(res);
                     }
-                    WorkerCmd::CameraFrameRaw {
-                        topic,
-                        field,
-                        last_seq,
-                        reply,
-                    } => {
-                        let res =
-                            handle_camera_frame_raw(&orion, &mut state, &topic, &field, last_seq);
-                        let _ = reply.send(res);
-                    }
                     other => {
                         // Re-queue onto next immediate drain pass (non-frame command).
                         let _ = self_tx.send(other);
@@ -1935,7 +2186,7 @@ fn drain_cmds_disconnected(rx: &mpsc::Receiver<WorkerCmd>) {
             | WorkerCmd::HostnameSet { reply, .. } => {
                 let _ = reply.send(Err(msg));
             }
-            WorkerCmd::CameraFrameRaw { reply, .. } | WorkerCmd::PreviewAt { reply, .. } => {
+            WorkerCmd::PreviewAt { reply, .. } => {
                 let _ = reply.send(Err(msg));
             }
             WorkerCmd::Action { reply, .. }
@@ -2127,7 +2378,13 @@ fn init_session(
         "app_url": app_url,
     });
 
-    bridge.register_device(&board_id, device_json.clone(), self_tx, is_primary);
+    bridge.register_device(
+        &board_id,
+        device_json.clone(),
+        addr.clone(),
+        self_tx,
+        is_primary,
+    );
 
     let hostname = fact("hostname").unwrap_or_else(|| node.name.clone());
     let log_sub = orion.subscribe("orion.log").ok();
@@ -2559,6 +2816,10 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         .iter()
         .map(|camera| camera.preview_topic.clone())
         .collect();
+    bridge.set_default_preview(
+        &state.board_id,
+        state.preview_topics.first().map(String::as_str),
+    );
     for camera in styx_listed {
         let topic = camera.preview_topic;
         if seen_cam_topics.insert((topic.clone(), "preview".to_owned())) {
@@ -2590,7 +2851,7 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
     if state.slots_resource.is_some()
         && state
             .last_slots_at
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(5))
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60))
     {
         state.last_slots_at = Some(Instant::now());
         if let Some(res) = state.slots_resource.clone() {
@@ -3049,70 +3310,6 @@ fn read_topic_fields(subscriber: &mut Subscriber) -> TopicReadResult {
     (vals, bytes_fields)
 }
 
-fn handle_camera_frame_raw(
-    orion: &Orion,
-    state: &mut SessionState,
-    topic: &str,
-    field: &str,
-    last_seq: u64,
-) -> Result<Option<RawCameraFrame>, String> {
-    let _ = orion.pump(Duration::ZERO);
-    let topic = preview_topic_for(state, topic)?;
-    let now = Instant::now();
-    let sub = if let Some(sub) = state.topics.get_mut(&topic) {
-        sub
-    } else {
-        let fresh = !state.preview_subs.contains_key(&topic);
-        if fresh {
-            let sub = orion.subscribe(&topic).map_err(|e| e.to_string())?;
-            state.preview_subs.insert(topic.clone(), (sub, now));
-            // Give Styx one frame interval to start encoding and deliver the first preview frame.
-            let _ = orion.pump(Duration::from_millis(25));
-        }
-        let Some((sub, last_used)) = state.preview_subs.get_mut(&topic) else {
-            return Ok(None);
-        };
-        *last_used = now;
-        sub
-    };
-    let declared: Vec<(String, FieldType)> = sub.with_declaration(|decl| {
-        decl.and_then(|bytes| Declare::decode(bytes).ok())
-            .map(|d| {
-                d.fields
-                    .iter()
-                    .flatten()
-                    .map(|f| (f.name.to_owned(), f.ty))
-                    .collect()
-            })
-            .unwrap_or_default()
-    });
-    let Some((idx, _)) = declared
-        .iter()
-        .enumerate()
-        .find(|(_, (name, ty))| *ty == FieldType::Bytes && (field.is_empty() || name == field))
-    else {
-        return Ok(None);
-    };
-    let Some(sample) = sub.latest(FieldId(idx as u16)) else {
-        return Ok(None);
-    };
-    let seq = sample.seq;
-    if last_seq != 0 && seq == last_seq {
-        return Ok(None);
-    }
-    if sample.payload.len() > MAX_FRAME_BYTES {
-        return Err(format!("camera frame exceeds {MAX_FRAME_BYTES} bytes"));
-    }
-    let (mime, img) = extract_image_payload(sample.payload)
-        .ok_or_else(|| "camera frame is not JPEG/PNG/WebP/SPV1".to_owned())?;
-    Ok(Some(RawCameraFrame {
-        mime,
-        bytes: img.to_vec(),
-        seq,
-        facts: preview_facts(sample.payload),
-    }))
-}
-
 /// How many preview samples a lookup by capture time walks back over: more than a preview ring
 /// holds (Styx declares 8).
 const PREVIEW_WALK: usize = 16;
@@ -3191,7 +3388,7 @@ fn handle_preview_at(
                 distance,
                 RawCameraFrame {
                     mime,
-                    bytes: img.to_vec(),
+                    bytes: Arc::from(img),
                     seq: sample.seq,
                     facts: Some(facts),
                 },
@@ -4600,5 +4797,43 @@ Local:\n\
         let resync = feed.after_json(99, &shutdown);
         let resync_val: Value = serde_json::from_str(&resync).expect("valid resync json");
         assert_eq!(resync_val, json!({ "resync": true, "last": 6 }));
+    }
+
+    #[test]
+    fn preview_slot_wakes_waiter_immediately_and_tracks_viewers() {
+        let slot = Arc::new(PreviewSlot::default());
+        let shutdown = Arc::new(AtomicBool::new(false));
+        {
+            let mut st = slot.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.viewers = 1;
+        }
+        let guard = PreviewStreamGuard {
+            slot: Arc::clone(&slot),
+        };
+        let producer_slot = Arc::clone(&slot);
+        let handle = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(5));
+            producer_slot.publish(Arc::new(RawCameraFrame {
+                mime: "image/jpeg",
+                bytes: Arc::from(&[0xff_u8, 0xd8, 0xff, 0xd9][..]),
+                seq: 42,
+                facts: None,
+            }));
+        });
+
+        let started = Instant::now();
+        let frame = guard
+            .wait_next(0, &shutdown, Duration::from_secs(1))
+            .expect("frame delivered");
+        assert_eq!(frame.seq, 42);
+        assert_eq!(&*frame.bytes, &[0xff_u8, 0xd8, 0xff, 0xd9]);
+        assert!(started.elapsed() < Duration::from_millis(250));
+        handle.join().expect("producer joined");
+
+        drop(guard);
+        assert_eq!(
+            slot.state.lock().unwrap_or_else(|e| e.into_inner()).viewers,
+            0
+        );
     }
 }

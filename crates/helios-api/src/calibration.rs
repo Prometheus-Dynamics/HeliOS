@@ -80,7 +80,7 @@ pub type PreviewSource =
 #[derive(Clone)]
 struct ViewImage {
     mime: &'static str,
-    bytes: Arc<Vec<u8>>,
+    bytes: Arc<[u8]>,
     timestamp_ns: Option<u64>,
     width: Option<u32>,
     height: Option<u32>,
@@ -854,7 +854,7 @@ fn fetch_image(hooks: &Hooks, stream: &str, at: u64) -> Option<ViewImage> {
             let facts = frame.facts.unwrap_or_default();
             return Some(ViewImage {
                 mime: frame.mime,
-                bytes: Arc::new(frame.bytes),
+                bytes: frame.bytes,
                 timestamp_ns: facts.timestamp_ns,
                 width: facts.width,
                 height: facts.height,

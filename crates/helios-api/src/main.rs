@@ -393,7 +393,17 @@ fn serve_mjpeg_stream(
     let mut last_seq = 0_u64;
     let mut part_hdr = String::with_capacity(128);
     let mut num_buf = core::fmt::NumBuffer::new();
+    let mut preview: Option<orion_bridge::PreviewStreamGuard> = None;
     while !shutdown.load(Ordering::Relaxed) && !SHUTDOWN.load(Ordering::Relaxed) {
+        if preview.is_none() {
+            match bridge.open_preview_stream(req.target_id.as_deref(), &req.topic, &req.field) {
+                Ok(guard) => preview = Some(guard),
+                Err(_) => {
+                    thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+            }
+        }
         if let (Some(interval), Some(prev)) = (min_interval, last_sent) {
             let elapsed = prev.elapsed();
             if elapsed < interval {
@@ -401,40 +411,36 @@ fn serve_mjpeg_stream(
                 continue;
             }
         }
-        match bridge.camera_frame_raw(req.target_id.as_deref(), &req.topic, &req.field, last_seq) {
-            Ok(Some(frame)) => {
-                last_seq = frame.seq;
-                last_sent = Some(Instant::now());
-                // The capture time goes with each part: the key a viewer pairs the frame by with a
-                // tag result's `timestamp_ns` (`<resource>.detections`).
-                part_hdr.clear();
-                part_hdr.push_str("--frame\r\nContent-Type: ");
-                part_hdr.push_str(frame.mime);
-                part_hdr.push_str("\r\nContent-Length: ");
-                part_hdr.push_str((frame.bytes.len() as u64).format_into(&mut num_buf));
-                part_hdr.push_str("\r\n");
-                if let Some(ns) = frame.facts.and_then(|f| f.timestamp_ns) {
-                    part_hdr.push_str("X-Timestamp-Ns: ");
-                    part_hdr.push_str(ns.format_into(&mut num_buf));
-                    part_hdr.push_str("\r\n");
-                }
-                part_hdr.push_str("\r\n");
-                write_all_vectored(
-                    &mut stream,
-                    &[
-                        IoSlice::new(part_hdr.as_bytes()),
-                        IoSlice::new(&frame.bytes),
-                        IoSlice::new(b"\r\n"),
-                    ],
-                )?;
-            }
-            Ok(None) => {
-                thread::sleep(Duration::from_millis(2));
-            }
-            Err(_) => {
-                thread::sleep(Duration::from_millis(50));
-            }
+        let Some(guard) = preview.as_ref() else {
+            continue;
+        };
+        let Some(frame) = guard.wait_next(last_seq, shutdown, Duration::from_millis(250)) else {
+            continue;
+        };
+        last_seq = frame.seq;
+        last_sent = Some(Instant::now());
+        // The capture time goes with each part: the key a viewer pairs the frame by with a
+        // tag result's `timestamp_ns` (`<resource>.detections`).
+        part_hdr.clear();
+        part_hdr.push_str("--frame\r\nContent-Type: ");
+        part_hdr.push_str(frame.mime);
+        part_hdr.push_str("\r\nContent-Length: ");
+        part_hdr.push_str((frame.bytes.len() as u64).format_into(&mut num_buf));
+        part_hdr.push_str("\r\n");
+        if let Some(ns) = frame.facts.and_then(|f| f.timestamp_ns) {
+            part_hdr.push_str("X-Timestamp-Ns: ");
+            part_hdr.push_str(ns.format_into(&mut num_buf));
+            part_hdr.push_str("\r\n");
         }
+        part_hdr.push_str("\r\n");
+        write_all_vectored(
+            &mut stream,
+            &[
+                IoSlice::new(part_hdr.as_bytes()),
+                IoSlice::new(&frame.bytes),
+                IoSlice::new(b"\r\n"),
+            ],
+        )?;
     }
     Ok(())
 }
