@@ -7,7 +7,7 @@ description = "Eidos native Daedalus plugin (libeidos_daedalus_plugin.so, NEON, 
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Eidos.git"
-ref = "8d9abd6fee3e5673e4822b55870c12854c9e6b65"  # Eidos dev: Rust 1.100 bump + algebraic FP + ScratchBumpArena Allocator + Daedalus 0bca3c82 + Styx 7604ae43 (2026-12-08); before: 4d4f43c3
+ref = "36d0b4d078aaabb9793e035e7dda61236602382c"  # Eidos dev: 200x150 (30k-pt) flying-pixel-free depth grid + fx/fy/cx/cy + world_from_cam (2026-12-08); before: 8d9abd6f
 
 [sources.toolchain]
 rust = "1.100.1"

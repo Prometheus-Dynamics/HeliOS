@@ -21,15 +21,15 @@ rust-version = "1.100"
 # cross into Eidos. Styx aa7ea169 is the rev Eidos 371af59d pins.
 [workspace.dependencies]
 daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "0bca3c8225b6a7ed02c21ce79a81bc3baf9b27d6", default-features = false }
-eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "8d9abd6fee3e5673e4822b55870c12854c9e6b65", default-features = false }
-eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "8d9abd6fee3e5673e4822b55870c12854c9e6b65", default-features = false }
-eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "8d9abd6fee3e5673e4822b55870c12854c9e6b65", default-features = false }
-eidos-depth = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "8d9abd6fee3e5673e4822b55870c12854c9e6b65", default-features = false }
-eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "8d9abd6fee3e5673e4822b55870c12854c9e6b65", default-features = false }
-eidos-features = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "8d9abd6fee3e5673e4822b55870c12854c9e6b65", default-features = false }
-eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "8d9abd6fee3e5673e4822b55870c12854c9e6b65", default-features = false }
-eidos-motion = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "8d9abd6fee3e5673e4822b55870c12854c9e6b65", default-features = false }
-eidos-reconstruction = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "8d9abd6fee3e5673e4822b55870c12854c9e6b65", default-features = false }
+eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "36d0b4d078aaabb9793e035e7dda61236602382c", default-features = false }
+eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "36d0b4d078aaabb9793e035e7dda61236602382c", default-features = false }
+eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "36d0b4d078aaabb9793e035e7dda61236602382c", default-features = false }
+eidos-depth = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "36d0b4d078aaabb9793e035e7dda61236602382c", default-features = false }
+eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "36d0b4d078aaabb9793e035e7dda61236602382c", default-features = false }
+eidos-features = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "36d0b4d078aaabb9793e035e7dda61236602382c", default-features = false }
+eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "36d0b4d078aaabb9793e035e7dda61236602382c", default-features = false }
+eidos-motion = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "36d0b4d078aaabb9793e035e7dda61236602382c", default-features = false }
+eidos-reconstruction = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "36d0b4d078aaabb9793e035e7dda61236602382c", default-features = false }
 lemnos-contract-display = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a0e861fbaed2e48c10327cd6a6d5918171bfcd62", default-features = false }
 lemnos-driver-orientation = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a0e861fbaed2e48c10327cd6a6d5918171bfcd62", default-features = false }
 lemnos-driver-ov5647 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a0e861fbaed2e48c10327cd6a6d5918171bfcd62", default-features = false }
