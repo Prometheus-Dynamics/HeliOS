@@ -413,13 +413,17 @@ fn run_preview_worker(
                 idle_since = None;
             }
 
-            match orion.pump(Duration::from_millis(25)) {
-                Ok(true) => {
-                    if drain_orion(&orion, 64).is_err() {
-                        break;
-                    }
+            // Sleep on BOTH the local SHM ring doorbell eventfd and the Orion control session so
+            // on-board preview frames wake up in ~34 us instead of waiting for a poll timeout.
+            match sub.wait_until(Duration::from_millis(50), |s| {
+                if let Some(fid) = field_id {
+                    s.latest(fid).is_some_and(|sample| sample.seq != last_seq)
+                } else {
+                    find_bytes_field_id(s, &field).is_some()
                 }
-                Ok(false) => {}
+            }) {
+                Ok(true) => {}
+                Ok(false) => continue,
                 Err(_) => break,
             }
 
