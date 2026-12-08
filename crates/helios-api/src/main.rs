@@ -15,7 +15,7 @@ mod settings_store;
 
 use std::env;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, IoSlice, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -162,6 +162,7 @@ fn handle_connection(
     shutdown: &AtomicBool,
 ) -> io::Result<()> {
     stream.set_nonblocking(false)?;
+    let _ = stream.set_nodelay(true);
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
 
@@ -219,29 +220,39 @@ fn handle_connection(
         return write_response(&mut stream, &resp, true);
     }
 
-    let mut body = raw[body_start..].to_vec();
-    while body.len() < content_len {
-        let want = (content_len - body.len()).min(chunk.len());
-        match stream.read(&mut chunk[..want]) {
-            Ok(0) => break,
-            Ok(n) => body.extend_from_slice(&chunk[..n]),
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-            Err(err)
-                if err.kind() == io::ErrorKind::WouldBlock
-                    || err.kind() == io::ErrorKind::TimedOut =>
-            {
-                break;
-            }
-            Err(err) => return Err(err),
-        }
-    }
-    body.truncate(content_len);
-
     if let Some(stream_req) = parse_stream_request(&header_str) {
         return serve_mjpeg_stream(stream, bridge, shutdown, stream_req);
     }
 
-    let (response, include_body) = dispatch_request(&header_str, &body, web_dir, bridge, shutdown);
+    let mut owned_body: Vec<u8>;
+    let body_slice: &[u8] = if content_len == 0 {
+        &[]
+    } else if raw.len() - body_start >= content_len {
+        &raw[body_start..body_start + content_len]
+    } else {
+        owned_body = Vec::with_capacity(content_len);
+        owned_body.extend_from_slice(&raw[body_start..]);
+        while owned_body.len() < content_len {
+            let want = (content_len - owned_body.len()).min(chunk.len());
+            match stream.read(&mut chunk[..want]) {
+                Ok(0) => break,
+                Ok(n) => owned_body.extend_from_slice(&chunk[..n]),
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err)
+                    if err.kind() == io::ErrorKind::WouldBlock
+                        || err.kind() == io::ErrorKind::TimedOut =>
+                {
+                    break;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        owned_body.truncate(content_len);
+        &owned_body
+    };
+
+    let (response, include_body) =
+        dispatch_request(&header_str, body_slice, web_dir, bridge, shutdown);
     write_response(&mut stream, &response, include_body)
 }
 
@@ -380,6 +391,8 @@ fn serve_mjpeg_stream(
         .map(|fps| Duration::from_nanos(1_000_000_000 / u64::from(fps.max(1))));
     let mut last_sent: Option<Instant> = None;
     let mut last_seq = 0_u64;
+    let mut part_hdr = String::with_capacity(128);
+    let mut num_buf = core::fmt::NumBuffer::new();
     while !shutdown.load(Ordering::Relaxed) && !SHUTDOWN.load(Ordering::Relaxed) {
         if let (Some(interval), Some(prev)) = (min_interval, last_sent) {
             let elapsed = prev.elapsed();
@@ -394,23 +407,29 @@ fn serve_mjpeg_stream(
                 last_sent = Some(Instant::now());
                 // The capture time goes with each part: the key a viewer pairs the frame by with a
                 // tag result's `timestamp_ns` (`<resource>.detections`).
-                let stamp = frame
-                    .facts
-                    .and_then(|f| f.timestamp_ns)
-                    .map(|ns| format!("X-Timestamp-Ns: {ns}\r\n"))
-                    .unwrap_or_default();
-                let part_hdr = format!(
-                    "--frame\r\nContent-Type: {}\r\nContent-Length: {}\r\n{stamp}\r\n",
-                    frame.mime,
-                    frame.bytes.len()
-                );
-                stream.write_all(part_hdr.as_bytes())?;
-                stream.write_all(&frame.bytes)?;
-                stream.write_all(b"\r\n")?;
-                stream.flush()?;
+                part_hdr.clear();
+                part_hdr.push_str("--frame\r\nContent-Type: ");
+                part_hdr.push_str(frame.mime);
+                part_hdr.push_str("\r\nContent-Length: ");
+                part_hdr.push_str((frame.bytes.len() as u64).format_into(&mut num_buf));
+                part_hdr.push_str("\r\n");
+                if let Some(ns) = frame.facts.and_then(|f| f.timestamp_ns) {
+                    part_hdr.push_str("X-Timestamp-Ns: ");
+                    part_hdr.push_str(ns.format_into(&mut num_buf));
+                    part_hdr.push_str("\r\n");
+                }
+                part_hdr.push_str("\r\n");
+                write_all_vectored(
+                    &mut stream,
+                    &[
+                        IoSlice::new(part_hdr.as_bytes()),
+                        IoSlice::new(&frame.bytes),
+                        IoSlice::new(b"\r\n"),
+                    ],
+                )?;
             }
             Ok(None) => {
-                thread::sleep(Duration::from_millis(4));
+                thread::sleep(Duration::from_millis(2));
             }
             Err(_) => {
                 thread::sleep(Duration::from_millis(50));
@@ -797,19 +816,69 @@ fn mime_type_for(path: &Path) -> &'static str {
     }
 }
 
+/// Writes every slice in `slices` via `write_vectored` (handling short writes & `EINTR`) so HTTP
+/// headers + payloads and MJPEG multipart frames flush in a single kernel syscall.
+fn write_all_vectored(writer: &mut impl Write, slices: &[IoSlice<'_>]) -> io::Result<()> {
+    let mut idx = 0usize;
+    let mut offset = 0usize;
+    let mut bufs = [IoSlice::new(&[]); 4];
+    while idx < slices.len() {
+        let mut count = 0usize;
+        for (slot, src) in bufs.iter_mut().zip(&slices[idx..]) {
+            let data = if count == 0 { &src[offset..] } else { &src[..] };
+            if !data.is_empty() {
+                *slot = IoSlice::new(data);
+                count += 1;
+            }
+        }
+        if count == 0 {
+            break;
+        }
+        match writer.write_vectored(&bufs[..count]) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "failed to write whole vectored buffer",
+                ));
+            }
+            Ok(mut n) => {
+                while idx < slices.len() && n > 0 {
+                    let rem = slices[idx].len() - offset;
+                    if n >= rem {
+                        n -= rem;
+                        idx += 1;
+                        offset = 0;
+                    } else {
+                        offset += n;
+                        n = 0;
+                    }
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
 fn write_response(
     writer: &mut impl Write,
     response: &Response,
     include_body: bool,
 ) -> io::Result<()> {
-    let mut header = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\nConnection: close\r\n",
-        response.status_code,
-        response.reason,
-        response.content_type,
-        response.body.len(),
-        response.cache_control,
-    );
+    let mut num = core::fmt::NumBuffer::new();
+    let mut header = String::with_capacity(192);
+    header.push_str("HTTP/1.1 ");
+    header.push_str(u64::from(response.status_code).format_into(&mut num));
+    header.push(' ');
+    header.push_str(response.reason);
+    header.push_str("\r\nContent-Type: ");
+    header.push_str(response.content_type);
+    header.push_str("\r\nContent-Length: ");
+    header.push_str((response.body.len() as u64).format_into(&mut num));
+    header.push_str("\r\nCache-Control: ");
+    header.push_str(response.cache_control);
+    header.push_str("\r\nConnection: close\r\n");
     if let Some(allow) = response.allow {
         header.push_str("Allow: ");
         header.push_str(allow);
@@ -817,11 +886,17 @@ fn write_response(
     }
     header.push_str("\r\n");
 
-    writer.write_all(header.as_bytes())?;
-    if include_body {
-        writer.write_all(&response.body)?;
+    if include_body && !response.body.is_empty() {
+        write_all_vectored(
+            writer,
+            &[
+                IoSlice::new(header.as_bytes()),
+                IoSlice::new(&response.body),
+            ],
+        )
+    } else {
+        writer.write_all(header.as_bytes())
     }
-    writer.flush()
 }
 
 fn escape_json_str(input: &str) -> String {
