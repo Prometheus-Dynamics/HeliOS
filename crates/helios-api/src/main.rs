@@ -5,6 +5,7 @@ mod calibration;
 #[cfg(all(test, target_os = "linux"))]
 mod conformance;
 mod describe;
+mod imu_fusion;
 mod journal;
 mod models;
 mod orion_api;

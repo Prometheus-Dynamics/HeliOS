@@ -1542,6 +1542,8 @@ struct SessionState {
     /// The newest sample time seen on the Lemnos value topics, and the rate they arrive at (an average).
     values_newest_ns: u128,
     values_rate_hz: Option<f64>,
+    imu_fusion: crate::imu_fusion::ImuFusion,
+    imu_started: Instant,
     board_id: String,
     /// The serial fact the board id was made from.
     serial: String,
@@ -2074,6 +2076,8 @@ fn init_session(
     Ok(SessionState {
         values_newest_ns: 0,
         values_rate_hz: None,
+        imu_fusion: crate::imu_fusion::ImuFusion::default(),
+        imu_started: Instant::now(),
         board_id,
         serial,
         node_name: node.name,
@@ -2806,7 +2810,17 @@ fn publish_fast(bridge: &Bridge, state: &mut SessionState) {
     if let (Some(x), Some(y), Some(z)) = (mx, my, mz) {
         mag = Some([x, y, z]);
     }
-    if roll.is_some() || pitch.is_some() || yaw.is_some() {
+    if let (Some(a), Some(g)) = (accel, gyro) {
+        let t_s = state.imu_started.elapsed().as_secs_f64();
+        let fused = state.imu_fusion.update(t_s, a, g, mag);
+        quat = Some(fused.quat);
+        euler_deg = Some(fused.euler_deg);
+        euler_fused = true;
+        scalars.insert(
+            "lemnos.orientation:mag_fused".to_owned(),
+            json!(if fused.mag_used { 1.0 } else { 0.0 }),
+        );
+    } else if roll.is_some() || pitch.is_some() || yaw.is_some() {
         let scale = if euler_is_rad {
             180.0 / std::f64::consts::PI
         } else {
@@ -4116,6 +4130,8 @@ mod tests {
         let state = SessionState {
             values_newest_ns: 0,
             values_rate_hz: None,
+            imu_fusion: crate::imu_fusion::ImuFusion::default(),
+            imu_started: Instant::now(),
             board_id: "raze:a317bcbee5226d57".into(),
             serial: "a317bcbee5226d57".into(),
             node_name: "raze-e5226d57".into(),
