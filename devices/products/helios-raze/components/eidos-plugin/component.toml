@@ -7,7 +7,7 @@ description = "Eidos native Daedalus plugin (libeidos_daedalus_plugin.so, NEON, 
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Eidos.git"
-ref = "9466e3ebbb5ce90fba2a26839b568d45817be962"  # Eidos dev: eidos-ml (#![no_std] INT8 + TFLite/EdgeTPU + ml.yolo_detect/classify/export) + vision_benchmark_catalog (2026-12-07); before: bc8e71dd
+ref = "e175f00af7e370baedbaed111a5ab44eb5f57893"  # Eidos dev: depth_json 2D inverse-depth grid + U8/YOLOv8n/MobileNetV1 eidos-ml (2026-12-07); before: 9466e3eb
 
 [sources.toolchain]
 rust = "1.100.1"

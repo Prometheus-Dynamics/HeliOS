@@ -81,8 +81,8 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."eidos-plugin.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Eidos.git"
-ref = "9466e3ebbb5ce90fba2a26839b568d45817be962"
-commit = "9466e3ebbb5ce90fba2a26839b568d45817be962"
+ref = "e175f00af7e370baedbaed111a5ab44eb5f57893"
+commit = "e175f00af7e370baedbaed111a5ab44eb5f57893"
 
 [source."eidos-plugin.toolchain.cargo"]
 kind = "download"
@@ -122,7 +122,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:1f2b22744a7ac03c12fac2ea7da52d8ea61060b3df363317431bc69afe7cac0b"
+digest = "sha256:8f61543c5bc9bf5fa794305349e8acf0dc2ac8ca59ff88fa2670668fd95ab6a6"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
@@ -152,7 +152,7 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."helios-fusion-source.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:1f2b22744a7ac03c12fac2ea7da52d8ea61060b3df363317431bc69afe7cac0b"
+digest = "sha256:8f61543c5bc9bf5fa794305349e8acf0dc2ac8ca59ff88fa2670668fd95ab6a6"
 
 [source."helios-fusion-source.toolchain.cargo"]
 kind = "download"
@@ -188,8 +188,8 @@ commit = "d5180309b1b66ef3b8eaccca70ad69be8e0729a1"
 [source."helios-ui.atlas"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "ae3d656c976e4e7e0004ed41d3f6ac877a23115f"
-commit = "ae3d656c976e4e7e0004ed41d3f6ac877a23115f"
+ref = "a40d9487da80a1dbe43ac76299900454e9193dbd"
+commit = "a40d9487da80a1dbe43ac76299900454e9193dbd"
 
 [source."helios-ui.make"]
 kind = "tree"
@@ -198,7 +198,7 @@ digest = "sha256:db9d4930a59703efd0e83be4333d698790ee00a2c08587e29f0ed611ccbc5da
 
 [source."helios-ui.prefetch"]
 kind = "fixed"
-inputs = "sha256:2b08f2a1c1f378b8363a81c3e2a18d29edce3c96a19e35b727cdc7d485a003ec"
+inputs = "sha256:ce1561c194d17bb81034f93eaea6f13e52788aec5045dd318bbf435f12f0e969"
 digest = "sha256:d065030e9f136e313f99718f79857dad27947a61428e031978f04d37682089ca"
 
 [source."helios-ui.root"]
