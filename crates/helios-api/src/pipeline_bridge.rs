@@ -37,6 +37,8 @@ const MAPPING_3D_GRAPH_NAME: &str = "mapping-3d-live";
 const MONO_DEPTH_GRAPH_NAME: &str = "mono-depth-live";
 const STEREO_DEPTH_GRAPH_NAME: &str = "stereo-depth-live";
 const STEREO_MAPPING_3D_GRAPH_NAME: &str = "stereo-mapping-3d-live";
+const ML_DETECT_GRAPH_NAME: &str = "ml-detect-live";
+const ML_CLASSIFY_GRAPH_NAME: &str = "ml-classify-live";
 /// How long the result watcher waits for the next result before it looks again at which run is
 /// active (a deploy or a stop changes it).
 const WATCH_WAIT: Duration = Duration::from_millis(500);
@@ -80,6 +82,32 @@ struct ActivePipeline {
     pyramid_level: u8,
     tag_size_m: f64,
     socket: String,
+    model_path: Option<String>,
+    labels_path: Option<String>,
+    confidence: f64,
+    top_k: u32,
+    accelerator: String,
+}
+
+#[derive(Clone, Debug)]
+struct MlParams {
+    model_path: Option<String>,
+    labels_path: Option<String>,
+    confidence: f64,
+    top_k: u32,
+    accelerator: String,
+}
+
+impl Default for MlParams {
+    fn default() -> Self {
+        Self {
+            model_path: None,
+            labels_path: None,
+            confidence: 0.25,
+            top_k: 5,
+            accelerator: "auto".to_owned(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -148,6 +176,7 @@ impl PipelineBridge {
         let mut last_run_id: Option<RunId> = None;
         let mut latest_map: Option<Value> = None;
         let mut latest_depth: Option<Value> = None;
+        let mut latest_ml: Option<Value> = None;
         let mut latest_custom_ports: BTreeMap<String, Value> = BTreeMap::new();
         let mut has_apriltag_port = false;
         while !shutdown.load(Ordering::Relaxed) {
@@ -161,6 +190,7 @@ impl PipelineBridge {
                 last_run_id = None;
                 latest_map = None;
                 latest_depth = None;
+                latest_ml = None;
                 latest_custom_ports.clear();
                 has_apriltag_port = false;
                 thread::sleep(Duration::from_secs(2));
@@ -170,6 +200,7 @@ impl PipelineBridge {
                 last_run_id = Some(active.run_id);
                 latest_map = None;
                 latest_depth = None;
+                latest_ml = None;
                 latest_custom_ports.clear();
                 has_apriltag_port = false;
             }
@@ -195,6 +226,9 @@ impl PipelineBridge {
                                     if let Some(ref d) = latest_depth {
                                         res["depth"] = d.clone();
                                     }
+                                    if let Some(ref ml) = latest_ml {
+                                        res["ml"] = ml.clone();
+                                    }
                                     self.give(res);
                                 }
                             }
@@ -213,6 +247,9 @@ impl PipelineBridge {
                                         if let Some(ref d) = latest_depth {
                                             res["depth"] = d.clone();
                                         }
+                                        if let Some(ref ml) = latest_ml {
+                                            res["ml"] = ml.clone();
+                                        }
                                         self.give(res);
                                     }
                                 }
@@ -227,6 +264,32 @@ impl PipelineBridge {
                                             res["map"] = m.clone();
                                         }
                                         res["depth"] = payload;
+                                        if let Some(ref ml) = latest_ml {
+                                            res["ml"] = ml.clone();
+                                        }
+                                        self.give(res);
+                                    }
+                                }
+                            }
+                            "ml_json" | "detections_2d_json" => {
+                                if let Some(payload) = apriltag_payload(value) {
+                                    latest_ml = Some(payload.clone());
+                                    if !has_apriltag_port {
+                                        let meta = json!({
+                                            "sequence": payload.get("sequence").cloned().unwrap_or(Value::Null),
+                                            "timestamp_ns": payload.get("timestamp_ns").cloned().unwrap_or(Value::Null),
+                                            "frame_width": payload.get("width").cloned().unwrap_or(Value::Null),
+                                            "frame_height": payload.get("height").cloned().unwrap_or(Value::Null),
+                                        });
+                                        let mut res =
+                                            result_json(&active, &meta, &mut rate, taken_ns);
+                                        if let Some(ref m) = latest_map {
+                                            res["map"] = m.clone();
+                                        }
+                                        if let Some(ref d) = latest_depth {
+                                            res["depth"] = d.clone();
+                                        }
+                                        res["ml"] = payload;
                                         self.give(res);
                                     }
                                 }
@@ -361,6 +424,7 @@ impl PipelineBridge {
             1,
             0.1651,
             &socket,
+            &MlParams::default(),
         )?;
         Ok(())
     }
@@ -375,6 +439,7 @@ impl PipelineBridge {
         pyramid_level: u8,
         tag_size_m: f64,
         socket: &str,
+        ml: &MlParams,
     ) -> Result<ActivePipeline, String> {
         if let Some(prev) = inner.active.take()
             && let Some(c) = inner.client.as_ref()
@@ -390,6 +455,8 @@ impl PipelineBridge {
         let ext_lit =
             crate::calibration::mount(&self.calibrations, &crate::calibration::stream_of(socket))
                 .and_then(|transform| crate::calibration::extrinsics_lit(&transform));
+        let mut resolved_model = ml.model_path.clone();
+        let mut resolved_labels = ml.labels_path.clone();
         let graph_json = match graph_name {
             MAPPING_3D_GRAPH_NAME => build_mapping_3d_graph_json_with_sensors(
                 socket,
@@ -422,6 +489,40 @@ impl PipelineBridge {
                     )?
                 }
             },
+            ML_DETECT_GRAPH_NAME => {
+                let (model_path, labels_path) = resolve_ml_paths(
+                    &crate::models::models_dir(),
+                    ml.model_path.as_deref(),
+                    ml.labels_path.as_deref(),
+                    false,
+                );
+                resolved_model = (!model_path.is_empty()).then_some(model_path.clone());
+                resolved_labels = (!labels_path.is_empty()).then_some(labels_path.clone());
+                build_ml_detect_graph_json(
+                    socket,
+                    &model_path,
+                    &labels_path,
+                    ml.confidence,
+                    &ml.accelerator,
+                )?
+            }
+            ML_CLASSIFY_GRAPH_NAME => {
+                let (model_path, labels_path) = resolve_ml_paths(
+                    &crate::models::models_dir(),
+                    ml.model_path.as_deref(),
+                    ml.labels_path.as_deref(),
+                    true,
+                );
+                resolved_model = (!model_path.is_empty()).then_some(model_path.clone());
+                resolved_labels = (!labels_path.is_empty()).then_some(labels_path.clone());
+                build_ml_classify_graph_json(
+                    socket,
+                    &model_path,
+                    &labels_path,
+                    ml.top_k,
+                    &ml.accelerator,
+                )?
+            }
             _ => build_apriltag_graph_json_with_sensors(
                 socket,
                 &canonical_family,
@@ -461,6 +562,11 @@ impl PipelineBridge {
             pyramid_level,
             tag_size_m,
             socket: socket.to_owned(),
+            model_path: resolved_model,
+            labels_path: resolved_labels,
+            confidence: ml.confidence,
+            top_k: ml.top_k,
+            accelerator: ml.accelerator.clone(),
         };
         inner.active = Some(active.clone());
         Ok(active)
@@ -476,6 +582,13 @@ impl PipelineBridge {
         if crate::calibration::stream_of(&active.socket) != stream {
             return "running on another camera";
         }
+        let ml = MlParams {
+            model_path: active.model_path.clone(),
+            labels_path: active.labels_path.clone(),
+            confidence: active.confidence,
+            top_k: active.top_k,
+            accelerator: active.accelerator.clone(),
+        };
         match self.deploy_and_start_apriltag(
             &mut guard,
             &active.graph,
@@ -484,6 +597,7 @@ impl PipelineBridge {
             active.pyramid_level,
             active.tag_size_m,
             &active.socket,
+            &ml,
         ) {
             Ok(_) => "reloaded with it",
             Err(_) => "not reloaded",
@@ -521,9 +635,14 @@ impl PipelineBridge {
                 "pyramid_level": a.pyramid_level,
                 "tag_size_m": a.tag_size_m,
                 "socket": a.socket,
+                "model_path": a.model_path,
+                "labels_path": a.labels_path,
+                "confidence": a.confidence,
+                "top_k": a.top_k,
+                "accelerator": a.accelerator,
             })
         });
-        // The host's stored graphs (plus built-in live 3D mapping & stereo depth presets), runs, and plugins.
+        // The host's stored graphs (plus built-in live 3D mapping, stereo depth, and AI/ML presets), runs, and plugins.
         let part = |key: &str| host_json.get(key).cloned().unwrap_or_else(|| json!([]));
         let mut graphs = part("graphs").as_array().cloned().unwrap_or_default();
         for preset in [
@@ -532,6 +651,8 @@ impl PipelineBridge {
             MONO_DEPTH_GRAPH_NAME,
             STEREO_DEPTH_GRAPH_NAME,
             STEREO_MAPPING_3D_GRAPH_NAME,
+            ML_DETECT_GRAPH_NAME,
+            ML_CLASSIFY_GRAPH_NAME,
         ] {
             if !graphs.iter().any(|g| g.as_str() == Some(preset)) {
                 graphs.push(Value::String(preset.to_owned()));
@@ -567,6 +688,7 @@ impl PipelineBridge {
             .and_then(Value::as_f64)
             .filter(|v| v.is_finite() && *v > 0.0)
             .unwrap_or(0.1651);
+        let ml = ml_params_from_args(args, None);
         let is_stereo_preset =
             matches!(name, STEREO_DEPTH_GRAPH_NAME | STEREO_MAPPING_3D_GRAPH_NAME);
         let socket = args
@@ -591,6 +713,7 @@ impl PipelineBridge {
             pyramid_level,
             tag_size_m,
             &socket,
+            &ml,
         )?;
         Ok(json!({
             "ok": true,
@@ -601,6 +724,11 @@ impl PipelineBridge {
             "pyramid_level": active.pyramid_level,
             "tag_size_m": active.tag_size_m,
             "socket": active.socket,
+            "model_path": active.model_path,
+            "labels_path": active.labels_path,
+            "confidence": active.confidence,
+            "top_k": active.top_k,
+            "accelerator": active.accelerator,
         }))
     }
 
@@ -659,6 +787,11 @@ impl PipelineBridge {
                     pyramid_level: 1,
                     tag_size_m: 0.1651,
                     socket: discover_styx_socket().unwrap_or_default(),
+                    model_path: None,
+                    labels_path: None,
+                    confidence: 0.25,
+                    top_k: 5,
+                    accelerator: "auto".to_owned(),
                 });
                 return Ok(json!({ "ok": true, "graph": name, "run_id": run_id }));
             }
@@ -698,6 +831,7 @@ impl PipelineBridge {
             .filter(|v| v.is_finite() && *v > 0.0)
             .or_else(|| cur.as_ref().map(|a| a.tag_size_m))
             .unwrap_or(0.1651);
+        let ml = ml_params_from_args(args, cur.as_ref());
         let socket = cur
             .as_ref()
             .map(|a| a.socket.clone())
@@ -713,6 +847,7 @@ impl PipelineBridge {
             pyramid_level,
             tag_size_m,
             &socket,
+            &ml,
         )?;
         Ok(json!({
             "ok": true,
@@ -722,6 +857,11 @@ impl PipelineBridge {
             "tracked": active.tracked,
             "pyramid_level": active.pyramid_level,
             "tag_size_m": active.tag_size_m,
+            "model_path": active.model_path,
+            "labels_path": active.labels_path,
+            "confidence": active.confidence,
+            "top_k": active.top_k,
+            "accelerator": active.accelerator,
         }))
     }
 
@@ -849,6 +989,7 @@ impl PipelineBridge {
                 "robot_pose": Value::Null,
                 "map": Value::Null,
                 "depth": Value::Null,
+                "ml": Value::Null,
             }));
         };
         let latest = self
@@ -1015,6 +1156,7 @@ fn result_json(
         "robot_pose": field("robot_pose"),
         "map": field("map"),
         "depth": field("depth"),
+        "ml": field("ml"),
     })
 }
 
@@ -2260,6 +2402,297 @@ pub fn build_stereo_mapping_3d_dual_graph_json(
         .map_err(|e| format!("failed to serialize stereo-mapping-3d-dual graph: {e}"))
 }
 
+fn ml_params_from_args(args: &Value, cur: Option<&ActivePipeline>) -> MlParams {
+    let model_path = args
+        .get("model_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| cur.and_then(|a| a.model_path.clone()));
+    let labels_path = args
+        .get("labels_path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| cur.and_then(|a| a.labels_path.clone()));
+    let confidence = args
+        .get("confidence")
+        .and_then(Value::as_f64)
+        .filter(|v| v.is_finite() && *v > 0.0 && *v < 1.0)
+        .or_else(|| cur.map(|a| a.confidence))
+        .unwrap_or(0.25);
+    let top_k = args
+        .get("top_k")
+        .and_then(Value::as_u64)
+        .map(|n| n.clamp(1, 50) as u32)
+        .or_else(|| cur.map(|a| a.top_k))
+        .unwrap_or(5);
+    let accelerator = args
+        .get("accelerator")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| matches!(*s, "auto" | "cpu" | "npu"))
+        .map(str::to_owned)
+        .or_else(|| cur.map(|a| a.accelerator.clone()))
+        .unwrap_or_else(|| "auto".to_owned());
+    MlParams {
+        model_path,
+        labels_path,
+        confidence,
+        top_k,
+        accelerator,
+    }
+}
+
+/// Resolves `(model_path, labels_path)` for `ml-detect-live` / `ml-classify-live`: accepts either
+/// explicit full paths or filenames relative to `models_dir`, and auto-discovers the best matching
+/// `.tflite` + labels file in `models_dir` when omitted.
+fn resolve_ml_paths(
+    models_dir: &std::path::Path,
+    explicit_model: Option<&str>,
+    explicit_labels: Option<&str>,
+    prefer_classify: bool,
+) -> (String, String) {
+    let normalize = |raw: &str| -> String {
+        if raw.starts_with('/') {
+            raw.to_owned()
+        } else {
+            models_dir.join(raw).to_string_lossy().into_owned()
+        }
+    };
+
+    let mut tflites = Vec::new();
+    let mut label_files = Vec::new();
+    if let Ok(rd) = fs::read_dir(models_dir) {
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".tflite") {
+                tflites.push(path);
+            } else if lower.ends_with(".txt") || lower.ends_with(".labels") {
+                label_files.push(path);
+            }
+        }
+    }
+    tflites.sort();
+    label_files.sort();
+
+    let model_path = match explicit_model.filter(|s| !s.is_empty()) {
+        Some(m) => normalize(m),
+        None => {
+            let preferred = tflites.iter().find(|p| {
+                let lower = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if prefer_classify {
+                    lower.contains("mobilenet")
+                        || lower.contains("classif")
+                        || lower.contains("efficientnet")
+                        || lower.contains("resnet")
+                } else {
+                    lower.contains("yolo") || lower.contains("det") || lower.contains("ssd")
+                }
+            });
+            preferred
+                .or_else(|| tflites.first())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        }
+    };
+
+    let labels_path = match explicit_labels.filter(|s| !s.is_empty()) {
+        Some(l) => normalize(l),
+        None => {
+            let model_stem = std::path::Path::new(&model_path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let exact_stem = (!model_stem.is_empty()).then(|| {
+                label_files.iter().find(|p| {
+                    p.file_stem()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|s| s.eq_ignore_ascii_case(&model_stem))
+                })
+            });
+            let by_hint = label_files.iter().find(|p| {
+                let lower = p
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if prefer_classify {
+                    lower.contains("imagenet") || lower == "labels.txt"
+                } else {
+                    lower.contains("coco") || lower.contains("yolo") || lower == "labels.txt"
+                }
+            });
+            exact_stem
+                .flatten()
+                .or(by_hint)
+                .or_else(|| label_files.first())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        }
+    };
+
+    (model_path, labels_path)
+}
+
+/// Live 2D AI Object Detection graph (`ml-detect-live`): `styx.source -> eidos:ml.yolo_detect ->
+/// eidos:export.detections_2d_json -> host:ml_json`.
+pub fn build_ml_detect_graph_json(
+    socket: &str,
+    model_path: &str,
+    labels_path: &str,
+    confidence: f64,
+    accelerator: &str,
+) -> Result<String, String> {
+    let mut host = NodeDoc::new("host");
+    host.kind = NodeKindDoc::HostBridge;
+    host.port_types
+        .insert("ml_json".to_owned(), "string".to_owned());
+
+    let mut source = NodeDoc::new("styx.source");
+    source.label = Some("Camera Input".to_owned());
+    source
+        .consts
+        .insert("socket".to_owned(), Lit::Str(socket.to_owned()));
+    source.consts.insert("latest".to_owned(), Lit::Bool(true));
+    source.consts.insert("wait_ms".to_owned(), Lit::Int(16));
+
+    let mut detect = NodeDoc::new("eidos:ml.yolo_detect");
+    detect.label = Some("YOLO Object Detector".to_owned());
+    detect
+        .consts
+        .insert("model_path".to_owned(), Lit::Str(model_path.to_owned()));
+    detect
+        .consts
+        .insert("labels_path".to_owned(), Lit::Str(labels_path.to_owned()));
+    detect
+        .consts
+        .insert("confidence".to_owned(), Lit::Float(confidence));
+    detect
+        .consts
+        .insert("iou_threshold".to_owned(), Lit::Float(0.45));
+    detect
+        .consts
+        .insert("accelerator".to_owned(), Lit::Str(accelerator.to_owned()));
+    detect
+        .consts
+        .insert("draw_overlay".to_owned(), Lit::Bool(false));
+
+    let mut export = NodeDoc::new("eidos:export.detections_2d_json");
+    export.label = Some("ML Detections JSON".to_owned());
+
+    let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
+        from: PortRefDoc {
+            node: from_node,
+            port: from_port.to_owned(),
+        },
+        to: PortRefDoc {
+            node: to_node,
+            port: to_port.to_owned(),
+        },
+        policy: EdgePolicyDoc::LatestOnly,
+    };
+
+    // 0: host, 1: source, 2: detect, 3: export
+    let edges = vec![
+        edge(1, "frame", 2, "frame"),
+        edge(2, "detections", 3, "detections"),
+        edge(3, "json", 0, "ml_json"),
+    ];
+
+    let body = GraphBody {
+        nodes: vec![host, source, detect, export],
+        edges,
+        groups: Vec::new(),
+    };
+    GraphDoc::new(body)
+        .to_json()
+        .map_err(|e| format!("failed to serialize ml-detect graph: {e}"))
+}
+
+/// Live AI Image Classification graph (`ml-classify-live`): `styx.source -> eidos:ml.classify ->
+/// eidos:export.detections_2d_json -> host:ml_json`.
+pub fn build_ml_classify_graph_json(
+    socket: &str,
+    model_path: &str,
+    labels_path: &str,
+    top_k: u32,
+    accelerator: &str,
+) -> Result<String, String> {
+    let mut host = NodeDoc::new("host");
+    host.kind = NodeKindDoc::HostBridge;
+    host.port_types
+        .insert("ml_json".to_owned(), "string".to_owned());
+
+    let mut source = NodeDoc::new("styx.source");
+    source.label = Some("Camera Input".to_owned());
+    source
+        .consts
+        .insert("socket".to_owned(), Lit::Str(socket.to_owned()));
+    source.consts.insert("latest".to_owned(), Lit::Bool(true));
+    source.consts.insert("wait_ms".to_owned(), Lit::Int(16));
+
+    let mut classify = NodeDoc::new("eidos:ml.classify");
+    classify.label = Some("AI Image Classifier".to_owned());
+    classify
+        .consts
+        .insert("model_path".to_owned(), Lit::Str(model_path.to_owned()));
+    classify
+        .consts
+        .insert("labels_path".to_owned(), Lit::Str(labels_path.to_owned()));
+    classify
+        .consts
+        .insert("top_k".to_owned(), Lit::Int(i64::from(top_k.max(1))));
+    classify
+        .consts
+        .insert("accelerator".to_owned(), Lit::Str(accelerator.to_owned()));
+
+    let mut export = NodeDoc::new("eidos:export.detections_2d_json");
+    export.label = Some("ML Classifications JSON".to_owned());
+
+    let edge = |from_node, from_port: &str, to_node, to_port: &str| EdgeDoc {
+        from: PortRefDoc {
+            node: from_node,
+            port: from_port.to_owned(),
+        },
+        to: PortRefDoc {
+            node: to_node,
+            port: to_port.to_owned(),
+        },
+        policy: EdgePolicyDoc::LatestOnly,
+    };
+
+    // 0: host, 1: source, 2: classify, 3: export
+    let edges = vec![
+        edge(1, "frame", 2, "frame"),
+        edge(2, "classes", 3, "classes"),
+        edge(3, "json", 0, "ml_json"),
+    ];
+
+    let body = GraphBody {
+        nodes: vec![host, source, classify, export],
+        edges,
+        groups: Vec::new(),
+    };
+    GraphDoc::new(body)
+        .to_json()
+        .map_err(|e| format!("failed to serialize ml-classify graph: {e}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2570,6 +3003,11 @@ mod tests {
             pyramid_level: 1,
             tag_size_m: 0.1651,
             socket: "/run/styx/cameras/cam0.isp1.sock".into(),
+            model_path: None,
+            labels_path: None,
+            confidence: 0.25,
+            top_k: 5,
+            accelerator: "auto".into(),
         };
         let mut latest = BTreeMap::new();
         let first = custom_output_json(&active, "algae_x", &ty_num, val_num, 123, &mut latest);
@@ -2584,5 +3022,57 @@ mod tests {
         assert_eq!(second["timestamp_ns"], 999);
         assert_eq!(second["ports"]["algae_x"]["value"], 0.42);
         assert_eq!(second["ports"]["target"]["value"]["x"], 1.5);
+    }
+
+    #[test]
+    fn builds_ml_detect_and_classify_graphs_and_resolves_models_dir() {
+        let dir = std::env::temp_dir().join(format!("helios-ml-resolve-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("yolov8n_int8.tflite"), b"TFL3").unwrap();
+        fs::write(dir.join("yolov8n_int8.txt"), b"person\nball\n").unwrap();
+        fs::write(dir.join("mobilenet_v1_quant.tflite"), b"TFL3").unwrap();
+        fs::write(dir.join("imagenet_labels.txt"), b"background\nkeyboard\n").unwrap();
+
+        let (det_m, det_l) = resolve_ml_paths(&dir, None, None, false);
+        assert!(det_m.ends_with("yolov8n_int8.tflite"));
+        assert!(det_l.ends_with("yolov8n_int8.txt"));
+
+        let (cls_m, cls_l) = resolve_ml_paths(&dir, None, None, true);
+        assert!(cls_m.ends_with("mobilenet_v1_quant.tflite"));
+        assert!(cls_l.ends_with("imagenet_labels.txt"));
+
+        let (exp_m, _) = resolve_ml_paths(&dir, Some("mobilenet_v1_quant.tflite"), None, false);
+        assert_eq!(exp_m, dir.join("mobilenet_v1_quant.tflite").to_string_lossy());
+
+        let det_json = build_ml_detect_graph_json(
+            "/run/styx/cameras/cam0.isp1.sock",
+            &det_m,
+            &det_l,
+            0.35,
+            "auto",
+        )
+        .expect("ml-detect graph");
+        let det_doc = GraphDoc::parse(&det_json).expect("valid ml-detect GraphDoc");
+        assert_eq!(det_doc.graph.nodes.len(), 4);
+        assert_eq!(det_doc.graph.nodes[2].id, "eidos:ml.yolo_detect");
+        assert_eq!(det_doc.graph.nodes[3].id, "eidos:export.detections_2d_json");
+        assert_eq!(det_doc.graph.edges.len(), 3);
+
+        let cls_json = build_ml_classify_graph_json(
+            "/run/styx/cameras/cam0.isp1.sock",
+            &cls_m,
+            &cls_l,
+            5,
+            "cpu",
+        )
+        .expect("ml-classify graph");
+        let cls_doc = GraphDoc::parse(&cls_json).expect("valid ml-classify GraphDoc");
+        assert_eq!(cls_doc.graph.nodes.len(), 4);
+        assert_eq!(cls_doc.graph.nodes[2].id, "eidos:ml.classify");
+        assert_eq!(cls_doc.graph.nodes[3].id, "eidos:export.detections_2d_json");
+        assert_eq!(cls_doc.graph.edges.len(), 3);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

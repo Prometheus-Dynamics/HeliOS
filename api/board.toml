@@ -484,6 +484,11 @@ args = [
   { name = "pyramid_level", type = "u8", default = "1" },
   { name = "tag_size_m", type = "f64", default = "0.1651" },
   { name = "socket", type = "string", default = "" },
+  { name = "model_path", type = "string", default = "" },
+  { name = "labels_path", type = "string", default = "" },
+  { name = "confidence", type = "f64", default = "0.25" },
+  { name = "top_k", type = "u32", default = "5" },
+  { name = "accelerator", type = "string", default = "auto" },
 ]
 ok = "pipeline_active"
 
@@ -507,6 +512,11 @@ args = [
   { name = "pyramid_level", type = "u8", default = "1" },
   { name = "tag_size_m", type = "f64", default = "0.1651" },
   { name = "socket", type = "string", default = "" },
+  { name = "model_path", type = "string", default = "" },
+  { name = "labels_path", type = "string", default = "" },
+  { name = "confidence", type = "f64", default = "0.25" },
+  { name = "top_k", type = "u32", default = "5" },
+  { name = "accelerator", type = "string", default = "auto" },
 ]
 ok = "pipeline_deployed"
 
@@ -520,6 +530,11 @@ args = [
   { name = "tracked", type = "bool", default = "true" },
   { name = "pyramid_level", type = "u8", default = "1" },
   { name = "tag_size_m", type = "f64", default = "0.1651" },
+  { name = "model_path", type = "string", default = "" },
+  { name = "labels_path", type = "string", default = "" },
+  { name = "confidence", type = "f64", default = "0.25" },
+  { name = "top_k", type = "u32", default = "5" },
+  { name = "accelerator", type = "string", default = "auto" },
 ]
 ok = "pipeline_patched"
 
@@ -822,6 +837,11 @@ fields = [
   { name = "pyramid_level", type = "u8" },
   { name = "tag_size_m", type = "f64" },
   { name = "socket", type = "?string" },
+  { name = "model_path", type = "?string" },
+  { name = "labels_path", type = "?string" },
+  { name = "confidence", type = "?f64" },
+  { name = "top_k", type = "?u32" },
+  { name = "accelerator", type = "?string" },
 ]
 
 # What daedalusd holds: `graphs` its stored graphs, `runs` its runs ({run, session, graph, state}), `plugins` its
@@ -858,6 +878,11 @@ fields = [
   { name = "pyramid_level", type = "?u8" },
   { name = "tag_size_m", type = "?f64" },
   { name = "socket", type = "?string" },
+  { name = "model_path", type = "?string" },
+  { name = "labels_path", type = "?string" },
+  { name = "confidence", type = "?f64" },
+  { name = "top_k", type = "?u32" },
+  { name = "accelerator", type = "?string" },
 ]
 
 [shape.pipeline_patched]
@@ -869,6 +894,11 @@ fields = [
   { name = "tracked", type = "bool" },
   { name = "pyramid_level", type = "u8" },
   { name = "tag_size_m", type = "f64" },
+  { name = "model_path", type = "?string" },
+  { name = "labels_path", type = "?string" },
+  { name = "confidence", type = "?f64" },
+  { name = "top_k", type = "?u32" },
+  { name = "accelerator", type = "?string" },
 ]
 
 [shape.pipeline_renamed]
@@ -915,6 +945,7 @@ fields = [
   { name = "robot_pose", type = "?json" },
   { name = "map", type = "?json" },
   { name = "depth", type = "?json" },
+  { name = "ml", type = "?json" },
 ]
 
 # The board's entry (`board:<id>`), at least every second. Every board says who it is: `shown` (its name for people),

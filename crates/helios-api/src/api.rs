@@ -1056,6 +1056,31 @@ pub const CALLS: &[Call] = &[
                 ty: "string",
                 default: Some(""),
             },
+            Arg {
+                name: "model_path",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "labels_path",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "confidence",
+                ty: "f64",
+                default: Some("0.25"),
+            },
+            Arg {
+                name: "top_k",
+                ty: "u32",
+                default: Some("5"),
+            },
+            Arg {
+                name: "accelerator",
+                ty: "string",
+                default: Some("auto"),
+            },
         ],
         ok: "pipeline_active",
     },
@@ -1111,6 +1136,31 @@ pub const CALLS: &[Call] = &[
                 ty: "string",
                 default: Some(""),
             },
+            Arg {
+                name: "model_path",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "labels_path",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "confidence",
+                ty: "f64",
+                default: Some("0.25"),
+            },
+            Arg {
+                name: "top_k",
+                ty: "u32",
+                default: Some("5"),
+            },
+            Arg {
+                name: "accelerator",
+                ty: "string",
+                default: Some("auto"),
+            },
         ],
         ok: "pipeline_deployed",
     },
@@ -1143,6 +1193,31 @@ pub const CALLS: &[Call] = &[
                 name: "tag_size_m",
                 ty: "f64",
                 default: Some("0.1651"),
+            },
+            Arg {
+                name: "model_path",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "labels_path",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "confidence",
+                ty: "f64",
+                default: Some("0.25"),
+            },
+            Arg {
+                name: "top_k",
+                ty: "u32",
+                default: Some("5"),
+            },
+            Arg {
+                name: "accelerator",
+                ty: "string",
+                default: Some("auto"),
             },
         ],
         ok: "pipeline_patched",
@@ -2116,6 +2191,26 @@ pub const SHAPES: &[Shape] = &[
                 name: "socket",
                 ty: "?string",
             },
+            Field {
+                name: "model_path",
+                ty: "?string",
+            },
+            Field {
+                name: "labels_path",
+                ty: "?string",
+            },
+            Field {
+                name: "confidence",
+                ty: "?f64",
+            },
+            Field {
+                name: "top_k",
+                ty: "?u32",
+            },
+            Field {
+                name: "accelerator",
+                ty: "?string",
+            },
         ],
     },
     Shape {
@@ -2195,6 +2290,26 @@ pub const SHAPES: &[Shape] = &[
                 name: "socket",
                 ty: "?string",
             },
+            Field {
+                name: "model_path",
+                ty: "?string",
+            },
+            Field {
+                name: "labels_path",
+                ty: "?string",
+            },
+            Field {
+                name: "confidence",
+                ty: "?f64",
+            },
+            Field {
+                name: "top_k",
+                ty: "?u32",
+            },
+            Field {
+                name: "accelerator",
+                ty: "?string",
+            },
         ],
     },
     Shape {
@@ -2266,6 +2381,10 @@ pub const SHAPES: &[Shape] = &[
             },
             Field {
                 name: "depth",
+                ty: "?json",
+            },
+            Field {
+                name: "ml",
                 ty: "?json",
             },
         ],
@@ -2370,6 +2489,26 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "tag_size_m",
                 ty: "f64",
+            },
+            Field {
+                name: "model_path",
+                ty: "?string",
+            },
+            Field {
+                name: "labels_path",
+                ty: "?string",
+            },
+            Field {
+                name: "confidence",
+                ty: "?f64",
+            },
+            Field {
+                name: "top_k",
+                ty: "?u32",
+            },
+            Field {
+                name: "accelerator",
+                ty: "?string",
             },
         ],
     },
