@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "02d054e440b0ad108b4b2c6e241cc007018076ef"  # Atlas dev: SystemCore realistic 3D RJ45 Ethernet port, 6-tab :5800 sidebar, live AI FPS/model_path in Simple view, monotonic 50 Hz IMU glide (2026-12-07); before: 73fb204b
+ref = "7efc6a043af0012adc32ba65311800a3397ef715"  # Atlas dev: single-tier board nav + System dropdown, de-cluttered 38px Pipelines Simple bar, full-bleed 160x120 Depth preview box, constant-velocity width-scaled telemetry charts (2026-12-08); before: 02d054e4
 subdir = "apps/desktop"
 
 [sources.root]

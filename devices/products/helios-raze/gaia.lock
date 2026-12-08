@@ -81,8 +81,8 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."eidos-plugin.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Eidos.git"
-ref = "be14a54980bdcc59bc88fe350c31cbeee85e1d30"
-commit = "be14a54980bdcc59bc88fe350c31cbeee85e1d30"
+ref = "4d4f43c378b9dd08530c2d785852b424183401a2"
+commit = "4d4f43c378b9dd08530c2d785852b424183401a2"
 
 [source."eidos-plugin.toolchain.cargo"]
 kind = "download"
@@ -188,8 +188,8 @@ commit = "d5180309b1b66ef3b8eaccca70ad69be8e0729a1"
 [source."helios-ui.atlas"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "02d054e440b0ad108b4b2c6e241cc007018076ef"
-commit = "02d054e440b0ad108b4b2c6e241cc007018076ef"
+ref = "7efc6a043af0012adc32ba65311800a3397ef715"
+commit = "7efc6a043af0012adc32ba65311800a3397ef715"
 
 [source."helios-ui.make"]
 kind = "tree"
@@ -198,7 +198,7 @@ digest = "sha256:db9d4930a59703efd0e83be4333d698790ee00a2c08587e29f0ed611ccbc5da
 
 [source."helios-ui.prefetch"]
 kind = "fixed"
-inputs = "sha256:d31d7075d04fddd782244753e0f0719a312760278b1b4cfaaab63f47aa972809"
+inputs = "sha256:404fd20884753b8120203904d4e27b8dc6f646f1bbe1d419e7a60672792f4c35"
 digest = "sha256:d065030e9f136e313f99718f79857dad27947a61428e031978f04d37682089ca"
 
 [source."helios-ui.root"]
