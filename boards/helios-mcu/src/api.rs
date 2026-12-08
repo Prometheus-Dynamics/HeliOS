@@ -2379,6 +2379,10 @@ pub const SHAPES: &[Shape] = &[
                 ty: "?string",
             },
             Field {
+                name: "apriltag_camera",
+                ty: "?string",
+            },
+            Field {
                 name: "family",
                 ty: "?string",
             },

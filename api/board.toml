@@ -944,6 +944,7 @@ fields = [
   { name = "graph", type = "?string" },
   { name = "run_id", type = "?u64" },
   { name = "camera", type = "?string" },
+  { name = "apriltag_camera", type = "?string" },
   { name = "family", type = "?string" },
   { name = "tracked", type = "?bool" },
   { name = "sequence", type = "?u64" },

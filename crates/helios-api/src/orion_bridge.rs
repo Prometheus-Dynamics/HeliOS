@@ -2280,16 +2280,20 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
             }
             if let Some(sub) = state.topics.get_mut(tname) {
                 let (vals, bytes_fields) = read_topic_fields(sub);
-                for bfield in bytes_fields {
-                    if seen_cam_topics.insert((tname.clone(), bfield.clone())) {
-                        cameras.push(json!({
-                            "id": tname,
-                            "name": tname.trim_start_matches("lemnos.").trim_end_matches(".preview"),
-                            "kind": "topic",
-                            "topic": tname,
-                            "field": bfield,
-                            "live": sub.status() == Status::Live,
-                        }));
+                // Only treat explicit `.preview` topics as cameras here; never expose sensor/LED
+                // value blobs like `lemnos.lights.values` in `board.cameras`.
+                if tname.ends_with(".preview") {
+                    for bfield in bytes_fields {
+                        if seen_cam_topics.insert((tname.clone(), bfield.clone())) {
+                            cameras.push(json!({
+                                "id": tname,
+                                "name": tname.trim_start_matches("lemnos.").trim_end_matches(".preview"),
+                                "kind": "topic",
+                                "topic": tname,
+                                "field": bfield,
+                                "live": sub.status() == Status::Live,
+                            }));
+                        }
                     }
                 }
                 if tname.ends_with(".health") {
