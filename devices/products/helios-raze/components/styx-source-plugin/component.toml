@@ -8,7 +8,7 @@ description = "Styx native Daedalus source plugin (libstyx_daedalus_source.so, g
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "cac5f66f0319f50fc9b934913ba3509c6001ae2c"  # Styx dev: native+v4l2 UVC stereo + default_preview + styx.mjpeg_source (2026-12-06); before: 5d8bbc04
+ref = "7604ae43ac4b5e63b2b5aa14e261483109181954"  # Styx dev: native+v4l2 UVC stereo + default_preview + styx.mjpeg_source (2026-12-06); before: 5d8bbc04
 
 [sources.toolchain]
 rust = "1.100.1"

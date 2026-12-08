@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "7efc6a043af0012adc32ba65311800a3397ef715"  # Atlas dev: single-tier board nav + System dropdown, de-cluttered 38px Pipelines Simple bar, full-bleed 160x120 Depth preview box, constant-velocity width-scaled telemetry charts (2026-12-08); before: 02d054e4
+ref = "9e1a6661ab80512f50b8adbb06a90cd3187072e5"  # Atlas dev: Rust 1.100.1 + JS/TS dep bump, Rust 1.100 modernization, Orion 2f7740c1 + Lemnos a0e861fb + russh 0.66.1 (2026-12-08); before: 7efc6a04
 subdir = "apps/desktop"
 
 [sources.root]

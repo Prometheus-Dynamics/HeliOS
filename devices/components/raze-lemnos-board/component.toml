@@ -20,7 +20,7 @@ mode = "0644"
 # usb-gadget device; scripts/check-lemnos-gadget.py enforces that pairing both ways.
 [sources.lemnos]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "63e22b64191a392797f1eef9a7b74240f97ca276"  # Lemnos next, round 12 (coordinator, 2026-12-05); before: 67152c12
+ref = "a0e861fbaed2e48c10327cd6a6d5918171bfcd62"  # Lemnos next, round 12 (coordinator, 2026-12-05); before: 67152c12
 
 # The image lemnos-ctl is built in, and the generator runs in (Gaia #100: a [generate] tool is built for the build
 # machine and run in the image its component's `root` source names). The same image lemnos-ctl's own component uses.

@@ -9,7 +9,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-c3-lcd-147.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:934dd8e7cec0ce64e8e87a5038307ea5ffd76dd6beae7896f3d2e909ab8e49cc"
+digest = "sha256:2e24d115c4040a02fb9fce220a761fd52c83d984a8d3c7585423799c44489841"
 
 [source."esp32-c3-lcd-147.toolchain.cargo"]
 kind = "download"
@@ -39,7 +39,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-c5-lcd-147.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:934dd8e7cec0ce64e8e87a5038307ea5ffd76dd6beae7896f3d2e909ab8e49cc"
+digest = "sha256:2e24d115c4040a02fb9fce220a761fd52c83d984a8d3c7585423799c44489841"
 
 [source."esp32-c5-lcd-147.toolchain.cargo"]
 kind = "download"
@@ -69,7 +69,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-p4-wifi6-poe-eth.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:934dd8e7cec0ce64e8e87a5038307ea5ffd76dd6beae7896f3d2e909ab8e49cc"
+digest = "sha256:2e24d115c4040a02fb9fce220a761fd52c83d984a8d3c7585423799c44489841"
 
 [source."esp32-p4-wifi6-poe-eth.toolchain.cargo"]
 kind = "download"
@@ -99,17 +99,17 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-s3-lcd-147b.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:934dd8e7cec0ce64e8e87a5038307ea5ffd76dd6beae7896f3d2e909ab8e49cc"
+digest = "sha256:2e24d115c4040a02fb9fce220a761fd52c83d984a8d3c7585423799c44489841"
 
 [source."esp32-s3-lcd-147b.toolchain.file0"]
 kind = "download"
-url = "https://github.com/esp-rs/rust-build/releases/download/v1.97.0.0/rust-1.97.0.0-x86_64-unknown-linux-gnu.tar.xz"
-digest = "sha256:a99bfee69221e9ff6d86388f6811ee688cd405e6a0400a3cd1784e8d463e9d99"
+url = "https://github.com/esp-rs/rust-build/releases/download/v1.100.0.0/rust-1.100.0.0-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:5a9fad3e2f842dd72719e47e38d58d76dfb8e26074c641083e02d7f66a340a0c"
 
 [source."esp32-s3-lcd-147b.toolchain.file1"]
 kind = "download"
-url = "https://github.com/esp-rs/rust-build/releases/download/v1.97.0.0/rust-src-1.97.0.0.tar.xz"
-digest = "sha256:568d688b9f8f332ec4d04657544fad23e99ce11e9e6cf5835979e68a28c68b73"
+url = "https://github.com/esp-rs/rust-build/releases/download/v1.100.0.0/rust-src-1.100.0.0.tar.xz"
+digest = "sha256:bec4a2e7d914c237391f9dda1f530975d92fda6fb15b3c7ccc3053cb116f9d4e"
 
 [source."esp32-s3-lcd-147b.tools"]
 kind = "download"
@@ -124,17 +124,17 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."esp32-s3-lcd-316.src"]
 kind = "tree"
 path = "../../../boards"
-digest = "sha256:934dd8e7cec0ce64e8e87a5038307ea5ffd76dd6beae7896f3d2e909ab8e49cc"
+digest = "sha256:2e24d115c4040a02fb9fce220a761fd52c83d984a8d3c7585423799c44489841"
 
 [source."esp32-s3-lcd-316.toolchain.file0"]
 kind = "download"
-url = "https://github.com/esp-rs/rust-build/releases/download/v1.97.0.0/rust-1.97.0.0-x86_64-unknown-linux-gnu.tar.xz"
-digest = "sha256:a99bfee69221e9ff6d86388f6811ee688cd405e6a0400a3cd1784e8d463e9d99"
+url = "https://github.com/esp-rs/rust-build/releases/download/v1.100.0.0/rust-1.100.0.0-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:5a9fad3e2f842dd72719e47e38d58d76dfb8e26074c641083e02d7f66a340a0c"
 
 [source."esp32-s3-lcd-316.toolchain.file1"]
 kind = "download"
-url = "https://github.com/esp-rs/rust-build/releases/download/v1.97.0.0/rust-src-1.97.0.0.tar.xz"
-digest = "sha256:568d688b9f8f332ec4d04657544fad23e99ce11e9e6cf5835979e68a28c68b73"
+url = "https://github.com/esp-rs/rust-build/releases/download/v1.100.0.0/rust-src-1.100.0.0.tar.xz"
+digest = "sha256:bec4a2e7d914c237391f9dda1f530975d92fda6fb15b3c7ccc3053cb116f9d4e"
 
 [source."esp32-s3-lcd-316.tools"]
 kind = "download"

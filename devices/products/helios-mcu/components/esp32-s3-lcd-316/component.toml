@@ -12,10 +12,10 @@ description = "Firmware of the Waveshare ESP32-S3-LCD-3.16, built from boards/"
 path = "../../../../../boards"
 
 [sources.toolchain]
-rust = "1.97.0.0"
+rust = "1.100.0.0"
 files = [
-  "https://github.com/esp-rs/rust-build/releases/download/v1.97.0.0/rust-1.97.0.0-{host}.tar.xz",
-  "https://github.com/esp-rs/rust-build/releases/download/v1.97.0.0/rust-src-1.97.0.0.tar.xz",
+  "https://github.com/esp-rs/rust-build/releases/download/v1.100.0.0/rust-1.100.0.0-{host}.tar.xz",
+  "https://github.com/esp-rs/rust-build/releases/download/v1.100.0.0/rust-src-1.100.0.0.tar.xz",
 ]
 
 [sources.root]
