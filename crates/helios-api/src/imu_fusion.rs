@@ -15,9 +15,17 @@ const STILL_ACCEL_ERR_M_S2: f64 = 0.65;
 const STILL_HOLD_S: f64 = 0.25;
 const AUTO_BIAS_MAX_RAD_S: f64 = 0.10;
 const KP_DYNAMIC: f64 = 0.80;
-const KP_SETTLED: f64 = 0.06;
+const KP_SETTLED: f64 = 0.04;
 const KP_MAG: f64 = 0.18;
+const KP_MAG_SETTLED: f64 = 0.015;
 const KI_ACCEL: f64 = 0.02;
+/// Stationary angular deadband (rad) for tilt & yaw error when settled still — suppresses BMM150
+/// magnetometer (~1–2° raw) and MEMS accelerometer micro-jitter while preserving full dynamic response.
+const STILL_TILT_DEADBAND_RAD: f64 = 0.002;
+const STILL_YAW_DEADBAND_RAD: f64 = 0.025;
+/// Output hold hysteresis (rad) when settled still: tiny sub-0.06° residuals won't visibly wiggle
+/// the 3D viewport, while any real motion immediately breaks stillness and tracks with zero lag.
+const STILL_OUT_HOLD_RAD: f64 = 0.001;
 
 #[derive(Clone, Copy, Debug)]
 struct Quat {
@@ -201,12 +209,14 @@ fn normalize_mag_ut(mag: [f64; 3]) -> Option<([f64; 3], f64)> {
 #[derive(Clone, Debug)]
 pub struct ImuFusion {
     q: Quat,
+    out_q: Quat,
     initialized: bool,
     last_t_s: Option<f64>,
     gyro_bias: [f64; 3],
     integral: [f64; 3],
     still_s: f64,
     accel_lpf: [f64; 3],
+    mag_lpf: Option<[f64; 3]>,
     field_ref_ut: Option<f64>,
     mag_active: bool,
 }
@@ -215,12 +225,14 @@ impl Default for ImuFusion {
     fn default() -> Self {
         Self {
             q: Quat::IDENTITY,
+            out_q: Quat::IDENTITY,
             initialized: false,
             last_t_s: None,
             gyro_bias: [0.0; 3],
             integral: [0.0; 3],
             still_s: 0.0,
             accel_lpf: [0.0, 0.0, G],
+            mag_lpf: None,
             field_ref_ut: None,
             mag_active: false,
         }
@@ -275,9 +287,13 @@ impl ImuFusion {
                 (0.0, 0.0)
             };
             let yaw = mag_dir
-                .map(|m| heading_from_mag(roll, pitch, m))
+                .map(|m| {
+                    self.mag_lpf = Some(m);
+                    heading_from_mag(roll, pitch, m)
+                })
                 .unwrap_or(0.0);
             self.q = Quat::from_euler_rad(roll, pitch, yaw);
+            self.out_q = self.q;
             self.initialized = true;
             self.last_t_s = Some(t_s);
             return self.current();
@@ -352,8 +368,10 @@ impl ImuFusion {
                 let sin_err = norm3(cross_av);
                 let theta = sin_err.atan2(dot3(a_dir, v));
                 // Smoothly drop accel proportional gain when stationary and already aligned (< 1.5°),
-                // eliminating the +/-0.35° accelerometer jitter while still converging rapidly after motion.
-                if settled_still && theta < 0.026 {
+                // and deadband sub-0.1° residual noise while settled still.
+                if settled_still && theta < STILL_TILT_DEADBAND_RAD {
+                    kp_eff = 0.0;
+                } else if settled_still && theta < 0.026 {
                     kp_eff = KP_SETTLED;
                 }
                 let trust = (1.0 - ((a_mag - G).abs() / (0.5 * G))).clamp(0.0, 1.0);
@@ -365,16 +383,43 @@ impl ImuFusion {
             }
         }
 
+        // Low-pass filter magnetometer direction (tau 0.15s dynamic, 1.2s when settled still)
+        // so raw BMM150 ~1-2° heading jitter never wiggles yaw while stationary.
+        let mag_filtered = mag_dir.map(|m| {
+            let tau = if settled_still { 1.2 } else { 0.15 };
+            let alpha = (dt / (tau + dt)).clamp(0.0, 1.0);
+            let next = match self.mag_lpf {
+                None => m,
+                Some(prev) => {
+                    let v = [
+                        prev[0] + alpha * (m[0] - prev[0]),
+                        prev[1] + alpha * (m[1] - prev[1]),
+                        prev[2] + alpha * (m[2] - prev[2]),
+                    ];
+                    let vn = norm3(v);
+                    if vn > 1e-9 {
+                        [v[0] / vn, v[1] / vn, v[2] / vn]
+                    } else {
+                        m
+                    }
+                }
+            };
+            self.mag_lpf = Some(next);
+            next
+        });
+
         // Decoupled world-Z magnetometer heading correction (zero roll/pitch cross-talk).
         let mut e_mag = [0.0; 3];
-        if let Some(m) = mag_dir {
+        if let Some(m) = mag_filtered {
             let h = q_pred.rotate(m);
             let bx = (h[0] * h[0] + h[1] * h[1]).sqrt();
             if bx > 1e-6 {
                 let yaw_err = (-h[1]).atan2(h[0]);
-                // Gentle gain when stationary & close to magnetic north so mag noise doesn't jitter yaw.
-                let mag_gain = if settled_still && yaw_err.abs() < 0.035 {
-                    0.05
+                // Deadband tiny stationary magnetometer noise (< ~1.4°) and use gentle gain when still.
+                let mag_gain = if settled_still && yaw_err.abs() < STILL_YAW_DEADBAND_RAD {
+                    0.0
+                } else if settled_still && yaw_err.abs() < 0.08 {
+                    KP_MAG_SETTLED
                 } else {
                     KP_MAG
                 };
@@ -400,14 +445,31 @@ impl ImuFusion {
             g[2] + kp_eff * e_accel[2] + e_mag[2] + self.integral[2],
         ];
         self.q = integrate(self.q, omega, dt);
+
+        // Hold rock-solid output quaternion while settled still unless the underlying estimate
+        // shifts beyond STILL_OUT_HOLD_RAD; break immediately with zero lag on real motion.
+        if settled_still {
+            let dot = (self.out_q.w * self.q.w
+                + self.out_q.x * self.q.x
+                + self.out_q.y * self.q.y
+                + self.out_q.z * self.q.z)
+                .abs()
+                .min(1.0);
+            let ang = 2.0 * dot.acos();
+            if ang >= STILL_OUT_HOLD_RAD {
+                self.out_q = self.q;
+            }
+        } else {
+            self.out_q = self.q;
+        }
         self.current()
     }
 
     fn current(&self) -> FusedAttitude {
-        let e = self.q.euler_rad();
+        let e = self.out_q.euler_rad();
         let deg = 180.0 / std::f64::consts::PI;
         FusedAttitude {
-            quat: [self.q.w, self.q.x, self.q.y, self.q.z],
+            quat: [self.out_q.w, self.out_q.x, self.out_q.y, self.out_q.z],
             euler_deg: [e[0] * deg, e[1] * deg, e[2] * deg],
             mag_used: self.mag_active,
         }
@@ -460,16 +522,29 @@ mod tests {
                 - xs.iter().copied().fold(f64::INFINITY, f64::min)
         };
         assert!(
-            span(&rolls) < 0.05,
+            span(&rolls) < 0.005,
             "roll jitter too large: {}",
             span(&rolls)
         );
         assert!(
-            span(&pitches) < 0.05,
+            span(&pitches) < 0.005,
             "pitch jitter too large: {}",
             span(&pitches)
         );
-        assert!(span(&yaws) < 0.08, "yaw jitter too large: {}", span(&yaws));
+        assert!(span(&yaws) < 0.005, "yaw jitter too large: {}", span(&yaws));
+
+        // Verify real motion immediately wakes tracking without sticky deadband lag.
+        let yaw_before = *yaws.last().unwrap();
+        let mut last = f.current();
+        for step in 600..650 {
+            let t = step as f64 * 0.01;
+            last = f.update(t, [1.15, 0.65, -9.80], [0.0, 0.0, 0.6], None);
+        }
+        let delta_yaw = (last.euler_deg[2] - yaw_before).abs();
+        assert!(
+            delta_yaw > 12.0,
+            "motion should immediately break stillness: delta_yaw={delta_yaw}"
+        );
     }
 
     #[test]
