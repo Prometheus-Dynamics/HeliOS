@@ -477,14 +477,62 @@ pub mod panic {
     }
 }
 
-/// The heaps as the journal tells them: each one's free bytes and its largest free block.
+/// The heaps as the journal tells them: each one's free bytes and its largest free block,
+/// plus stable Rust 1.100 `core::alloc::Allocator` adapters for deterministic Internal SRAM vs
+/// External PSRAM placement (`Vec<T, InternalRamAlloc>` / `Vec<T, PsramAlloc>`).
 #[cfg(feature = "esp-memory")]
 pub mod memory {
-    use alloc::format;
     use alloc::string::String;
-    use core::alloc::{GlobalAlloc, Layout};
+    use core::alloc::{AllocError, Allocator, GlobalAlloc, Layout};
+    use core::ptr::NonNull;
 
     use esp_alloc::{HEAP, MemoryCapability};
+
+    /// Zero-sized `core::alloc::Allocator` targeting fast internal SRAM (`MemoryCapability::Internal`).
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct InternalRamAlloc;
+
+    /// Zero-sized `core::alloc::Allocator` targeting external PSRAM (`MemoryCapability::External`).
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct PsramAlloc;
+
+    #[inline]
+    fn alloc_with_cap(cap: MemoryCapability, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        if layout.size() == 0 {
+            return Ok(NonNull::slice_from_raw_parts(layout.dangling_ptr(), 0));
+        }
+        // SAFETY: `layout.size() > 0`, and `HEAP.alloc_caps` returns either null or a valid
+        // `layout`-aligned pointer owned by `esp_alloc::HEAP`.
+        let ptr = unsafe { HEAP.alloc_caps(cap.into(), layout) };
+        let non_null = NonNull::new(ptr).ok_or(AllocError)?;
+        Ok(NonNull::slice_from_raw_parts(non_null, layout.size()))
+    }
+
+    unsafe impl Allocator for InternalRamAlloc {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            alloc_with_cap(MemoryCapability::Internal, layout)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            if layout.size() != 0 {
+                // SAFETY: `ptr` was allocated from `HEAP` with `layout`.
+                unsafe { HEAP.dealloc(ptr.as_ptr(), layout) };
+            }
+        }
+    }
+
+    unsafe impl Allocator for PsramAlloc {
+        fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+            alloc_with_cap(MemoryCapability::External, layout)
+        }
+
+        unsafe fn deallocate(&self, ptr: NonNull<u8>, layout: Layout) {
+            if layout.size() != 0 {
+                // SAFETY: `ptr` was allocated from `HEAP` with `layout`.
+                unsafe { HEAP.dealloc(ptr.as_ptr(), layout) };
+            }
+        }
+    }
 
     /// The largest block of `caps` memory the heap gives now: found by asking for blocks, halving the step,
     /// each one given back at once. For a journal line now and then, not for a loop.
@@ -511,6 +559,7 @@ pub mod memory {
     /// leaves it out.
     pub fn note() -> String {
         let mut out = String::new();
+        let mut buf = core::fmt::NumBuffer::new();
         for (name, caps) in [
             ("internal", MemoryCapability::Internal),
             ("psram", MemoryCapability::External),
@@ -522,11 +571,12 @@ pub mod memory {
             if !out.is_empty() {
                 out.push_str(", ");
             }
-            out.push_str(&format!(
-                "{name} {} KiB free (largest {} KiB)",
-                free / 1024,
-                largest_block(caps, free) / 1024
-            ));
+            out.push_str(name);
+            out.push(' ');
+            out.push_str((free / 1024).format_into(&mut buf));
+            out.push_str(" KiB free (largest ");
+            out.push_str((largest_block(caps, free) / 1024).format_into(&mut buf));
+            out.push_str(" KiB)");
         }
         out
     }

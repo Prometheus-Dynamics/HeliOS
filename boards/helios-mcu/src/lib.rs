@@ -126,39 +126,67 @@ pub struct Telemetry<'a> {
     pub pipeline_info: Option<(bool, &'a str, &'a str, u16, u16)>,
 }
 
-/// `x10` tenths as a decimal (`-12.3`).
+#[inline]
+fn push_u32_num(out: &mut alloc::string::String, v: u32) {
+    let mut buf = core::fmt::NumBuffer::new();
+    out.push_str(v.format_into(&mut buf));
+}
+
+#[inline]
+fn push_usize_num(out: &mut alloc::string::String, v: usize) {
+    let mut buf = core::fmt::NumBuffer::new();
+    out.push_str(v.format_into(&mut buf));
+}
+
+#[inline]
+fn push_u64_num(out: &mut alloc::string::String, v: u64) {
+    let mut buf = core::fmt::NumBuffer::new();
+    out.push_str(v.format_into(&mut buf));
+}
+
+/// `x10` tenths as a decimal (`-12.3`), formatted via stack `NumBuffer` with zero `core::fmt` dispatch.
 pub(crate) fn push_tenths(out: &mut alloc::string::String, x10: i32) {
-    use core::fmt::Write;
-    let sign = if x10 < 0 { "-" } else { "" };
+    if x10 < 0 {
+        out.push('-');
+    }
     let abs = x10.unsigned_abs();
-    let _ = write!(out, "{sign}{}.{}", abs / 10, abs % 10);
+    push_u32_num(out, abs / 10);
+    out.push('.');
+    out.push((b'0' + (abs % 10) as u8) as char);
 }
 
 /// `us` microseconds as milliseconds with two decimals.
 pub(crate) fn push_ms(out: &mut alloc::string::String, us: u32) {
-    use core::fmt::Write;
-    let _ = write!(out, "{}.{:02}", us / 1000, (us % 1000) / 10);
+    push_u32_num(out, us / 1000);
+    out.push('.');
+    let frac = (us % 1000) / 10;
+    out.push((b'0' + (frac / 10) as u8) as char);
+    out.push((b'0' + (frac % 10) as u8) as char);
 }
 
 /// `milli` thousandths as a decimal number with three digits (e.g. `-1234` -> `-1.234`), without
 /// pulling in `core::fmt::float` bloat on RV32IMC.
 #[cfg(feature = "vision")]
 pub(crate) fn push_milli(out: &mut alloc::string::String, milli: i32) {
-    use core::fmt::Write;
-    let sign = if milli < 0 { "-" } else { "" };
+    if milli < 0 {
+        out.push('-');
+    }
     let abs = milli.unsigned_abs();
-    let _ = write!(out, "{sign}{}.{:03}", abs / 1000, abs % 1000);
+    push_u32_num(out, abs / 1000);
+    out.push('.');
+    let frac = abs % 1000;
+    out.push((b'0' + (frac / 100) as u8) as char);
+    out.push((b'0' + ((frac / 10) % 10) as u8) as char);
+    out.push((b'0' + (frac % 10) as u8) as char);
 }
 
 impl Telemetry<'_> {
     /// The API's `board_fast` shape: `ts_ms`, `live`, `imu`, `scalars` (the numbers), `pipeline`.
     pub fn board_fast_json(&self, ts_ms: u64) -> alloc::string::String {
-        use core::fmt::Write;
         let mut out = alloc::string::String::with_capacity(512);
-        let _ = write!(
-            out,
-            "{{\"ts_ms\":{ts_ms},\"live\":true,\"imu\":{{\"quat\":null,\"accel\":null,\"gyro\":null,\"mag\":null,\"euler\":"
-        );
+        out.push_str("{\"ts_ms\":");
+        push_u64_num(&mut out, ts_ms);
+        out.push_str(",\"live\":true,\"imu\":{\"quat\":null,\"accel\":null,\"gyro\":null,\"mag\":null,\"euler\":");
         match self.imu_euler_x10 {
             Some((roll, pitch, yaw)) => {
                 out.push('[');
@@ -180,19 +208,28 @@ impl Telemetry<'_> {
             ("p99_ms", self.p99_us),
             ("max_ms", self.max_us),
         ] {
-            let _ = write!(out, ",\"{key}\":");
+            out.push_str(",\"");
+            out.push_str(key);
+            out.push_str("\":");
             push_ms(&mut out, us);
         }
-        let _ = write!(
-            out,
-            ",\"tags\":{},\"heap_used_kb\":{},\"heap_free_kb\":{},\"uptime_s\":{},\"seq\":{}",
-            self.tags, self.heap_used_kb, self.heap_free_kb, self.uptime_s, self.seq
-        );
+        out.push_str(",\"tags\":");
+        push_usize_num(&mut out, self.tags);
+        out.push_str(",\"heap_used_kb\":");
+        push_usize_num(&mut out, self.heap_used_kb);
+        out.push_str(",\"heap_free_kb\":");
+        push_usize_num(&mut out, self.heap_free_kb);
+        out.push_str(",\"uptime_s\":");
+        push_u32_num(&mut out, self.uptime_s);
+        out.push_str(",\"seq\":");
+        push_u32_num(&mut out, self.seq);
         if let Some(kb) = self.sram_free_kb {
-            let _ = write!(out, ",\"sram_free_kb\":{kb}");
+            out.push_str(",\"sram_free_kb\":");
+            push_usize_num(&mut out, kb);
         }
         if let Some(kb) = self.psram_free_kb {
-            let _ = write!(out, ",\"psram_free_kb\":{kb}");
+            out.push_str(",\"psram_free_kb\":");
+            push_usize_num(&mut out, kb);
         }
         if let Some(t) = self.temp_c_x10 {
             out.push_str(",\"temp_c\":");
@@ -201,20 +238,23 @@ impl Telemetry<'_> {
         out.push_str("},\"pipeline\":{\"camera\":");
         json::push_str(&mut out, self.camera);
         if let Some((active, graph, family, fw, fh)) = self.pipeline_info {
-            let _ = write!(out, ",\"active\":{active},\"graph\":");
+            out.push_str(if active {
+                ",\"active\":true,\"graph\":"
+            } else {
+                ",\"active\":false,\"graph\":"
+            });
             json::push_str(&mut out, graph);
             out.push_str(",\"family\":");
             json::push_str(&mut out, family);
-            let _ = write!(
-                out,
-                ",\"frame_width\":{fw},\"frame_height\":{fh},\"rate_hz\":"
-            );
+            out.push_str(",\"frame_width\":");
+            push_u32_num(&mut out, u32::from(fw));
+            out.push_str(",\"frame_height\":");
+            push_u32_num(&mut out, u32::from(fh));
+            out.push_str(",\"rate_hz\":");
             push_tenths(&mut out, self.fps_x10 as i32);
-            let _ = write!(
-                out,
-                ",\"tracked\":true,\"sequence\":{},\"run_id\":1",
-                self.seq
-            );
+            out.push_str(",\"tracked\":true,\"sequence\":");
+            push_u32_num(&mut out, self.seq);
+            out.push_str(",\"run_id\":1");
         }
         out.push_str("}}");
         out

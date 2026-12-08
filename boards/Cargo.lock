@@ -1033,7 +1033,6 @@ dependencies = [
  "eidos-aruco",
  "eidos-core",
  "embedded-hal 1.0.0",
- "embedded-hal-bus",
  "esp-alloc",
  "esp-backtrace",
  "esp-bootloader-esp-idf",

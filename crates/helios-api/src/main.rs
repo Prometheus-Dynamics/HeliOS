@@ -96,13 +96,6 @@ fn resolve_web_dir(configured: Option<PathBuf>) -> Option<PathBuf> {
     }
 }
 
-struct ConnGuard(Arc<AtomicUsize>);
-impl Drop for ConnGuard {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
 fn serve_until(
     listener: &TcpListener,
     web_dir: Option<Arc<Path>>,
@@ -133,7 +126,9 @@ fn serve_until(
                         );
                         continue;
                     }
-                    let guard = ConnGuard(Arc::clone(&active));
+                    let guard = core::mem::DropGuard::new(Arc::clone(&active), |c| {
+                        c.fetch_sub(1, Ordering::AcqRel);
+                    });
                     let web = web_dir.clone();
                     let br = bridge.clone();
                     let sd = Arc::clone(shutdown);

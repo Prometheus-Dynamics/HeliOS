@@ -20,7 +20,6 @@ bench-panic = ["helios-mcu/bench-panic"]
 eidos-aruco = { workspace = true }
 eidos-core = { workspace = true }
 embedded-hal = "1.0.0"
-embedded-hal-bus = "0.3.0"
 esp-alloc = { version = "0.11.0", features = ["esp32s3"] }
 esp-backtrace = { version = "0.20.0", default-features = false, features = ["esp32s3", "println"] }  # the backtrace for helios-mcu's panic handler (esp::panic)
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32s3"] }

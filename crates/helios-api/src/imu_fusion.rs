@@ -36,13 +36,20 @@ impl Quat {
     };
 
     fn normalized(self) -> Self {
-        let n = (self.w * self.w + self.x * self.x + self.y * self.y + self.z * self.z).sqrt();
+        let n = self
+            .w
+            .algebraic_mul(self.w)
+            .algebraic_add(self.x.algebraic_mul(self.x))
+            .algebraic_add(self.y.algebraic_mul(self.y))
+            .algebraic_add(self.z.algebraic_mul(self.z))
+            .sqrt();
         if n > 1e-12 {
+            let inv = 1.0_f64.algebraic_div(n);
             Self {
-                w: self.w / n,
-                x: self.x / n,
-                y: self.y / n,
-                z: self.z / n,
+                w: self.w.algebraic_mul(inv),
+                x: self.x.algebraic_mul(inv),
+                y: self.y.algebraic_mul(inv),
+                z: self.z.algebraic_mul(inv),
             }
         } else {
             Self::IDENTITY
@@ -60,10 +67,30 @@ impl Quat {
 
     fn mul(self, o: Self) -> Self {
         Self {
-            w: self.w * o.w - self.x * o.x - self.y * o.y - self.z * o.z,
-            x: self.w * o.x + self.x * o.w + self.y * o.z - self.z * o.y,
-            y: self.w * o.y - self.x * o.z + self.y * o.w + self.z * o.x,
-            z: self.w * o.z + self.x * o.y - self.y * o.x + self.z * o.w,
+            w: self
+                .w
+                .algebraic_mul(o.w)
+                .algebraic_sub(self.x.algebraic_mul(o.x))
+                .algebraic_sub(self.y.algebraic_mul(o.y))
+                .algebraic_sub(self.z.algebraic_mul(o.z)),
+            x: self
+                .w
+                .algebraic_mul(o.x)
+                .algebraic_add(self.x.algebraic_mul(o.w))
+                .algebraic_add(self.y.algebraic_mul(o.z))
+                .algebraic_sub(self.z.algebraic_mul(o.y)),
+            y: self
+                .w
+                .algebraic_mul(o.y)
+                .algebraic_sub(self.x.algebraic_mul(o.z))
+                .algebraic_add(self.y.algebraic_mul(o.w))
+                .algebraic_add(self.z.algebraic_mul(o.x)),
+            z: self
+                .w
+                .algebraic_mul(o.z)
+                .algebraic_add(self.x.algebraic_mul(o.y))
+                .algebraic_sub(self.y.algebraic_mul(o.x))
+                .algebraic_add(self.z.algebraic_mul(o.w)),
         }
     }
 
@@ -107,18 +134,26 @@ impl Quat {
 }
 
 fn norm3(v: [f64; 3]) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+    v[0].algebraic_mul(v[0])
+        .algebraic_add(v[1].algebraic_mul(v[1]))
+        .algebraic_add(v[2].algebraic_mul(v[2]))
+        .sqrt()
 }
 
 fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    a[0].algebraic_mul(b[0])
+        .algebraic_add(a[1].algebraic_mul(b[1]))
+        .algebraic_add(a[2].algebraic_mul(b[2]))
 }
 
 fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
+        a[1].algebraic_mul(b[2])
+            .algebraic_sub(a[2].algebraic_mul(b[1])),
+        a[2].algebraic_mul(b[0])
+            .algebraic_sub(a[0].algebraic_mul(b[2])),
+        a[0].algebraic_mul(b[1])
+            .algebraic_sub(a[1].algebraic_mul(b[0])),
     ]
 }
 
