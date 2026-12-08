@@ -122,7 +122,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:fe8143fd168529c36cacdf40cd70182409e15552450874f25b5d61ee9c2b1267"
+digest = "sha256:dec63af4b5ea6e22c2fe5ee08908630eb4d516caeee0aea72c6373f19b3611cb"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
@@ -152,7 +152,7 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."helios-fusion-source.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:fe8143fd168529c36cacdf40cd70182409e15552450874f25b5d61ee9c2b1267"
+digest = "sha256:dec63af4b5ea6e22c2fe5ee08908630eb4d516caeee0aea72c6373f19b3611cb"
 
 [source."helios-fusion-source.toolchain.cargo"]
 kind = "download"
@@ -188,8 +188,8 @@ commit = "d5180309b1b66ef3b8eaccca70ad69be8e0729a1"
 [source."helios-ui.atlas"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "6ae366db502538e567287aa79f1288017b86d2f3"
-commit = "6ae366db502538e567287aa79f1288017b86d2f3"
+ref = "73fb204b4ec90042f50f07da42e2cc8c014f37e0"
+commit = "73fb204b4ec90042f50f07da42e2cc8c014f37e0"
 
 [source."helios-ui.make"]
 kind = "tree"
@@ -198,7 +198,7 @@ digest = "sha256:db9d4930a59703efd0e83be4333d698790ee00a2c08587e29f0ed611ccbc5da
 
 [source."helios-ui.prefetch"]
 kind = "fixed"
-inputs = "sha256:4190dd40f453eda74d0a9649eb8cfbf66265f36845c75a7fe6aee2f7dfa629ba"
+inputs = "sha256:17f3594881ab92796699c07dc5d51b92cf88b7c94d75ff190c60a43e4d6cd55e"
 digest = "sha256:d065030e9f136e313f99718f79857dad27947a61428e031978f04d37682089ca"
 
 [source."helios-ui.root"]

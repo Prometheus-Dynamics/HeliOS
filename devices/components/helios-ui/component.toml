@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "6ae366db502538e567287aa79f1288017b86d2f3"  # Atlas dev: strict per-camera overlays + dark depth stage + real multi-active pipeline graphs + 8.4k-line deep Prometheus Docs & NAPA/NEON benchmarks (2026-12-07); before: da1ab403
+ref = "73fb204b4ec90042f50f07da42e2cc8c014f37e0"  # Atlas dev: zero-base64 loopback MJPEG, default Simple pipeline view + strict modality overlays, 6-tab board nav, fixed SystemCore GLB, verified prometheus-dynamics.ca Raze specs + UI-first responsive Docs (2026-12-07); before: 6ae366db
 subdir = "apps/desktop"
 
 [sources.root]
