@@ -1405,14 +1405,15 @@ fn parse_uvc_config_descriptors(cfg: &[u8]) -> Vec<UvcStreamInfo> {
                     "  [DESC] IFACE num={} alt={} eps={} class={:#04x} sub={:#04x} proto={:#04x}",
                     d[2], d[3], d[4], d[5], d[6], d[7]
                 );
-                if cur_iface_class == 0x0E && cur_iface_subclass == 0x02 {
-                    if !streams.iter().any(|s| s.vs_iface == cur_iface_num) {
-                        streams.push(UvcStreamInfo {
-                            vs_iface: cur_iface_num,
-                            formats: Vec::new(),
-                            endpoints: Vec::new(),
-                        });
-                    }
+                if cur_iface_class == 0x0E
+                    && cur_iface_subclass == 0x02
+                    && !streams.iter().any(|s| s.vs_iface == cur_iface_num)
+                {
+                    streams.push(UvcStreamInfo {
+                        vs_iface: cur_iface_num,
+                        formats: Vec::new(),
+                        endpoints: Vec::new(),
+                    });
                 }
             }
             // Endpoint descriptor
@@ -1422,17 +1423,18 @@ fn parse_uvc_config_descriptors(cfg: &[u8]) -> Vec<UvcStreamInfo> {
                 let raw_mps = u16::from_le_bytes([d[4], d[5]]);
                 let mps = raw_mps & 0x07FF;
                 let mc = (((raw_mps >> 11) & 3) + 1) as u8;
-                if cur_iface_class == 0x0E && cur_iface_subclass == 0x02 {
-                    if let Some(st) = streams.iter_mut().find(|s| s.vs_iface == cur_iface_num) {
-                        st.endpoints.push(UvcAltEndpoint {
-                            alt_setting: cur_alt,
-                            ep_addr,
-                            bm_attributes: bm_attr,
-                            raw_mps,
-                            mps,
-                            mc,
-                        });
-                    }
+                if cur_iface_class == 0x0E
+                    && cur_iface_subclass == 0x02
+                    && let Some(st) = streams.iter_mut().find(|s| s.vs_iface == cur_iface_num)
+                {
+                    st.endpoints.push(UvcAltEndpoint {
+                        alt_setting: cur_alt,
+                        ep_addr,
+                        bm_attributes: bm_attr,
+                        raw_mps,
+                        mps,
+                        mc,
+                    });
                 }
             }
             // Class-specific Interface descriptor (CS_INTERFACE = 0x24)
@@ -1545,11 +1547,9 @@ pub fn print_device_summary(dev: &EnumeratedUsbDevice) {
                 fmt.format_index, fcc, fmt.is_mjpeg, fmt.bpp
             );
             for fr in &fmt.frames {
-                let def_fps = if fr.default_interval_100ns > 0 {
-                    10_000_000 / fr.default_interval_100ns
-                } else {
-                    0
-                };
+                let def_fps = 10_000_000u32
+                    .checked_div(fr.default_interval_100ns)
+                    .unwrap_or(0);
                 print_frame_line(fr, def_fps);
             }
         }
@@ -1577,8 +1577,8 @@ pub fn print_device_summary(dev: &EnumeratedUsbDevice) {
 fn print_frame_line(fr: &UvcFrameDesc, def_fps: u32) {
     let mut fps_list = Vec::new();
     for &iv in &fr.intervals_100ns {
-        if iv > 0 {
-            fps_list.push(10_000_000 / iv);
+        if let Some(fps) = 10_000_000u32.checked_div(iv) {
+            fps_list.push(fps);
         }
     }
     println!(

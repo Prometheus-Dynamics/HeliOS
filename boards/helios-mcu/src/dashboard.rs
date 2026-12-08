@@ -724,10 +724,11 @@ pub fn draw_luma_live_frame_parallel<E: BandExecutor>(
                         break;
                     };
                     let mut sx_q16 = 0u32;
-                    for px in dst_row.chunks_exact_mut(2) {
+                    let (pxs, _) = dst_row.as_chunks_mut::<2>();
+                    for px in pxs {
                         let sx = (sx_q16 >> 16) as usize;
                         let g = gray565(srow[sx * bytes_per_px + luma_offset], order);
-                        px.copy_from_slice(&g.to_ne_bytes());
+                        *px = g.to_ne_bytes();
                         sx_q16 = sx_q16.wrapping_add(dx_q16);
                     }
                 }
@@ -795,10 +796,11 @@ pub fn draw_luma_preview_only_parallel<E: BandExecutor>(
                         break;
                     };
                     let mut sx_q16 = 0u32;
-                    for px in dst_row.chunks_exact_mut(2) {
+                    let (pxs, _) = dst_row.as_chunks_mut::<2>();
+                    for px in pxs {
                         let sx = (sx_q16 >> 16) as usize;
                         let g = gray565(srow[sx * bytes_per_px + luma_offset], order);
-                        px.copy_from_slice(&g.to_ne_bytes());
+                        *px = g.to_ne_bytes();
                         sx_q16 = sx_q16.wrapping_add(dx_q16);
                     }
                 }
@@ -1153,10 +1155,10 @@ fn fast_atan2_deg_f32(y: f32, x: f32) -> i16 {
     let s = a * a;
     let mut r = ((-0.046_496_474f32 * s + 0.159_314_22f32) * s - 0.327_622_77f32) * s * a + a;
     if ay > ax {
-        r = 1.570_796_4f32 - r;
+        r = core::f32::consts::FRAC_PI_2 - r;
     }
     if x < 0.0 {
-        r = 3.141_592_7f32 - r;
+        r = core::f32::consts::PI - r;
     }
     if y < 0.0 {
         r = -r;
@@ -1185,7 +1187,7 @@ fn push_det_speed(buf: &mut StrBuf<24>, det_us: u32, compact: bool) {
     } else {
         let _ = buf.push_str("MS ");
     }
-    let det_fps = if det_us > 0 { 1_000_000u32 / det_us } else { 0 };
+    let det_fps = 1_000_000u32.checked_div(det_us).unwrap_or(0);
     let _ = buf.push_u32(det_fps.min(9_999));
     let _ = buf.push_byte(b'F');
 }
@@ -1193,6 +1195,7 @@ fn push_det_speed(buf: &mut StrBuf<24>, det_us: u32, compact: bool) {
 /// Copies a packed `w x h` RGB565 scratch buffer (`src_stride = w * 2`) into `dst` at `(dx, dy)`
 /// using 32-bit aligned word stores wherever possible to minimize uncached PSRAM bus transactions.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub fn blit_rgb565_rect_u32(
     dst: &mut [u8],
     dst_stride: usize,
@@ -1354,6 +1357,7 @@ impl Default for ArCubeScratch {
 /// consensus on `>= 3` tags) + [`TemporalTagPoseTrackerF32`] crisp rotation hysteresis with
 /// **ZERO-LAG live translation** so the 4 base corners of every 3D wireframe AR cube stay locked
 /// `< 0.5 px` onto the real detected tag corners even during fast hand motion!
+#[allow(clippy::too_many_arguments)]
 pub fn project_smoothed_ar_cubes_f32<const MAX_SLOTS: usize>(
     caps: &BoardCaps,
     src_w: usize,
@@ -1594,6 +1598,7 @@ pub fn project_smoothed_ar_cubes_f32_with_scratch<const MAX_SLOTS: usize>(
 /// Solves pure-`f32` IPPE 6-DOF pose and projects 3D wireframe AR cubes (`sol.project_cube`) +
 /// distance/yaw telemetry cards for detections in `range` (e.g. `0..mid` on Core 0 and `mid..n`
 /// on Core 1 for 2x parallel IPPE speedup!).
+#[allow(clippy::too_many_arguments)]
 pub fn solve_projected_ar_cubes_range_f32(
     caps: &BoardCaps,
     src_w: usize,
@@ -1701,7 +1706,7 @@ pub fn render_det_speed_badge_rgb565(
     let _ = lbl.push_str("DET ");
     let _ = lbl.push_ms_tenths(det_us);
     let _ = lbl.push_str("M ");
-    let det_fps = if det_us > 0 { 1_000_000u32 / det_us } else { 0 };
+    let det_fps = 1_000_000u32.checked_div(det_us).unwrap_or(0);
     let _ = lbl.push_u32(det_fps.min(9_999));
     let _ = lbl.push_str("F T");
     let _ = lbl.push_u32(tag_count.min(99) as u32);
@@ -1836,6 +1841,7 @@ pub fn draw_viewport_ar_cube_lines_only(
 }
 
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn draw_line_band_u16(
     band_u16: &mut [u16],
     stride_px: usize,
@@ -2890,11 +2896,16 @@ fn draw_telemetry_compact_slice(
         let _ = foot.push_u32(snap.detected_count.min(9) as u32);
         if snap.detected_count > 0 {
             let _ = foot.push_byte(b'[');
-            for i in 0..snap.detected_count.min(2) {
+            for (i, &id) in snap
+                .detected_ids
+                .iter()
+                .take(snap.detected_count.min(2))
+                .enumerate()
+            {
                 if i > 0 {
                     let _ = foot.push_byte(b',');
                 }
-                let _ = foot.push_u32(snap.detected_ids[i]);
+                let _ = foot.push_u32(id);
             }
             let _ = foot.push_byte(b']');
         }
@@ -3321,11 +3332,16 @@ fn draw_telemetry_tall_offset_slice(
         let _ = tag_s.push_u32(snap.detected_count.min(99) as u32);
         if snap.detected_count > 0 {
             let _ = tag_s.push_str(" [");
-            for i in 0..snap.detected_count.min(4) {
+            for (i, &id) in snap
+                .detected_ids
+                .iter()
+                .take(snap.detected_count.min(4))
+                .enumerate()
+            {
                 if i > 0 {
                     let _ = tag_s.push_byte(b',');
                 }
-                let _ = tag_s.push_u32(snap.detected_ids[i]);
+                let _ = tag_s.push_u32(id);
             }
             let _ = tag_s.push_byte(b']');
         }
@@ -3783,11 +3799,16 @@ fn draw_telemetry_tablet_offset_slice(
         let _ = l5.push_u32(snap.detected_count.min(99) as u32);
         if snap.detected_count > 0 {
             let _ = l5.push_str(" [");
-            for i in 0..snap.detected_count.min(4) {
+            for (i, &id) in snap
+                .detected_ids
+                .iter()
+                .take(snap.detected_count.min(4))
+                .enumerate()
+            {
                 if i > 0 {
                     let _ = l5.push_byte(b',');
                 }
-                let _ = l5.push_u32(snap.detected_ids[i]);
+                let _ = l5.push_u32(id);
             }
             let _ = l5.push_byte(b']');
         }

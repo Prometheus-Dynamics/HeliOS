@@ -652,12 +652,12 @@ impl NodeProto {
             if let Some(cap) = parse_u8(val) {
                 self.cfg.fps_cap = cap.min(120);
             }
-        } else if key.eq_ignore_ascii_case("led") {
-            if let Some(rgb) = parse_rgb_csv(val) {
-                self.cfg.led = rgb;
-                self.cfg.led_override = true;
-                actions.led_changed = true;
-            }
+        } else if key.eq_ignore_ascii_case("led")
+            && let Some(rgb) = parse_rgb_csv(val)
+        {
+            self.cfg.led = rgb;
+            self.cfg.led_override = true;
+            actions.led_changed = true;
         }
     }
 
@@ -871,12 +871,12 @@ impl NodeProto {
                     if let Some(cap) = parse_u8(val) {
                         self.cfg.fps_cap = cap.min(120);
                     }
-                } else if key.eq_ignore_ascii_case("led") {
-                    if let Some(rgb) = parse_rgb_csv(val) {
-                        self.cfg.led = rgb;
-                        self.cfg.led_override = true;
-                        actions.led_changed = true;
-                    }
+                } else if key.eq_ignore_ascii_case("led")
+                    && let Some(rgb) = parse_rgb_csv(val)
+                {
+                    self.cfg.led = rgb;
+                    self.cfg.led_override = true;
+                    actions.led_changed = true;
                 }
             }
         }
@@ -925,7 +925,7 @@ fn parse_u8(s: &str) -> Option<u8> {
 }
 
 fn parse_rgb_csv(s: &str) -> Option<[u8; 3]> {
-    let mut it = s.split(|c| c == ',' || c == ':');
+    let mut it = s.split([',', ':']);
     let r = parse_u8(it.next()?.trim())?;
     let g = parse_u8(it.next()?.trim())?;
     let b = parse_u8(it.next()?.trim())?;
@@ -1289,8 +1289,13 @@ fn apply_ccl_r8(src: &[u8], dst: &mut [u8], w: usize, h: usize, threshold: u8) -
     }
 
     let mut root_map = [0u8; MAX_LABELS];
-    for i in 1..(next_label as usize) {
-        root_map[i] = find(&mut parent, i as u8);
+    for (i, slot) in root_map
+        .iter_mut()
+        .enumerate()
+        .take(next_label as usize)
+        .skip(1)
+    {
+        *slot = find(&mut parent, i as u8);
     }
     for p in &mut dst[..n] {
         let l = *p;

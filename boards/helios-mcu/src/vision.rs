@@ -975,7 +975,7 @@ pub fn run_btc4_clip_replay<C: Clock, E: BandExecutor>(
     }
 
     let det_avg = det_hist.avg_us();
-    let det_fps_x10 = if det_avg > 0 { 10_000_000 / det_avg } else { 0 };
+    let det_fps_x10 = 10_000_000u32.checked_div(det_avg).unwrap_or(0);
     let recovered = unsafe { core::slice::from_raw_parts_mut(ptr, len) };
     (
         recovered,
@@ -1166,6 +1166,7 @@ pub fn decode_btc4_to_r8<C: Clock>(
 
 /// Runs Eidos [`TrackedTagDetector`] on an already-decoded `R8` buffer (`width x height`),
 /// returning the recovered `r8_buf` and per-frame timing/detection stats.
+#[allow(clippy::too_many_arguments)]
 pub fn detect_r8_frame<C: Clock, E: BandExecutor>(
     clock: &C,
     exec: &E,
@@ -1224,6 +1225,7 @@ pub fn detect_r8_frame<C: Clock, E: BandExecutor>(
 /// Decodes one live `BTC4` compressed frame (`width x height`) into `r8_buf` via Styx
 /// [`styx_simd::mcu::decode_r8_btc4x4_band`] and runs Eidos [`TrackedTagDetector`] using `exec`
 /// (single-core or dual-core). Returns the recovered `r8_buf` and per-frame timing/detection stats.
+#[allow(clippy::too_many_arguments)]
 pub fn decode_and_detect_btc4<C: Clock, E: BandExecutor>(
     clock: &C,
     exec: &E,

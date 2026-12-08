@@ -2796,10 +2796,12 @@ mod tests {
     /// What came of `calls` calls run one after another through the camera loop's dispatch on `uart`: each call's
     /// outcome (an `Err` of "no answer" when none came within 5 s) and how long it took in milliseconds, and
     /// whether the session held throughout.
+    type LoopCallOutcomes = (Vec<(Result<String, String>, u32)>, bool);
+
     fn run_calls_through_the_camera_loop(
         uart: &mut Uart,
         calls: &[(&str, &str)],
-    ) -> (Vec<(Result<String, String>, u32)>, bool) {
+    ) -> LoopCallOutcomes {
         use orion_wire::kind;
         let mut link = OrionLink::new(ID, None);
         // The host writes with the test host; it reads with a decoder that holds the board's longest frame, as

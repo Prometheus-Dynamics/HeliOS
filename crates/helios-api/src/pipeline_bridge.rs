@@ -3364,7 +3364,10 @@ mod tests {
         assert!(cls_l.ends_with("imagenet_labels.txt"));
 
         let (exp_m, _) = resolve_ml_paths(&dir, Some("mobilenet_v1_quant.tflite"), None, false);
-        assert_eq!(exp_m, dir.join("mobilenet_v1_quant.tflite").to_string_lossy());
+        assert_eq!(
+            exp_m,
+            dir.join("mobilenet_v1_quant.tflite").to_string_lossy()
+        );
 
         let det_json = build_ml_detect_graph_json(
             "/run/styx/cameras/cam0.isp1.sock",

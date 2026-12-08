@@ -1,12 +1,12 @@
 //! Real-Silicon ESP32-P4 CV Benchmark Suite:
 //! - Part 2A: Stereo Disparity / Depth Mapping (`eidos-depth::{StereoBm, StereoSgbm}` +
-//!            L2-tiled 5x5 SAD across `1C/2C` x `Scalar/PIE-128`).
+//!   L2-tiled 5x5 SAD across `1C/2C` x `Scalar/PIE-128`).
 //! - Part 2B: Feature Detection, Tracking & 3D Sparse/Dense Mapping (`eidos-features::{FastDetector,
-//!            GoodFeatures, Orb, BruteForceMatcher}`, `eidos-motion::SparseLucasKanade`,
-//!            Linear DLT 3D Triangulation, `eidos-reconstruction::{TsdfVolume, TsdfIntegrator}`).
-//! - Part 3:  Multi-Camera Concurrent ArUco / AprilTag Capacity (`N = 1, 2, 3, 4` independent
-//!            `TrackedTagDetector` instances at `320x240`, `640x480`, `1280x720`, `16h5` & `36h11`,
-//!            `1C`, `2C-BandPar`, and `2C-CamPar`).
+//!   GoodFeatures, Orb, BruteForceMatcher}`, `eidos-motion::SparseLucasKanade`,
+//!   Linear DLT 3D Triangulation, `eidos-reconstruction::{TsdfVolume, TsdfIntegrator}`).
+//! - Part 3: Multi-Camera Concurrent ArUco / AprilTag Capacity (`N = 1, 2, 3, 4` independent
+//!   `TrackedTagDetector` instances at `320x240`, `640x480`, `1280x720`, `16h5` & `36h11`,
+//!   `1C`, `2C-BandPar`, and `2C-CamPar`).
 //!
 //! All latency tables report `AVG / P50 / P90 / P99 / MAX` (strictly omitting `min`).
 
@@ -75,7 +75,7 @@ pub fn summarize_us(samples: &mut [u64]) -> LatencyStats {
     let p90_us = samples[((n - 1) * 90) / 100];
     let p99_us = samples[((n - 1) * 99) / 100];
     let max_us = samples[n - 1];
-    let fps_x100 = if avg_us > 0 { 100_000_000 / avg_us } else { 0 };
+    let fps_x100 = 100_000_000u64.checked_div(avg_us).unwrap_or(0);
     LatencyStats {
         avg_us,
         p50_us,
@@ -316,7 +316,8 @@ pub fn run_stereo_benchmarks(
     }
 
     // 3. P4 L2-Tiled Separable 5x5 SAD: 1C Scalar vs 2C Scalar vs 1C PIE-128 vs 2C PIE-128
-    let configs: &[(&str, usize, usize, usize, usize, &[u8], &[u8])] = &[
+    type StereoBenchConfig<'a> = (&'a str, usize, usize, usize, usize, &'a [u8], &'a [u8]);
+    let configs: &[StereoBenchConfig<'_>] = &[
         ("160x120 D=32", 160, 120, 32, 15, &left_160, &right_160),
         ("320x240 D=32", 320, 240, 32, 10, left_320, right_320),
         ("320x240 D=64", 320, 240, 64, 6, left_320, right_320),
@@ -368,11 +369,7 @@ pub fn run_stereo_benchmarks(
                 } else {
                     0
                 };
-                let agree_x10 = if valid_n > 0 {
-                    (within_1px * 1000) / valid_n
-                } else {
-                    0
-                };
+                let agree_x10 = (within_1px * 1000).checked_div(valid_n).unwrap_or(0);
                 alloc::format!(
                     "MAD={}.{:02}px <=1px={}.{}%",
                     mad_x100 / 100,
@@ -1070,23 +1067,10 @@ fn run_tsdf_benchmarks(
             let total_heap_b = vol_l2 + vol_ps;
             let vol_mem = vol.memory_bytes();
             let total_vox = total_blocks * 512;
-            let vol_bvox_x100 = if total_vox > 0 {
-                (vol_mem * 100) / total_vox
-            } else {
-                0
-            };
-            let heap_bvox_x100 = if total_vox > 0 {
-                (total_heap_b * 100) / total_vox
-            } else {
-                0
-            };
+            let vol_bvox_x100 = (vol_mem * 100).checked_div(total_vox).unwrap_or(0);
+            let heap_bvox_x100 = (total_heap_b * 100).checked_div(total_vox).unwrap_or(0);
             // Projected capacity inside a 12 MiB voxel budget (16 MB PSRAM headless ESP32-P4)
-            let b_per_blk = if total_blocks > 0 {
-                vol_mem / total_blocks
-            } else {
-                4096
-            }
-            .max(1);
+            let b_per_blk = vol_mem.checked_div(total_blocks).unwrap_or(4096).max(1);
             let cap_12m_blks = (12 * 1024 * 1024) / b_per_blk;
             let cap_12m_kvox = (cap_12m_blks * 512) / 1000;
             let blk_edge_m = voxel_m * 8.0;
@@ -1214,7 +1198,8 @@ pub fn run_multicam_apriltag_benchmarks(
         ("36h11", &DICT_APRILTAG_36H11),
     ];
 
-    let resolutions: &[(&str, usize, usize, &[&'static [u8]], usize)] = &[
+    type ResBenchConfig<'a> = (&'a str, usize, usize, &'a [&'static [u8]], usize);
+    let resolutions: &[ResBenchConfig<'_>] = &[
         ("320x240", 320, 240, cams_320, 12),
         ("640x480", 640, 480, cams_640, 8),
         ("1280x720", 1280, 720, cams_720, 4),
@@ -1432,8 +1417,8 @@ pub fn run_multicam_apriltag_benchmarks(
                         let fr2 = frames[2];
                         let fr3 = frames[3];
                         for _ in 0..cold_iters {
-                            for c in 0..num_cams {
-                                dets[c].get_mut().reset();
+                            for det in dets.iter_mut().take(num_cams) {
+                                det.get_mut().reset();
                             }
                             let mut c0_tags = 0usize;
                             let mut c1_tags = 0usize;

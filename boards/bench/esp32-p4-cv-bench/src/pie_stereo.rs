@@ -508,14 +508,14 @@ pub fn verify_pie_absdiff_self_test() -> bool {
     unsafe {
         pie_hsum5_shift3_u16(pad.0.as_ptr(), hsum.0.as_mut_ptr(), 32);
     }
-    for x in 0..32 {
+    for (x, &got) in hsum.0.iter().enumerate() {
         let idx = 8 + x;
         let expected =
             (pad.0[idx - 2] + pad.0[idx - 1] + pad.0[idx] + pad.0[idx + 1] + pad.0[idx + 2]) << 3;
-        if hsum.0[x] != expected {
+        if got != expected {
             println!(
                 "[PIE-TEST] FAIL hsum5_shift3 x={} got={} expected={}",
-                x, hsum.0[x], expected
+                x, got, expected
             );
             return false;
         }
@@ -523,9 +523,9 @@ pub fn verify_pie_absdiff_self_test() -> bool {
 
     // Test 3: pie_vsum_prime5_and_argmin_u16 + pie_vsum_step_and_argmin_u16
     let mut r = [AlignedU16([0u16; 32]); 6];
-    for row in 0..6 {
-        for x in 0..32 {
-            r[row].0[x] = ((((row * 7 + x * 13) % 200) + 10) as u16) << 3;
+    for (row, r_row) in r.iter_mut().enumerate() {
+        for (x, slot) in r_row.0.iter_mut().enumerate() {
+            *slot = ((((row * 7 + x * 13) % 200) + 10) as u16) << 3;
         }
     }
     let mut vsum = AlignedU16([0u16; 32]);
@@ -907,8 +907,7 @@ fn stereo_sad_5x5_tiled_scalar(
             let mut ring_oldest = 0usize;
             for by in 0..tile_h {
                 let row_off = by * valid_w;
-                for x in 0..valid_w {
-                    let c = vsum[x];
+                for (x, &c) in vsum.iter().enumerate().take(valid_w) {
                     let idx = row_off + x;
                     if d > 0 && best_disp[idx] as usize == d - 1 {
                         best_plus1[idx] = c;
@@ -1011,6 +1010,7 @@ fn compute_row_hsum5_scalar(
 }
 
 /// Runs L2-tiled `5x5` Stereo SAD across 1 or 2 HP cores (`use_pie`, `dual`).
+#[allow(clippy::too_many_arguments)]
 pub fn stereo_sad_5x5(
     left: &[u8],
     right: &[u8],

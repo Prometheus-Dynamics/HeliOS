@@ -14,7 +14,7 @@ members = [
 edition = "2024"
 license = "GPL-2.0-or-later"
 publish = false
-rust-version = "1.95"
+rust-version = "1.100.1"
 
 # The stack's crates, each pinned to its repo's `next`. One place: a re-pin changes the rev here.
 # Styx and Eidos move as a pair: Eidos names its own Styx rev, and the build must hold one Styx, since its types

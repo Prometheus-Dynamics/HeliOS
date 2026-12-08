@@ -22,7 +22,7 @@ eidos-features = { workspace = true }
 eidos-frame = { workspace = true }
 eidos-motion = { workspace = true }
 eidos-reconstruction = { workspace = true }
-esp32p4 = "0.3.0"
+esp32p4 = "0.5.0"
 esp-alloc = { version = "0.11.0", features = ["esp32p4"] }
 esp-backtrace = { version = "0.20.0", features = ["esp32p4", "panic-handler", "println"] }
 esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32p4"] }

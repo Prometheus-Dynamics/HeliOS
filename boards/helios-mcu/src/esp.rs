@@ -173,6 +173,7 @@ mod spi_dma_impl {
             }
         }
 
+        #[allow(clippy::too_many_arguments)]
         fn set_row_window(
             spi: &mut SpiDma<'d, Blocking>,
             cs: &mut Option<Output<'d>>,
@@ -770,7 +771,7 @@ mod flash_impl {
         let settings = {
             let mut guard = flash.borrow_mut();
             let mut table = [0u8; PARTITION_TABLE_MAX_LEN];
-            partitions::read_partition_table(&mut *guard, &mut table)
+            partitions::read_partition_table(&mut guard, &mut table)
                 .ok()
                 .and_then(|pt| {
                     pt.find_partition(PartitionType::Data(DataPartitionSubType::Nvs))
@@ -840,7 +841,7 @@ mod flash_impl {
                 };
                 (selected, trial)
             };
-            let pt = partitions::read_partition_table(&mut *flash, &mut table)
+            let pt = partitions::read_partition_table(&mut flash, &mut table)
                 .map_err(|_| NONE.to_string())?;
             let mut found = [Slot { offset: 0, len: 0 }; 2];
             for (i, subtype) in SUBTYPES.iter().enumerate() {

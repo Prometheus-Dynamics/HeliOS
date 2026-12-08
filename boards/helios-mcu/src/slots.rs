@@ -511,6 +511,12 @@ pub mod tests {
         }
     }
 
+    impl Default for FakeFlash {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
     impl SlotStore for FakeFlash {
         fn layout(&mut self) -> Result<Layout, String> {
             Ok(self.layout.clone())

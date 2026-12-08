@@ -300,10 +300,10 @@ fn main() -> ! {
     }
 
     // Live stereo pair buffers in PSRAM arena (16B aligned, keeping L2MEM heap 100% free!)
-    let mut live_left_320 = psram_arena.alloc_slice(320 * 240);
-    let mut live_right_320 = psram_arena.alloc_slice(320 * 240);
-    let mut live_left_640 = psram_arena.alloc_slice(640 * 480);
-    let mut live_right_640 = psram_arena.alloc_slice(640 * 480);
+    let live_left_320 = psram_arena.alloc_slice(320 * 240);
+    let live_right_320 = psram_arena.alloc_slice(320 * 240);
+    let live_left_640 = psram_arena.alloc_slice(640 * 480);
+    let live_right_640 = psram_arena.alloc_slice(640 * 480);
     let mut have_live_320 = false;
     let mut have_live_640 = false;
 
@@ -349,16 +349,14 @@ fn main() -> ! {
                             capture_buf,
                         ) {
                             Ok(st) => {
-                                let (fps_x100, kbps) = if st.steady_elapsed_us > 0 {
-                                    (
-                                        (u64::from(st.steady_frames) * 100_000_000)
-                                            / st.steady_elapsed_us,
-                                        (st.steady_bytes * 1_000_000)
-                                            / (st.steady_elapsed_us * 1024),
-                                    )
-                                } else {
-                                    (0, 0)
-                                };
+                                let (fps_x100, kbps) = (
+                                    (u64::from(st.steady_frames) * 100_000_000)
+                                        .checked_div(st.steady_elapsed_us)
+                                        .unwrap_or(0),
+                                    (st.steady_bytes * 1_000_000)
+                                        .checked_div(st.steady_elapsed_us * 1024)
+                                        .unwrap_or(0),
+                                );
                                 println!(
                                     "[UVC-MODE] {:>4}x{:<4} {:<4} | steady_fps={:>2}.{:02} ({}f/{}ms) | wire={:>5} KiB/s ({:>2}.{:02} MiB/s) | frame={}B | pkts_ok={} err={}",
                                     st.width,
@@ -385,8 +383,8 @@ fn main() -> ! {
                                         &capture_buf[..640 * 240 * 2],
                                         320,
                                         240,
-                                        &mut live_left_320,
-                                        &mut live_right_320,
+                                        live_left_320,
+                                        live_right_320,
                                     );
                                     have_live_320 = true;
                                 }
@@ -399,8 +397,8 @@ fn main() -> ! {
                                         &capture_buf[..1280 * 480 * 2],
                                         640,
                                         480,
-                                        &mut live_left_640,
-                                        &mut live_right_640,
+                                        live_left_640,
+                                        live_right_640,
                                     );
                                     have_live_640 = true;
                                 }
@@ -420,10 +418,10 @@ fn main() -> ! {
     if have_live_320 && have_live_640 {
         println!("[STEREO-SRC] Using REAL LIVE USB stereo camera frames (320x240 & 640x480 YUY2)!");
         run_stereo_benchmarks(
-            &live_left_320,
-            &live_right_320,
-            &live_left_640,
-            &live_right_640,
+            live_left_320,
+            live_right_320,
+            live_left_640,
+            live_right_640,
             &dual,
             pie_ok,
         );

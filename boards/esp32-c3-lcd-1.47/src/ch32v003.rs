@@ -17,6 +17,7 @@ pub const EXIO_ADDR: u8 = 0x24;
 
 pub const REG_MODE: u8 = 0x02;
 pub const REG_OUTPUT: u8 = 0x03;
+#[allow(dead_code)]
 pub const REG_INPUT: u8 = 0x04;
 pub const REG_PWM: u8 = 0x05;
 
@@ -137,6 +138,7 @@ impl<I2C: I2c> Ch32v003Expander<I2C> {
     }
 
     /// Reads back CH32V003 registers `0x02..=0x05` and prints their values for diagnostics.
+    #[allow(dead_code)]
     pub fn dump_regs(&mut self, delay: &mut impl DelayNs) {
         for (name, reg) in [
             ("MODE(0x02)", REG_MODE),

@@ -280,7 +280,8 @@ impl ImuFusion {
             if self.still_s >= STILL_HOLD_S {
                 let bias_alpha = (dt / (0.5 + dt)).clamp(0.0, 1.0);
                 for i in 0..3 {
-                    self.gyro_bias[i] = (self.gyro_bias[i] + bias_alpha * (gyro[i] - self.gyro_bias[i]))
+                    self.gyro_bias[i] = (self.gyro_bias[i]
+                        + bias_alpha * (gyro[i] - self.gyro_bias[i]))
                         .clamp(-AUTO_BIAS_MAX_RAD_S, AUTO_BIAS_MAX_RAD_S);
                 }
             }
@@ -423,7 +424,11 @@ mod tests {
             xs.iter().copied().fold(f64::NEG_INFINITY, f64::max)
                 - xs.iter().copied().fold(f64::INFINITY, f64::min)
         };
-        assert!(span(&rolls) < 0.05, "roll jitter too large: {}", span(&rolls));
+        assert!(
+            span(&rolls) < 0.05,
+            "roll jitter too large: {}",
+            span(&rolls)
+        );
         assert!(
             span(&pitches) < 0.05,
             "pitch jitter too large: {}",
@@ -437,20 +442,29 @@ mod tests {
         let mut f = ImuFusion::default();
         // Start level, pointing 30 deg west of magnetic north (mag in body is rotated -30 deg).
         let yaw_true = 30.0_f64.to_radians();
-        let mag_body = [
-            40e-6 * yaw_true.cos(),
-            -40e-6 * yaw_true.sin(),
-            -35e-6,
-        ];
+        let mag_body = [40e-6 * yaw_true.cos(), -40e-6 * yaw_true.sin(), -35e-6];
         let mut last = f.update(0.0, [0.0, 0.0, G], [0.0; 3], Some(mag_body));
-        assert!((last.euler_deg[2] - 30.0).abs() < 0.5, "init yaw={}", last.euler_deg[2]);
+        assert!(
+            (last.euler_deg[2] - 30.0).abs() < 0.5,
+            "init yaw={}",
+            last.euler_deg[2]
+        );
         assert!(last.mag_used);
 
         // Inject a 300 µT magnetic iron disturbance — must be rejected cleanly.
         for i in 1..50 {
-            last = f.update(i as f64 * 0.01, [0.0, 0.0, G], [0.0; 3], Some([300e-6, 150e-6, -50e-6]));
+            last = f.update(
+                i as f64 * 0.01,
+                [0.0, 0.0, G],
+                [0.0; 3],
+                Some([300e-6, 150e-6, -50e-6]),
+            );
             assert!(!last.mag_used);
         }
-        assert!((last.euler_deg[2] - 30.0).abs() < 0.5, "yaw drifted on spike: {}", last.euler_deg[2]);
+        assert!(
+            (last.euler_deg[2] - 30.0).abs() < 0.5,
+            "yaw drifted on spike: {}",
+            last.euler_deg[2]
+        );
     }
 }

@@ -33,7 +33,7 @@ fn clkrst_regs() -> &'static esp32p4::hp_sys_clkrst::RegisterBlock {
 
 const DMA2D_BASE: usize = 0x5008_8000;
 
-const DMA2D_OUT_CONF0_CH0: usize = DMA2D_BASE + 0x000;
+const DMA2D_OUT_CONF0_CH0: usize = DMA2D_BASE;
 const DMA2D_OUT_INT_CLR_CH0: usize = DMA2D_BASE + 0x010;
 const DMA2D_OUT_LINK_CONF_CH0: usize = DMA2D_BASE + 0x01C;
 const DMA2D_OUT_LINK_ADDR_CH0: usize = DMA2D_BASE + 0x020;
@@ -173,15 +173,15 @@ impl PpaSrm {
         }
 
         let ppa = ppa_regs();
-        ppa.sr_byte_order().modify(|_, w| {
-            w.sr_rx_byte_swap_en().clear_bit();
-            w.sr_rx_rgb_swap_en().clear_bit();
-            w.sr_macro_bk_ro_bypass().clear_bit();
-            w.sr_bk_size_sel().clear_bit() // 0 = 32x32 macroblock (ESP32-P4 Rev >= v3.0)
+        ppa.srm_byte_order().modify(|_, w| {
+            w.srm_rx_byte_swap_en().clear_bit();
+            w.srm_rx_rgb_swap_en().clear_bit();
+            w.srm_macro_bk_ro_bypass().clear_bit();
+            w.srm_bk_size_sel().clear_bit() // 0 = 32x32 macroblock (ESP32-P4 Rev >= v3.0)
         });
-        ppa.sr_color_mode().modify(|_, w| unsafe {
-            w.sr_rx_cm().bits(PPA_CM_YUV422);
-            w.sr_tx_cm().bits(PPA_CM_RGB565)
+        ppa.srm_color_mode().modify(|_, w| unsafe {
+            w.srm_rx_cm().bits(PPA_CM_YUV422);
+            w.srm_tx_cm().bits(PPA_CM_RGB565)
         });
         ppa.int_clr().write(|w| unsafe { w.bits(0xFFFF_FFFF) });
 
@@ -237,9 +237,9 @@ impl PpaSrm {
         };
 
         let ppa = ppa_regs();
-        ppa.sr_scal_rotate()
+        ppa.srm_scal_rotate()
             .modify(|_, w| w.scal_rotate_rst().set_bit());
-        ppa.sr_scal_rotate()
+        ppa.srm_scal_rotate()
             .modify(|_, w| w.scal_rotate_rst().clear_bit());
         ppa.int_clr().write(|w| unsafe { w.bits(0xFFFF_FFFF) });
 
@@ -253,22 +253,22 @@ impl PpaSrm {
             write_volatile(DMA2D_IN_LINK_CONF_CH0 as *mut u32, INLINK_START_BIT);
         }
 
-        ppa.sr_color_mode().modify(|_, w| unsafe {
-            w.sr_rx_cm().bits(PPA_CM_YUV422);
-            w.sr_tx_cm().bits(PPA_CM_RGB565);
+        ppa.srm_color_mode().modify(|_, w| unsafe {
+            w.srm_rx_cm().bits(PPA_CM_YUV422);
+            w.srm_tx_cm().bits(PPA_CM_RGB565);
             w.yuv_rx_range().set_bit(); // FULL range [0..255]
             w.yuv2rgb_protocal().clear_bit(); // BT.601
             w.yuv422_rx_byte_order().bits(PPA_YUV422_ORDER_UYVY)
         });
 
-        ppa.sr_scal_rotate().modify(|_, w| unsafe {
-            w.sr_rotate_angle().bits(0);
-            w.sr_scal_x_int().bits(0);
-            w.sr_scal_x_frag().bits(8); // 8/16 = 0.5x horizontal
-            w.sr_scal_y_int().bits(1);
-            w.sr_scal_y_frag().bits(0); // 1.0x vertical (2x DMA2D row-stride decimation)
-            w.sr_mirror_x().clear_bit();
-            w.sr_mirror_y().clear_bit();
+        ppa.srm_scal_rotate().modify(|_, w| unsafe {
+            w.srm_rotate_angle().bits(0);
+            w.srm_scal_x_int().bits(0);
+            w.srm_scal_x_frag().bits(8); // 8/16 = 0.5x horizontal
+            w.srm_scal_y_int().bits(1);
+            w.srm_scal_y_frag().bits(0); // 1.0x vertical (2x DMA2D row-stride decimation)
+            w.srm_mirror_x().clear_bit();
+            w.srm_mirror_y().clear_bit();
             w.scal_rotate_start().set_bit()
         });
 
@@ -294,7 +294,7 @@ impl PpaSrm {
             if (raw & (IN_ERR_EOF_BIT | IN_DSCR_ERR_BIT)) != 0
                 || clock.now_us().saturating_sub(t0) >= timeout_us
             {
-                let perr = ppa_regs().sr_param_err_st().read().bits();
+                let perr = ppa_regs().srm_param_err_st().read().bits();
                 self.busy = false;
                 return Err((raw, perr));
             }
