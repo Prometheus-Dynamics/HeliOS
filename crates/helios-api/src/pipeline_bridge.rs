@@ -183,6 +183,7 @@ impl PipelineBridge {
                 run_id: RunId,
                 port: String,
                 value: TypedValue,
+                received_ns: u64,
             },
             Ended(RunId),
         }
@@ -198,6 +199,8 @@ impl PipelineBridge {
         let mut latest_custom_ports: BTreeMap<String, Value> = BTreeMap::new();
         let mut prev_run_ids: Vec<RunId> = Vec::new();
         let mut last_give_at = Instant::now() - Duration::from_secs(1);
+        let mut dirty_modal = false;
+        let mut last_trigger: Option<ActivePipeline> = None;
 
         while !shutdown.load(Ordering::Relaxed) {
             if !self.sock_path.exists() {
@@ -233,6 +236,7 @@ impl PipelineBridge {
                             let shutdown_c = Arc::clone(&shutdown);
                             let tx_c = tx.clone();
                             let rid = run.run_id;
+                            let started_c = self.started;
                             let _ = thread::Builder::new()
                                 .name(format!("helios-watch-{rid}"))
                                 .spawn(move || {
@@ -244,10 +248,13 @@ impl PipelineBridge {
                                                 if let EventBody::Output(output) = event.body
                                                     && let Ok(value) = output.value
                                                 {
+                                                    let received_ns =
+                                                        started_c.elapsed().as_nanos() as u64;
                                                     let _ = tx_c.try_send(WatchMsg::Output {
                                                         run_id: rid,
                                                         port: output.port,
                                                         value,
+                                                        received_ns,
                                                     });
                                                 }
                                             }
@@ -281,6 +288,8 @@ impl PipelineBridge {
                 latest_ml = None;
                 latest_custom_ports.clear();
                 prev_run_ids.clear();
+                dirty_modal = false;
+                last_trigger = None;
                 thread::sleep(Duration::from_secs(2));
                 continue;
             }
@@ -337,21 +346,22 @@ impl PipelineBridge {
                 }
             }
 
-            let first = match rx.recv_timeout(WATCH_WAIT) {
-                Ok(msg) => msg,
-                Err(_) => continue,
+            let wait = if dirty_modal {
+                Duration::from_millis(15)
+            } else {
+                WATCH_WAIT
             };
-
-            let mut batch = vec![first];
-            while let Ok(msg) = rx.try_recv() {
-                batch.push(msg);
-                if batch.len() >= 64 {
-                    break;
+            let mut batch = Vec::new();
+            if let Ok(first) = rx.recv_timeout(wait) {
+                batch.push(first);
+                while let Ok(msg) = rx.try_recv() {
+                    batch.push(msg);
+                    if batch.len() >= 64 {
+                        break;
+                    }
                 }
             }
 
-            let mut last_trigger: Option<ActivePipeline> = None;
-            let mut dirty_modal = false;
             for msg in batch {
                 match msg {
                     WatchMsg::Ended(rid) => {
@@ -363,12 +373,12 @@ impl PipelineBridge {
                         run_id,
                         port,
                         value,
+                        received_ns,
                     } => {
                         let Some(run) = active_runs.iter().find(|r| r.run_id == run_id) else {
                             continue;
                         };
                         let cam_stream = crate::calibration::stream_of(&run.socket);
-                        let taken_ns = self.started.elapsed().as_nanos() as u64;
                         let meter = rates.entry(run_id).or_default();
                         match port.as_str() {
                             "apriltag_json" => {
@@ -376,7 +386,7 @@ impl PipelineBridge {
                                     let ts = payload
                                         .get("timestamp_ns")
                                         .and_then(Value::as_u64)
-                                        .unwrap_or(taken_ns);
+                                        .unwrap_or(received_ns);
                                     if let Some(hz) = meter.sample(run_id, ts) {
                                         last_rate_hz.insert(run_id, hz);
                                     }
@@ -390,7 +400,7 @@ impl PipelineBridge {
                                     if let Some(obj) = payload.as_object_mut() {
                                         obj.insert("camera".to_owned(), json!(cam_stream));
                                     }
-                                    if let Some(hz) = meter.sample(run_id, taken_ns) {
+                                    if let Some(hz) = meter.sample(run_id, received_ns) {
                                         last_rate_hz.insert(run_id, hz);
                                     }
                                     latest_map = Some((run_id, payload));
@@ -403,7 +413,7 @@ impl PipelineBridge {
                                     if let Some(obj) = payload.as_object_mut() {
                                         obj.insert("camera".to_owned(), json!(cam_stream));
                                     }
-                                    if let Some(hz) = meter.sample(run_id, taken_ns) {
+                                    if let Some(hz) = meter.sample(run_id, received_ns) {
                                         last_rate_hz.insert(run_id, hz);
                                     }
                                     latest_depth = Some((run_id, payload));
@@ -419,7 +429,7 @@ impl PipelineBridge {
                                     let ts = payload
                                         .get("timestamp_ns")
                                         .and_then(Value::as_u64)
-                                        .unwrap_or(taken_ns);
+                                        .unwrap_or(received_ns);
                                     if let Some(hz) = meter.sample(run_id, ts) {
                                         last_rate_hz.insert(run_id, hz);
                                     }
@@ -435,7 +445,7 @@ impl PipelineBridge {
                                         port,
                                         &ty,
                                         decoded,
-                                        taken_ns,
+                                        received_ns,
                                         &mut latest_custom_ports,
                                     );
                                     self.give_output(msg);
@@ -455,7 +465,7 @@ impl PipelineBridge {
             };
             if dirty_modal
                 && last_give_at.elapsed() >= min_gap
-                && let Some(trigger) = last_trigger
+                && let Some(trigger) = last_trigger.take()
             {
                 let taken_ns = self.started.elapsed().as_nanos() as u64;
                 let base = latest_apriltag
@@ -487,6 +497,7 @@ impl PipelineBridge {
                 );
                 self.give(res);
                 last_give_at = Instant::now();
+                dirty_modal = false;
             }
         }
 
