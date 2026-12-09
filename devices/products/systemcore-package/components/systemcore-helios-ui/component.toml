@@ -9,7 +9,7 @@ path = "../../../../components/helios-ui/make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "d448fa0ec847a636188fd775cf29e0219a0eadf8"  # Atlas dev: official FRC 2026 REBUILT 32-tag 3D field + 18 focused 30 FPS v3.1 MP4 walkthroughs (2026-12-09); before: 373c990e
+ref = "92603776e88c06159e306602e76a2c7c4a771425"  # Atlas dev: official FIRST Block-CAD.3mf FRC 2026 REBUILT GLB field + CAD-rendered 30 FPS walkthroughs (2026-12-09); before: d448fa0e
 subdir = "apps/desktop"
 
 [sources.root]
