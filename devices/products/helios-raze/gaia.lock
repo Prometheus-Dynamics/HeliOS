@@ -188,8 +188,8 @@ commit = "d5180309b1b66ef3b8eaccca70ad69be8e0729a1"
 [source."helios-ui.atlas"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "92603776e88c06159e306602e76a2c7c4a771425"
-commit = "92603776e88c06159e306602e76a2c7c4a771425"
+ref = "47247d66380685e0408f67ffa5c2ea563c918a19"
+commit = "47247d66380685e0408f67ffa5c2ea563c918a19"
 
 [source."helios-ui.make"]
 kind = "tree"
@@ -198,7 +198,7 @@ digest = "sha256:db9d4930a59703efd0e83be4333d698790ee00a2c08587e29f0ed611ccbc5da
 
 [source."helios-ui.prefetch"]
 kind = "fixed"
-inputs = "sha256:7a57fe49828a1b2b5ff80455903fd320c161efc66961bcf855ed309c6bfd967f"
+inputs = "sha256:d8b72f0fd3204e0932532e158115e984398fa3f82b6b1fdfeb2c1c3636292180"
 digest = "sha256:3ab134eab5cf4d7c4faa3e53085f5ef3b3639a89deed7ed082ff2c7906ec8af5"
 
 [source."helios-ui.root"]

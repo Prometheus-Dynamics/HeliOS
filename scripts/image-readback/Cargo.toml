@@ -12,8 +12,8 @@ license = "GPL-2.0-or-later"
 publish = false
 
 [dependencies]
-atlas-bundle = { git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git", rev = "92603776e88c06159e306602e76a2c7c4a771425" }
-atlas-image = { git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git", rev = "92603776e88c06159e306602e76a2c7c4a771425" }
+atlas-bundle = { git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git", rev = "47247d66380685e0408f67ffa5c2ea563c918a19" }
+atlas-image = { git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git", rev = "47247d66380685e0408f67ffa5c2ea563c918a19" }
 sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
@@ -21,4 +21,4 @@ tempfile = "3"
 # Atlas reads a board's data partition (meta_bg, the shape `devices/` makes it in) with its own copy of ext4-view;
 # a patch does not travel with a git dependency, so it is named here, from the same Atlas rev.
 [patch.crates-io]
-ext4-view = { git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git", rev = "92603776e88c06159e306602e76a2c7c4a771425" }
+ext4-view = { git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git", rev = "47247d66380685e0408f67ffa5c2ea563c918a19" }

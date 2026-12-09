@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "92603776e88c06159e306602e76a2c7c4a771425"  # Atlas dev: official FIRST Block-CAD.3mf FRC 2026 REBUILT GLB field + CAD-rendered 30 FPS walkthroughs (2026-12-09); before: d448fa0e
+ref = "47247d66380685e0408f67ffa5c2ea563c918a19"  # Atlas dev: 3D Measure tool + continuous REBUILT arena w/ permanent Hub tags + GPU-unprojected stereo depth (2026-12-09); before: 92603776
 subdir = "apps/desktop"
 
 [sources.root]
