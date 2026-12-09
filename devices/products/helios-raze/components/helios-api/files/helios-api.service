@@ -21,6 +21,8 @@ ReadWritePaths=-/data/helios
 ReadWritePaths=-/data/models
 # Saved camera calibrations (calibration.save), root:appdata 2770 (raze-base-files).
 ReadWritePaths=-/data/calibrations
+# The Files page's `app` root (board.files.*), root:appdata 2770 (raze-base-files).
+ReadWritePaths=-/data/app
 # board.software.restart writes /run/raze-apps/restart (raze-apps-restart.path).
 ReadWritePaths=-/run/raze-apps
 ExecStart=/usr/bin/helios-api

@@ -4007,22 +4007,42 @@ fn sync_camera_publisher(orion: &Orion, state: &mut SessionState, cameras: &[Sty
     }
 }
 
+/// A file root's directory and whether it is writable. A root the table offers for writing is writable only when
+/// this program can write there: its unit's sandbox (`ReadWritePaths=`) and the directory's owner decide that, so
+/// a root is tried once and the answer kept (neither changes while the program runs). On Raze #2, 2026-12-09, `data`
+/// and `app` were offered writable and every write failed: read-only file system.
 fn file_root_dir(root: &str) -> Option<(PathBuf, bool)> {
-    let candidates: &[(&str, &str, bool)] = &[
-        ("data", "/data", true),
-        ("app", "/data/app", true),
-        ("config", "/etc/styx", false),
-        ("logs", "/var/log", false),
+    static TRIED: [std::sync::OnceLock<bool>; 2] =
+        [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+    let candidates: &[(&str, &str, Option<usize>)] = &[
+        ("data", "/data", Some(0)),
+        ("app", "/data/app", Some(1)),
+        ("config", "/etc/styx", None),
+        ("logs", "/var/log", None),
     ];
-    for (name, path, writable) in candidates {
+    for (name, path, offered) in candidates {
         if *name == root {
             let p = PathBuf::from(path);
             if p.is_dir() {
-                return Some((p, *writable));
+                let writable = offered.is_some_and(|i| *TRIED[i].get_or_init(|| can_write_in(&p)));
+                return Some((p, writable));
             }
         }
     }
     None
+}
+
+/// Whether a file can be made in `dir`: one made and taken away again.
+fn can_write_in(dir: &Path) -> bool {
+    let probe = dir.join(format!(".helios-api-write-probe-{}", std::process::id()));
+    match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => fs::remove_file(&probe).is_ok(),
+        Err(_) => false,
+    }
 }
 
 fn local_file_roots() -> Value {
@@ -4298,6 +4318,21 @@ fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A root is writable when a file can be made in it, and the probe leaves nothing behind.
+    #[test]
+    fn a_root_is_writable_only_where_a_file_can_be_made() {
+        let dir = env::temp_dir().join(format!("helios-api-probe-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(can_write_in(&dir));
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            0,
+            "the probe is taken away"
+        );
+        assert!(!can_write_in(&dir.join("not-there")));
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn hardware_comes_in_pages_that_fit() {
