@@ -61,7 +61,7 @@ use crate::pins::{
     IMU_I2C_FREQ_KHZ, LCD_HEIGHT, LCD_SPI_FREQ_MHZ, LCD_WIDTH, LCD_X_OFFSET, LCD_Y_OFFSET,
 };
 
-esp_bootloader_esp_idf::esp_app_desc!();
+helios_mcu::app_desc!();
 
 /// Internal SRAM heap (`68 KiB` primary `.bss` + `64 KiB` bootloader-reclaimed `dram2_seg` =
 /// `132 KiB` total fast internal SRAM heap so 100% of OrionLink + Eidos hot buffers stay in SRAM

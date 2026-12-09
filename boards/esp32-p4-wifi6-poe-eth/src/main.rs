@@ -76,7 +76,7 @@ use crate::{
     },
 };
 
-esp_bootloader_esp_idf::esp_app_desc!();
+helios_mcu::app_desc!();
 
 /// Exact 5:2 SWAR downsample constants kept for optional clip-replay.
 #[cfg(feature = "clip-replay")]

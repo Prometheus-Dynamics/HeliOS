@@ -127,6 +127,11 @@ const UART0_RX_FULL_AT: u8 = 64;
 const UART0_RX_IDLE_BITS: u16 = 20;
 /// The transmit FIFO's interrupt: under this many bytes.
 const UART0_TX_EMPTY_AT: u8 = 32;
+/// The line's speed as the boot leaves it (115200 8N1), and the link's: the first speed an Orion host opens a
+/// USB-to-UART bridge at (`orion-serial-ports`, 921600, then 460800, then 115200). At the boot's 115200 the host
+/// found the board only on its last try, and the link carried 11 KB/s (a slot install's 3 KB chunk took 0.42 s).
+const UART0_BOOT_BAUD: u32 = 115_200;
+const UART0_BAUD: u32 = 921_600;
 
 /// UART0's FIFOs through its registers.
 struct Uart0Fifos;
@@ -156,8 +161,16 @@ impl UartFifos for Uart0Fifos {
         uart0().fifo().read().rxfifo_rd_byte().bits()
     }
 
+    /// The transmit FIFO's count, and one more while a byte is still on its way out past it: in the transmit
+    /// async FIFO (which the count leaves out, as on the receive side: `boards/P4-UART.md`) or in the transmitter
+    /// itself. A restart waits for all of it ([`helios_mcu::SerialPort::sent`]): by the count alone it cut off the
+    /// last bytes of its answer.
     fn tx_queued(&self) -> usize {
-        usize::from(uart0().status().read().txfifo_cnt().bits())
+        let uart = uart0();
+        let counted = usize::from(uart.status().read().txfifo_cnt().bits());
+        let on_the_way = uart.afifo_status().read().tx_afifo_empty().bit_is_clear()
+            || uart.fsm_status().read().st_utx_out().bits() != 0;
+        counted + usize::from(on_the_way)
     }
 
     fn tx_capacity(&self) -> usize {
@@ -193,10 +206,20 @@ extern "C" fn uart0_interrupt() {
 }
 
 impl Uart0 {
-    /// Sets the FIFOs' interrupts and binds UART0's interrupt on this core. The line's settings stay as the ROM
-    /// left them (115200 8N1), as the host expects.
+    /// Sets the line to [`UART0_BAUD`] (8N1 as the ROM left it) and the FIFOs' interrupts, and binds UART0's
+    /// interrupt on this core.
     pub fn start() {
         let uart = uart0();
+        // What the boot wrote goes out at its speed first.
+        while Uart0Fifos.tx_queued() > 0 {}
+        // The divider, in sixteenths, scaled from the boot's: whatever clock the boot gave the UART stays.
+        let div = uart.clkdiv().read();
+        let sixteenths = u32::from(div.clkdiv().bits()) * 16 + u32::from(div.clkdiv_frag().bits());
+        let scaled = (sixteenths * (UART0_BOOT_BAUD / 100) + UART0_BAUD / 200) / (UART0_BAUD / 100);
+        uart.clkdiv().write(|w| unsafe {
+            w.clkdiv().bits((scaled / 16) as u16);
+            w.clkdiv_frag().bits((scaled % 16) as u8)
+        });
         uart.conf1().modify(|_, w| unsafe {
             w.rxfifo_full_thrhd().bits(UART0_RX_FULL_AT);
             w.txfifo_empty_thrhd().bits(UART0_TX_EMPTY_AT)

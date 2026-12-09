@@ -334,37 +334,96 @@ pub use st7789_screen_impl::St7789Screen;
 
 #[cfg(feature = "esp-usb-serial-jtag")]
 mod usb_serial_jtag_impl {
-    use esp_hal::peripherals::USB_DEVICE;
+    use core::sync::atomic::{AtomicPtr, Ordering};
+
+    use alloc::boxed::Box;
+    use esp_hal::interrupt::{InterruptHandler, Priority, bind_handler};
+    use esp_hal::peripherals::{Interrupt, USB_DEVICE};
 
     use crate::Clock;
+    use crate::serial::ByteRing;
 
-    /// The chip's USB serial/JTAG port, polled through its registers: reads what is there and writes
-    /// only what the 64-byte hardware IN FIFO currently accepts (strictly 0 us non-blocking so USB
-    /// backpressure never stalls the vision loop; `OrionLink::tx` buffers remaining bytes across ticks).
-    pub struct UsbSerialJtag<C: Clock> {
-        _clock: C,
+    /// The most bytes waiting for the loop: past the longest frame the link takes (`orion::RX`, 4608), so a slot
+    /// install's chunk comes in one pass.
+    const RX_RING: usize = 8192;
+
+    /// What the host sent, moved out of the 64-byte OUT FIFO by the port's interrupt as each packet comes. Read
+    /// only by the loop, the FIFO gave the link 64 bytes a pass: a 4 KB frame (a slot install's chunk) took 64
+    /// passes, 0.74 s on the C3 and 1.6 s on the S3-3.16. A full ring leaves the bytes in the FIFO, where the USB
+    /// holds the host back (it is never lost).
+    ///
+    /// On the heap, not in `.bss`: a RISC-V board's stack is the RAM `.bss` leaves, and the C3's is 24 KB. A 4 KB
+    /// ring in `.bss` cut it to 20 KB, and a slot install's call then ran past it: a reset with no panic.
+    static RX: AtomicPtr<ByteRing<RX_RING>> = AtomicPtr::new(core::ptr::null_mut());
+
+    fn ring() -> Option<&'static ByteRing<RX_RING>> {
+        // SAFETY: set once, in `UsbSerialJtag::new`, to a leaked box: valid for the program's life.
+        unsafe { RX.load(Ordering::Acquire).as_ref() }
     }
 
-    impl<C: Clock> UsbSerialJtag<C> {
-        pub fn new(clock: C) -> Self {
-            Self { _clock: clock }
-        }
-
-        /// Reads what the host sent, up to `buf.len()` bytes, without waiting.
-        pub fn read(&mut self, buf: &mut [u8]) -> usize {
+    /// Moves what waits in the OUT FIFO to the ring, as far as it has room. The interrupt and the loop both call
+    /// it, never at once.
+    fn pump() {
+        let Some(rx) = ring() else {
+            return;
+        };
+        critical_section::with(|_| {
             let usb = USB_DEVICE::regs();
-            let mut n = 0;
-            while n < buf.len()
+            while rx.len() < RX_RING
                 && usb
                     .ep1_conf()
                     .read()
                     .serial_out_ep_data_avail()
                     .bit_is_set()
             {
-                buf[n] = usb.ep1().read().rdwr_byte().bits();
-                n += 1;
+                rx.push(&[usb.ep1().read().rdwr_byte().bits()]);
             }
-            n
+        });
+    }
+
+    extern "C" fn usb_interrupt() {
+        // Cleared first: a packet that comes while the pump runs raises it again.
+        USB_DEVICE::regs()
+            .int_clr()
+            .write(|w| w.serial_out_recv_pkt().clear_bit_by_one());
+        pump();
+    }
+
+    /// The chip's USB serial/JTAG port. What the host sends goes to a ring at the USB's pace (its interrupt);
+    /// writes go straight to the 64-byte hardware IN FIFO, only what it accepts now (strictly 0 us non-blocking so
+    /// USB backpressure never stalls the vision loop; `OrionLink::tx` buffers remaining bytes across ticks).
+    pub struct UsbSerialJtag<C: Clock> {
+        _clock: C,
+    }
+
+    impl<C: Clock> UsbSerialJtag<C> {
+        /// The port, its receive interrupt bound on this core.
+        pub fn new(clock: C) -> Self {
+            if ring().is_none() {
+                // Made in place on the heap (an 8 KB value through the stack would cost the stack it spares). A
+                // ring of zeros is an empty ring: its bytes are plain bytes and its counters are 0.
+                // SAFETY: every field of `ByteRing` is valid all zeros.
+                let rx: &'static ByteRing<RX_RING> =
+                    Box::leak(unsafe { Box::<ByteRing<RX_RING>>::new_zeroed().assume_init() });
+                RX.store((rx as *const ByteRing<RX_RING>).cast_mut(), Ordering::Release);
+            }
+            let usb = USB_DEVICE::regs();
+            usb.int_clr()
+                .write(|w| w.serial_out_recv_pkt().clear_bit_by_one());
+            usb.int_ena()
+                .modify(|_, w| w.serial_out_recv_pkt().set_bit());
+            bind_handler(
+                Interrupt::USB_DEVICE,
+                InterruptHandler::new(usb_interrupt, Priority::Priority1),
+            );
+            Self { _clock: clock }
+        }
+
+        /// Reads what the host sent, up to `buf.len()` bytes, without waiting. Pumps first, so a byte that raised
+        /// no interrupt still comes.
+        pub fn read(&mut self, buf: &mut [u8]) -> usize {
+            pump();
+            ring().map_or(0, |rx| rx.pop(buf))
         }
 
         /// Writes what the 64-byte hardware IN FIFO currently accepts without blocking; returns the

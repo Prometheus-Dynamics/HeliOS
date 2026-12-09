@@ -56,7 +56,7 @@ use lemnos_hal::SpiCommandBus;
 use crate::board::{C5Board, C5Tsens};
 use crate::pins::{LCD_HEIGHT, LCD_SPI_FREQ_MHZ, LCD_WIDTH, LCD_X_OFFSET, LCD_Y_OFFSET};
 
-esp_bootloader_esp_idf::esp_app_desc!();
+helios_mcu::app_desc!();
 
 /// Framebuffer geometry (`172 * 320 * 2 = 110_080 B` RGB565-BE in internal SRAM).
 const FB_WIDTH: usize = LCD_WIDTH as usize;

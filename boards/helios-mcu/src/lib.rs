@@ -101,6 +101,27 @@ pub const FW_VERSION: &str = match option_env!("HELIOS_VERSION") {
     None => "unversioned",
 };
 
+/// The board's app descriptor (`esp_app_desc_t`), for its `main.rs` in place of `esp_app_desc!()`: the version is
+/// the firmware's ([`FW_VERSION`]) rather than the crate's (`0.1.0`), so `board.slots` names what each slot holds;
+/// the project name stays the board's crate, which an install checks ([`slots::Install`]). The field holds 32
+/// bytes: a longer version (a bench build's) is cut there, and `board.slots` gives the running slot's in full.
+#[macro_export]
+macro_rules! app_desc {
+    () => {
+        esp_bootloader_esp_idf::esp_app_desc!(
+            $crate::FW_VERSION,
+            env!("CARGO_PKG_NAME"),
+            esp_bootloader_esp_idf::BUILD_TIME,
+            esp_bootloader_esp_idf::BUILD_DATE,
+            esp_bootloader_esp_idf::ESP_IDF_COMPATIBLE_VERSION,
+            esp_bootloader_esp_idf::MMU_PAGE_SIZE,
+            0,
+            u16::MAX,
+            esp_bootloader_esp_idf::SECURE_VERSION
+        );
+    };
+}
+
 /// One second's telemetry: what the loop measured, published as the API's `board_fast` data
 /// ([`Telemetry::board_fast_json`]) and listed as readings in `controller.status` ([`Telemetry::readings`]).
 pub struct Telemetry<'a> {

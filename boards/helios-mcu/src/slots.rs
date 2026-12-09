@@ -32,6 +32,10 @@ pub const SECTOR: u32 = 4096;
 pub const TABLE_OFFSET: u32 = 0x8000;
 /// A partition table's most bytes (`esp-bootloader-esp-idf`'s `PARTITION_TABLE_MAX_LEN`).
 pub const TABLE_MAX: usize = 0xC00;
+/// An ESP image's header (24 bytes) and its first segment's (8), then the app descriptor (`esp_app_desc_t`) up to
+/// its project name: its magic, the secure version, two reserved words, the version (32 bytes) and the project
+/// name (32 bytes). What [`image`] reads of a slot, and what an install checks of an app before writing it.
+pub const APP_HEAD: usize = 112;
 /// The slots' names, in partition order (`ota_0`, `ota_1`).
 pub const NAMES: [&str; 2] = ["a", "b"];
 
@@ -143,34 +147,66 @@ pub fn boot_step(store: &mut dyn SlotStore) -> AtBoot {
     }
 }
 
+/// Where an ESP chip's second-stage bootloader starts in flash: 0 on the C3 and S3, 0x2000 on the C5 and P4 (0x1000
+/// on the ESP32). A merged image holds it at the same offset.
+pub const BOOTLOADER_AT: [u32; 3] = [0x0, 0x1000, 0x2000];
+
+/// Where this board's bootloader is: the first of [`BOOTLOADER_AT`] that holds an ESP image header, 0 when none does.
+pub fn bootloader_at(store: &mut dyn SlotStore) -> u32 {
+    BOOTLOADER_AT
+        .into_iter()
+        .find(|&at| {
+            let mut magic = [0u8; 1];
+            store.read(at, &mut magic) && magic[0] == 0xE9
+        })
+        .unwrap_or(0)
+}
+
 /// What an image in a slot says of itself.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Image {
     /// The chip its header names.
     pub chip_id: u16,
-    /// The app descriptor's version, when it has one.
+    /// The app descriptor's version, when it has one: the firmware's version ([`crate::FW_VERSION`], cut to the
+    /// field's 32 bytes; [`crate::app_desc`]).
     pub version: String,
+    /// The app descriptor's project name, when it has one: the board's firmware crate (`esp32-c3-lcd-147`), so
+    /// which board the image is for.
+    pub project: String,
 }
 
-/// The image at the start of `slot`, `None` when the slot holds no ESP app image (erased, or removed).
-pub fn image(store: &mut dyn SlotStore, slot: Slot) -> Option<Image> {
-    // The image header (24 bytes) and the first segment's (8), then the app descriptor (`esp_app_desc_t`): its
-    // magic, the secure version, two reserved words and the version (32 bytes).
-    let mut head = [0u8; 80];
-    if !store.read(slot.offset, &mut head) || head[0] != 0xE9 {
+/// What the head of an app (its first [`APP_HEAD`] bytes) says of itself, `None` when it is no ESP app image.
+pub fn image_head(head: &[u8]) -> Option<Image> {
+    if head.len() < APP_HEAD || head[0] != 0xE9 {
         return None;
     }
     let chip_id = u16::from_le_bytes([head[12], head[13]]);
-    let version = if u32::from_le_bytes([head[32], head[33], head[34], head[35]]) == 0xABCD_5432 {
-        let field = &head[48..80];
+    let text = |field: &[u8]| {
         let end = field.iter().position(|b| *b == 0).unwrap_or(field.len());
         core::str::from_utf8(&field[..end])
             .unwrap_or("")
             .to_string()
-    } else {
-        String::new()
     };
-    Some(Image { chip_id, version })
+    let described = u32::from_le_bytes([head[32], head[33], head[34], head[35]]) == 0xABCD_5432;
+    let (version, project) = if described {
+        (text(&head[48..80]), text(&head[80..112]))
+    } else {
+        (String::new(), String::new())
+    };
+    Some(Image {
+        chip_id,
+        version,
+        project,
+    })
+}
+
+/// The image at the start of `slot`, `None` when the slot holds no ESP app image (erased, or removed).
+pub fn image(store: &mut dyn SlotStore, slot: Slot) -> Option<Image> {
+    let mut head = [0u8; APP_HEAD];
+    if !store.read(slot.offset, &mut head) {
+        return None;
+    }
+    image_head(&head)
 }
 
 /// What a chunk did.
@@ -192,11 +228,27 @@ pub struct Install {
     /// The sector being filled, and where it goes in the slot.
     page: Vec<u8>,
     page_at: u32,
+    /// The board the running image is for (its descriptor's project name), when it says: an image for another
+    /// board is refused as soon as its app's head arrives.
+    board: Option<String>,
+    /// Whether the app's head has arrived and been checked.
+    app_checked: bool,
+    /// Where the board's bootloader is ([`bootloader_at`]), so where the image's is.
+    boot_at: u32,
 }
 
 impl Install {
     /// Starts an install of an image of `total` bytes whose SHA-256 is `sha256` (hex) into the slot not running.
-    pub fn begin(layout: &Layout, total: u64, sha256: &str) -> Result<Self, String> {
+    /// `running` is the running slot's image: the new one must be for the same board. An image too big for the
+    /// slot is refused here, from `total`; one for another chip or board with its first chunk or its app's head,
+    /// long before its end. Only the SHA-256 waits for the last byte.
+    pub fn begin(
+        layout: &Layout,
+        running: Option<&Image>,
+        boot_at: u32,
+        total: u64,
+        sha256: &str,
+    ) -> Result<Self, String> {
         let digest =
             hex32(sha256).ok_or("`sha256` is the bundle image's SHA-256, 64 hex digits")?;
         let app = u64::from(layout.app_offset());
@@ -222,6 +274,11 @@ impl Install {
             hasher: Sha256::new(),
             page: Vec::with_capacity(SECTOR as usize),
             page_at: 0,
+            board: running
+                .map(|image| image.project.clone())
+                .filter(|project| !project.is_empty()),
+            app_checked: false,
+            boot_at,
         })
     }
 
@@ -269,6 +326,12 @@ impl Install {
         data: &[u8],
     ) -> Result<Step, String> {
         self.fits(offset, data.len())?;
+        // The chunk that holds the bootloader's header (the first, but for a chunk smaller than 0x2000 on a C5 or
+        // P4): checked before anything is written. A header split across two chunks is left to the app's check.
+        let boot = u64::from(self.boot_at);
+        if offset <= boot && boot + 14 <= offset + data.len() as u64 {
+            self.check_bootloader(layout, &data[(boot - offset) as usize..])?;
+        }
         let end = offset + data.len() as u64;
         let table_end = TABLE_OFFSET as usize + layout.table.len();
         let (start, end) = (offset as usize, end as usize);
@@ -283,11 +346,22 @@ impl Install {
                 );
             }
         }
-        self.hasher.update(data);
         let app = layout.app_offset() as usize;
-        if end > app {
+        let app_bytes = if end > app {
+            &data[app.saturating_sub(start)..]
+        } else {
+            &[][..]
+        };
+        if !self.app_checked && self.page_at == 0 && self.page.len() + app_bytes.len() >= APP_HEAD {
+            let mut head = self.page.clone();
+            head.extend_from_slice(&app_bytes[..APP_HEAD.saturating_sub(self.page.len())]);
+            self.check_app(layout, &head[..APP_HEAD])?;
+            self.app_checked = true;
+        }
+        self.hasher.update(data);
+        if !app_bytes.is_empty() {
             let slot = layout.slots[self.target];
-            for &byte in &data[app.saturating_sub(start)..] {
+            for &byte in app_bytes {
                 self.page.push(byte);
                 if self.page.len() == SECTOR as usize {
                     self.flush(store, slot)?;
@@ -329,6 +403,53 @@ impl Install {
             return Err("the image is in its slot, but `otadata` could not be written".to_string());
         }
         Ok(Step::Done)
+    }
+
+    /// The bootloader's header (`data` starts with it) names the chip: an image for another chip is refused
+    /// before anything is written.
+    fn check_bootloader(&self, layout: &Layout, data: &[u8]) -> Result<(), String> {
+        if data.first() != Some(&0xE9) {
+            return Err(format!(
+                "the image holds no bootloader at {:#x}, where this board's is: a bundle's image is espflash's merged .bin for this chip",
+                self.boot_at
+            ));
+        }
+        if data.len() >= 14 {
+            let chip_id = u16::from_le_bytes([data[12], data[13]]);
+            if chip_id != layout.chip_id {
+                return Err(format!(
+                    "the image is for chip {chip_id}, this board's is {}: refused at its bootloader's header, nothing written",
+                    layout.chip_id
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The app's head, before any of it is written: its chip, and its board when the running image names one.
+    fn check_app(&self, layout: &Layout, head: &[u8]) -> Result<(), String> {
+        let Some(found) = image_head(head) else {
+            return Err(format!(
+                "the image holds no app at {:#x}: slot {} is not written",
+                layout.app_offset(),
+                NAMES[self.target]
+            ));
+        };
+        if found.chip_id != layout.chip_id {
+            return Err(format!(
+                "the image's app is for chip {}, this board's is {}: slot {} is not written",
+                found.chip_id, layout.chip_id, NAMES[self.target]
+            ));
+        }
+        if let Some(board) = &self.board
+            && found.project != *board
+        {
+            return Err(format!(
+                "the image is for board `{}`, this one runs `{board}`: slot {} is not written",
+                found.project, NAMES[self.target]
+            ));
+        }
+        Ok(())
     }
 
     fn flush(&mut self, store: &mut dyn SlotStore, slot: Slot) -> Result<(), String> {
@@ -391,7 +512,7 @@ pub fn slots_json(store: &mut dyn SlotStore, layout: &Layout) -> String {
         out.push_str("{\"id\":");
         json::push_str(&mut out, NAMES[i]);
         out.push_str(",\"version\":");
-        json::push_str(&mut out, found.as_ref().map_or("", |f| f.version.as_str()));
+        json::push_str(&mut out, &shown_version(found.as_ref(), i == layout.running));
         let _ = write!(
             out,
             ",\"size\":{},\"empty\":{},\"running\":{},\"default\":{},\"trial\":{}}}",
@@ -404,6 +525,19 @@ pub fn slots_json(store: &mut dyn SlotStore, layout: &Layout) -> String {
     }
     out.push_str("]}");
     out
+}
+
+/// A slot's version as `board.slots` gives it: its descriptor's, or for the running slot the firmware's own in
+/// full when the descriptor holds it cut to its 32 bytes.
+fn shown_version(found: Option<&Image>, running: bool) -> String {
+    let Some(found) = found else {
+        return String::new();
+    };
+    if running && !found.version.is_empty() && crate::FW_VERSION.starts_with(found.version.as_str()) {
+        crate::FW_VERSION.to_string()
+    } else {
+        found.version.clone()
+    }
 }
 
 /// A slot named in a call's `slot` argument.
@@ -581,19 +715,47 @@ pub mod tests {
         }
     }
 
-    /// A merged image as espflash packs it: a bootloader, the table at 0x8000, an app at 0x20000 whose header
-    /// names `chip` and whose descriptor's version is `version`, `app_len` bytes long.
+    /// The board the test images are for, as their descriptors' project name gives it.
+    pub const BOARD: &str = "esp32-c5-lcd-147";
+
+    /// A merged image as espflash packs it: a bootloader whose header names `chip`, the table at 0x8000, an app at
+    /// 0x20000 whose header names `chip` and whose descriptor's version is `version`, `app_len` bytes long.
     pub fn merged(table: &[u8], chip: u16, version: &str, app_len: usize) -> Vec<u8> {
+        merged_for(BOARD, table, chip, version, app_len)
+    }
+
+    /// [`merged`], for the board `project`.
+    pub fn merged_for(
+        project: &str,
+        table: &[u8],
+        chip: u16,
+        version: &str,
+        app_len: usize,
+    ) -> Vec<u8> {
+        merged_at(0, project, table, chip, version, app_len)
+    }
+
+    /// [`merged_for`], its bootloader at `boot_at` (0x2000 on a C5 or P4).
+    pub fn merged_at(
+        boot_at: usize,
+        project: &str,
+        table: &[u8],
+        chip: u16,
+        version: &str,
+        app_len: usize,
+    ) -> Vec<u8> {
         let mut image = vec![0xFF; 0x2_0000 + app_len];
-        image[0..4].copy_from_slice(&[0xE9, 0x03, 0x02, 0x2F]);
+        image[boot_at..boot_at + 4].copy_from_slice(&[0xE9, 0x03, 0x02, 0x2F]);
+        image[boot_at + 12..boot_at + 14].copy_from_slice(&chip.to_le_bytes());
         image[0x8000..0x8000 + table.len()].copy_from_slice(table);
         let app = &mut image[0x2_0000..];
         app[0] = 0xE9;
         app[12..14].copy_from_slice(&chip.to_le_bytes());
-        app[32..80].fill(0);
+        app[32..APP_HEAD].fill(0);
         app[32..36].copy_from_slice(&0xABCD_5432u32.to_le_bytes());
         app[48..48 + version.len()].copy_from_slice(version.as_bytes());
-        for (i, b) in app.iter_mut().enumerate().skip(80) {
+        app[80..80 + project.len()].copy_from_slice(project.as_bytes());
+        for (i, b) in app.iter_mut().enumerate().skip(APP_HEAD) {
             *b = (i * 7 % 251) as u8;
         }
         image
@@ -604,9 +766,17 @@ pub mod tests {
         digest.iter().map(|b| format!("{b:02x}")).collect()
     }
 
+    fn running(flash: &mut FakeFlash) -> Option<Image> {
+        let layout = flash.layout().unwrap();
+        image(flash, layout.slots[layout.running])
+    }
+
     fn send(flash: &mut FakeFlash, image: &[u8], chunk: usize) -> Result<Step, String> {
         let layout = flash.layout().unwrap();
-        let mut install = Install::begin(&layout, image.len() as u64, &sha(image))?;
+        let running = running(flash);
+        let boot_at = bootloader_at(flash);
+        let mut install =
+            Install::begin(&layout, running.as_ref(), boot_at, image.len() as u64, &sha(image))?;
         let mut last = Step::Next(0);
         for (i, part) in image.chunks(chunk).enumerate() {
             last = install.take(flash, &layout, (i * chunk) as u64, part)?;
@@ -637,7 +807,8 @@ pub mod tests {
             image(&mut flash, layout.slots[1]),
             Some(Image {
                 chip_id: 23,
-                version: "0.1.0-next.1156".into()
+                version: "0.1.0-next.1156".into(),
+                project: BOARD.into(),
             })
         );
         let json = slots_json(&mut flash, &layout);
@@ -650,7 +821,7 @@ pub mod tests {
         let mut flash = FakeFlash::new();
         let layout = flash.layout().unwrap();
         let image = merged(&table(), 23, "v", 10_000);
-        let mut install = Install::begin(&layout, image.len() as u64, &sha(&image)).unwrap();
+        let mut install = Install::begin(&layout, None, 0, image.len() as u64, &sha(&image)).unwrap();
         assert_eq!(
             install.take(&mut flash, &layout, 0, &image[..4096]),
             Ok(Step::Next(4096))
@@ -677,7 +848,7 @@ pub mod tests {
         let image = merged(&table(), 23, "v", 9_000);
         let layout = flash.layout().unwrap();
         let mut install =
-            Install::begin(&layout, image.len() as u64, &sha(b"another image")).unwrap();
+            Install::begin(&layout, None, 0, image.len() as u64, &sha(b"another image")).unwrap();
         let wrong = install.take(&mut flash, &layout, 0, &image).unwrap_err();
         assert!(wrong.contains("SHA-256"), "{wrong}");
 
@@ -693,23 +864,103 @@ pub mod tests {
         assert_eq!(flash.layout.selected, 0);
 
         assert!(
-            Install::begin(&layout, 0x1_0000, &sha(b""))
+            Install::begin(&layout, None, 0, 0x1_0000, &sha(b""))
                 .err()
                 .unwrap()
                 .contains("no app")
         );
         assert!(
-            Install::begin(&layout, 0x30_0000, &sha(b""))
+            Install::begin(&layout, None, 0, 0x30_0000, &sha(b""))
                 .err()
                 .unwrap()
                 .contains("over slot b")
         );
         assert!(
-            Install::begin(&layout, 0x3_0000, "abc")
+            Install::begin(&layout, None, 0, 0x3_0000, "abc")
                 .err()
                 .unwrap()
                 .contains("64 hex")
         );
+    }
+
+    #[test]
+    fn an_image_for_another_chip_or_board_is_refused_before_anything_is_written() {
+        // Another chip: its bootloader's header says so, in the first chunk.
+        let mut flash = FakeFlash::new();
+        flash.holds(0, &merged(&table(), 23, "running", 50_000));
+        let writes = flash.writes;
+        let other_chip = merged(&table(), 9, "v", 90_000);
+        let layout = flash.layout().unwrap();
+        let mine = running(&mut flash);
+        let mut install = Install::begin(
+            &layout,
+            mine.as_ref(),
+            0,
+            other_chip.len() as u64,
+            &sha(&other_chip),
+        )
+        .unwrap();
+        let refused = install
+            .take(&mut flash, &layout, 0, &other_chip[..3072])
+            .unwrap_err();
+        assert!(refused.contains("chip 9") && refused.contains("bootloader's header"), "{refused}");
+
+        // The same chip, another board: its app's descriptor says so, as soon as the app's head arrives.
+        let other_board = merged_for("esp32-c5-other", &table(), 23, "v", 90_000);
+        let mut install = Install::begin(
+            &layout,
+            mine.as_ref(),
+            0,
+            other_board.len() as u64,
+            &sha(&other_board),
+        )
+        .unwrap();
+        let mut at = 0;
+        let refused = loop {
+            match install.take(&mut flash, &layout, at as u64, &other_board[at..at + 3072]) {
+                Ok(Step::Next(next)) => at = next as usize,
+                Ok(Step::Done) => panic!("an image for another board landed"),
+                Err(e) => break e,
+            }
+        };
+        assert!(refused.contains("board `esp32-c5-other`"), "{refused}");
+        assert!(
+            at + 3072 < 0x2_0000 + 3072,
+            "refused with the chunk that holds the app's head, at {at}"
+        );
+        assert_eq!(flash.writes, writes, "nothing written");
+        assert_eq!(flash.booted_on_trial, None);
+
+        // A board whose running image names no board (or an erased running slot) checks the chip alone.
+        let mut flash = FakeFlash::new();
+        assert_eq!(send(&mut flash, &other_board, 3072), Ok(Step::Done));
+    }
+
+    /// A C5 or P4 keeps its bootloader at 0x2000 (`bootloader_at` reads where): its image lands, in chunks of any
+    /// size, and one for another chip is refused at the chunk with the bootloader's header. dev.1224 looked at 0
+    /// and refused every C5 and P4 image.
+    #[test]
+    fn a_board_whose_bootloader_is_at_0x2000_takes_its_image_and_refuses_another_chips() {
+        for chunk in [3072, 1000, 64] {
+            let mut flash = FakeFlash::new();
+            flash.bytes[0x2000] = 0xE9;
+            assert_eq!(bootloader_at(&mut flash), 0x2000);
+            flash.holds(0, &merged_at(0x2000, BOARD, &table(), 23, "running", 50_000));
+            let mine = merged_at(0x2000, BOARD, &table(), 23, "new", 60_000);
+            assert_eq!(send(&mut flash, &mine, chunk), Ok(Step::Done), "chunks of {chunk}");
+
+            let mut flash = FakeFlash::new();
+            flash.bytes[0x2000] = 0xE9;
+            flash.holds(0, &merged_at(0x2000, BOARD, &table(), 23, "running", 50_000));
+            let writes = flash.writes;
+            let other = merged_at(0x2000, BOARD, &table(), 18, "p4", 60_000);
+            let refused = send(&mut flash, &other, chunk).unwrap_err();
+            assert!(refused.contains("chip 18"), "chunks of {chunk}: {refused}");
+            assert_eq!(flash.writes, writes, "nothing written");
+            let at_zero = merged_at(0, BOARD, &table(), 23, "c3-like", 60_000);
+            let refused = send(&mut flash, &at_zero, chunk).unwrap_err();
+            assert!(refused.contains("no bootloader at 0x2000"), "{refused}");
+        }
     }
 
     #[test]
@@ -806,6 +1057,25 @@ pub mod tests {
         assert_eq!(flash.reboot(), AtBoot::Trial);
         assert_eq!(flash.reboot(), AtBoot::Stay);
         assert_eq!((flash.layout.running, flash.layout.trial), (1, Trial::Kept));
+    }
+
+    #[test]
+    fn slots_name_the_firmware_version_the_running_one_in_full() {
+        // The descriptor holds the firmware's version (`app_desc!`), at most 32 bytes: a longer one is cut there.
+        let mut flash = FakeFlash::new();
+        let cut = &crate::FW_VERSION[..crate::FW_VERSION.len().min(7)];
+        flash.holds(0, &merged(&table(), 23, cut, 50_000));
+        flash.holds(1, &merged(&table(), 23, "2026.1.0-dev.1224+0123abcd", 50_000));
+        let layout = flash.layout().unwrap();
+        let json = slots_json(&mut flash, &layout);
+        assert!(
+            json.contains(&format!("\"id\":\"a\",\"version\":\"{}\"", crate::FW_VERSION)),
+            "{json}"
+        );
+        assert!(
+            json.contains("\"id\":\"b\",\"version\":\"2026.1.0-dev.1224+0123abcd\""),
+            "{json}"
+        );
     }
 
     #[test]

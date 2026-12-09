@@ -58,6 +58,10 @@ const ANSWERED: &[Module] = &[
 const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots];
 /// The journal's one unit.
 const UNIT: &str = "helios-mcu";
+/// The longest a restart (or the bench build's panic) waits, once its answer is written, for the port to say the
+/// answer has left the board ([`SerialPort::sent`]): a port that never says so (its host gone mid-answer) must not
+/// hold the restart for ever.
+const ENDING_WAIT_MS: u32 = 1_000;
 /// The journal of a unit this board does not have.
 const NO_LINES: &str = r#"{"entries":[],"cursor":null,"older":null,"next":null,"truncated":false}"#;
 
@@ -543,8 +547,12 @@ impl Calls {
         let data = slots::base64_decode(&text("data"))
             .ok_or_else(|| format!("{NAME}: `data` is not base64"))?;
         if offset == 0 {
-            self.install =
-                Some(Install::begin(&layout, total, &sha256).map_err(|e| format!("{NAME}: {e}"))?);
+            let running = slots::image(self.store(), layout.slots[layout.running]);
+            let boot_at = slots::bootloader_at(self.store());
+            self.install = Some(
+                Install::begin(&layout, running.as_ref(), boot_at, total, &sha256)
+                    .map_err(|e| format!("{NAME}: {e}"))?,
+            );
         }
         let install = self
             .install
@@ -1527,6 +1535,8 @@ pub struct OrionLink {
     restart_sent: bool,
     #[cfg(feature = "bench-panic")]
     panic_sent: bool,
+    /// When the restart's (or panic's) answer was written, for [`ENDING_WAIT_MS`].
+    ending_since_ms: Option<u32>,
     connected: bool,
     /// Where the user's settings are kept (`None`: the board keeps none).
     settings: Option<Box<dyn SettingsStore>>,
@@ -1584,6 +1594,7 @@ impl OrionLink {
             tx_pos: 0,
             fast_dirty: false,
             restart_sent: false,
+            ending_since_ms: None,
             #[cfg(feature = "bench-panic")]
             panic_sent: false,
             connected: false,
@@ -1887,8 +1898,15 @@ impl OrionLink {
             };
         }
 
-        // The restart waits until its answer has left the board, and so does the bench build's panic.
-        let gone = self.tx_pos == self.tx_len && port.sent();
+        // The restart waits until its answer has left the board, and so does the bench build's panic, but no longer
+        // than ENDING_WAIT_MS.
+        if ending && self.ending_since_ms.is_none() {
+            self.ending_since_ms = Some(now_ms);
+        }
+        let waited = self
+            .ending_since_ms
+            .is_some_and(|since| now_ms.wrapping_sub(since) >= ENDING_WAIT_MS);
+        let gone = (self.tx_pos == self.tx_len && port.sent()) || waited;
         if self.restart_sent && gone {
             requests.restart = true;
         }
@@ -2255,6 +2273,9 @@ mod tests {
         per_pass: Option<usize>,
         /// What the port carried in this pass.
         this_pass: usize,
+        /// The port says its bytes have not left yet (a UART still shifting them out, or a host that stopped
+        /// reading).
+        held: bool,
     }
 
     impl SerialPort for Wire {
@@ -2273,6 +2294,10 @@ mod tests {
             self.from_board.extend_from_slice(&bytes[..n]);
             self.this_pass += n;
             n
+        }
+
+        fn sent(&self) -> bool {
+            !self.held
         }
     }
 
@@ -2563,6 +2588,70 @@ mod tests {
             }
         }
         assert!(restart, "the restart came while board_fast kept coming");
+    }
+
+    /// A restart waits while the port still holds its answer's last bytes (the P4's UART shifting them out: a
+    /// restart then cut the answer to an install's last chunk), and comes once they are out; a port that never says
+    /// so does not hold it past ENDING_WAIT_MS.
+    #[test]
+    fn a_restart_waits_for_its_answer_to_leave_the_port_but_not_for_ever() {
+        for leaves in [true, false] {
+            let mut link = OrionLink::new(ID, None);
+            let mut host = TestHost {
+                host: orion_device_host::Host::default(),
+                wire: Wire::default(),
+                now: 0,
+                registered: 0,
+            };
+            host.pass(&mut link);
+            let welcome = host.host.welcome();
+            host.wire.to_board.extend(welcome);
+            for _ in 0..500 {
+                host.pass(&mut link);
+                if host.registered == link.served.len() {
+                    break;
+                }
+            }
+            assert!(link.connected());
+            let claim = orion_msg_actions::Claim {
+                call: 32,
+                name: "board.software.restart".parse().expect("a name"),
+                target: orion_msg_actions::Target::Resource(link.name().parse().expect("a name")),
+                args: orion_wire::Bytes(b""),
+                deadline_ms: 2_000,
+                caller: "operator:test",
+                session: 1,
+                detached: false,
+                kept: false,
+            };
+            host.wire.held = true;
+            let bytes = host.host.frame(&claim);
+            host.wire.to_board.extend(bytes);
+            let start = host.now;
+            let mut answered = false;
+            let mut restart_at = None;
+            for pass in 0..200 {
+                if leaves && pass == 20 {
+                    host.wire.held = false;
+                }
+                let (requests, rest) = host.pass(&mut link);
+                answered |= !rest.is_empty();
+                if requests.restart {
+                    restart_at = Some(host.now - start);
+                    break;
+                }
+            }
+            let after = restart_at.expect("the restart came");
+            assert!(answered, "the answer went before the restart");
+            if leaves {
+                assert!((200..=220).contains(&after), "once the port said its bytes were out: {after} ms");
+            } else {
+                assert!(
+                    (ENDING_WAIT_MS..=ENDING_WAIT_MS + 40).contains(&after),
+                    "a port that never says so holds it ENDING_WAIT_MS: {after} ms"
+                );
+            }
+        }
     }
 
     /// The link keeps the user's settings itself: a loop that serves nothing but the link (the P4's camera loop)

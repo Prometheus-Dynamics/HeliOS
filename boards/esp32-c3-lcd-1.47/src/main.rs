@@ -67,7 +67,7 @@ use crate::{
     },
 };
 
-esp_bootloader_esp_idf::esp_app_desc!();
+helios_mcu::app_desc!();
 
 /// Static RGB565-BE framebuffer: `172 * 320 * 2 = 110_080` bytes (`107.5 KiB`).
 const FB_STRIDE: usize = (LCD_WIDTH as usize) * 2;

@@ -65,7 +65,7 @@ use crate::pins::{
     LCD_WIDTH, V_BLANK_FRONT, V_TOTAL, VSYNC_PULSE_WIDTH,
 };
 
-esp_bootloader_esp_idf::esp_app_desc!();
+helios_mcu::app_desc!();
 
 /// Internal SRAM heap: 184 KiB primary + 64 KiB bootloader-reclaimed `dram2_seg` (leaving ~37.6 KiB for
 /// `.rwtext.hot` and ~75 KiB for Core 0's stack).
