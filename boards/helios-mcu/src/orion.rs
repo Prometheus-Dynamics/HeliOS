@@ -1861,18 +1861,26 @@ impl OrionLink {
             self.flush(port);
         }
 
+        // Once a restart's answer is out (or the bench build's panic's), nothing more is published: what waits must
+        // leave for the restart to come, and on a port slower than the topics (the S3-3.16's loop at 45 Hz behind
+        // `board_fast` at 20 Hz) it never would.
+        let ending = self.restart_sent;
+        #[cfg(feature = "bench-panic")]
+        let ending = ending || self.panic_sent;
         let time_ns = u64::from(now_ms) * 1_000_000;
-        if self.calls.board_dirty
+        if !ending
+            && self.calls.board_dirty
             && self.publish(TOPIC_BOARD, time_ns, self.calls.board_json(), port)
         {
             self.calls.board_dirty = false;
         }
-        if self.calls.settings_dirty
+        if !ending
+            && self.calls.settings_dirty
             && self.publish(TOPIC_SETTINGS, time_ns, self.calls.settings_json(), port)
         {
             self.calls.settings_dirty = false;
         }
-        if self.fast_dirty {
+        if !ending && self.fast_dirty {
             self.fast_dirty = match self.calls.board_fast_json().map(str::to_string) {
                 Some(fast) => !self.publish(TOPIC_BOARD_FAST, time_ns, fast, port),
                 None => false,
@@ -2243,6 +2251,10 @@ mod tests {
     struct Wire {
         to_board: VecDeque<u8>,
         from_board: Vec<u8>,
+        /// The most bytes the port carries in one pass of the loop (the S3-3.16's USB at its 45 Hz loop), when set.
+        per_pass: Option<usize>,
+        /// What the port carried in this pass.
+        this_pass: usize,
     }
 
     impl SerialPort for Wire {
@@ -2256,8 +2268,10 @@ mod tests {
 
         fn write(&mut self, bytes: &[u8]) -> usize {
             // A small port, so a frame goes out over several passes.
-            let n = bytes.len().min(64);
+            let room = self.per_pass.map_or(64, |most| most.saturating_sub(self.this_pass));
+            let n = bytes.len().min(64).min(room);
             self.from_board.extend_from_slice(&bytes[..n]);
+            self.this_pass += n;
             n
         }
     }
@@ -2276,6 +2290,7 @@ mod tests {
         fn pass(&mut self, link: &mut OrionLink) -> (Requests, Vec<orion_device_host::Sent>) {
             use orion_wire::kind;
             self.now += 10;
+            self.wire.this_pass = 0;
             let requests = link.service(&mut self.wire, self.now);
             let mut rest = Vec::new();
             for sent in self.host.read(&core::mem::take(&mut self.wire.from_board)) {
@@ -2492,6 +2507,62 @@ mod tests {
             seen.contains(&orion_wire::kind::ACTION_RESULT),
             "the answer left before the panic"
         );
+    }
+
+    /// A restart comes on a port slower than the topics: once its answer is out nothing more is published, so what
+    /// waits leaves. (On the S3-3.16, 2026-12-09, `board_fast` at 20 Hz kept its USB busy for good and neither
+    /// `board.software.restart` nor a slot install's restart ever came.)
+    #[test]
+    fn a_restart_comes_on_a_port_slower_than_the_topics() {
+        let mut link = OrionLink::new(ID, None);
+        let mut host = TestHost {
+            host: orion_device_host::Host::default(),
+            wire: Wire::default(),
+            now: 0,
+            registered: 0,
+        };
+        host.pass(&mut link);
+        let welcome = host.host.welcome();
+        host.wire.to_board.extend(welcome);
+        for _ in 0..500 {
+            host.pass(&mut link);
+            if host.registered == link.served.len() {
+                break;
+            }
+        }
+        assert!(link.connected());
+
+        // New telemetry every pass, more than the port carries in one.
+        let fast = |link: &mut OrionLink, i: usize| {
+            link.set_telemetry(format!("{{\"seq\":{i},\"pad\":\"{}\"}}", "x".repeat(400)), Vec::new());
+        };
+        host.wire.per_pass = Some(256);
+        for i in 0..50 {
+            fast(&mut link, i);
+            host.pass(&mut link);
+        }
+        let claim = orion_msg_actions::Claim {
+            call: 31,
+            name: "board.software.restart".parse().expect("a name"),
+            target: orion_msg_actions::Target::Resource(link.name().parse().expect("a name")),
+            args: orion_wire::Bytes(b""),
+            deadline_ms: 2_000,
+            caller: "operator:test",
+            session: 1,
+            detached: false,
+            kept: false,
+        };
+        let bytes = host.host.frame(&claim);
+        host.wire.to_board.extend(bytes);
+        let mut restart = false;
+        for i in 50..250 {
+            fast(&mut link, i);
+            if host.pass(&mut link).0.restart {
+                restart = true;
+                break;
+            }
+        }
+        assert!(restart, "the restart came while board_fast kept coming");
     }
 
     /// The link keeps the user's settings itself: a loop that serves nothing but the link (the P4's camera loop)

@@ -10,6 +10,12 @@ soc = "bcm2712-rp1"
 [meta]
 name = "WPILib SystemCore"
 
+# No driver here allocates DMA-buf memory (every device is the host's, read from sysfs and procfs), so the board uses
+# no dma-heap. Left out, Lemnos assumes `linux,cma`, which the vendor OS keeps root-only, and lemnosd warns at every
+# start.
+[host]
+dma_heaps = []
+
 [[devices]]
 id = "identity"
 driver = "system-identity"
