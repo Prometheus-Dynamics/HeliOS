@@ -9,7 +9,7 @@ path = "../../../../components/helios-ui/make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "a5efd904786288c583059d0b18724de1adf1391f"  # Atlas dev: 12 studio-styled animated walkthrough GIFs + Visual Walkthroughs gallery in Prometheus Docs (2026-12-08); before: ca1a9cf1
+ref = "373c990e7401d91af869428896600db0a5527680"  # Atlas dev: v2 Screen-Studio 20 FPS walkthrough GIFs w/ realistic simulated FRC vision + dynamic zoom + pre-click spotlight (2026-12-08); before: a5efd904
 subdir = "apps/desktop"
 
 [sources.root]
