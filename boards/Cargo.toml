@@ -9,6 +9,8 @@ members = [
     "esp32-s3-lcd-3.16",
     "bench/esp32-p4-cv-bench",
 ]
+# A patched crates.io crate, not a member (patches/README.md).
+exclude = ["patches/xtensa-lx-rt"]
 
 [workspace.package]
 edition = "2024"
@@ -16,7 +18,7 @@ license = "GPL-2.0-or-later"
 publish = false
 rust-version = "1.100"
 
-# The stack's crates, each pinned to its repo's `next`. One place: a re-pin changes the rev here.
+# The stack's crates, each pinned to a commit on its repo's `dev`. One place: a re-pin changes the rev here.
 # Styx and Eidos move as a pair: Eidos names its own Styx rev, and the build must hold one Styx, since its types
 # cross into Eidos. Styx aa7ea169 is the rev Eidos 371af59d pins.
 [workspace.dependencies]
@@ -64,3 +66,8 @@ incremental = false
 lto = "fat"
 opt-level = "s"
 overflow-checks = false
+
+# xtensa-lx-rt 0.23.0 with `Reset` as one `global_asm!` item, so the S3s reach `main` under the 1.100 Xtensa
+# toolchain (patches/README.md). Drop it when esp-hal moves to 1.3 (xtensa-lx-rt 0.24, which has the fix).
+[patch.crates-io]
+xtensa-lx-rt = { path = "patches/xtensa-lx-rt" }
