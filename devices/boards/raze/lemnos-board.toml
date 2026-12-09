@@ -29,6 +29,12 @@ base = "module-io"   # the base tree's node /cam0_reg holds the camera power lin
 # reference.toml has no dma_heaps key; the tip's docs and code put it under [host]).
 [host]
 dma_heaps = ["linux,cma"]
+# This unit's own calibration (Lemnos 2ef77a5e and later; an older lemnosd refuses the key), written once from
+# lemnos-mag-fit's output after its rotation fit: root-owned 0644 under /data/board, which holds the board's own state and
+# which lemnosd reads as root, before it drops to `lemnos`. No file is a unit not calibrated yet (an info line, not a
+# warning): orientation stays on `mode` below. A fitted file sets `mode = "9axis"` and the fit, so the unit switches on
+# its own.
+unit_settings = "/data/board/unit-settings.toml"
 
 # [boot]: the boot partition's payload bays (Lemnos I5i8, L2 move). Each is the size of the STORED file of its role
 # (the bytes the bundle carries, padded to the bay) and is FIXED at flash time: a bay cannot grow after the image is

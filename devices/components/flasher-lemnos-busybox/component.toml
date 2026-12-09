@@ -13,7 +13,7 @@ description = "Lemnos for the bcm2712 flasher's BusyBox init: the restart helper
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "6716ee047143f4bc9b7e794918f0c5d2f05d5c36"  # Lemnos next, round 12 (coordinator, 2026-12-05); before: 67152c12
+ref = "2ef77a5e7b2865250736fb147af0a2ef90f49b90"  # Lemnos dev, the Coral driver and unit settings (cascade, 2026-12-09); before: 6716ee04
 
 [[install]]
 from = { source = "src", path = "packaging/init/S49lemnos-restart" }
