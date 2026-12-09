@@ -39,12 +39,13 @@ orion-recovery = "../../components/orion-recovery/component.toml"
 # the bench adds them in products/raze-bench, which extends this one.
 raze-orion-ssh = "../../components/raze-orion-ssh/component.toml"
 styx-orion-bridge = "../../components/styx-orion-bridge/component.toml"
+coral-edgetpu-firmware = "../../components/coral-edgetpu-firmware/component.toml"
 example-app = "components/example-app/component.toml"
 
 [[images]]
 name = "raze-base"
 board = "../../boards/raze/board.toml"
-components = ["lemnos", "lemnos-module", "lemnosd", "lemnos-restart", "lemnos-ctl", "lemnos-orion", "raze-lemnos-board", "raze-base-files", "lemnos0-addressing", "wired-ethernet", "orion", "orion-node-name", "raze-orion-ssh", "styx-orion-bridge", "example-app"]
+components = ["lemnos", "lemnos-module", "lemnosd", "lemnos-restart", "lemnos-ctl", "lemnos-orion", "raze-lemnos-board", "raze-base-files", "lemnos0-addressing", "wired-ethernet", "orion", "orion-node-name", "raze-orion-ssh", "styx-orion-bridge", "coral-edgetpu-firmware", "example-app"]
 initramfs = ["lemnos-slot-init"]
 os = { provider = "buildroot", source = "buildroot", fragments = ["../raze-base/os/raze.fragment"] }
 recipe = "slot-disk"

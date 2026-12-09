@@ -1,0 +1,22 @@
+# The Coral USB Accelerator's runtime firmware (Google libedgetpu, Apache-2.0): the single-endpoint image Lemnos's
+# coral-loader writes into the accelerator's RAM when its boot ROM (usb:1a6e:089a) is plugged in. An image whose
+# Lemnos board file has the `coral-loader` [[each]] entry takes this component; the entry names the path below.
+# sha256 3b07311b174b81fd14fd2c887f40d646c0ebf2f140cc5ee5cf8befa0f3e3dc7f, 10 783 B: the file Lemnos ran
+# (Lemnos testing/board-runs/CORAL-EDGETPU.md); source and hash in coord/downloads.md.
+version = 1
+name = "coral-edgetpu-firmware"
+description = "The Coral USB Accelerator's runtime firmware (apex_latest_single_ep.bin, libedgetpu, Apache-2.0)"
+
+[sources.libedgetpu]
+git = "https://github.com/google-coral/libedgetpu.git"
+ref = "e35aed18fea2e2d25d98352e5a5bd357c170bd4d"  # master, 2026-12-09
+
+[[install]]
+from = { source = "libedgetpu", path = "driver/usb/apex_latest_single_ep.bin" }
+to = "/usr/lib/firmware/edgetpu/apex_latest_single_ep.bin"
+mode = "0644"
+
+[[install]]
+from = { source = "libedgetpu", path = "LICENSE" }
+to = "/usr/share/licenses/coral-edgetpu-firmware/LICENSE"
+mode = "0644"

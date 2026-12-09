@@ -15,6 +15,12 @@ from = { description = "lemnos" }
 to = "/etc/lemnos/board.toml"
 mode = "0644"
 
+# The directory of the board file's unit settings, lemnos's (files/lemnos-unit-settings.conf says why).
+[[install]]
+from = { file = "files/lemnos-unit-settings.conf" }
+to = "/usr/lib/tmpfiles.d/lemnos-unit-settings.conf"
+mode = "0644"
+
 # The gadget drop-in (Lemnos R1d): the FunctionFS mount needs CAP_SYS_ADMIN in the root phase and
 # mount/umount2 in the filter. The base unit has none of it. Installed here because this board file has a
 # usb-gadget device; scripts/check-lemnos-gadget.py enforces that pairing both ways.

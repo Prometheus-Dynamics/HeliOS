@@ -29,12 +29,11 @@ base = "module-io"   # the base tree's node /cam0_reg holds the camera power lin
 # reference.toml has no dma_heaps key; the tip's docs and code put it under [host]).
 [host]
 dma_heaps = ["linux,cma"]
-# This unit's own calibration (Lemnos 2ef77a5e and later; an older lemnosd refuses the key), written once from
-# lemnos-mag-fit's output after its rotation fit: root-owned 0644 under /data/board, which holds the board's own state and
-# which lemnosd reads as root, before it drops to `lemnos`. No file is a unit not calibrated yet (an info line, not a
-# warning): orientation stays on `mode` below. A fitted file sets `mode = "9axis"` and the fit, so the unit switches on
-# its own.
-unit_settings = "/data/board/unit-settings.toml"
+# This unit's own calibration (Lemnos 2ef77a5e and later; an older lemnosd refuses the key): the IMU calibration's
+# per-unit keys, which lemnosd reads as root at its start and writes on a calibration's save after it has dropped to
+# `lemnos`, so it sits in a lemnos-owned directory (raze-lemnos-board's tmpfiles line). No file is a unit not calibrated
+# yet (an info line, not a warning): orientation stays on `mode` below.
+unit_settings = "/data/board/lemnos/unit-settings.toml"
 
 # [boot]: the boot partition's payload bays (Lemnos I5i8, L2 move). Each is the size of the STORED file of its role
 # (the bytes the bundle carries, padded to the bay) and is FIXED at flash time: a bay cannot grow after the image is
@@ -297,6 +296,29 @@ config = { interface = "end0" }
 id = "usb"
 driver = "linux-usb"
 owner = "host"
+
+# The Coral USB Accelerator (Lemnos 2ef77a5e, its CORAL-EDGETPU board run on Raze #2), on either USB port. Plugged in,
+# it shows its boot ROM (1a6e:089a): coral-loader writes the runtime firmware (component coral-edgetpu-firmware) into
+# its RAM, and it comes back as the runtime device (18d1:9302), which coral-edgetpu serves as npu/1, one device per
+# accelerator ("npu@usb:1-1"). Eidos's ML nodes run an Edge TPU model through it (accelerator npu). Its job stream:
+# Eidos's mobilenet_v1_0.5_160 Edge TPU program is 1 692 160 B and needs 3 buffers of at least that; 4 of 2 MiB are
+# Lemnos's numbers, 8 MiB held only while an accelerator is present. Nothing plugged in matches neither entry.
+[[each]]
+id = "coral-boot"
+driver = "coral-loader"
+match = "usb:1a6e:089a"
+need = "usb"
+config = { firmware = "/usr/lib/firmware/edgetpu/apex_latest_single_ep.bin" }
+
+[[each]]
+id = "npu"
+driver = "coral-edgetpu"
+match = "usb:18d1:9302"
+need = "usb"
+
+[each.streams.jobs]
+buffers = 4
+buffer_bytes = 2097152
 
 # The fan (coordinator's ruling 2026-11-20, D1 build 15): NO PWM fan. At Lemnos b78e5317 and still at the pinned
 # 7d91d645, lemnosd's pwm-channel-fan never binds under the real unit (the sysfs pwm export is root-only; Lemnos

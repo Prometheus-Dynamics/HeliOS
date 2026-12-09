@@ -1,6 +1,12 @@
 # Written by `gaia lock`. Do not edit.
 version = 1
 
+[source."coral-edgetpu-firmware.libedgetpu"]
+kind = "git"
+url = "https://github.com/google-coral/libedgetpu.git"
+ref = "e35aed18fea2e2d25d98352e5a5bd357c170bd4d"
+commit = "e35aed18fea2e2d25d98352e5a5bd357c170bd4d"
+
 [source."lemnos-ctl.root"]
 kind = "image"
 reference = "docker.io/library/rust:1.99-slim"

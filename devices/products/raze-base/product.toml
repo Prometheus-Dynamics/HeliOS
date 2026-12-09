@@ -49,11 +49,13 @@ orion-recovery = "../../components/orion-recovery/component.toml"
 raze-orion-ssh = "../../components/raze-orion-ssh/component.toml"
 # Every Raze image shows its cameras on Orion the same way: Styx's bridge, which runs only when a Styx service does.
 styx-orion-bridge = "../../components/styx-orion-bridge/component.toml"
+# The Coral USB Accelerator's firmware, which the board file's coral-loader entry loads when one is plugged in.
+coral-edgetpu-firmware = "../../components/coral-edgetpu-firmware/component.toml"
 
 [[images]]
 name = "raze-base"
 board = "../../boards/raze/board.toml"
-components = ["lemnos", "lemnos-module", "lemnosd", "lemnos-restart", "lemnos-ctl", "lemnos-orion", "raze-lemnos-board", "raze-base-files", "lemnos0-addressing", "wired-ethernet", "orion", "orion-node-name", "raze-orion-ssh", "styx-orion-bridge"]
+components = ["lemnos", "lemnos-module", "lemnosd", "lemnos-restart", "lemnos-ctl", "lemnos-orion", "raze-lemnos-board", "raze-base-files", "lemnos0-addressing", "wired-ethernet", "orion", "orion-node-name", "raze-orion-ssh", "styx-orion-bridge", "coral-edgetpu-firmware"]
 initramfs = ["lemnos-slot-init"]
 os = { provider = "buildroot", source = "buildroot", fragments = ["os/raze.fragment"] }
 recipe = "slot-disk"

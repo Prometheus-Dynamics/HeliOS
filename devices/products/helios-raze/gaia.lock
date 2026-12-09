@@ -1,6 +1,12 @@
 # Written by `gaia lock`. Do not edit.
 version = 1
 
+[source."coral-edgetpu-firmware.libedgetpu"]
+kind = "git"
+url = "https://github.com/google-coral/libedgetpu.git"
+ref = "e35aed18fea2e2d25d98352e5a5bd357c170bd4d"
+commit = "e35aed18fea2e2d25d98352e5a5bd357c170bd4d"
+
 [source."daedalus-ctl.root"]
 kind = "image"
 reference = "docker.io/library/rust:1.99-slim"
@@ -112,7 +118,7 @@ digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f9323
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:dad539de530507cfe447b7440dfce8bd99ef02f872640bb52c97912aca35ba61"
+digest = "sha256:cf8584bb9a41cf81a2b4046a1028887f84ccc0d61452f8d6d72b020ae5ec8e0f"
 
 [source."helios-api.root"]
 kind = "image"

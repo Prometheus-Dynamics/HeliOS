@@ -26,7 +26,7 @@ source = "src"
 
 [build.settings]
 package = "eidos-daedalus-plugin"
-features = "neon"
+features = "neon,lemnos-npu"
 profile = "release"
 triple = "aarch64-unknown-linux-gnu"
 linker = "/usr/local/bin/zigcc-aarch64-gnu"
