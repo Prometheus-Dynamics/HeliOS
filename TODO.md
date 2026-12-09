@@ -1,4 +1,4 @@
-# HeliOS `next`
+# HeliOS
 
 What is done, and what is next. An item marked done on a board was run there by the team that
 built it.

@@ -1,4 +1,4 @@
-# HeliOS (`next`)
+# HeliOS
 
 HeliOS is the home of the OS and the firmware for the Prometheus Dynamics vision and sensor
 boards: the device recipes every image is built from, the MCU firmware, and `helios-api`, the one
@@ -76,7 +76,7 @@ scripts/build-product.sh helios-raze --plan
 
 ## History
 
-The line before the ground-up `next` is in this branch's own history, up to commit `2bb5bb05`.
+The line before the ground-up rewrite (once the `next` branch, now `dev`) is in this branch's own history, up to commit `2bb5bb05`.
 
 ## License
 

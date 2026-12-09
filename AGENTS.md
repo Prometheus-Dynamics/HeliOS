@@ -24,8 +24,8 @@ the one UI, and its web build is what a board serves; Daedalus runs graphs as a 
   test, the kernel and U-Boot configurations and the config-only build), `boards` (each firmware
   crate for its target). Run the lanes your change touches; docs-only changes need none. A local
   pass is what a landing needs.
-- On the team's machine there is one tree, `/mnt/nvme-wd/agy/wt/helios`, on `next`: all edits,
-  builds, commits and the push happen there, and no other worktree or clone is made. Every build
+- On the team's machine there is one tree, `/mnt/nvme-wd/agy/wt/helios`, on `dev`: all edits,
+  builds, commits and the push (`git push origin HEAD:dev`) happen there, and no other worktree or clone is made. Every build
   and test goes through `/mnt/nvme-wd/coordinator/bin/run.sh helios <command>` from inside the
   tree: it sets the build folder under `/mnt/nvme-wd/agy/target/`, 6 jobs and the lowest priority. One build at a
   time. Nothing big goes on the hard disk, in `/tmp` or under `~/.cache`; the scripts keep the
@@ -50,8 +50,9 @@ the one UI, and its web build is what a board serves; Daedalus runs graphs as a 
 Styx plugins in performance-critical frame paths. Most past regressions came from wrong
 assumptions about types, transport, and CPU/GPU transfers.
 
-These notes target Daedalus `next` (Prometheus-Dynamics/Daedalus, branch `next`). `next` was
-built from nothing against its `docs/design.md`; it keeps no `dev` API.
+These notes target Daedalus `dev` (Prometheus-Dynamics/Daedalus, branch `dev`). It is the
+ground-up line once called `next`, built from nothing against its `docs/design.md`; it keeps
+none of the old line's API.
 
 Daedalus documents its own mechanics. Read these instead of guessing, and don't
 restate them here (`docs/README.md` maps the rest):
@@ -72,12 +73,13 @@ restate them here (`docs/README.md` maps the rest):
 - `docs/foreign-values.md`: values Daedalus did not make (`ForeignHandle`,
   `Value::foreign`), memory spaces, the `dmabuf` space and `DmaBufBacked`.
 - `docs/development.md` and `docs/testing.md`: building and testing Daedalus.
-- `docs/migration-from-dev.md`: where each `dev` crate and host call went.
-  Read it before porting code that uses `dev` names (`Payload`, `Residency`,
+- `docs/migration-from-dev.md`: where each crate and host call of the old
+  line (the `dev` branch before 12-06) went. Read it before porting code that
+  uses old-line names (`Payload`, `Residency`,
   `TypeExpr` derives, `#[adapt]`, `#[device]`, `GraphDocument`, `Engine`,
   `HostGraph`, `dylib-plugins`).
 
-What `next` removed, so don't look for it or rebuild it in HeliOS: the
+What the ground-up line removed, so don't look for it or rebuild it in HeliOS: the
 Rust-ABI plugin path, plugin fingerprints, and every versioned plugin
 handshake (`fingerprint.rs` and the stable-ABI tables went in Daedalus PR G2).
 A plugin describes its `repr(C)` shapes and the host checks they fit, a shape
@@ -150,5 +152,5 @@ need those belong in a linked crate.
 - Is a boundary type opaque when it should be a structured, keyed type? If it
   is truly opaque, can it still be inspected?
 - Does anything rely on plugin fingerprints, ABI versions, or a matching
-  rustc? `next` has none of those.
+  rustc? Daedalus has none of those.
 - Is the graph saved as a graph document with correct `requires`?

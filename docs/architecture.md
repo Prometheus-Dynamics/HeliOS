@@ -1,6 +1,6 @@
-# HeliOS `next` Architecture
+# HeliOS Architecture
 
-HeliOS `next` is the **OS & Firmware Home** for Prometheus Dynamics devices: all Gaia Linux OS & flasher recipes (`devices/`), bare-metal ESP32 / smart-sensor firmwares (`boards/`), and `helios-api`, which serves Atlas's web UI on a board and gives it the board over HTTP (`crates/`). Every vision frame stays a zero-copy Styx `styx:frame` handle across graph and plugin boundaries (see `AGENTS.md`).
+HeliOS is the **OS & Firmware Home** for Prometheus Dynamics devices: all Gaia Linux OS & flasher recipes (`devices/`), bare-metal ESP32 / smart-sensor firmwares (`boards/`), and `helios-api`, which serves Atlas's web UI on a board and gives it the board over HTTP (`crates/`). Every vision frame stays a zero-copy Styx `styx:frame` handle across graph and plugin boundaries (see `AGENTS.md`).
 
 ## System Boundaries
 
