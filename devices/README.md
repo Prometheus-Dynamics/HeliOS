@@ -1,7 +1,7 @@
 # devices/
 
 The descriptions every image is built from, as data: families, boards, components and products.
-Gaia `next` reads them and builds the images, flashers, packages and firmware. Atlas reads the same
+Gaia `dev` reads them and builds the images, flashers, packages and firmware. Atlas reads the same
 descriptions to recognise a board. Nothing here is code.
 
 The fixtures under `tests/fixtures/` are examples for the check only; they are not devices.
@@ -11,7 +11,7 @@ The fixtures under `tests/fixtures/` are examples for the check only; they are n
 ```
 devices/
   README.md                this file
-  gaia.lock                the Gaia `next` commit these files are checked with (see below)
+  gaia.lock                the Gaia `dev` commit these files are checked with (see below)
   families/<family>/family.toml        one target shared by boards
   boards/<board>/board.toml            extends a family; keeps only what differs
   boards/<board>/app/app.json          app data for the board (see "App data" below)
@@ -58,7 +58,7 @@ listed in a NOTE line as "in no product yet": it is a record, never planned or b
 product names it.
 An app-only board is named by nothing, which is why it is skipped rather than failed.
 
-## Gaia's format (what Gaia `next` reads at the pin)
+## Gaia's format (what Gaia `dev` reads at the pin)
 
 Gaia's source of truth is `crates/core/describe/src/*.rs` at the locked commit. Each struct there
 is `deny_unknown_fields`, so a misspelled key is refused, not ignored. The examples are in

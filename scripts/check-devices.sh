@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks every device description under devices/ with Gaia `next`.
+# Checks every device description under devices/ with Gaia `dev`.
 #
 #   scripts/check-devices.sh               check devices/, then prove the checker still catches
 #                                          a broken file (the fixtures; the gate runs this)

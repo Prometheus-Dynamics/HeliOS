@@ -1,4 +1,4 @@
-# The Gaia `next` commit the descriptions in devices/ are checked with, read by
+# The Gaia `dev` commit the descriptions in devices/ are checked with, read by
 # scripts/check-devices.sh. This is HeliOS's pin, written by hand. It is not Gaia's
 # lock: each product's own gaia.lock is written by `gaia lock`.
 # Moved to 5b66efb1 (2026-12-08, 5-round performance optimization campaign + Daedalus 7d1cf8ab): 1.74x faster
