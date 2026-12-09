@@ -16,7 +16,7 @@ dependencies = [
 [[package]]
 name = "atlas-bundle"
 version = "2026.1.0-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=373c990e7401d91af869428896600db0a5527680#373c990e7401d91af869428896600db0a5527680"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=d448fa0ec847a636188fd775cf29e0219a0eadf8#d448fa0ec847a636188fd775cf29e0219a0eadf8"
 dependencies = [
  "atlas-image",
  "atlas-release",
@@ -31,7 +31,7 @@ dependencies = [
 [[package]]
 name = "atlas-image"
 version = "2026.1.0-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=373c990e7401d91af869428896600db0a5527680#373c990e7401d91af869428896600db0a5527680"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=d448fa0ec847a636188fd775cf29e0219a0eadf8#d448fa0ec847a636188fd775cf29e0219a0eadf8"
 dependencies = [
  "atlas-xzdec",
  "ext4-view",
@@ -44,7 +44,7 @@ dependencies = [
 [[package]]
 name = "atlas-release"
 version = "2026.1.0-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=373c990e7401d91af869428896600db0a5527680#373c990e7401d91af869428896600db0a5527680"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=d448fa0ec847a636188fd775cf29e0219a0eadf8#d448fa0ec847a636188fd775cf29e0219a0eadf8"
 dependencies = [
  "async-trait",
  "atlas-types",
@@ -62,7 +62,7 @@ dependencies = [
 [[package]]
 name = "atlas-types"
 version = "2026.1.0-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=373c990e7401d91af869428896600db0a5527680#373c990e7401d91af869428896600db0a5527680"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=d448fa0ec847a636188fd775cf29e0219a0eadf8#d448fa0ec847a636188fd775cf29e0219a0eadf8"
 dependencies = [
  "serde",
 ]
@@ -70,7 +70,7 @@ dependencies = [
 [[package]]
 name = "atlas-xzdec"
 version = "2026.1.0-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=373c990e7401d91af869428896600db0a5527680#373c990e7401d91af869428896600db0a5527680"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=d448fa0ec847a636188fd775cf29e0219a0eadf8#d448fa0ec847a636188fd775cf29e0219a0eadf8"
 dependencies = [
  "thiserror",
  "xz2",
@@ -360,7 +360,7 @@ dependencies = [
 [[package]]
 name = "ext4-view"
 version = "1.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=373c990e7401d91af869428896600db0a5527680#373c990e7401d91af869428896600db0a5527680"
+source = "git+https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git?rev=d448fa0ec847a636188fd775cf29e0219a0eadf8#d448fa0ec847a636188fd775cf29e0219a0eadf8"
 dependencies = [
  "bitflags",
  "crc",
@@ -960,9 +960,9 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rand"
-version = "0.10.4"
+version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f6fa277c67e6ea590466f04c3fe82cb509f0864fe470643e5570de9514a9b11"
+checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
  "getrandom 0.4.4",
