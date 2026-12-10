@@ -7,6 +7,7 @@
 #   daedalus-ctl       Daedalus CLI client
 #   eidos-plugin       Eidos native Daedalus plugin (libeidos_daedalus_plugin.so, 207 ops, NEON)
 #   helios-api         HeliOS HTTP static SPA + status shell listening on :5800
+#   helios-addond      the add-on helper, the helios-addon@ template, the add-on accounts (no add-on installed)
 # (styx-orion-bridge, which mirrors the cameras onto Orion, is raze-base's, inherited.)
 #
 # Extends raze-base via Gaia product extends: the board, OS, slot-disk recipe, kernel, Lemnos,
@@ -28,6 +29,7 @@ daedalus-ctl = "components/daedalus-ctl/component.toml"
 eidos-plugin = "components/eidos-plugin/component.toml"
 helios-fusion-source = "components/helios-fusion-source/component.toml"
 helios-api = "components/helios-api/component.toml"
+helios-addond = "components/helios-addond/component.toml"
 helios-ui = "../../components/helios-ui/component.toml"
 
 [[images]]
@@ -42,8 +44,16 @@ components = [
   "eidos-plugin",
   "helios-fusion-source",
   "helios-api",
+  "helios-addond",
   "helios-ui",
 ]
+
+# base-libs v1 (docs/addons.md section 3): what an add-on that links the root's libraries may rely on, the loader
+# included. The build fails if the root lacks one; one leaves only with a new level.
+[images.base_libs]
+level = 1
+libs = ["ld-linux-aarch64", "libc", "libm", "libpthread", "libdl", "libgcc_s", "libstdc++", "libatomic"]
+reason = "add-ons that link the root's libraries (docs/addons.md, base-libs 1.0)"
 
 [images.settings]
 product = "helios-raze"

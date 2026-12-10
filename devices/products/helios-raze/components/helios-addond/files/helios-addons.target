@@ -1,0 +1,3 @@
+# Every running add-on process (helios-addon@*.service joins it with PartOf=): stopping it stops them all.
+[Unit]
+Description=HeliOS add-ons

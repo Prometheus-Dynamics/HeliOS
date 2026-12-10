@@ -30,9 +30,15 @@
 #   types      string, bool, u8, u32, u64, f64, json (any JSON value), null, [T] (array), T|U, a shape's name.
 version = 1
 
+# The board API as an interface add-ons name (docs/addons.md section 3): `major.minor`. A minor bump only adds (a call,
+# an optional argument, a result field, a topic); a major bump may break. api/released/board-api-<version>.toml is
+# this file as each version shipped; scripts/api-gen --check fails when this file differs from the snapshot of its
+# own version, or when a minor version is not a superset of the version before it.
+interface = "1.1"
+
 # The modules a board can have. A board states its set (an MCU in its firmware's `Board::MODULES`, core and board
 # today; a Linux board has all of them) and reports it in /v1/info.
-modules = ["core", "board", "files", "camera", "vision", "calibration", "nt4", "hostname", "slots", "hardware", "imu"]
+modules = ["core", "board", "files", "camera", "vision", "calibration", "nt4", "hostname", "slots", "hardware", "imu", "addons"]
 
 # ---------------------------------------------------------------------------------------------------------- core
 [[call]]
@@ -664,6 +670,126 @@ module = "imu"
 data = "imu_batch"
 
 # -------------------------------------------------------------------------------------------------------- shapes
+
+# ---------------------------------------------------------------------------------------------------------- addons
+# Add-ons (docs/addons.md): helios-api asks helios-addond, the root helper, for each of these. No call names an add-on.
+[[call]]
+name = "addon.list"
+module = "addons"
+summary = "Every installed add-on: name, title, version, previous, state (running, starting, stopped, failed, needs_update) and why, page (described, web, none), url, page_sha256, interfaces met, claims assigned, content, account, sizes, warnings"
+args = []
+ok = "json"
+
+[[call]]
+name = "addon.keys"
+module = "addons"
+summary = "The keys this board trusts for add-ons (the slot key list): {keys: [{id, public_key, owner}]}, so a package is checked before it is sent"
+args = []
+ok = "json"
+
+[[call]]
+name = "addon.upload"
+module = "addons"
+summary = "One chunk (at most 48 KiB decoded) of a package, at `offset` of `total` bytes, into staging under its sha256: {next, total, done}; an offset that is not `next` answers `next` without writing"
+args = [{ name = "sha256", type = "string" }, { name = "offset", type = "u64", default = "0" }, { name = "total", type = "u64" }, { name = "data_base64", type = "string" }]
+ok = "json"
+
+[[call]]
+name = "addon.install"
+module = "addons"
+summary = "Checks the uploaded package whole (signature, hashes, manifest, interfaces) and installs it, keeping the add-on's state, settings and claims; a new add-on is enabled. A refusal changes nothing and says why"
+args = [{ name = "sha256", type = "string" }]
+ok = "json"
+
+[[call]]
+name = "addon.enable"
+module = "addons"
+summary = "Starts an add-on, now and at every boot"
+args = [{ name = "name", type = "string" }]
+ok = "json"
+
+[[call]]
+name = "addon.disable"
+module = "addons"
+summary = "Stops an add-on, now and at every boot"
+args = [{ name = "name", type = "string" }]
+ok = "json"
+
+[[call]]
+name = "addon.remove"
+module = "addons"
+summary = "Stops and removes an add-on, its names, content and claims; its state is kept unless `keep_state` is false"
+args = [{ name = "name", type = "string" }, { name = "keep_state", type = "bool", default = "true" }]
+ok = "json"
+
+[[call]]
+name = "addon.rollback"
+module = "addons"
+summary = "Returns an add-on to its previous version (the one kept), and keeps the other as previous"
+args = [{ name = "name", type = "string" }]
+ok = "json"
+
+[[call]]
+name = "addon.verify"
+module = "addons"
+summary = "Checks the installed tree against its signed hashes and the kept signature: {ok, bad: [path]}"
+args = [{ name = "name", type = "string" }]
+ok = "json"
+
+[[call]]
+name = "addon.logs"
+module = "addons"
+summary = "The newest journal lines of an add-on's processes (one `instance`, or all): {text}"
+args = [{ name = "name", type = "string" }, { name = "instance", type = "string", default = "" }, { name = "lines", type = "u32", default = "200" }]
+ok = "json"
+
+[[call]]
+name = "addon.describe"
+module = "addons"
+summary = "An add-on's page (page.toml as JSON), page_sha256, the calls it offers with their policy, its settings' declarations and its URL, from the installed tree, running or not"
+args = [{ name = "name", type = "string" }]
+ok = "json"
+
+[[call]]
+name = "addon.settings.get"
+module = "addons"
+summary = "An add-on's settings: each declaration and its value"
+args = [{ name = "name", type = "string" }]
+ok = "json"
+
+[[call]]
+name = "addon.settings.set"
+module = "addons"
+summary = "Sets settings (`values`: key to value), each checked against its declaration; one bad value refuses the whole set"
+args = [{ name = "name", type = "string" }, { name = "values", type = "json" }]
+ok = "json"
+
+[[call]]
+name = "addon.claims.get"
+module = "addons"
+summary = "The claims of one add-on (or all): add-on, name, kind, prefer, exact, needed, value, met, holder"
+args = [{ name = "name", type = "string", default = "" }]
+ok = "json"
+
+[[call]]
+name = "addon.claims.set"
+module = "addons"
+summary = "The user's choice for a claim: a new `value` (null: its preferred one), or `take` it from the add-on holding it, whose claim becomes unmet"
+args = [{ name = "name", type = "string" }, { name = "claim", type = "string" }, { name = "value", type = "json", default = "null" }, { name = "take", type = "bool", default = "false" }]
+ok = "json"
+
+[[call]]
+name = "addon.nt4.set"
+module = "addons"
+summary = "An add-on's NetworkTables rules (`publish`, `accept`, as nt4.publish and nt4.accept write them), each under a table it holds by claim"
+args = [{ name = "name", type = "string" }, { name = "publish", type = "[string]", default = "[]" }, { name = "accept", type = "[string]", default = "[]" }]
+ok = "json"
+
+[[topic]]
+name = "addons"
+module = "addons"
+data = "json"
+
 [shape.snapshot]
 fields = [{ name = "version", type = "string" }, { name = "mode", type = "string" }, { name = "topics", type = "json" }]
 

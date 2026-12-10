@@ -20,7 +20,7 @@ description = "Bring-up USB network: Gaia's configfs NCM gadget (pinned source),
 
 [sources.gaia]
 git = "https://github.com/Prometheus-Dynamics/Gaia-Image-Builder.git"
-ref = "5b66efb15d1c8d9dc25f185271e9c510534951cf"
+ref = "2960ca8066385ecf4644d9a475f5a79d4994f606"
 
 # Gaia's init script (run by the unit below; it is an init-style script, not a unit on its own).
 [[install]]

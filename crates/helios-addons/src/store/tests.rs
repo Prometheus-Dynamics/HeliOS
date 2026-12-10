@@ -1,0 +1,438 @@
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::package::tests::{SEED, keys, sample, scratch};
+
+#[derive(Default)]
+struct Fake {
+    active: RefCell<BTreeSet<String>>,
+    dropins: RefCell<BTreeMap<String, String>>,
+    mdns: RefCell<BTreeMap<String, Vec<String>>>,
+    listening: BTreeSet<u16>,
+    live: BTreeSet<String>,
+}
+
+impl System for Fake {
+    fn write_units(&self, units: &[UnitSpec]) -> Result<(), String> {
+        for u in units {
+            self.dropins
+                .borrow_mut()
+                .insert(u.unit.clone(), u.dropin.clone());
+        }
+        Ok(())
+    }
+    fn remove_units(&self, units: &[String]) -> Result<(), String> {
+        for u in units {
+            self.dropins.borrow_mut().remove(u);
+        }
+        Ok(())
+    }
+    fn start(&self, units: &[String]) -> Result<(), String> {
+        self.active.borrow_mut().extend(units.iter().cloned());
+        Ok(())
+    }
+    fn stop(&self, units: &[String]) -> Result<(), String> {
+        for u in units {
+            self.active.borrow_mut().remove(u);
+        }
+        Ok(())
+    }
+    fn restart(&self, units: &[String]) -> Result<(), String> {
+        self.start(units)
+    }
+    fn signal_hup(&self, _: &[String]) -> Result<(), String> {
+        Ok(())
+    }
+    fn unit_state(&self, unit: &str) -> String {
+        if self.active.borrow().contains(unit) {
+            "active"
+        } else {
+            "inactive"
+        }
+        .into()
+    }
+    fn journal(&self, units: &[String], _: u32) -> Result<String, String> {
+        Ok(units.join(","))
+    }
+    fn mdns(&self, addon: &str, aliases: &[String]) -> Result<(), String> {
+        self.mdns
+            .borrow_mut()
+            .insert(addon.into(), aliases.to_vec());
+        Ok(())
+    }
+    fn listening_ports(&self) -> BTreeSet<u16> {
+        self.listening.clone()
+    }
+    fn hostname(&self) -> String {
+        "raze-test".into()
+    }
+    fn cameras(&self) -> Vec<String> {
+        vec!["cam0".into(), "cam1".into()]
+    }
+    fn account_ids(&self, _: &str, _: &str) -> Option<(u32, u32)> {
+        None
+    }
+    fn chown(&self, _: &Path, _: u32, _: u32) -> Result<(), String> {
+        Ok(())
+    }
+    fn resource_live(&self, r: &str) -> bool {
+        self.live.contains(r)
+    }
+}
+
+fn facts(board_api: &str) -> BoardFacts {
+    toml::from_str(&format!(
+        "family = \"raze\"\n[interfaces]\nboard-api = \"{board_api}\"\naddon-format = \"1.0\"\naddon-page = \"1.0\"\n\
+         [accounts]\npool = [\"helios-addon-1\", \"helios-addon-2\"]\ngroup = \"helios-addons\"\n\
+         [reserved]\nports = [5800, 5810]\nnt-tables = [\"helios\"]\n"
+    ))
+    .unwrap()
+}
+
+fn store(dir: &Path, sys: Fake) -> Store<Fake> {
+    Store {
+        root: dir.join("addons"),
+        run_dir: dir.join("run"),
+        keys: keys(),
+        facts: facts("1.2"),
+        arch: "aarch64".into(),
+        sys,
+    }
+}
+
+fn stage(s: &Store<Fake>, pkg: &Path) -> String {
+    let sha = crate::package::hex(&crate::package::hash_file(pkg).unwrap());
+    let inc = s.root.join(".incoming");
+    fs::create_dir_all(&inc).unwrap();
+    fs::copy(pkg, inc.join(format!("{sha}.addon"))).unwrap();
+    sha
+}
+
+fn install(s: &Store<Fake>, pkg: &Path) -> Result<Value, String> {
+    let sha = stage(s, pkg);
+    s.call("addon.install", &json!({"sha256": sha}))
+}
+
+#[test]
+fn install_runs_with_claims_config_and_units() {
+    let d = scratch("store-install");
+    let s = store(&d, Fake::default());
+    let r = install(&s, &sample(&d, "0.1.0")).unwrap();
+    assert_eq!(r["state"], "running", "{r}");
+    let item = &s.call("addon.list", &json!({})).unwrap()[0];
+    assert_eq!(item["account"], "helios-addon-1");
+    assert_eq!(item["page"], "described");
+    assert!(item["page_sha256"].is_string());
+    let claims: BTreeMap<String, Value> = item["claims"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["name"].as_str().unwrap().to_owned(), c["value"].clone()))
+        .collect();
+    assert_eq!(claims["table@cam0"], "limelight-cam0");
+    assert_eq!(claims["table@cam1"], "limelight-cam1");
+    assert_eq!(claims["default-table"], "limelight");
+    let unit = "helios-addon@robot-keys_main.service";
+    let dropin = s.sys.dropins.borrow()[unit].clone();
+    assert!(dropin.contains("User=helios-addon-1"), "{dropin}");
+    assert!(dropin.contains("SupplementaryGroups=orion"));
+    assert!(dropin.contains("robot-keys/current/bin/robot-keys\" \"--config\""));
+    assert!(dropin.contains("HELIOS_CLAIM_TABLE_CAM0=limelight-cam0"));
+    assert!(!dropin.contains("AF_INET"), "no network: {dropin}");
+    let config = fs::read_to_string(d.join("run/robot-keys/config.toml")).unwrap();
+    assert!(
+        config.contains("default-table = \"limelight\"") && config.contains("json_default = false"),
+        "{config}"
+    );
+    // The tree is in place and checks.
+    assert_eq!(
+        s.call("addon.verify", &json!({"name": "robot-keys"}))
+            .unwrap()["ok"],
+        true
+    );
+    let desc = s
+        .call("addon.describe", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert_eq!(desc["page_kind"], "described");
+    assert!(desc["calls"].as_array().unwrap().len() >= 8);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn update_rollback_older_and_state_survive() {
+    let d = scratch("store-update");
+    let s = store(&d, Fake::default());
+    install(&s, &sample(&d, "0.1.0")).unwrap();
+    fs::write(d.join("addons/robot-keys/state/kept"), b"slot table").unwrap();
+    s.call(
+        "addon.settings.set",
+        &json!({"name": "robot-keys", "values": {"boot_slot": 3}}),
+    )
+    .unwrap();
+    let r = install(&s, &sample(&d, "0.2.0")).unwrap();
+    assert_eq!(
+        (r["version"].as_str(), r["previous"].as_str()),
+        (Some("0.2.0"), Some("0.1.0"))
+    );
+    assert_eq!(
+        fs::read(d.join("addons/robot-keys/state/kept")).unwrap(),
+        b"slot table"
+    );
+    let st = s
+        .call("addon.settings.get", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert!(
+        st["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["declared"]["key"] == "boot_slot" && x["value"] == 3)
+    );
+    // Older over newer is refused; rollback is the way.
+    assert_eq!(
+        install(&s, &sample(&d, "0.1.0")).unwrap_err(),
+        "0.1.0 is older than the installed 0.2.0; use rollback"
+    );
+    let r = s
+        .call("addon.rollback", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert_eq!(
+        (
+            r["version"].as_str(),
+            r["previous"].as_str(),
+            r["state"].as_str()
+        ),
+        (Some("0.1.0"), Some("0.2.0"), Some("running"))
+    );
+    // A third version drops the oldest kept one.
+    install(&s, &sample(&d, "0.3.0")).unwrap();
+    assert!(
+        !d.join("addons/robot-keys/0.2.0").exists() || !d.join("addons/robot-keys/0.1.0").exists()
+    );
+    assert_eq!(
+        s.call("addon.list", &json!({})).unwrap()[0]["previous"],
+        "0.1.0"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn tampered_package_changes_nothing() {
+    let d = scratch("store-tamper");
+    let s = store(&d, Fake::default());
+    install(&s, &sample(&d, "0.1.0")).unwrap();
+    let p = sample(&d, "0.2.0");
+    let mut b = fs::read(&p).unwrap();
+    let i = b.windows(12).position(|w| w == b"robot-keys\"\n").unwrap();
+    b[i] = b'R';
+    fs::write(&p, &b).unwrap();
+    assert!(install(&s, &p).is_err());
+    let item = &s.call("addon.list", &json!({})).unwrap()[0];
+    assert_eq!(
+        (item["version"].as_str(), item["state"].as_str()),
+        (Some("0.1.0"), Some("running"))
+    );
+    assert!(!d.join("addons/robot-keys/0.2.0").exists());
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn disable_enable_remove() {
+    let d = scratch("store-remove");
+    let s = store(&d, Fake::default());
+    install(&s, &sample(&d, "0.1.0")).unwrap();
+    let unit = "helios-addon@robot-keys_main.service";
+    assert_eq!(
+        s.call("addon.disable", &json!({"name": "robot-keys"}))
+            .unwrap()["state"],
+        "stopped"
+    );
+    assert!(!s.sys.active.borrow().contains(unit) && !s.sys.dropins.borrow().contains_key(unit));
+    // Disabled stays disabled across a boot.
+    assert!(s.boot().is_empty());
+    assert_eq!(
+        s.call("addon.enable", &json!({"name": "robot-keys"}))
+            .unwrap()["state"],
+        "running"
+    );
+    s.call("addon.remove", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert!(
+        s.call("addon.list", &json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        d.join("addons/robot-keys/state").is_dir() && !d.join("addons/robot-keys/current").exists()
+    );
+    // Reinstalled, it gets its state back and the account is free again.
+    install(&s, &sample(&d, "0.1.0")).unwrap();
+    assert_eq!(
+        s.call("addon.list", &json!({})).unwrap()[0]["account"],
+        "helios-addon-1"
+    );
+    s.call(
+        "addon.remove",
+        &json!({"name": "robot-keys", "keep_state": false}),
+    )
+    .unwrap();
+    assert!(!d.join("addons/robot-keys").exists());
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn interface_major_bump_is_needs_update_naming_it() {
+    let d = scratch("store-iface");
+    let mut s = store(&d, Fake::default());
+    install(&s, &sample(&d, "0.1.0")).unwrap();
+    // A minor release: untouched.
+    s.facts = facts("1.7");
+    assert_eq!(s.boot(), vec!["robot-keys: started"]);
+    // A major release of an interface it names.
+    s.facts = facts("2.0");
+    assert_eq!(
+        s.boot(),
+        vec!["robot-keys: not started: needs board-api ^1.2; this board has 2.0"]
+    );
+    let item = &s.call("addon.list", &json!({})).unwrap()[0];
+    assert_eq!(item["state"], "needs_update");
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// A second add-on with an exact claim another holds installs unmet, and the user moves it.
+#[test]
+fn exact_claim_held_installs_unmet_then_taken() {
+    let d = scratch("store-claims");
+    let s = store(&d, Fake::default());
+    install(&s, &sample(&d, "0.1.0")).unwrap();
+    // A second add-on, built from the same tree under another name, wants `limelight` exactly too.
+    let tree = d.join("tree-0.1.0");
+    let man = include_str!("../../testdata/robot-keys/addon.toml")
+        .replace("name = \"robot-keys\"", "name = \"other-keys\"");
+    let pkg = crate::package::build(
+        "other-keys",
+        "0.1.0",
+        &[
+            ("addon.toml", man.into_bytes()),
+            (
+                "page.toml",
+                include_bytes!("../../testdata/robot-keys/page.toml").to_vec(),
+            ),
+        ],
+        &tree,
+        &SEED,
+    )
+    .unwrap();
+    let p = d.join("other.addon");
+    fs::write(&p, pkg).unwrap();
+    let r = install(&s, &p).unwrap();
+    assert_eq!(r["state"], "running", "the claim is optional: {r}");
+    let claims = s
+        .call("addon.claims.get", &json!({"name": "other-keys"}))
+        .unwrap();
+    let dt = claims["claims"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "default-table")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (dt["met"].as_bool(), dt["holder"].as_str()),
+        (Some(false), Some("robot-keys"))
+    );
+    // Flexible per-camera tables moved aside.
+    let t0 = claims["claims"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "table@cam0")
+        .unwrap()
+        .clone();
+    assert_eq!(t0["value"], "limelight-cam0-2");
+    // Not without `take`; with it, the holder's claim becomes unmet and stays so.
+    assert!(
+        s.call(
+            "addon.claims.set",
+            &json!({"name": "other-keys", "claim": "default-table"})
+        )
+        .unwrap_err()
+        .contains("held by robot-keys")
+    );
+    s.call(
+        "addon.claims.set",
+        &json!({"name": "other-keys", "claim": "default-table", "take": true}),
+    )
+    .unwrap();
+    let theirs = s
+        .call("addon.claims.get", &json!({"name": "robot-keys"}))
+        .unwrap();
+    let dt = theirs["claims"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "default-table")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (dt["met"].as_bool(), dt["holder"].as_str()),
+        (Some(false), Some("other-keys"))
+    );
+    s.boot();
+    let theirs = s
+        .call("addon.claims.get", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert!(
+        theirs["claims"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "default-table" && c["met"] == false)
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn upload_in_chunks() {
+    let d = scratch("store-upload");
+    let s = store(&d, Fake::default());
+    let p = sample(&d, "0.1.0");
+    let bytes = fs::read(&p).unwrap();
+    let sha = crate::package::hex(&crate::package::sha256(&bytes));
+    let mut off = 0;
+    for ch in bytes.chunks(40 << 10) {
+        let r = s.call("addon.upload", &json!({"sha256": sha, "offset": off, "total": bytes.len(), "data_base64": crate::b64::encode(ch)})).unwrap();
+        off += ch.len();
+        assert_eq!(r["next"], off);
+    }
+    assert_eq!(
+        s.call("addon.install", &json!({"sha256": sha})).unwrap()["state"],
+        "running"
+    );
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn live_resource_name_refused() {
+    let d = scratch("store-live");
+    let s = store(
+        &d,
+        Fake {
+            live: ["addon-robot-keys".to_owned()].into(),
+            ..Fake::default()
+        },
+    );
+    assert!(
+        install(&s, &sample(&d, "0.1.0"))
+            .unwrap_err()
+            .starts_with("the name robot-keys cannot be used")
+    );
+    let _ = fs::remove_dir_all(&d);
+}

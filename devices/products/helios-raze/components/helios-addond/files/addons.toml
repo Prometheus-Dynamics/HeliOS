@@ -1,0 +1,26 @@
+# The board's add-on facts (docs/addons.md sections 3 and 8), read by helios-addond. An interface is listed only
+# when its owner has declared its version; an add-on that needs one not listed installs as needs_update.
+family = "raze"
+
+[interfaces]
+board-api = "1.1"
+addon-format = "1.0"
+addon-page = "1.0"
+base-libs = "1.0"
+
+[accounts]
+pool = [
+  "helios-addon-1", "helios-addon-2", "helios-addon-3", "helios-addon-4",
+  "helios-addon-5", "helios-addon-6", "helios-addon-7", "helios-addon-8",
+  "helios-addon-9", "helios-addon-10", "helios-addon-11", "helios-addon-12",
+  "helios-addon-13", "helios-addon-14", "helios-addon-15", "helios-addon-16",
+]
+group = "helios-addons"
+
+# HeliOS's own resources, never given to an add-on (claims of them install unmet).
+[reserved]
+# helios-api, NetworkTables (NT4 and NT3), Orion, mDNS, SSH.
+ports = [22, 1735, 5353, 5800, 5810, 9200]
+mdns = []
+nt-tables = ["/CameraPublisher", "/helios"]
+hardware = []

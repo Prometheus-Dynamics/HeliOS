@@ -1,0 +1,35 @@
+# The board proof's add-on (docs/addons.md, Step B): one shell process that marks itself alive in its state and
+# records what HeliOS gave it. Two versions (0.1.0, 0.2.0) for update and rollback; never shipped.
+[addon]
+format = "helios-addon"
+name = "proof"
+title = "Add-on proof"
+version = "0.1.0"
+arch = "aarch64"
+boards = ["raze"]
+summary = "Proves install, update, rollback, disable, remove and slot switches on a board"
+
+[requires]
+board-api = "^1.1"
+addon-format = "^1.0"
+
+[[run]]
+instance = "main"
+exec = "bin/proof"
+args = ["${STATE}", "${VERSION}"]
+memory_max = "8M"
+
+[[claim]]
+name = "web"
+kind = "port"
+prefer = 5821
+purpose = "nothing listens: the proof reads the assignment only"
+
+[[setting]]
+key = "note"
+type = "string"
+default = "hello"
+label = "A note the proof writes to its state"
+
+[page]
+kind = "none"

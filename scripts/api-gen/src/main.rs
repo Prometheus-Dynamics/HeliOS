@@ -26,6 +26,8 @@ const OUTPUTS: [&str; 2] = [
 #[serde(deny_unknown_fields)]
 struct Description {
     version: u32,
+    /// The board API's interface version, `major.minor` (docs/addons.md section 3).
+    interface: String,
     modules: Vec<String>,
     call: Vec<Call>,
     topic: Vec<Topic>,
@@ -187,6 +189,179 @@ fn check(d: &Description) -> Result<(), Vec<String>> {
     }
 }
 
+/// `major.minor` of an interface version.
+fn interface_version(s: &str) -> Result<(u32, u32), String> {
+    let (a, b) = s
+        .split_once('.')
+        .ok_or_else(|| format!("interface `{s}` is not major.minor"))?;
+    Ok((
+        a.parse()
+            .map_err(|_| format!("interface `{s}` is not major.minor"))?,
+        b.parse()
+            .map_err(|_| format!("interface `{s}` is not major.minor"))?,
+    ))
+}
+
+/// What `new` breaks of `old`: a call, argument, topic, shape or field removed or retyped, an argument made
+/// required, a call moved to another module, a new argument without a default, a new shape field that is not
+/// optional. Summaries may change.
+fn breaks(old: &Description, new: &Description) -> Vec<String> {
+    let mut out = Vec::new();
+    for oc in &old.call {
+        let Some(nc) = new.call.iter().find(|c| c.name == oc.name) else {
+            out.push(format!("call `{}` was removed", oc.name));
+            continue;
+        };
+        if nc.module != oc.module || nc.ok != oc.ok {
+            out.push(format!("call `{}`: module or answer type changed", oc.name));
+        }
+        for oa in &oc.args {
+            match nc.args.iter().find(|a| a.name == oa.name) {
+                None => out.push(format!(
+                    "call `{}`: argument `{}` was removed",
+                    oc.name, oa.name
+                )),
+                Some(na) if na.ty != oa.ty => out.push(format!(
+                    "call `{}`: argument `{}` changed type",
+                    oc.name, oa.name
+                )),
+                Some(na) if oa.default.is_some() && na.default.is_none() => out.push(format!(
+                    "call `{}`: argument `{}` became required",
+                    oc.name, oa.name
+                )),
+                Some(_) => {}
+            }
+        }
+        for na in &nc.args {
+            if na.default.is_none() && !oc.args.iter().any(|a| a.name == na.name) {
+                out.push(format!(
+                    "call `{}`: new argument `{}` is required",
+                    oc.name, na.name
+                ));
+            }
+        }
+    }
+    for ot in &old.topic {
+        match new.topic.iter().find(|t| t.name == ot.name) {
+            None => out.push(format!("topic `{}` was removed", ot.name)),
+            Some(nt) if nt.data != ot.data || nt.module != ot.module => {
+                out.push(format!("topic `{}` changed", ot.name))
+            }
+            Some(_) => {}
+        }
+    }
+    for (name, os) in &old.shape {
+        let Some(ns) = new.shape.get(name) else {
+            out.push(format!("shape `{name}` was removed"));
+            continue;
+        };
+        for of in &os.fields {
+            match ns.fields.iter().find(|f| f.name == of.name) {
+                None => out.push(format!("shape `{name}`: field `{}` was removed", of.name)),
+                Some(nf) if nf.ty != of.ty => {
+                    out.push(format!("shape `{name}`: field `{}` changed type", of.name))
+                }
+                Some(_) => {}
+            }
+        }
+        for nf in &ns.fields {
+            if !nf.ty.starts_with('?') && !os.fields.iter().any(|f| f.name == nf.name) {
+                out.push(format!(
+                    "shape `{name}`: new field `{}` is not optional",
+                    nf.name
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Whether `new` adds anything to `old` (a call, argument, topic, shape or field).
+fn adds(old: &Description, new: &Description) -> bool {
+    !breaks(new, old).is_empty()
+}
+
+/// A released description and its interface version.
+type Snapshot = ((u32, u32), Description);
+
+/// The released snapshots (`api/released/board-api-<major>.<minor>.toml`), oldest first.
+fn snapshots(root: &Path) -> Result<Vec<Snapshot>, String> {
+    let dir = root.join("api/released");
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let p = e.map_err(|e| e.to_string())?.path();
+        let Some(v) = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_prefix("board-api-"))
+            .and_then(|n| n.strip_suffix(".toml"))
+        else {
+            continue;
+        };
+        let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let d: Description = toml::from_str(&text).map_err(|e| format!("{}: {e}", p.display()))?;
+        let version = interface_version(v)?;
+        if interface_version(&d.interface)? != version {
+            return Err(format!("{}: says interface {}", p.display(), d.interface));
+        }
+        out.push((version, d));
+    }
+    out.sort_by_key(|(v, _)| *v);
+    Ok(out)
+}
+
+/// The promise of docs/addons.md section 3.2, held: the description equals its own version's snapshot, and each
+/// snapshot only adds to the one before it within a major version.
+fn check_compat(current: &Description, snaps: &[Snapshot]) -> Result<(), Vec<String>> {
+    let mut faults = Vec::new();
+    let version = match interface_version(&current.interface) {
+        Ok(v) => v,
+        Err(e) => return Err(vec![e]),
+    };
+    match snaps.iter().find(|(v, _)| *v == version) {
+        None => faults.push(format!(
+            "no api/released/board-api-{}.toml: a new interface version ships with its snapshot (a copy of this file)",
+            current.interface
+        )),
+        Some((_, snap)) => {
+            let mut diff = breaks(snap, current);
+            if adds(snap, current) {
+                diff.push("calls, arguments, topics or fields were added".into());
+            }
+            for d in diff {
+                faults.push(format!(
+                    "{d} without a new interface version (this file differs from the {} snapshot): a minor bump adds, a major bump breaks",
+                    current.interface
+                ));
+            }
+        }
+    }
+    if let Some(((maj, min), _)) = snaps.last()
+        && (*maj, *min) > version
+    {
+        faults.push(format!(
+            "interface {} is older than the newest snapshot {maj}.{min}",
+            current.interface
+        ));
+    }
+    for pair in snaps.windows(2) {
+        let ((a, old), (b, new)) = (&pair[0], &pair[1]);
+        if a.0 == b.0 {
+            for d in breaks(old, new) {
+                faults.push(format!(
+                    "{}.{} -> {}.{}: {d}, which only a major version may do",
+                    a.0, a.1, b.0, b.1
+                ));
+            }
+        }
+    }
+    if faults.is_empty() {
+        Ok(())
+    } else {
+        Err(faults)
+    }
+}
+
 /// `core` -> `Core`, `pipeline_list` -> `PipelineList`.
 fn camel(name: &str) -> String {
     name.split(['_', '-', '.'])
@@ -218,6 +393,11 @@ fn generate(d: &Description) -> String {
     let _ = writeln!(w, "#![allow(dead_code)]\n");
     let _ = writeln!(w, "/// The description's format version.");
     let _ = writeln!(w, "pub const API_VERSION: u32 = {};\n", d.version);
+    let _ = writeln!(
+        w,
+        "/// The board API's interface version (`major.minor`), as add-ons name it."
+    );
+    let _ = writeln!(w, "pub const INTERFACE: &str = {:?};\n", d.interface);
     let _ = writeln!(w, "/// What a board must have to serve a call or a topic.");
     let _ = writeln!(w, "#[derive(Clone, Copy, Debug, PartialEq, Eq)]");
     let _ = writeln!(w, "pub enum Module {{");
@@ -389,6 +569,8 @@ fn run(check_only: bool) -> Result<(), String> {
     let description: Description =
         toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     check(&description).map_err(|faults| format!("{DESCRIPTION}:\n  {}", faults.join("\n  ")))?;
+    check_compat(&description, &snapshots(&root)?)
+        .map_err(|faults| format!("{DESCRIPTION}, as an interface:\n  {}", faults.join("\n  ")))?;
     let generated = rustfmt(&generate(&description))?;
     let mut stale = Vec::new();
     for out in OUTPUTS {
@@ -461,6 +643,83 @@ mod tests {
         assert!(check_default("bool", "yes").is_err());
         assert!(check_default("[string]", "[]").is_ok());
         assert!(check_default("f64", "0.1651").is_ok());
+    }
+
+    fn desc(extra: &str) -> Description {
+        toml::from_str(&format!(
+            "version = 1\ninterface = \"1.0\"\nmodules = [\"core\"]\n\
+             [[call]]\nname = \"a\"\nmodule = \"core\"\nsummary = \"\"\nargs = [{{ name = \"x\", type = \"u32\", default = \"0\" }}]\nok = \"null\"\n\
+             [[topic]]\nname = \"t\"\nmodule = \"core\"\ndata = \"json\"\n[shape.s]\nfields = [{{ name = \"f\", type = \"u8\" }}]\n{extra}"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn compat_minor_adds_major_breaks() {
+        let old = desc("");
+        let added = desc(
+            "[[call]]\nname = \"b\"\nmodule = \"core\"\nsummary = \"\"\nargs = []\nok = \"null\"\n",
+        );
+        assert!(breaks(&old, &added).is_empty() && adds(&old, &added));
+        // A required argument made of an optional one, a field retyped, a call removed.
+        let mut worse = desc("");
+        worse.call[0].args[0].default = None;
+        assert_eq!(
+            breaks(&old, &worse),
+            vec!["call `a`: argument `x` became required"]
+        );
+        worse = desc("");
+        worse.shape.get_mut("s").unwrap().fields[0].ty = "u32".into();
+        assert_eq!(
+            breaks(&old, &worse),
+            vec!["shape `s`: field `f` changed type"]
+        );
+        worse = desc("");
+        worse.call.clear();
+        assert_eq!(breaks(&old, &worse), vec!["call `a` was removed"]);
+    }
+
+    #[test]
+    fn compat_against_snapshots() {
+        let v10 = desc("");
+        let mut v11 = desc(
+            "[[call]]\nname = \"b\"\nmodule = \"core\"\nsummary = \"\"\nargs = []\nok = \"null\"\n",
+        );
+        v11.interface = "1.1".into();
+        let snaps = vec![
+            ((1, 0), desc("")),
+            (
+                (1, 1),
+                desc(
+                    "[[call]]\nname = \"b\"\nmodule = \"core\"\nsummary = \"\"\nargs = []\nok = \"null\"\n",
+                ),
+            ),
+        ];
+        assert!(check_compat(&v11, &snaps).is_ok());
+        // Changed without a bump: the 1.1 file gains a call but still says 1.1.
+        let mut grown = desc(
+            "[[call]]\nname = \"b\"\nmodule = \"core\"\nsummary = \"\"\nargs = []\nok = \"null\"\n[[call]]\nname = \"c\"\nmodule = \"core\"\nsummary = \"\"\nargs = []\nok = \"null\"\n",
+        );
+        grown.interface = "1.1".into();
+        assert!(
+            check_compat(&grown, &snaps).unwrap_err()[0]
+                .contains("without a new interface version")
+        );
+        // A break inside major 1 between snapshots.
+        let bad = vec![
+            ((1, 0), v10),
+            ((1, 1), {
+                let mut d = desc("");
+                d.call.clear();
+                d
+            }),
+        ];
+        assert!(
+            check_compat(&desc(""), &bad)
+                .unwrap_err()
+                .iter()
+                .any(|f| f.contains("which only a major version may do"))
+        );
     }
 
     #[test]

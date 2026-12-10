@@ -507,6 +507,11 @@ enum WorkerCmd {
         name: Option<String>,
         reply: mpsc::Sender<Result<Value, String>>,
     },
+    /// The names of the Orion resources live on the board under `prefix`.
+    Resources {
+        prefix: String,
+        reply: mpsc::Sender<Result<Vec<String>, String>>,
+    },
     RefreshNow,
 }
 
@@ -948,6 +953,38 @@ impl Bridge {
         }
     }
 
+    /// An `addon.*` call, through helios-addond. An install is told which `addon-*` resources are already live,
+    /// so a new add-on cannot take a name a program on the board offers; a change republishes `addons`.
+    fn addon_call(
+        &self,
+        target_id: Option<&str>,
+        name: &str,
+        args: &Value,
+    ) -> Result<Value, String> {
+        let mut args = args.clone();
+        if name == "addon.install" {
+            let (tx, rx) = mpsc::channel();
+            self.sender_for(target_id)
+                .send(WorkerCmd::Resources {
+                    prefix: "addon-".into(),
+                    reply: tx,
+                })
+                .map_err(|_| "Orion bridge worker is not running".to_owned())?;
+            let live = rx
+                .recv_timeout(Duration::from_secs(6))
+                .map_err(|_| "timed out listing the board's resources".to_owned())??;
+            args["live_resources"] = json!(live);
+        }
+        let sock = crate::addons::socket();
+        let out = crate::addons::call(&sock, name, &args)?;
+        if crate::addons::changes(name)
+            && let Ok(list) = crate::addons::call(&sock, "addon.list", &json!({}))
+        {
+            self.publish("addons", list);
+        }
+        Ok(out)
+    }
+
     fn publish(&self, topic: &str, data: Value) {
         {
             let mut map = self.topics.lock().unwrap_or_else(|e| e.into_inner());
@@ -1184,6 +1221,7 @@ impl Bridge {
             }
             "controller.status" => Ok(self.build_controller_status(target_id)),
             name if name.starts_with("board.pipeline.") => self.pipelines.handle_call(name, &args),
+            name if name.starts_with("addon.") => self.addon_call(target_id, name, &args),
             "calibration.save" | "calibration.put" | "camera.mount.set" => {
                 let saved = match name {
                     "calibration.save" => self.calibration.save(&args)?,
@@ -2066,6 +2104,13 @@ fn run_orion_worker(
                         let _ = reply.send(res);
                         force_full = true;
                     }
+                    WorkerCmd::Resources { prefix, reply } => {
+                        let res = orion
+                            .resources(&prefix)
+                            .map(|list| list.iter().map(|r| r.name.clone()).collect())
+                            .map_err(|e| e.to_string());
+                        let _ = reply.send(res);
+                    }
                     WorkerCmd::Nt4Get { reply } => {
                         let res = handle_nt4_get(&orion);
                         let _ = reply.send(res);
@@ -2205,6 +2250,9 @@ fn drain_cmds_disconnected(rx: &mpsc::Receiver<WorkerCmd>) {
             | WorkerCmd::Locate { reply }
             | WorkerCmd::PowerSwitchSet { reply, .. }
             | WorkerCmd::SlotCall { reply, .. } => {
+                let _ = reply.send(Err(msg));
+            }
+            WorkerCmd::Resources { reply, .. } => {
                 let _ = reply.send(Err(msg));
             }
             WorkerCmd::RefreshNow => {}
@@ -4708,8 +4756,18 @@ mod tests {
         let here = include_str!("orion_bridge.rs");
         let pipelines = include_str!("pipeline_bridge.rs");
         let calibration = include_str!("calibration.rs");
+        let addons = include_str!("../../helios-addons/src/store.rs");
         for call in api::CALLS {
             let quoted = format!("\"{}\"", call.name);
+            if call.name.starts_with("addon.") {
+                // Forwarded whole to helios-addond, whose store answers each by name.
+                assert!(
+                    addons.contains(&quoted),
+                    "`{}` is in api/board.toml but helios-addond does not serve it",
+                    call.name
+                );
+                continue;
+            }
             let source = if call.name.starts_with("board.pipeline.") {
                 pipelines
             } else if call.name.starts_with("calibration.")

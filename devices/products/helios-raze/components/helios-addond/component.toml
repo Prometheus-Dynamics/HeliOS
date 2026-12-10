@@ -1,0 +1,144 @@
+# Add-ons (docs/addons.md): helios-addond, the root helper that installs and runs them, the template every add-on
+# process runs under, the account pool add-ons are given, and the board's add-on facts. Built from crates/ of this
+# checkout like helios-api (scripts/check-devices.sh --write-locks after a change). No add-on is in the image.
+version = 1
+name = "helios-addond"
+description = "HeliOS add-on helper (helios-addond), the helios-addon@ template, the add-on account pool and facts"
+
+[sources.src]
+path = "../../../../../crates"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "helios-addons"
+profile = "release"
+
+[[install]]
+from = "bin/helios-addond"
+to = "/usr/bin/helios-addond"
+mode = "0755"
+
+[[install]]
+from = { file = "files/helios-addond.service" }
+to = "/usr/lib/systemd/system/helios-addond.service"
+mode = "0644"
+
+[[install]]
+from = { file = "files/helios-addon@.service" }
+to = "/usr/lib/systemd/system/helios-addon@.service"
+mode = "0644"
+
+[[install]]
+from = { file = "files/helios-addons.target" }
+to = "/usr/lib/systemd/system/helios-addons.target"
+mode = "0644"
+
+[[install]]
+from = { file = "files/addons.toml" }
+to = "/usr/share/helios/addons.toml"
+mode = "0644"
+
+[[install]]
+from = { file = "files/00-helios-addons.conf" }
+to = "/usr/lib/tmpfiles.d/00-helios-addons.conf"
+mode = "0644"
+
+# The add-ons' group, and the pool of accounts helios-addond gives out, one per installed add-on (section 8).
+[[groups]]
+name = "helios-addons"
+gid = 959
+
+[[users]]
+name = "helios-addon-1"
+uid = 960
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-2"
+uid = 961
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-3"
+uid = 962
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-4"
+uid = 963
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-5"
+uid = 964
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-6"
+uid = 965
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-7"
+uid = 966
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-8"
+uid = 967
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-9"
+uid = 968
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-10"
+uid = 969
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-11"
+uid = 970
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-12"
+uid = 971
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-13"
+uid = 972
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-14"
+uid = 973
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-15"
+uid = 974
+group = "helios-addons"
+
+[[users]]
+name = "helios-addon-16"
+uid = 975
+group = "helios-addons"
+
+[[services]]
+unit = "helios-addond.service"
+enable = true

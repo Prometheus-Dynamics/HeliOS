@@ -6,6 +6,9 @@
 /// The description's format version.
 pub const API_VERSION: u32 = 1;
 
+/// The board API's interface version (`major.minor`), as add-ons name it.
+pub const INTERFACE: &str = "1.1";
+
 /// What a board must have to serve a call or a topic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Module {
@@ -20,6 +23,7 @@ pub enum Module {
     Slots,
     Hardware,
     Imu,
+    Addons,
 }
 
 impl Module {
@@ -36,6 +40,7 @@ impl Module {
         Module::Slots,
         Module::Hardware,
         Module::Imu,
+        Module::Addons,
     ];
 
     /// The module's name, as `/v1/info` and `board.toml` spell it.
@@ -52,6 +57,7 @@ impl Module {
             Module::Slots => "slots",
             Module::Hardware => "hardware",
             Module::Imu => "imu",
+            Module::Addons => "addons",
         }
     }
 }
@@ -1396,6 +1402,246 @@ pub const CALLS: &[Call] = &[
         ],
         ok: "imu_calibration",
     },
+    Call {
+        name: "addon.list",
+        module: Module::Addons,
+        summary: "Every installed add-on: name, title, version, previous, state (running, starting, stopped, failed, needs_update) and why, page (described, web, none), url, page_sha256, interfaces met, claims assigned, content, account, sizes, warnings",
+        args: &[],
+        ok: "json",
+    },
+    Call {
+        name: "addon.keys",
+        module: Module::Addons,
+        summary: "The keys this board trusts for add-ons (the slot key list): {keys: [{id, public_key, owner}]}, so a package is checked before it is sent",
+        args: &[],
+        ok: "json",
+    },
+    Call {
+        name: "addon.upload",
+        module: Module::Addons,
+        summary: "One chunk (at most 48 KiB decoded) of a package, at `offset` of `total` bytes, into staging under its sha256: {next, total, done}; an offset that is not `next` answers `next` without writing",
+        args: &[
+            Arg {
+                name: "sha256",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "offset",
+                ty: "u64",
+                default: Some("0"),
+            },
+            Arg {
+                name: "total",
+                ty: "u64",
+                default: None,
+            },
+            Arg {
+                name: "data_base64",
+                ty: "string",
+                default: None,
+            },
+        ],
+        ok: "json",
+    },
+    Call {
+        name: "addon.install",
+        module: Module::Addons,
+        summary: "Checks the uploaded package whole (signature, hashes, manifest, interfaces) and installs it, keeping the add-on's state, settings and claims; a new add-on is enabled. A refusal changes nothing and says why",
+        args: &[Arg {
+            name: "sha256",
+            ty: "string",
+            default: None,
+        }],
+        ok: "json",
+    },
+    Call {
+        name: "addon.enable",
+        module: Module::Addons,
+        summary: "Starts an add-on, now and at every boot",
+        args: &[Arg {
+            name: "name",
+            ty: "string",
+            default: None,
+        }],
+        ok: "json",
+    },
+    Call {
+        name: "addon.disable",
+        module: Module::Addons,
+        summary: "Stops an add-on, now and at every boot",
+        args: &[Arg {
+            name: "name",
+            ty: "string",
+            default: None,
+        }],
+        ok: "json",
+    },
+    Call {
+        name: "addon.remove",
+        module: Module::Addons,
+        summary: "Stops and removes an add-on, its names, content and claims; its state is kept unless `keep_state` is false",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "keep_state",
+                ty: "bool",
+                default: Some("true"),
+            },
+        ],
+        ok: "json",
+    },
+    Call {
+        name: "addon.rollback",
+        module: Module::Addons,
+        summary: "Returns an add-on to its previous version (the one kept), and keeps the other as previous",
+        args: &[Arg {
+            name: "name",
+            ty: "string",
+            default: None,
+        }],
+        ok: "json",
+    },
+    Call {
+        name: "addon.verify",
+        module: Module::Addons,
+        summary: "Checks the installed tree against its signed hashes and the kept signature: {ok, bad: [path]}",
+        args: &[Arg {
+            name: "name",
+            ty: "string",
+            default: None,
+        }],
+        ok: "json",
+    },
+    Call {
+        name: "addon.logs",
+        module: Module::Addons,
+        summary: "The newest journal lines of an add-on's processes (one `instance`, or all): {text}",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "instance",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "lines",
+                ty: "u32",
+                default: Some("200"),
+            },
+        ],
+        ok: "json",
+    },
+    Call {
+        name: "addon.describe",
+        module: Module::Addons,
+        summary: "An add-on's page (page.toml as JSON), page_sha256, the calls it offers with their policy, its settings' declarations and its URL, from the installed tree, running or not",
+        args: &[Arg {
+            name: "name",
+            ty: "string",
+            default: None,
+        }],
+        ok: "json",
+    },
+    Call {
+        name: "addon.settings.get",
+        module: Module::Addons,
+        summary: "An add-on's settings: each declaration and its value",
+        args: &[Arg {
+            name: "name",
+            ty: "string",
+            default: None,
+        }],
+        ok: "json",
+    },
+    Call {
+        name: "addon.settings.set",
+        module: Module::Addons,
+        summary: "Sets settings (`values`: key to value), each checked against its declaration; one bad value refuses the whole set",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "values",
+                ty: "json",
+                default: None,
+            },
+        ],
+        ok: "json",
+    },
+    Call {
+        name: "addon.claims.get",
+        module: Module::Addons,
+        summary: "The claims of one add-on (or all): add-on, name, kind, prefer, exact, needed, value, met, holder",
+        args: &[Arg {
+            name: "name",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "json",
+    },
+    Call {
+        name: "addon.claims.set",
+        module: Module::Addons,
+        summary: "The user's choice for a claim: a new `value` (null: its preferred one), or `take` it from the add-on holding it, whose claim becomes unmet",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "claim",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "value",
+                ty: "json",
+                default: Some("null"),
+            },
+            Arg {
+                name: "take",
+                ty: "bool",
+                default: Some("false"),
+            },
+        ],
+        ok: "json",
+    },
+    Call {
+        name: "addon.nt4.set",
+        module: Module::Addons,
+        summary: "An add-on's NetworkTables rules (`publish`, `accept`, as nt4.publish and nt4.accept write them), each under a table it holds by claim",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "publish",
+                ty: "[string]",
+                default: Some("[]"),
+            },
+            Arg {
+                name: "accept",
+                ty: "[string]",
+                default: Some("[]"),
+            },
+        ],
+        ok: "json",
+    },
 ];
 
 /// Every update topic.
@@ -1434,6 +1680,11 @@ pub const TOPICS: &[Topic] = &[
         name: "imu:*",
         module: Module::Imu,
         data: "imu_batch",
+    },
+    Topic {
+        name: "addons",
+        module: Module::Addons,
+        data: "json",
     },
 ];
 

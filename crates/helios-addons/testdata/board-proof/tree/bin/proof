@@ -1,0 +1,7 @@
+#!/bin/sh
+# $1: state directory, $2: version. Writes what HeliOS gave it, then marks itself alive every 2 s.
+state=$1
+{ echo "version $2"; echo "port $HELIOS_CLAIM_WEB"; echo "config $HELIOS_CONFIG"; cat "$HELIOS_CONFIG"; } > "$state/given.$$"
+mv "$state/given.$$" "$state/given"
+echo "$2" >> "$state/runs"
+while :; do date +%s > "$state/alive"; sleep 2; done

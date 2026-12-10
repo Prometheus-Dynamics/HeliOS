@@ -1,6 +1,11 @@
 # Written by `gaia lock`. Do not edit.
 version = 1
 
+[source."base-libs.raze-base"]
+kind = "promise"
+level = "1"
+libs = "ld-linux-aarch64,libatomic,libc,libdl,libgcc_s,libm,libpthread,libstdc++"
+
 [source."coral-edgetpu-firmware.libedgetpu"]
 kind = "git"
 url = "https://github.com/google-coral/libedgetpu.git"
@@ -120,6 +125,36 @@ kind = "product"
 path = "../raze-base/product.toml"
 digest = "sha256:8fe97723d4d646042303ae881b87d2782b2a028132c5c2375f6ef71cceb27b04"
 
+[source."helios-addond.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."helios-addond.src"]
+kind = "tree"
+path = "../../../crates"
+digest = "sha256:e7df6299809740eefd1de7a40892ffd935c470edda31e901fb1154b950ab9563"
+
+[source."helios-addond.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."helios-addond.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."helios-addond.toolchain.std.aarch64-unknown-linux-musl"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-musl.tar.xz"
+digest = "sha256:af15016b12ee0e63c54c6142c4dd141a6cdbd98cba2ccecbc1e1ab22eadc7353"
+
+[source."helios-addond.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
 [source."helios-api.root"]
 kind = "image"
 reference = "docker.io/library/rust:1.99-slim"
@@ -128,7 +163,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:87bd7d44efb58a66bf008b6d99d5338dfa9a8e32d78e79a556d692a9601ab3f6"
+digest = "sha256:e7df6299809740eefd1de7a40892ffd935c470edda31e901fb1154b950ab9563"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
@@ -158,7 +193,7 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."helios-fusion-source.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:87bd7d44efb58a66bf008b6d99d5338dfa9a8e32d78e79a556d692a9601ab3f6"
+digest = "sha256:e7df6299809740eefd1de7a40892ffd935c470edda31e901fb1154b950ab9563"
 
 [source."helios-fusion-source.toolchain.cargo"]
 kind = "download"

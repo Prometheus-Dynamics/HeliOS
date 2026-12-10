@@ -1,0 +1,72 @@
+[addon]
+format = "helios-addon"
+name = "robot-keys"
+title = "Robot-library keys"
+version = "0.1.0"
+arch = "aarch64"
+boards = ["raze"]
+summary = "Robot code written for Limelight's library works with this board's cameras"
+
+[requires]
+board-api = "^1.2"
+addon-format = "^1.0"
+addon-page = "^1.0"
+
+[account]
+groups = ["orion"]
+
+[[run]]
+instance = "main"
+exec = "bin/robot-keys"
+args = ["--config", "${CONFIG}", "--state", "${STATE}"]
+reload = "watch"
+memory_max = "32M"
+network = false
+
+[[claim]]
+name = "table"
+kind = "nt-table"
+per = "camera"
+prefer = "limelight-${camera}"
+exact = false
+needed = true
+purpose = "the table robot code reads this camera under"
+
+[[claim]]
+name = "default-table"
+kind = "nt-table"
+prefer = "limelight"
+exact = true
+needed = false
+purpose = "the table robot code reaches with an empty name; given to the first camera"
+
+[[setting]]
+key = "json_default"
+type = "bool"
+default = false
+label = "Send the json dump for new slots"
+help = "Costs a few kB per frame. Robot code reads it only through getLatestResults."
+
+[[setting]]
+key = "autofill"
+type = "bool"
+default = true
+label = "Put new pipelines in the lowest free slot"
+
+[[setting]]
+key = "boot_slot"
+type = "int"
+default = 0
+min = 0
+max = 9
+label = "Slot that runs at start"
+
+[page]
+kind = "described"
+
+[policy]
+write = ["local", "operator"]
+destructive = ["local", "operator"]
+
+[nt4]
+fragment = true

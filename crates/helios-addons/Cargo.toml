@@ -1,0 +1,24 @@
+[package]
+name = "helios-addons"
+description = "HeliOS add-ons (docs/addons.md): the format, the package check, and helios-addond, the root helper that installs and runs them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "helios-addond"
+path = "src/bin/helios-addond.rs"
+
+# Builds a package as Gaia's signed-archive node does, for tests and the bench (Gaia builds shipped ones).
+[[bin]]
+name = "helios-addon-pack"
+path = "src/bin/helios-addon-pack.rs"
+
+[dependencies]
+ed25519-dalek = "3"
+ruzstd = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+toml = "1.2"

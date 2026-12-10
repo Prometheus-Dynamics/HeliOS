@@ -1,3 +1,4 @@
+mod addons;
 mod api;
 #[cfg(test)]
 mod api_check;

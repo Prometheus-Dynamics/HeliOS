@@ -107,7 +107,7 @@ Each has a version `major.minor`. The board lists them in `/usr/share/helios/int
 | `addon-format` | this page: the package, the manifest, the claims, the delivery of settings |
 | `addon-page` | the page description (section 7) |
 | `styx-ipc` | the Styx frame socket protocol, for add-ons that read camera sockets |
-| `base-libs` | the libraries the image promises to add-ons that link the root's: `libc`, `libm`, `libstdc++`, `libatomic`, `libz` (the list is in `interfaces.toml`). A static program declares none. |
+| `base-libs` | the libraries the image promises to add-ons that link the root's. Version 1.0: glibc's `libc`, `libm`, `libpthread`, `libdl` and the loader (`ld-linux-aarch64.so.1`), and the toolchain's `libgcc_s`, `libstdc++`, `libatomic`. Nothing else (no `libz`): an add-on carries any other library in its tree. The promise is the product's `[images.base_libs]` key (`level`, `libs`), which Gaia keeps in the image's strip step and records in the lock as `base-libs.<image>`; a library leaves only with a new `level`. A static program declares none. |
 | `orion` | the Orion session protocol an add-on's own process speaks, when it has one |
 
 ### 3.2 The promise
@@ -115,9 +115,11 @@ Each has a version `major.minor`. The board lists them in `/usr/share/helios/int
 - **A minor version only adds.** A new call, a new optional argument, a new result field, a new topic, a new part, a
   new library in `base-libs`. Nothing is removed, renamed, retyped or made required, and no meaning changes.
 - **A major version may break**, and says what in the release notes.
-- **HeliOS's gate holds HeliOS to it.** It fails when an interface changes incompatibly without a major bump: the
-  current `api/board.toml` is compared with the one at the interface's last version (a call or field removed or
-  retyped, an argument made required), and the robot-keys add-on as built at the previous release is installed and run
+- **HeliOS's gate holds HeliOS to it.** It fails when an interface changes incompatibly without a major bump.
+  `api/board.toml` carries `interface = "<major>.<minor>"`, and `api/released/board-api-<version>.toml` is the file
+  as each version shipped. `scripts/api-gen --check` fails when the file differs from its own version's snapshot (a
+  change needs a new version and its snapshot), or when a minor version removes or retypes a call, argument, topic,
+  shape or field, makes an argument required, or adds a required argument or field; and the robot-keys add-on as built at the previous release is installed and run
   on the current build.
 
 ### 3.3 What an add-on declares
@@ -213,7 +215,7 @@ An add-on never hard-codes a shared resource. It claims one, and HeliOS assigns 
 | `prefer` | string or u16 | `5801` | the value it would like |
 | `exact` | ?bool | `false` | `true`: only `prefer` will do (robot code expects it); default `false` |
 | `needed` | ?bool | `true` | `true`: the add-on does not start without it; default `true` |
-| `per` | ?string | `"camera"` | one claim per camera of the board, `${camera}` in `prefer` is replaced |
+| `per` | ?string | `"camera"` | one claim per camera of the board, `${camera}` in `prefer` is replaced by the camera's name: its Styx id's device, without a `-sensor` role suffix (`lemnos:cam0-sensor` is `cam0`) |
 | `proto` | ?string | `"tcp"` | ports only: `tcp` or `udp` |
 | `purpose` | ?string | `"web UI"` | shown in Atlas |
 
@@ -299,8 +301,7 @@ by the add-on's account only. It holds:
 ```toml
 [claims]
 web = 5801                         # every claim's assigned value, or absent when unmet
-[claims."table@cam0"]
-value = "limelight"
+"table@cam0" = "limelight"         # a per-camera claim: <name>@<camera>
 [settings]
 json_default = false
 [board]
@@ -412,7 +413,7 @@ parts = [ ... ]
   current -> <version>  the version that runs
   previous -> <version> the one version kept for rollback
   state/                the add-on's data: its account, 0750; kept across updates and rollbacks
-  package/              the installed version's addon.toml, page.toml, SHA256SUMS and addon.sig, for addon.verify
+  package/<version>/    each kept version's addon.toml, page.toml, SHA256SUMS and addon.sig, for addon.verify
   settings.json         its settings (section 6)
   claims.json           its claims' assignments (section 4.5)
   account               the pool account it holds
@@ -528,6 +529,11 @@ kind, value?, met}], account, size_bytes, state_bytes, warnings: [string]}`. Atl
 `page_sha256` changes.
 
 Topics: `addons` (the list, on every change) and `addon_config:<name>` (section 5).
+
+As built in board-api 1.1: every answer above is typed `json` in `api/board.toml` (the named shapes are a later
+minor version, which only adds), and the `addons` topic is published after each change call. `addon_config:<name>`
+is not published yet. helios-api forwards each call to helios-addond (`/run/helios-addond/sock`, one JSON line each
+way), and sends an install the board's live `addon-*` Orion resources so a new add-on cannot take one's name.
 
 ## 12. Worked example: the background service, `robot-keys`
 

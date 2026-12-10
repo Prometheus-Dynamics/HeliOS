@@ -1,6 +1,9 @@
 # The Gaia `dev` commit the descriptions in devices/ are checked with, read by
 # scripts/check-devices.sh. This is HeliOS's pin, written by hand. It is not Gaia's
 # lock: each product's own gaia.lock is written by `gaia lock`.
+# Moved to 2960ca80 (2026-12-10, add-ons): Gaia dev with the signed-archive recipe that builds add-on packages
+# (docs/addons.md section 4) and `[images.base_libs]`, the libraries (and loader) an image promises to add-ons.
+# Before: 5b66efb1.
 # Moved to 5b66efb1 (2026-12-08, 5-round performance optimization campaign + Daedalus 7d1cf8ab): 1.74x faster
 # total pipeline (3.64x recipe load, 6.14x store paths, 7.60x lock render, 1.63x flash image w/ -128 MiB RAM). Before: 400265d6.
 # Moved to 400265d6 (2026-12-08, project-wide Rust 1.100.1 + dependency bump & modernization): Gaia next with all
@@ -158,4 +161,4 @@
 # disk), config-dir #151, slot-disk-blobs #152 (the first flash carries the bootloader areas).
 version = 1
 url = "https://github.com/Prometheus-Dynamics/Gaia-Image-Builder.git"
-commit = "5b66efb15d1c8d9dc25f185271e9c510534951cf"
+commit = "2960ca8066385ecf4644d9a475f5a79d4994f606"
