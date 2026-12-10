@@ -221,6 +221,25 @@ const PARTS: [Part; 8] = [
     },
 ];
 
+/// What a capture may add after its parts: scrubbing, hashing and writing an archive of at most [`PARTS_MAX`].
+pub const WRITE_ALLOWANCE: Duration = Duration::from_secs(3);
+
+/// The longest a capture takes: its slowest part's limit (each part is waited for only up to its own), then
+/// [`WRITE_ALLOWANCE`]. A client waits this for `board.diagnostics.capture`, plus its own answer margin.
+pub const CAPTURE_LIMIT: Duration =
+    Duration::from_millis(longest_part().as_millis() as u64 + WRITE_ALLOWANCE.as_millis() as u64);
+
+const fn longest_part() -> Duration {
+    let (mut longest, mut i) = (Duration::ZERO, 0);
+    while i < PARTS.len() {
+        if PARTS[i].limit.as_millis() > longest.as_millis() {
+            longest = PARTS[i].limit;
+        }
+        i += 1;
+    }
+    longest
+}
+
 // The archive is bounded by construction: the parts' caps add up to no more than PARTS_MAX.
 const _: () = {
     let (mut total, mut i) = (0, 0);
@@ -1505,6 +1524,16 @@ mod tests {
         assert!(err.contains("did not answer within 2500 ms"), "{err}");
         keep.join().unwrap();
         assert!(refusal("").ends_with("not an HTTP client"));
+    }
+
+    #[test]
+    fn the_capture_limit_is_the_slowest_part_and_the_write() {
+        assert_eq!(CAPTURE_LIMIT, Duration::from_secs(23));
+        assert!(
+            PARTS
+                .iter()
+                .all(|part| part.limit + WRITE_ALLOWANCE <= CAPTURE_LIMIT)
+        );
     }
 
     #[test]

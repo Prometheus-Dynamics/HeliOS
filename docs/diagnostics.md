@@ -11,7 +11,8 @@ both; on a computer with the board's HTTP API in reach, `scripts/board-capture.s
   folders. It changes nothing on the board but its own captures folder.
 - **Every part within its own time limit.** The parts run side by side. A part that does not finish within its limit
   is reported as such and the others are kept, so a journal or socket that hangs costs its own limit and nothing more.
-  The slowest limit (the journal's, 20 s) bounds the whole capture.
+  The slowest limit (the journal's, 20 s) bounds the parts; with the archive's write the whole capture takes at most
+  `helios_diagnostics::CAPTURE_LIMIT` (23 s), which a client waits for.
 - **Bounded.** Each part has a byte cap (a cut part keeps its newest bytes and says it was cut). The caps add up to
   8 MiB, so an archive is never more than that plus its headers, manifest and sums.
 - **Secrets scrubbed.** Every text taken is scrubbed before it is written: a private key block whole, and on a line
