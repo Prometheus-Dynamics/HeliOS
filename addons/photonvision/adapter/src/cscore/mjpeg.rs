@@ -11,15 +11,68 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::convert::Jpeg;
+use super::rawframe::BGR;
 use super::{LOG_ERROR, LOG_INFO, LOG_WARNING, VideoMode, log};
+use crate::draw::{Call, apply};
 
 const BOUNDARY: &str = "boundarydonotcross";
 
 /// cscore's default JPEG quality for a server with `compression` -1.
 const DEFAULT_COMPRESSION: i32 = 80;
+
+/// How long a notice shows.
+const NOTICE: Duration = Duration::from_secs(10);
+
+static TOLD: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+
+/// Writes `lines` over every streamed picture for a while: PhotonVision's page has no place of its own for what the
+/// board refuses. The pictures it looks for targets in are not these.
+pub fn tell(lines: Vec<String>) {
+    *TOLD.lock().unwrap() = Some((Instant::now(), lines));
+}
+
+/// What there is to tell now.
+fn told() -> Option<Vec<String>> {
+    let mut told = TOLD.lock().unwrap();
+    if told.as_ref().is_some_and(|(since, _)| since.elapsed() > NOTICE) {
+        *told = None;
+    }
+    told.as_ref().map(|(_, lines)| lines.clone())
+}
+
+/// `lines` on a dark band over the top of a BGR picture, as large as fits its width.
+fn write_over(data: &mut [u8], width: usize, height: usize, stride: usize, lines: &[String]) {
+    if width == 0 || height == 0 || stride < width * 3 || data.len() < stride * (height - 1) + width * 3 {
+        return;
+    }
+    let longest = lines.iter().map(String::len).max().unwrap_or(0).max(1);
+    // A letter of Hershey's is about 20 wide and 21 high, at scale 1.
+    let scale = (width as f64 / (longest as f64 * 20.0)).min(1.0);
+    let line = 34.0 * scale;
+    let band = Call::Rectangle {
+        p1: (0.0, 0.0),
+        p2: (width as f64, line * (lines.len() as f64 + 0.4)),
+        color: [32.0, 32.0, 32.0, 0.0],
+        thickness: -1,
+    };
+    let texts = lines.iter().enumerate().map(|(i, text)| Call::Text {
+        text: text.clone(),
+        org: (10.0 * scale, line * (i as f64 + 0.9)),
+        font: 0,
+        scale,
+        color: [0.0, 220.0, 255.0, 0.0],
+        thickness: if scale > 0.6 { 2 } else { 1 },
+    });
+    for call in std::iter::once(band).chain(texts) {
+        let _ = apply(&call, data, height, width, CV_8UC3, stride);
+    }
+}
+
+/// OpenCV's type of a BGR picture.
+const CV_8UC3: i32 = 16;
 
 struct Latest {
     data: Vec<u8>,
@@ -98,6 +151,12 @@ impl RawSource {
         let seq = l.seq;
         let mut e = self.encoded.lock().unwrap();
         if e.seq != seq || e.quality != quality {
+            if l.pixel_format == BGR
+                && let Some(lines) = told()
+            {
+                let Latest { data, width, height, stride, .. } = &mut *l;
+                write_over(data, *width, *height, *stride, &lines);
+            }
             let mut out = Vec::new();
             let enc = &mut *e;
             match enc.jpeg.encode(&l.data, l.width, l.height, l.stride, l.pixel_format, quality, &mut out) {
@@ -260,5 +319,25 @@ struct Watching<'a>(&'a RawSource);
 impl Drop for Watching<'_> {
     fn drop(&mut self) {
         self.0.watchers.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_notice_is_written_over_the_top() {
+        let lines = ["cam0 is not given to PhotonVision,".to_owned(), "so nothing changes.".to_owned()];
+        for (w, h) in [(320, 200), (1280, 800)] {
+            let stride = w * 3 + 4;
+            let mut picture = vec![128; stride * h];
+            write_over(&mut picture, w, h, stride, &lines);
+            assert!(picture[..stride * h / 4].contains(&255), "it is written at {w}x{h}");
+            assert!(picture[stride * h / 2..].iter().all(|b| *b == 128), "and below it the picture stays");
+        }
+        // A size the bytes do not hold is left alone.
+        write_over(&mut [0; 10], 320, 200, 960, &lines);
+        write_over(&mut [], 0, 0, 0, &lines);
     }
 }

@@ -15,15 +15,20 @@ public final class Start {
     /**
      * The NetworkTables server of a PhotonVision nobody has given one: the IPv4 broadcast address,
      * which the kernel refuses to connect to without sending anything. A fresh PhotonVision has team
-     * 0 and looks for any robot it can reach; 127.0.0.1 may be the board's own server.
+     * 0 and looks for any robot it can reach; 127.0.0.1 may be the board's own server, and is what
+     * no address at all means to NetworkTables. NetworkTables drops the space at its end;
+     * PhotonVision's settings page does not, and says the address is not set or is invalid.
      */
-    static final String NO_SERVER = "255.255.255.255";
+    static final String NO_SERVER = "255.255.255.255 ";
 
     private Start() {}
 
     /** Whether nobody has set a server: PhotonVision's default, or nothing. */
     static boolean unset(String server) {
-        return server == null || server.isBlank() || server.strip().equals("0");
+        return server == null
+                || server.isBlank()
+                || server.strip().equals("0")
+                || server.strip().equals(NO_SERVER.strip());
     }
 
     private static void keepTheRules() throws IOException {
@@ -37,7 +42,7 @@ public final class Start {
         settings.load();
         NetworkConfig net = new NetworkConfig(settings.getConfig().getNetworkConfig());
         boolean change = false;
-        if (unset(net.ntServerAddress)) {
+        if (unset(net.ntServerAddress) && !NO_SERVER.equals(net.ntServerAddress)) {
             net.ntServerAddress = NO_SERVER;
             change = true;
         }
@@ -49,7 +54,7 @@ public final class Start {
         if (change) {
             settings.setNetworkSettings(net);
             settings.saveToDisk();
-            System.out.println("photonvision add-on: NetworkTables server " + net.ntServerAddress + ", none run here");
+            System.out.println("photonvision add-on: NetworkTables server " + (unset(net.ntServerAddress) ? "not set" : net.ntServerAddress) + ", none run here");
         }
     }
 

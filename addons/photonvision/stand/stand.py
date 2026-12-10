@@ -29,6 +29,7 @@ for need in ("styx", "tree", "state"):
 ap.add_argument("--port", type=int, default=5801)
 ap.add_argument("--fps", type=float, default=30)
 ap.add_argument("--fov", type=float, default=54)
+ap.add_argument("--camera", choices=("usb", "ribbon"), default="usb", help="whose exposure control the camera has")
 a = ap.parse_args()
 frames, state = os.path.abspath(a.frames), os.path.abspath(a.state)
 pngs = sorted(glob.glob(frames + "/*.png"))
@@ -124,7 +125,7 @@ control = state + "/control.sock"
 if os.path.exists(control):
     os.unlink(control)
 with open(state + "/service.toml", "w") as fh:
-    # No scan of this PC's own cameras: the one camera is the recording, with a USB camera's exposure control.
+    # No scan of this PC's own cameras: the one camera is the recording, with a camera's exposure control.
     fh.write("""socket_dir = "%s"
 backends = ["libcamera"]
 cameras = ["field"]
@@ -138,7 +139,9 @@ min = 100
 max = 500000
 step = 100
 auto = true
-[[camera.field.replay_device.device_control]]
+""" % (state, frames, a.fps * 1000))
+    if a.camera == "usb":
+        fh.write("""[[camera.field.replay_device.device_control]]
 id = 0x009a0902
 name = "Exposure Time, Absolute"
 kind = "integer"
@@ -147,7 +150,7 @@ max = 5000
 step = 1
 default = 157
 standard = "exposure"
-""" % (state, frames, a.fps * 1000))
+""")
 child("styx", [a.styx, state + "/service.toml"])
 until(lambda: os.path.exists(control), "Styx's service gave no control socket", 20)
 child("photonvision", [os.path.abspath(a.tree) + "/bin/start"],

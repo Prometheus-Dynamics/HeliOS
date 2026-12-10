@@ -4,7 +4,7 @@ version = 1
 [source."photonvision.adapter"]
 kind = "tree"
 path = "../../../addons/photonvision/adapter"
-digest = "sha256:ea7ac4c4684062bea99ccbcb94d7bc5e5e58cf6a13d4038d533e4e1269a579c8"
+digest = "sha256:b1307d18b6f24de3071a547bf7c3a1c5ff4a300ddeff1a474666fa24a47bfd39"
 
 [source."photonvision.cargo"]
 kind = "download"
@@ -41,7 +41,7 @@ digest = "sha256:cf024e70f74ff2a878930cd57c8cccbfcdb4dbf2ee470854204129d33f52cc7
 [source."photonvision.packaging"]
 kind = "tree"
 path = "../../../addons/photonvision/packaging"
-digest = "sha256:1b67452a7aa8f58f734183161f344880f5b67a3a5cfe7b88e10544456ec23476"
+digest = "sha256:e1c2a794f687cc2b630e30757dc571235b455662220ce183fafc419b06c0505b"
 
 [source."photonvision.prefetch"]
 kind = "fixed"
@@ -61,7 +61,7 @@ digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495
 [source."photonvision.start"]
 kind = "tree"
 path = "../../../addons/photonvision/start"
-digest = "sha256:e3ba7bdf7d95d4b99290ded49215d2832bc6d6d7bddcd358464852f70e8d0a9e"
+digest = "sha256:d46c56aeb2f1368640ec827d4ff925ee6bd90bf1d47fd5f60a2822473d884130"
 
 [source."photonvision.std-board"]
 kind = "download"

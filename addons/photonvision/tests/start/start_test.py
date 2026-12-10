@@ -278,9 +278,9 @@ def main():
     began = r.begun
     time.sleep(QUIET)
     check(not wire.asked(began), "in %d s it looks for nobody %s" % (time.time() - began, wire.asked(began)))
-    check(not wire.none, "and not a packet goes to 255.255.255.255, its server")
     print("      its clock-sync datagrams: %s" % (sorted({"%s:%d" % (a, p) for t, a, p in wire.udp if t >= began}) or "none"))
-    check(network("fresh")["ntServerAddress"] == "255.255.255.255", "the settings hold the server nobody can be")
+    check(not wire.none, "and not a packet goes to 255.255.255.255, its server")
+    check(network("fresh")["ntServerAddress"] == "255.255.255.255 ", "the settings hold the server nobody can be, as the page calls not set")
 
     # The log download.
     status, body = get("/api/utils/photonvision-journalctl.txt")

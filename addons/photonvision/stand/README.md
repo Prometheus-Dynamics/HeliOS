@@ -37,17 +37,27 @@ distance and angle, changing as the camera moves.
 
 ## What looks wrong on camera
 
+These are stock PhotonVision's own page, which the add-on leaves as it is:
+
+| What | Do |
+|---|---|
+| "Set up some cameras to get started!" flashes as the dashboard first loads | Start the shot after it, or load another tab first and click Dashboard |
+| The picture's caption shows until its first frame | The same |
+| "Unknown Camera:" before a camera's name on Camera Matching | Do not film that tab with a camera not yet activated |
+| The pipeline is called "New Pipeline" | Rename it with the menu beside it |
+| "Low Latency Mode" cannot be switched | Leave it: the page does not know a USB camera for one |
+
+And these are the stand's:
+
 | What | Why | Do |
 |---|---|---|
-| "Not connected to NetworkTables Server!", in red, bottom left | There is no robot | Crop it, or Compact the side bar (the red icon stays) |
+| "Not connected to NetworkTables Server!", in red, bottom left | No team number is set, so there is no robot: true, and the Settings page says so | Crop it, or Compact the side bar (the red icon stays) |
 | The picture with the boxes is grey | Stock PhotonVision draws on the grey frame it searched | Nothing; a real one looks so |
 | The frame rate and latency over the picture | They are this PC's, and its load's | Crop them, and quote neither |
 | Tag 18's box comes and goes | It is turned away from the camera for part of the recording (19 and 20 are boxed all through) | Nothing, or cut to where all three are |
-| Settings page: 255.255.255.255, "Linux AARCH64", CPU 99 %, "Unknown" | No team number is set, and the board's platform is named here too | Do not film the Settings page, and never press its Reboot Device: it is this PC that it reboots |
+| Settings page: "address is not set", "Linux AARCH64", CPU 99 %, "Unknown" | No team number is set, and the board's platform is named here too | Do not film the Settings page, and never press its Reboot Device: it is this PC that it reboots |
 | The sliders under the picture do nothing to it | It is a recording | Do not move one on camera |
 
-A USB camera's picture was near black by default until 2027.0.0-alpha-2.3: its exposure was asked
-for in the wrong unit, a hundredth of the time or the shortest it has. That is fixed (checked on
-the test camera, `tests/exposure/`, not yet on a board). A ribbon camera still starts dark: its
-default is 20 µs, PhotonVision's own default; turn Auto Exposure on, or raise Exposure, before
-filming one.
+A real camera's picture was near black by default: its exposure was set in the wrong unit. USB
+cameras are right since 2027.0.0-alpha-2.3 (seen on Raze #2) and ribbon cameras since alpha-2.4
+(checked on the test camera, `tests/exposure/`, not yet on a board).

@@ -2,8 +2,8 @@
 //!
 //! - **Which cameras:** the Styx camera service's list (its control socket, `PV_STYX_CONTROL` or
 //!   `/run/styx/control.sock`), each camera with a frame socket. PhotonVision sees each as a USB
-//!   camera: `path` is the camera's frame socket, `otherPaths` its Styx id (`styx:<id>`), the
-//!   name its id. (PhotonVision passes over a USB camera with no other paths on Linux.)
+//!   camera: `path` and `otherPaths` are its Styx id (`styx:<id>`), the name a USB camera's own
+//!   ([`title`]), else its id. (PhotonVision passes over a USB camera with no other paths on Linux.)
 //! - **Frames:** read from the camera's processed socket (ISP output 0, then 1) when it has one,
 //!   else its own socket, through styx-socket, and converted into the BGR or grey frame
 //!   PhotonVision asks for (`convert`). The frame's time is its Styx timestamp
@@ -49,6 +49,33 @@ pub fn list() -> Vec<CameraLine> {
             Vec::new()
         }
     }
+}
+
+/// A camera's name for people: a USB camera's as it gives it (its product string), a ribbon camera's its connector
+/// (`cam0`, of the Styx id `lemnos:cam0-sensor`), else its Styx id.
+pub fn title(id: &str) -> String {
+    usb_product(id, Path::new("/sys/bus/usb/devices"))
+        .or_else(|| id.strip_prefix("lemnos:")?.strip_suffix("-sensor").map(str::to_owned))
+        .unwrap_or_else(|| id.to_owned())
+}
+
+/// The product string of the USB device that `id` (`usb:<controller>-<ports>`, as V4L2 gives a camera's bus) is.
+fn usb_product(id: &str, devices: &Path) -> Option<String> {
+    let plain = |s: &str| s.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+    let want = plain(id.strip_prefix("usb:")?);
+    std::fs::read_dir(devices).ok()?.flatten().find_map(|entry| {
+        // `3-1.2`: bus 3, port 1, its hub's port 2. Its directory is below `<controller>/usb3/`.
+        let name = entry.file_name().into_string().ok()?;
+        let (_, ports) = name.split_once('-')?;
+        let dir = entry.path().canonicalize().ok()?;
+        let root = dir.ancestors().find(|d| d.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("usb")))?;
+        let controller = root.parent()?.file_name()?.to_str()?;
+        if plain(&format!("{controller}-{ports}")) != want {
+            return None;
+        }
+        let product = std::fs::read_to_string(dir.join("product")).ok()?;
+        Some(product.trim().to_owned()).filter(|p| !p.is_empty())
+    })
 }
 
 /// Whether one of the rates the service reports (asked for, achieved; milli-fps) is `fps`, the
@@ -114,9 +141,14 @@ fn fits(told: Option<(i32, i32)>, since: Option<Duration>, got: (i32, i32)) -> F
     }
 }
 
+/// Whether a change was refused because the board has not given the camera to PhotonVision.
+fn not_given(why: &str) -> bool {
+    why.contains("claimed by") || why.contains("control_users")
+}
+
 /// Why a change was refused, with what to do where the board gives cameras out.
 fn refusal(why: &str) -> String {
-    if why.contains("claimed by") || why.contains("control_users") {
+    if not_given(why) {
         format!("{why} (PhotonVision can change this camera once it is given to it in Atlas)")
     } else {
         why.to_owned()
@@ -129,7 +161,6 @@ struct Live {
 }
 
 struct Info {
-    id: Option<String>,
     mode: VideoMode,
     modes: Vec<VideoMode>,
     last_frame: Option<Instant>,
@@ -177,7 +208,6 @@ impl Camera {
             path,
             live: Mutex::new(None),
             info: Mutex::new(Info {
-                id: None,
                 mode: VideoMode { pixel_format: BGR, width: 0, height: 0, fps: 0 },
                 modes: Vec::new(),
                 last_frame: None,
@@ -191,17 +221,9 @@ impl Camera {
         }
     }
 
-    /// The camera's Styx id: from a `styx:<id>` path, or the listed camera whose socket the path is.
+    /// The camera's Styx id, which its path (`styx:<id>`) gives.
     pub fn id(&self) -> Option<String> {
-        if let Some(id) = self.info.lock().unwrap().id.clone() {
-            return Some(id);
-        }
-        let id = match self.path.strip_prefix("styx:") {
-            Some(id) => Some(id.to_owned()),
-            None => list().into_iter().find(|c| c.socket.as_deref() == Some(Path::new(&self.path))).map(|c| c.id),
-        };
-        self.info.lock().unwrap().id = id.clone();
-        id
+        self.path.strip_prefix("styx:").map(str::to_owned)
     }
 
     pub fn description(&self) -> String {
@@ -474,7 +496,7 @@ impl Camera {
                 true
             }
             Err(e) => {
-                self.set_error(refusal(&format!("mode {}x{}@{}: {e}", mode.width, mode.height, mode.fps)));
+                self.set_error(self.refused(&id, &format!("mode {}x{}@{}: {e}", mode.width, mode.height, mode.fps)));
                 self.info.lock().unwrap().tell();
                 false
             }
@@ -508,7 +530,19 @@ impl Camera {
             Target::ExposureMode(_) => return Ok(()),
             Target::Device(dev) => c.set_device(&id, *dev, i64::from(value)),
         };
-        r.map_err(|e| refusal(&format!("{} = {value}: {e}", p.name)))
+        r.map_err(|e| self.refused(&id, &format!("{} = {value}: {e}", p.name)))
+    }
+
+    /// [`refusal`], told on the page's pictures too when it is for PhotonVision not having the camera.
+    fn refused(&self, id: &str, why: &str) -> String {
+        if not_given(why) {
+            super::mjpeg::tell(vec![
+                format!("{} is not given to PhotonVision,", title(id)),
+                "so its settings cannot be changed here.".to_owned(),
+                "Give it to PhotonVision in Atlas.".to_owned(),
+            ]);
+        }
+        refusal(why)
     }
 }
 
@@ -588,13 +622,11 @@ fn settable(access: styx_select::Access) -> bool {
     matches!(access, styx_select::Access::ReadWrite | styx_select::Access::Inactive)
 }
 
-/// V4L2's `V4L2_CID_EXPOSURE_ABSOLUTE`.
-const V4L2_EXPOSURE: u32 = 0x009a_0902;
-
-/// How many of Styx's units one of PhotonVision's is. Styx gives every exposure in µs; a V4L2
-/// camera's is in 100 µs to cscore, and so in PhotonVision's settings (its default, 20, is 2 ms).
-fn units(name: &str, device: &[DeviceLine]) -> u32 {
-    if name == "exposure" && device.iter().any(|d| d.id == V4L2_EXPOSURE) { 100 } else { 1 }
+/// How many of Styx's units one of PhotonVision's is. Styx gives every exposure in µs; a camera's is in 100 µs to
+/// cscore, V4L2's unit, and so in PhotonVision's settings. Its default, 20, is 2 ms on every camera: a ribbon camera
+/// is one of cscore's here, and 20 µs is a black picture.
+fn units(name: &str) -> u32 {
+    if name == "exposure" { 100 } else { 1 }
 }
 
 fn properties(standard: &[ControlLine], device: &[DeviceLine]) -> Vec<Property> {
@@ -606,7 +638,7 @@ fn properties(standard: &[ControlLine], device: &[DeviceLine]) -> Vec<Property> 
             continue;
         }
         if let Some(Span::Manual { min, max }) = line.range {
-            let units = units(&line.name, device);
+            let units = units(&line.name);
             out.push(Property {
                 name: (*name).to_owned(),
                 kind: super::KIND_INTEGER,
@@ -689,6 +721,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cameras_name() {
+        let root = std::env::temp_dir().join(format!("pv-usb-{}", std::process::id()));
+        let device = root.join("soc/xhci-hcd.1/usb3/3-1/3-1.2");
+        std::fs::create_dir_all(&device).unwrap();
+        std::fs::write(device.join("product"), "HD USB Camera\n").unwrap();
+        let devices = root.join("bus");
+        std::fs::create_dir(&devices).unwrap();
+        std::os::unix::fs::symlink(&device, devices.join("3-1.2")).unwrap();
+        std::os::unix::fs::symlink(device.parent().unwrap(), devices.join("3-1")).unwrap();
+        for (id, name) in [
+            ("usb:xhci-hcd.1-1.2", Some("HD USB Camera")),
+            ("usb:xhci-hcd.0-1.2", None),
+            ("usb:xhci-hcd.1-1", None),
+            ("cam0", None),
+        ] {
+            assert_eq!(usb_product(id, &devices).as_deref(), name, "{id}");
+        }
+        for (id, name) in [("lemnos:cam0-sensor", "cam0"), ("usb:none-1", "usb:none-1"), ("cam1", "cam1")] {
+            assert_eq!(title(id), name);
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn cscore_names() {
         assert_eq!(cscore_name("Exposure Time, Absolute"), "exposure_time_absolute");
         assert_eq!(cscore_name("White Balance Temperature"), "white_balance_temperature");
@@ -751,7 +807,7 @@ mod tests {
         assert_eq!(fits(told, Some(Duration::from_millis(100)), (1280, 720)), Fit::Pass, "from before the switch");
 
         let mode = VideoMode { pixel_format: BGR, width: 0, height: 0, fps: 0 };
-        let mut info = Info { id: None, mode, modes: Vec::new(), last_frame: None, last_try: None, error: String::new(), sized: false, told: None, set_at: None };
+        let mut info = Info { mode, modes: Vec::new(), last_frame: None, last_try: None, error: String::new(), sized: false, told: None, set_at: None };
         info.tell();
         assert_eq!(info.sees((640, 480)), Fit::Take, "set before any frame: its size is not known");
         info.tell();
@@ -787,17 +843,20 @@ mod tests {
 
     /// PhotonVision's exposure is cscore's: a USB camera's in 100 µs, a sensor's in Styx's µs.
     #[test]
-    fn a_usb_cameras_exposure_is_in_hundreds_of_microseconds() {
-        let exposure = "control exposure unit=us range=100..500000 step=100 default=15600 effective=unknown auto=true access=inactive value=15600";
-        let usb = "device 10094850 kind=integer access=inactive min=1 max=5000 step=1 default=156 value=156 standard=exposure name=Exposure Time, Absolute";
+    fn every_cameras_exposure_is_in_hundreds_of_microseconds() {
+        let usb = [
+            "control exposure unit=us range=100..500000 step=100 default=15600 effective=unknown auto=true access=inactive value=15600",
+            "device 10094850 kind=integer access=inactive min=1 max=5000 step=1 default=156 value=156 standard=exposure name=Exposure Time, Absolute",
+        ];
+        let ribbon = ["control exposure unit=us range=29..8260 step=1 default=unknown effective=unknown auto=true access=read_write value=auto"];
         let of = |lines: &[&str]| {
             let answer = styx_service::control::parse_controls_answer(lines);
             let p = properties(&answer.standard, &answer.device).into_iter().find(|p| p.name == "raw_exposure_absolute").unwrap();
             let Target::Standard(name, units) = p.target else { panic!("{:?}", p.target) };
             (name, units, p.min, p.max, p.step, p.default)
         };
-        assert_eq!(of(&[exposure, usb]), ("exposure".into(), 100, 1, 5000, 1, 156));
-        assert_eq!(of(&[exposure]), ("exposure".into(), 1, 100, 500_000, 100, 15_600));
+        assert_eq!(of(&usb), ("exposure".into(), 100, 1, 5000, 1, 156));
+        assert_eq!(of(&ribbon), ("exposure".into(), 100, 1, 82, 1, 0));
     }
 
     #[test]

@@ -3,10 +3,10 @@
 format = "helios-addon"
 name = "photonvision"
 title = "PhotonVision"
-version = "2027.0.0-alpha-2.3"
+version = "2027.0.0-alpha-2.4"
 arch = "aarch64"
 boards = ["raze"]
-summary = "PhotonVision on this board's cameras. With no team number set, the server address shows 255.255.255.255, meaning none. Run NetworkTables Server does nothing here: HeliOS runs the board's own. Held to 0.8 of a CPU core, it works through about 67 of the 120 frames a second of a 1280x800 camera."
+summary = "PhotonVision on this board's cameras. Set your team number in its Settings to connect it to the robot. Run NetworkTables Server does nothing here: HeliOS runs the board's own. Held to 0.8 of a CPU core, it works through about 67 of the 120 frames a second of a 1280x800 camera."
 icon = "icon.png"
 
 # It reads Styx's camera sockets too, but no board declares styx-ipc yet

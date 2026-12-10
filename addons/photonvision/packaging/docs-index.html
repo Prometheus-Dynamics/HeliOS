@@ -8,6 +8,7 @@
   body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1.5rem; line-height: 1.5; color: #222; background: #fff; }
   @media (prefers-color-scheme: dark) { body { color: #ddd; background: #1e1e1e; } a { color: #8ab4f8; } }
   h1 { font-size: 1.4rem; }
+  h2 { font-size: 1.15rem; margin-top: 2rem; }
 </style>
 </head>
 <body>
@@ -16,5 +17,11 @@
 version, v2027.0.0-alpha-2, is online:</p>
 <p><a href="https://docs.photonvision.org/en/v2027.0.0-alpha-2/" target="_blank" rel="noopener">https://docs.photonvision.org/en/v2027.0.0-alpha-2/</a></p>
 <p>Its pages on cameras, images and installing describe PhotonVision's stock hardware and installs, not a HeliOS board.</p>
+<h2>On a HeliOS board</h2>
+<p><b>"Not connected to NetworkTables Server!"</b> PhotonVision has its own connection to the robot,
+apart from HeliOS's. Put your team number in Settings, under Networking. Until you do, it looks for no
+robot, and robot code gets nothing from it.</p>
+<p><b>Exposure and the other camera sliders do nothing.</b> The board lets an add-on change only a
+camera that has been given to it. The picture says so for ten seconds after a change is refused.</p>
 </body>
 </html>

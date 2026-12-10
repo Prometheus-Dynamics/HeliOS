@@ -107,7 +107,8 @@ board without it.
 - **No robot is looked for unless somebody sets one.** A fresh PhotonVision has team 0 and tries
   every address a robot may have. `Start.java`, before PhotonVision's own `Main`, gives such a
   PhotonVision the server `255.255.255.255`, which the kernel refuses to connect to without sending
-  a packet (127.0.0.1 may be the board's own server); at every start, since a factory reset or an
+  a packet (127.0.0.1 may be the board's own server), with a space at its end, so that its settings
+  page says the address is not set; at every start, since a factory reset or an
   import brings team 0 back. A server or team number set in PhotonVision's settings is kept.
   PhotonVision's clock-sync client also sends a datagram a second to 127.0.0.1:5810, which nothing
   but its own code sets; it stays on the board.
@@ -123,8 +124,10 @@ board without it.
 
 PhotonVision's cameras are Styx's: the adapter's cscore (`adapter/src/cscore/`) offers each camera
 of Styx's camera service that has a frame socket (its control socket is `PV_STYX_CONTROL`, else
-`/run/styx/control.sock`) as a USB camera: path its frame socket, other path `styx:<id>`, name its
-id. Frames are read from the camera's processed output (ISP output 0, then 1) or its own socket
+`/run/styx/control.sock`) as a USB camera: path and other path `styx:<id>`, name a USB camera's own
+(its product string), a ribbon camera's connector (`cam0`), else its id. A camera PhotonVision saved
+under a socket path (before 2027.0.0-alpha-2.4) is to be added again. Frames are read from the
+camera's processed output (ISP output 0, then 1) or its own socket
 and timed by their Styx capture time on WPILib's clock; their pixels are made only when read
 (below). Modes are the service's (a camera with none, such as a
 replay, offers its frames' size), and a switch names the mode's format where the size alone does not
@@ -134,8 +137,9 @@ inactive (a USB camera's exposure or white balance while it is automatic) is off
 setting it makes it manual. `CvSource` and `MjpegServer` are the adapter's
 own, encoded by styx-jpeg only while someone watches. CameraServer's event listener is taken and
 sends no events (PhotonVision listens to none).
-A USB camera's exposure is given in 100 µs, as V4L2 and so PhotonVision's settings have it (its
-default, 20, is 2 ms); a sensor's in Styx's µs, as upstream takes a ribbon camera's.
+Exposure is given in 100 µs, as V4L2 and so PhotonVision's settings have a USB camera's: its default,
+20, is 2 ms. A ribbon camera's is too, for the same default: 20 µs, as upstream takes it, is a black
+picture.
 
 ### The size PhotonVision was told
 
@@ -194,14 +198,17 @@ colour, Styx's tag; an untagged frame (Styx converts it as BT.709 limited) is St
 
 ### Camera settings
 
-Exposure, gain and mode changes go to the camera through Styx's control socket. PhotonVision counts
-a USB camera's exposure in 100 µs and a ribbon camera's in µs; Styx counts both in µs.
-`tests/exposure/` holds what PhotonVision shows to what the camera has.
+Exposure, gain and mode changes go to the camera through Styx's control socket. On a board Styx takes
+them only from `control_users` and from the add-on a camera has been given to (the board's
+`addon.cameras.set`). Until a camera is given to PhotonVision, its exposure slider and the rest move
+and do nothing: each refusal is in the add-on's log, and written over the streamed pictures for ten
+seconds, since PhotonVision's page has no place for it. `tests/exposure/` holds what PhotonVision
+shows to what the camera has.
 
 ## What a team gets
 
-PhotonVision takes the newest frame each time and skips those it has no time for. Measured on Raze #1 with the board held to two cores and
-PhotonVision to 0.8 of one:
+PhotonVision takes the newest frame each time and skips those it has no time for. Measured
+on Raze #1 with the board held to two cores and PhotonVision to 0.8 of one:
 
 | camera | frames a second it gives | results a second |
 |---|---:|---:|

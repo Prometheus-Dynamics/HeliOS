@@ -284,8 +284,8 @@ pub fn enumerate_usb_cameras(env: &mut JNIEnv) -> Result<jobject> {
     let cameras = camera::list();
     let array = env.new_object_array(cameras.len() as i32, "org/wpilib/vision/camera/UsbCameraInfo", JObject::null())?;
     for (i, c) in cameras.iter().enumerate() {
-        let path = env.new_string(c.socket.as_ref().map(|p| p.display().to_string()).unwrap_or_default())?;
-        let name = env.new_string(&c.id)?;
+        let path = env.new_string(format!("styx:{}", c.id))?;
+        let name = env.new_string(camera::title(&c.id))?;
         let other = env.new_object_array(1, "java/lang/String", JObject::null())?;
         let id = env.new_string(format!("styx:{}", c.id))?;
         env.set_object_array_element(&other, 0, &id)?;

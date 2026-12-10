@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A camera's exposure as PhotonVision shows it, against what the camera has: exposure_test.py, on
-# the stand (stand/stand.py) in a network of its own. The camera is Styx's test camera with a USB
-# camera's exposure control.
+# the stand (stand/stand.py) in a network of its own. The camera is Styx's test camera, with a USB
+# camera's exposure control and then a ribbon camera's.
 #
 #   run.sh <add-on tree> <png folder> <out dir>
 #
@@ -18,6 +18,6 @@ rm -rf "$3"
 mkdir -p "$3"
 # The camera's socket path must fit a Unix socket address, which a deep out dir does not.
 state=$(mktemp -d /tmp/pv-exposure.XXXXXX)
-trap 'cp "$state"/*.log "$3"/ 2>/dev/null; rm -rf "$state"' EXIT
+trap 'for k in usb ribbon; do mkdir -p "$3/$k"; cp "$state/$k"/*.log "$3/$k"/ 2>/dev/null; done; rm -rf "$state"' EXIT
 unshare --user --map-root-user --net --pid --mount-proc --fork --kill-child bash -euc 'ip link set lo up; exec python3 -I -B "$@"' \
     - "$here/exposure_test.py" "$here/../../stand/stand.py" "$styx/bin/styx-service" "$1" "$2" "$state"

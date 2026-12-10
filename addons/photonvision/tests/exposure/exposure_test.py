@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """exposure_test.py <stand.py> <styx-service> <add-on tree> <png folder> <state dir>: see run.sh.
 
-PhotonVision counts a USB camera's exposure in 100 us, Styx in us: each value set on PhotonVision's
-page must be in force on the camera as that time, by Styx's own account."""
+PhotonVision counts a camera's exposure in 100 us, Styx in us: each value set on PhotonVision's page
+must be in force on the camera as that time, by Styx's own account, on a USB camera (which has the
+control of its own too, in 100 us) and on a ribbon one."""
 import asyncio
 import re
 import socket
@@ -13,14 +14,14 @@ import time
 import msgpack
 import websockets
 
-stand, styx, tree, frames, state = sys.argv[1:]
+stand, styx, tree, frames, base = sys.argv[1:]
 PORT = 5823
 VALUES = (20, 50, 156)  # PhotonVision's default first
 failures = []
 
 
-def in_force():
-    """(Styx's us, the device's own value)."""
+def in_force(state):
+    """(Styx's us, a USB camera's own value)."""
     with socket.socket(socket.AF_UNIX) as s:
         s.connect(state + "/control.sock")
         s.settimeout(5)
@@ -33,16 +34,17 @@ def in_force():
     return tuple(m and m.group(1) for m in found)
 
 
-def check(value):
-    want = (str(value * 100), str(value))
+def check(camera, state, value):
+    want = (str(value * 100), str(value) if camera == "usb" else None)
     end = time.time() + 15
-    while in_force() != want and time.time() < end:
+    while in_force(state) != want and time.time() < end:
         time.sleep(0.2)
-    got = in_force()
+    got = in_force(state)
     ok = got == want
-    print("%sPhotonVision's exposure %d: %s us in force, the camera's own %s" % ("ok    " if ok else "FAIL  ", value, *got), flush=True)
+    print("%sa %s camera, PhotonVision's exposure %d: %s us in force" % ("ok    " if ok else "FAIL  ", camera, value, got[0])
+          + (", the camera's own %s" % got[1] if got[1] else ""), flush=True)
     if not ok:
-        failures.append(value)
+        failures.append((camera, value))
 
 
 async def put(value):
@@ -56,18 +58,20 @@ async def put(value):
         await asyncio.sleep(1)
 
 
-p = subprocess.Popen([sys.executable, "-I", "-B", stand, frames, "--styx", styx, "--tree", tree, "--state", state, "--port", str(PORT)],
-                     stdout=subprocess.PIPE, text=True)
-try:
-    up = p.stdout.readline()
-    if not up.startswith("stand: http"):
-        sys.exit("exposure: the stand did not come up; see its logs")
-    for i, value in enumerate(VALUES):
-        if i:
-            asyncio.run(put(value))
-        check(value)
-finally:
-    p.terminate()
-    p.wait(60)
+for camera in ("usb", "ribbon"):
+    state = base + "/" + camera
+    p = subprocess.Popen([sys.executable, "-I", "-B", stand, frames, "--styx", styx, "--tree", tree, "--state", state, "--port", str(PORT), "--camera", camera],
+                         stdout=subprocess.PIPE, text=True)
+    try:
+        up = p.stdout.readline()
+        if not up.startswith("stand: http"):
+            sys.exit("exposure: the stand did not come up; see its logs")
+        for i, value in enumerate(VALUES):
+            if i:
+                asyncio.run(put(value))
+            check(camera, state, value)
+    finally:
+        p.terminate()
+        p.wait(60)
 print("exposure: " + ("FAIL" if failures else "PASS"))
 sys.exit(bool(failures))
