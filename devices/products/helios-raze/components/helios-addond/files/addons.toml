@@ -3,7 +3,7 @@
 family = "raze"
 
 [interfaces]
-board-api = "1.1"
+board-api = "1.0"
 addon-format = "1.0"
 addon-page = "1.0"
 base-libs = "1.0"

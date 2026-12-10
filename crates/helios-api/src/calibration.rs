@@ -399,14 +399,21 @@ impl CalibrationBridge {
         if first["accepted"].as_bool() == Some(true) {
             return Ok(first);
         }
+        if let Some(kept) = kept_since(&now, &first) {
+            return Ok(kept);
+        }
         let answer = self.next_frame(run_id, frame_time(&first), CAPTURE_WAIT)?;
+        if let Some(kept) = kept_since(&now, &answer) {
+            return Ok(kept);
+        }
         if answer["detected"].as_bool() != Some(true) {
             return Err(no_target(&answer));
         }
         Ok(answer)
     }
 
-    /// The first frame after `after` (its `timestamp_ns`), asked for until `wait` has passed.
+    /// The first frame after `after` (its `timestamp_ns`), asked for until `wait` has passed. Frames are read
+    /// latest-only, so one in between can be missed.
     fn next_frame(&self, run_id: RunId, after: u64, wait: Duration) -> Result<Value, String> {
         let started = Instant::now();
         loop {
@@ -1418,6 +1425,29 @@ fn check_calibration(calibration: &Value, width: u64, height: u64) -> Result<Val
     Ok(Value::Object(out))
 }
 
+/// A frame read after a capture, as the capture's answer when the capture kept a view that frame is not: frames are
+/// read latest-only, so the one that kept it can be passed over, and the next of the same pose says
+/// `duplicate_pose`. `before` is the frame read before the capture; a view in `after`'s `kept` that was not in
+/// `before`'s is the one the capture kept, and the answer is `after` saying so.
+fn kept_since(before: &Value, after: &Value) -> Option<Value> {
+    let ids = |frame: &Value| -> Vec<i64> {
+        frame["kept"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v["view_id"].as_i64())
+            .collect()
+    };
+    let had = ids(before);
+    let new = ids(after).into_iter().rev().find(|id| !had.contains(id))?;
+    let mut answer = after.clone();
+    answer["accepted"] = json!(true);
+    answer["acceptable"] = json!(true);
+    answer["view_id"] = json!(new);
+    answer["reason"] = Value::Null;
+    Some(answer)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1427,6 +1457,26 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch");
         dir
+    }
+
+    #[test]
+    fn a_capture_passed_over_is_answered_from_the_kept_views() {
+        let view = |id: i64| json!({ "view_id": id, "tag": 0 });
+        let before = json!({ "kept": [view(0), view(1)], "accepted": false });
+        // The frame read after the capture is a later one of the same pose: the capture kept view 2 on a frame
+        // in between, and this one says duplicate_pose.
+        let later = json!({
+            "kept": [view(0), view(1), view(2)],
+            "accepted": false,
+            "acceptable": false,
+            "reason": "duplicate_pose",
+        });
+        let answer = kept_since(&before, &later).expect("view 2 was kept");
+        assert_eq!(answer["accepted"], true);
+        assert_eq!(answer["view_id"], 2);
+        assert!(answer["reason"].is_null());
+        // Nothing new kept: the frame stands as it is.
+        assert!(kept_since(&later, &later).is_none());
     }
 
     #[test]

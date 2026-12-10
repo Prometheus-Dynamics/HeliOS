@@ -558,7 +558,20 @@ fn calibrate(bridge: &Bridge, showing: &AtomicUsize, sock: &Path, camera_socket:
     let mut kept = Vec::new();
     for view in 0..VIEWS.len() {
         showing.store(view, Ordering::Relaxed);
-        thread::sleep(Duration::from_millis(300));
+        // Wait for the graph to judge a frame of this view acceptable, not for a fixed time: under load the newest
+        // frame can still be the last view's, which is refused as a duplicate.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let now = answer(bridge, "calibration.frames", json!({ "session": session }));
+            if now["frame"]["acceptable"] == true {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "view {view}: no acceptable frame of it: {now}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
         let captured = answer(bridge, "calibration.capture", json!({ "session": session }));
         assert_eq!(captured["accepted"], true, "view {view}: {captured}");
         kept.push(captured["view_id"].as_i64().unwrap());
@@ -1060,4 +1073,236 @@ fn answers_with_daedalusd_down_are_what_board_toml_says() {
         .unwrap();
     conforms(&catalog, "pipeline_catalog").unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Optional inputs of nodes HeliOS deploys that it leaves unset on purpose: node, input, and why. Every other
+/// optional input is wired or given a constant (`every_optional_input_of_a_deployed_graph_is_given_or_named`).
+const UNWIRED: &[(&str, &str, &str)] = &[
+    (
+        "eidos:detectors.apriltag_pose",
+        "known_tags",
+        "the field solve is its own node, eidos:aruco.multi_tag_pose (node-groups over mega nodes), which gets them; the detector's own camera_pose output is not used",
+    ),
+    (
+        "eidos:detectors.apriltag_pose",
+        "extrinsics",
+        "given when the camera has a mount (camera.mount.set); without one the per-tag poses stay in the camera's frame and the field solve takes the default FLU mount",
+    ),
+    (
+        "eidos:export.apriltag_json",
+        "fusion_status",
+        "only a board with the IMU nodes fuses; that variant of the graph wires it",
+    ),
+    (
+        "eidos:mapping.live_map",
+        "rejected",
+        "eidos:detectors.apriltag_pose has no rejected output",
+    ),
+    (
+        "eidos:mapping.live_map",
+        "map",
+        "no map is stored on a board yet: the live map is in memory only",
+    ),
+    (
+        "eidos:mapping.live_map",
+        "save",
+        "no map is stored on a board yet: the live map is in memory only",
+    ),
+    (
+        "eidos:mapping.live_map",
+        "detections",
+        "the feature-only mapping presets (mono-depth, stereo-mapping-3d) have no tag detector, and so no field layout either: their map is in the camera's starting frame. mapping-3d is the field-frame map; a user who wants tags adds the detector",
+    ),
+    (
+        "eidos:mapping.live_map",
+        "refined_corners",
+        "as detections: the presets that detect tags wire it, the feature-only presets have no detector",
+    ),
+    (
+        "eidos:mapping.live_map",
+        "layout",
+        "the feature-only mapping presets have no tag detector to anchor a field layout; mapping-3d gives it",
+    ),
+    (
+        "eidos:export.depth_json",
+        "pose",
+        "the depth-only presets have no pose source: their points are in the camera's frame",
+    ),
+    (
+        "eidos:export.detections_2d_json",
+        "classes",
+        "the ML preset runs a detector and no classifier",
+    ),
+];
+
+/// Every optional input of a node in a graph HeliOS deploys is given (an edge or a constant), or named in
+/// [`UNWIRED`] with the reason it is left out. An accuracy input left unset cannot sit unnoticed:
+/// `multi_tag_pose`'s `refined_corners` was, and every board's field pose fit pyramid-level corners for it.
+/// Needs Eidos's plugin (`HELIOS_EIDOS_PLUGIN`), whose catalog says which inputs are optional.
+#[test]
+fn every_optional_input_of_a_deployed_graph_is_given_or_named() {
+    use daedalus_client::protocol::InspectTarget;
+    use std::collections::BTreeMap;
+    let dir = scratch("optional-inputs");
+    let (_daedalus, _listener, sock, has_eidos) = daedalus_host(&dir);
+    if !has_eidos {
+        eprintln!(
+            "every_optional_input_of_a_deployed_graph_is_given_or_named: no Eidos plugin (HELIOS_EIDOS_PLUGIN): not run"
+        );
+        return;
+    }
+    let client = daedalus_client::Client::connect(
+        daedalus_client::Endpoint::Unix(sock),
+        daedalus_client::Options::default(),
+    )
+    .unwrap();
+    let mut optional: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut after = None;
+    loop {
+        let found = client
+            .inspect(InspectTarget::Nodes {
+                plugin: None,
+                prefix: None,
+                after: after.clone(),
+                limit: 64,
+            })
+            .unwrap();
+        let listed = daedalus_client::json::inspection(&found);
+        for n in listed["nodes"].as_array().into_iter().flatten() {
+            let ports = n["inputs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| p["optional"] == true)
+                .filter_map(|p| p["name"].as_str().map(str::to_owned))
+                .collect();
+            optional.insert(n["id"].as_str().unwrap_or_default().to_owned(), ports);
+        }
+        match listed["next"].as_str().filter(|s| !s.is_empty()) {
+            Some(next) => after = Some(next.to_owned()),
+            None => break,
+        }
+    }
+    assert!(
+        optional
+            .get("eidos:aruco.multi_tag_pose")
+            .is_some_and(|p| p.iter().any(|n| n == "refined_corners")),
+        "the catalog does not say multi_tag_pose's refined_corners is optional: {:?}",
+        optional.get("eidos:aruco.multi_tag_pose")
+    );
+    use crate::pipeline_bridge as pb;
+    let (cam0, cam1) = (
+        "/run/styx/cameras/cam0.isp1.sock",
+        "/run/styx/cameras/cam1.isp1.sock",
+    );
+    let camera = pb::default_camera_lit(cam0);
+    let graphs = [
+        (
+            "apriltag-live",
+            pb::build_apriltag_graph_json_with_sensors(
+                cam0,
+                "apriltag_36h11",
+                true,
+                1,
+                0.1651,
+                camera.clone(),
+                None,
+                false,
+            ),
+        ),
+        (
+            "apriltag-live with sensors",
+            pb::build_apriltag_graph_json_with_sensors(
+                cam0,
+                "apriltag_36h11",
+                true,
+                1,
+                0.1651,
+                camera.clone(),
+                None,
+                true,
+            ),
+        ),
+        (
+            "mapping-3d",
+            pb::build_mapping_3d_graph_json_with_sensors(
+                cam0,
+                "apriltag_36h11",
+                true,
+                1,
+                0.1651,
+                camera.clone(),
+                None,
+                false,
+            ),
+        ),
+        (
+            "mapping-3d with sensors",
+            pb::build_mapping_3d_graph_json_with_sensors(
+                cam0,
+                "apriltag_36h11",
+                true,
+                1,
+                0.1651,
+                camera.clone(),
+                None,
+                true,
+            ),
+        ),
+        (
+            "mono-depth",
+            pb::build_mono_depth_graph_json(cam0, camera.clone(), None),
+        ),
+        (
+            "stereo-depth",
+            pb::build_stereo_depth_graph_json(cam0, cam1, camera.clone()),
+        ),
+        (
+            "stereo-depth sbs",
+            pb::build_stereo_depth_sbs_graph_json(cam0, camera.clone(), 2, true),
+        ),
+        (
+            "stereo-mapping-3d sbs",
+            pb::build_stereo_mapping_3d_sbs_graph_json(cam0, camera.clone(), None, 2, true),
+        ),
+        (
+            "stereo-mapping-3d dual",
+            pb::build_stereo_mapping_3d_dual_graph_json(cam0, cam1, camera.clone(), None),
+        ),
+        (
+            "ml-detect",
+            pb::build_ml_detect_graph_json(cam0, "/x/m.tflite", "/x/l.txt", 0.25, "auto"),
+        ),
+    ];
+    let mut faults = Vec::new();
+    for (name, graph) in graphs {
+        let doc: Value = serde_json::from_str(&graph.unwrap()).unwrap();
+        let edges = doc["graph"]["edges"].as_array().unwrap();
+        let nodes = doc["graph"]["nodes"].as_array().unwrap();
+        let detects = nodes
+            .iter()
+            .any(|n| n["id"] == "eidos:detectors.apriltag_pose");
+        if !detects && nodes.iter().any(|n| n["consts"].get("layout").is_some()) {
+            faults.push(format!(
+                "{name}: a field layout with no tag detector to use it"
+            ));
+        }
+        for (i, node) in doc["graph"]["nodes"].as_array().unwrap().iter().enumerate() {
+            let id = node["id"].as_str().unwrap_or_default();
+            for port in optional.get(id).into_iter().flatten() {
+                let wired = edges
+                    .iter()
+                    .any(|e| e["to"]["node"] == i && e["to"]["port"] == port.as_str());
+                let given = node["consts"].get(port).is_some();
+                let named = UNWIRED.iter().any(|(n, p, _)| *n == id && p == port);
+                if !wired && !given && !named {
+                    faults.push(format!(
+                        "{name}: {id}.{port} is optional and neither wired nor given, nor named in UNWIRED with a reason"
+                    ));
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(faults.is_empty(), "\n{}", faults.join("\n"));
 }

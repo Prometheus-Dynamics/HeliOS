@@ -8,7 +8,7 @@ boards = ["raze"]
 summary = "Robot code written for Limelight's library works with this board's cameras"
 
 [requires]
-board-api = "^1.2"
+board-api = "^1.0"
 addon-format = "^1.0"
 addon-page = "^1.0"
 

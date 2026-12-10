@@ -30,11 +30,11 @@
 #   types      string, bool, u8, u32, u64, f64, json (any JSON value), null, [T] (array), T|U, a shape's name.
 version = 1
 
-# The board API as an interface add-ons name (docs/addons.md section 3): `major.minor`. A minor bump only adds (a call,
-# an optional argument, a result field, a topic); a major bump may break. api/released/board-api-<version>.toml is
-# this file as each version shipped; scripts/api-gen --check fails when this file differs from the snapshot of its
-# own version, or when a minor version is not a superset of the version before it.
-interface = "1.1"
+# The board API as an interface add-ons name (docs/addons.md section 3): `major.minor`. It stays at 1.0 and changes
+# freely until the first release. From then, api/released/board-api-<version>.toml is this file as each version
+# shipped, a minor bump only adds (a call, an optional argument, a result field, a topic) and a major bump may break;
+# scripts/api-gen --check holds this file to that, and with no snapshot yet it passes any change.
+interface = "1.0"
 
 # The modules a board can have. A board states its set (an MCU in its firmware's `Board::MODULES`, core and board
 # today; a Linux board has all of them) and reports it in /v1/info.

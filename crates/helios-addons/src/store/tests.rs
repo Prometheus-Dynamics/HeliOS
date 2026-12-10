@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::package::tests::{SEED, keys, sample, scratch};
+use crate::package::tests::{SEED, keys, sample, sample_with, scratch};
 
 #[derive(Default)]
 struct Fake {
@@ -99,7 +99,7 @@ fn store(dir: &Path, sys: Fake) -> Store<Fake> {
         root: dir.join("addons"),
         run_dir: dir.join("run"),
         keys: keys(),
-        facts: facts("1.2"),
+        facts: facts("1.0"),
         arch: "aarch64".into(),
         sys,
     }
@@ -299,7 +299,7 @@ fn interface_major_bump_is_needs_update_naming_it() {
     s.facts = facts("2.0");
     assert_eq!(
         s.boot(),
-        vec!["robot-keys: not started: needs board-api ^1.2; this board has 2.0"]
+        vec!["robot-keys: not started: needs board-api ^1.0; this board has 2.0"]
     );
     let item = &s.call("addon.list", &json!({})).unwrap()[0];
     assert_eq!(item["state"], "needs_update");
@@ -434,5 +434,63 @@ fn live_resource_name_refused() {
             .unwrap_err()
             .starts_with("the name robot-keys cannot be used")
     );
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn nt4_fragment_needs_the_manifest_and_a_claimed_table() {
+    let d = scratch("store-nt4");
+    // Without `[nt4] fragment = true` an add-on sets no fragment.
+    let s = store(&d, Fake::default());
+    let plain = sample_with(&d, "0.1.0", |m| m.replace("[nt4]\nfragment = true", ""));
+    install(&s, &plain).unwrap();
+    let rule = "*helios-raze-x.detections:json=string@/limelight/json";
+    let err = s
+        .call(
+            "addon.nt4.set",
+            &json!({"name": "robot-keys", "publish": [rule]}),
+        )
+        .unwrap_err();
+    assert!(err.contains("[nt4] fragment = true"), "{err}");
+    assert_eq!(s.call("nt4.fragments", &json!({})).unwrap(), json!([]));
+    s.call(
+        "addon.remove",
+        &json!({"name": "robot-keys", "keep_state": false}),
+    )
+    .unwrap();
+
+    // With it: a rule under a table it holds is kept, one under another table is refused whole.
+    install(&s, &sample(&d, "0.2.0")).unwrap();
+    let err = s
+        .call(
+            "addon.nt4.set",
+            &json!({"name": "robot-keys", "publish": [rule, "x.y:json=string@/SmartDashboard/y"]}),
+        )
+        .unwrap_err();
+    assert!(err.contains("not under a table robot-keys holds"), "{err}");
+    let set = s
+        .call(
+            "addon.nt4.set",
+            &json!({"name": "robot-keys", "publish": [rule], "accept": ["robot.yaw:value=double[]@/limelight-cam0/robot_orientation_set"]}),
+        )
+        .unwrap();
+    assert_eq!(set["owner"], "addon-robot-keys", "{set}");
+    let held = s.call("nt4.fragments", &json!({})).unwrap();
+    assert_eq!(held, json!([set]), "the enabled add-on's fragment is held");
+
+    // Disabled, it is withdrawn (helios-api sends the owner empty); enabled again, it is held again.
+    s.call("addon.disable", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert_eq!(s.call("nt4.fragments", &json!({})).unwrap(), json!([]));
+    s.call("addon.enable", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert_eq!(s.call("nt4.fragments", &json!({})).unwrap(), json!([set]));
+    // Removed, it is gone.
+    s.call(
+        "addon.remove",
+        &json!({"name": "robot-keys", "keep_state": true}),
+    )
+    .unwrap();
+    assert_eq!(s.call("nt4.fragments", &json!({})).unwrap(), json!([]));
     let _ = fs::remove_dir_all(&d);
 }

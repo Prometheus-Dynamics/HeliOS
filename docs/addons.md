@@ -96,6 +96,11 @@ An add-on is not built for a HeliOS release. It declares the interfaces it uses,
 board checks those and nothing else. A HeliOS update that keeps every range satisfied starts every installed add-on
 untouched; no add-on is rebuilt for a minor release.
 
+**This starts at the first release.** Until then every interface below is at its first version (1.0; `styx-ipc` at
+the version Styx gives it), changes freely with no bump, and the add-ons in `addons/` are built with the tree they sit
+in. The ranges, the promise and the checks are in place so that from the first release on an add-on survives OS
+updates.
+
 ### 3.1 The interfaces a board offers
 
 Each has a version `major.minor`. The board lists them in `/usr/share/helios/interfaces.toml`, and `addon.list` and
@@ -115,18 +120,19 @@ Each has a version `major.minor`. The board lists them in `/usr/share/helios/int
 - **A minor version only adds.** A new call, a new optional argument, a new result field, a new topic, a new part, a
   new library in `base-libs`. Nothing is removed, renamed, retyped or made required, and no meaning changes.
 - **A major version may break**, and says what in the release notes.
-- **HeliOS's gate holds HeliOS to it.** It fails when an interface changes incompatibly without a major bump.
-  `api/board.toml` carries `interface = "<major>.<minor>"`, and `api/released/board-api-<version>.toml` is the file
-  as each version shipped. `scripts/api-gen --check` fails when the file differs from its own version's snapshot (a
+- **HeliOS's gate holds HeliOS to it, from the first release.** `api/board.toml` carries
+  `interface = "<major>.<minor>"`, and from the first release `api/released/board-api-<version>.toml` is the file as
+  each version shipped. `scripts/api-gen --check` then fails when the file differs from its own version's snapshot (a
   change needs a new version and its snapshot), or when a minor version removes or retypes a call, argument, topic,
-  shape or field, makes an argument required, or adds a required argument or field; and the robot-keys add-on as built at the previous release is installed and run
-  on the current build.
+  shape or field, makes an argument required, or adds a required argument or field. With no snapshot (today) it
+  passes any change. A second test, the robot-keys add-on as built at the previous release installed and run on the
+  current build, is written and becomes required once there is a previous release.
 
 ### 3.3 What an add-on declares
 
 ```toml
 [requires]
-board-api = ">=1.2, <2"      # ranges: "=x.y", ">=x.y", ">=x.y, <z", "^x.y" (same major, at least x.y)
+board-api = "^1.0"           # ranges: "=x.y", ">=x.y", ">=x.y, <z", "^x.y" (same major, at least x.y)
 styx-ipc = "^2.0"            # only if it reads camera sockets
 base-libs = "^1.0"           # only if it links the root's libraries
 
@@ -136,7 +142,7 @@ field-maps = ">=1.0"         # another add-on it needs, by name and version rang
 
 An interface it does not name, it does not use; a change to it never affects the add-on. At install and at every boot,
 each named interface must be offered in range. If one is not, the add-on stays installed but does not start, and its
-state is `needs_update` with the interface named: "needs board-api >=1.2, <2; this board has 2.0".
+state is `needs_update` with the interface named: "needs board-api ^1.0; this board has 2.0".
 
 ### 3.4 Tolerance
 
@@ -485,8 +491,14 @@ refusal shows the board's words (section 14).
   only rules whose NT names lie under a table the add-on holds by claim, and sends them to the gateway as
   `Nt4Fragment { owner: "addon-<name>", publish, accept }`, answered by `Nt4FragmentState { owner, state: active |
   refused | set aside, reason }` (Orion).
-- HeliOS sends it again at every start of helios-api and of the add-on, and withdraws it (an empty fragment) on
-  disable or remove. Only programs on the board may send a fragment.
+- Only an add-on whose `addon.toml` says `[nt4] fragment = true` may set one; without it `addon.nt4.set` is refused.
+  Add-ons never talk to the gateway's NT4 themselves: helios-api sends the fragment from its own Orion session, as
+  the board's `helios` user, the one account the image's `nt4.uids` lists. The pool accounts get no NT4 grant, so the
+  claim check above cannot be gone around.
+- A fragment lives as long as the session that sent it. helios-api sends every enabled add-on's again at each new
+  session with the gateway (its start, a reconnect), and withdraws one (sends it with no rules) on disable or remove.
+  Its state (`active`, `refused`, `set aside`) and reason show as `nt4` in that add-on's `addon.list` entry.
+- Every-sample (`*`) fields are bounded at a fixed 250 values a second per field (Orion); it is not a setting.
 - It is a layer beside the board's own mapping and never changes it. A fragment that collides is refused whole, naming
   the first clash. If the board's mapping later changes to clash, the board wins and the fragment is set aside until
   the clash is gone. Its state shows in the board's NT4 status.
@@ -530,8 +542,7 @@ kind, value?, met}], account, size_bytes, state_bytes, warnings: [string]}`. Atl
 
 Topics: `addons` (the list, on every change) and `addon_config:<name>` (section 5).
 
-As built in board-api 1.1: every answer above is typed `json` in `api/board.toml` (the named shapes are a later
-minor version, which only adds), and the `addons` topic is published after each change call. `addon_config:<name>`
+As built: every answer above is typed `json` in `api/board.toml` (the named shapes come later, as additions), and the `addons` topic is published after each change call. `addon_config:<name>`
 is not published yet. helios-api forwards each call to helios-addond (`/run/helios-addond/sock`, one JSON line each
 way), and sends an install the board's live `addon-*` Orion resources so a new add-on cannot take one's name.
 
@@ -554,7 +565,7 @@ boards = ["raze"]
 summary = "Robot code written for Limelight's library works with this board's cameras"
 
 [requires]
-board-api = "^1.2"
+board-api = "^1.0"
 addon-format = "^1.0"
 addon-page = "^1.0"
 
@@ -721,7 +732,7 @@ arch = "aarch64"
 boards = ["raze"]
 
 [requires]
-board-api = "^1.2"
+board-api = "^1.0"
 addon-format = "^1.0"
 styx-ipc = "^2.0"
 base-libs = "^1.0"
@@ -824,7 +835,20 @@ check before upload uses the same words.
 Not refusals: an interface out of range (installed, `needs_update`), an unmet claim (installed, shown with its
 holder), a missing required add-on (installed, `needs_update` naming it).
 
-## 15. Who builds what
+## 15. Where add-on sources live
+
+An add-on HeliOS builds keeps its sources in this repository, in two places:
+
+- `addons/<name>/`: its own code (a Cargo workspace of its own, never a member of `crates/`), any overlay or
+  packaging it needs, its tests, and `check.sh`, the add-on's lane (`scripts/check.sh addon <name>`). No upstream
+  source, jars or images are committed; the build fetches them pinned by hash.
+- `devices/addons/<name>/`: its Gaia product and component(s) and their `gaia.lock` (the `signed-archive` recipe,
+  section 2). The devices lane reads only `devices/products/`, so an add-on's change runs its own lane and no other.
+
+An add-on there is built for the interface ranges its manifest declares (section 3.3), not for the commit it sits
+beside: a board on any HeliOS that meets those ranges takes it, and a HeliOS change that keeps them needs no rebuild.
+
+## 16. Who builds what
 
 | Part | Owner |
 |---|---|

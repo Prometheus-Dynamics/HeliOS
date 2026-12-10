@@ -616,6 +616,11 @@ pub(crate) mod tests {
 
     /// A small tree and the package built from it.
     pub fn sample(dir: &Path, version: &str) -> PathBuf {
+        sample_with(dir, version, |m| m)
+    }
+
+    /// [`sample`] with its addon.toml changed by `edit`.
+    pub fn sample_with(dir: &Path, version: &str, edit: impl Fn(String) -> String) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let tree = dir.join(format!("tree-{version}"));
         fs::create_dir_all(tree.join("bin")).unwrap();
@@ -635,8 +640,10 @@ pub(crate) mod tests {
         for d in ["", "bin", "config"] {
             fs::set_permissions(tree.join(d), fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let manifest = include_str!("../testdata/robot-keys/addon.toml")
-            .replace("version = \"0.1.0\"", &format!("version = \"{version}\""));
+        let manifest = edit(
+            include_str!("../testdata/robot-keys/addon.toml")
+                .replace("version = \"0.1.0\"", &format!("version = \"{version}\"")),
+        );
         let page = include_str!("../testdata/robot-keys/page.toml");
         let pkg = build(
             "robot-keys",

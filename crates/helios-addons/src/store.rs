@@ -807,6 +807,8 @@ impl<S: System> Store<S> {
                 args.get("take").and_then(Value::as_bool).unwrap_or(false),
             ),
             "addon.nt4.set" => self.nt4_set(s("name")?, args),
+            // helios-api's own: the fragments it holds on the gateway for the add-ons (not a board-api call).
+            "nt4.fragments" => Ok(self.nt4_fragments()),
             _ => Err(format!("`{name}` is not a call of the add-on manager")),
         }
     }
@@ -1330,6 +1332,12 @@ impl<S: System> Store<S> {
     /// helios-api's (it has the board's Orion session); this answers what to send.
     fn nt4_set(&self, name: &str, args: &Value) -> Result<Value, String> {
         let n = self.known(name)?;
+        let version = self.current(&n).unwrap_or_default();
+        if !self.manifest_of(&n, &version)?.manifest.nt4.fragment {
+            return Err(format!(
+                "{n} sets no NT4 fragment: its addon.toml has no `[nt4] fragment = true`"
+            ));
+        }
         let tables: Vec<String> = read_json(&self.claims_file(&n))
             .as_object()
             .into_iter()
@@ -1359,6 +1367,25 @@ impl<S: System> Store<S> {
         let frag = json!({"owner": format!("addon-{n}"), "publish": rules("publish")?, "accept": rules("accept")?});
         write_atomic(&self.dir(&n).join("nt4.json"), frag.to_string().as_bytes())?;
         Ok(frag)
+    }
+
+    /// The NT4 fragments helios-api holds on the gateway: one for each enabled add-on whose manifest says
+    /// `[nt4] fragment = true` and that has set its rules. An add-on missing here (disabled, removed, or no
+    /// longer saying so) has its fragment withdrawn by helios-api.
+    fn nt4_fragments(&self) -> Value {
+        let list: Vec<Value> = self
+            .names()
+            .into_iter()
+            .filter(|n| self.enabled(n))
+            .filter(|n| {
+                let v = self.current(n).unwrap_or_default();
+                self.manifest_of(n, &v)
+                    .is_ok_and(|m| m.manifest.nt4.fragment)
+            })
+            .map(|n| read_json(&self.dir(&n).join("nt4.json")))
+            .filter(|f| f["owner"].is_string())
+            .collect();
+        Value::Array(list)
     }
 }
 

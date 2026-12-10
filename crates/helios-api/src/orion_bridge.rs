@@ -512,6 +512,10 @@ enum WorkerCmd {
         prefix: String,
         reply: mpsc::Sender<Result<Vec<String>, String>>,
     },
+    /// Send the add-ons' NT4 fragments as helios-addond lists them, withdrawing the ones gone.
+    AddonFragments {
+        reply: mpsc::Sender<Result<(), String>>,
+    },
     RefreshNow,
 }
 
@@ -529,6 +533,9 @@ pub struct Bridge {
     version: String,
     feed: Arc<Feed>,
     topics: Arc<Mutex<BTreeMap<String, Value>>>,
+    /// The add-ons' NT4 fragments this bridge holds on the board's gateway: owner (`addon-<name>`) to its
+    /// state and reason as the gateway last answered.
+    addon_nt4: Arc<Mutex<BTreeMap<String, Value>>>,
     fleet: Arc<Mutex<FleetRegistry>>,
     app_logs: Arc<Mutex<VecDeque<String>>>,
     orion_logs: Arc<Mutex<VecDeque<(u64, String)>>>,
@@ -651,6 +658,7 @@ impl Bridge {
             version: version.to_owned(),
             feed: Arc::clone(&feed),
             topics: Arc::clone(&topics),
+            addon_nt4: Arc::new(Mutex::new(BTreeMap::new())),
             fleet: Arc::clone(&fleet),
             app_logs: Arc::clone(&app_logs),
             orion_logs: Arc::clone(&orion_logs),
@@ -977,12 +985,53 @@ impl Bridge {
         }
         let sock = crate::addons::socket();
         let out = crate::addons::call(&sock, name, &args)?;
-        if crate::addons::changes(name)
-            && let Ok(list) = crate::addons::call(&sock, "addon.list", &json!({}))
-        {
-            self.publish("addons", list);
+        if crate::addons::changes(name) || name == "addon.nt4.set" {
+            let (tx, rx) = mpsc::channel();
+            if self
+                .local_tx
+                .send(WorkerCmd::AddonFragments { reply: tx })
+                .is_ok()
+                && let Ok(Err(err)) = rx.recv_timeout(Duration::from_secs(6))
+            {
+                self.log_line(&format!("add-on NT4 fragments not sent: {err}"));
+            }
+            if let Ok(list) = crate::addons::call(&sock, "addon.list", &json!({})) {
+                self.publish("addons", self.with_nt4(list));
+            }
         }
-        Ok(out)
+        Ok(match name {
+            "addon.list" => self.with_nt4(out),
+            "addon.nt4.set" => {
+                let owner = out["owner"].as_str().unwrap_or_default().to_owned();
+                let mut out = out;
+                out["nt4"] = self.nt4_of(&owner);
+                out
+            }
+            _ => out,
+        })
+    }
+
+    /// The gateway's answer for `owner`'s fragment, or `null` when none is held.
+    fn nt4_of(&self, owner: &str) -> Value {
+        let held = self.addon_nt4.lock().unwrap_or_else(|e| e.into_inner());
+        held.get(owner).cloned().unwrap_or(Value::Null)
+    }
+
+    /// addon.list with each add-on's fragment state (`nt4`: `{state, reason}`, or `null`).
+    fn with_nt4(&self, mut list: Value) -> Value {
+        for item in list.as_array_mut().into_iter().flatten() {
+            let owner = format!("addon-{}", item["name"].as_str().unwrap_or_default());
+            item["nt4"] = self.nt4_of(&owner);
+        }
+        list
+    }
+
+    /// Sends the add-ons' fragments helios-addond lists and withdraws the ones it no longer lists.
+    fn sync_addon_fragments(&self, orion: &Orion) -> Result<(), String> {
+        let want = crate::addons::call(&crate::addons::socket(), "nt4.fragments", &json!({}))?;
+        let mut held = self.addon_nt4.lock().unwrap_or_else(|e| e.into_inner());
+        sync_fragments(orion, &mut held, &want);
+        Ok(())
     }
 
     fn publish(&self, topic: &str, data: Value) {
@@ -2007,6 +2056,17 @@ fn run_orion_worker(
             bridge.forget_device(old);
         }
         last_board_id = Some(state.board_id.clone());
+        if is_primary {
+            // A fragment lives as long as the session that sent it: a new session sends them all again.
+            bridge
+                .addon_nt4
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            if let Err(err) = bridge.sync_addon_fragments(&orion) {
+                bridge.log_line(&format!("add-on NT4 fragments not sent: {err}"));
+            }
+        }
 
         let mut last_identity = Instant::now();
         let mut last_full = Instant::now() - FULL_TICK;
@@ -2110,6 +2170,9 @@ fn run_orion_worker(
                             .map(|list| list.iter().map(|r| r.name.clone()).collect())
                             .map_err(|e| e.to_string());
                         let _ = reply.send(res);
+                    }
+                    WorkerCmd::AddonFragments { reply } => {
+                        let _ = reply.send(bridge.sync_addon_fragments(&orion));
                     }
                     WorkerCmd::Nt4Get { reply } => {
                         let res = handle_nt4_get(&orion);
@@ -2223,6 +2286,45 @@ fn run_orion_worker(
     }
 }
 
+/// Where fragments go: the board's gateway, or a test's record.
+trait FragmentSink {
+    /// Sends `owner`'s rules (none withdraws it); the gateway's state and reason.
+    fn set_fragment(&self, owner: &str, publish: &[&str], accept: &[&str]) -> (String, String);
+}
+
+impl FragmentSink for Orion {
+    fn set_fragment(&self, owner: &str, publish: &[&str], accept: &[&str]) -> (String, String) {
+        match self.set_nt4_fragment(owner, publish, accept) {
+            Ok(now) => (now.state, now.reason),
+            Err(err) => ("failed".to_owned(), err.to_string()),
+        }
+    }
+}
+
+/// Makes `held` what `want` lists (helios-addond's `nt4.fragments`: `[{owner, publish, accept}]`): each is sent,
+/// and each owner held before and not listed now is sent empty, which withdraws it.
+fn sync_fragments(sink: &impl FragmentSink, held: &mut BTreeMap<String, Value>, want: &Value) {
+    let mut now = BTreeMap::new();
+    for f in want.as_array().into_iter().flatten() {
+        let Some(owner) = f["owner"].as_str() else {
+            continue;
+        };
+        let rules = |k: &str| -> Vec<&str> {
+            f[k].as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect()
+        };
+        let (state, reason) = sink.set_fragment(owner, &rules("publish"), &rules("accept"));
+        now.insert(owner.to_owned(), json!({"state": state, "reason": reason}));
+    }
+    for gone in held.keys().filter(|o| !now.contains_key(*o)) {
+        let _ = sink.set_fragment(gone, &[], &[]);
+    }
+    *held = now;
+}
+
 fn pick_peer_addr(addrs: &[orion::heard::HeardAt]) -> Option<&orion::heard::HeardAt> {
     addrs
         .iter()
@@ -2253,6 +2355,9 @@ fn drain_cmds_disconnected(rx: &mpsc::Receiver<WorkerCmd>) {
                 let _ = reply.send(Err(msg));
             }
             WorkerCmd::Resources { reply, .. } => {
+                let _ = reply.send(Err(msg));
+            }
+            WorkerCmd::AddonFragments { reply } => {
                 let _ = reply.send(Err(msg));
             }
             WorkerCmd::RefreshNow => {}
@@ -4611,6 +4716,9 @@ mod tests {
             taken: 0,
             expired: 0,
             refused: 0,
+            skipped: 0,
+            missed: 0,
+            fragments: Vec::new(),
         }
     }
 
@@ -4942,5 +5050,62 @@ Local:\n\
             slot.state.lock().unwrap_or_else(|e| e.into_inner()).viewers,
             0
         );
+    }
+
+    /// What a sink was sent, in order.
+    #[derive(Default)]
+    struct Sent(std::cell::RefCell<Vec<(String, usize, usize)>>);
+
+    impl FragmentSink for Sent {
+        fn set_fragment(&self, owner: &str, publish: &[&str], accept: &[&str]) -> (String, String) {
+            self.0
+                .borrow_mut()
+                .push((owner.to_owned(), publish.len(), accept.len()));
+            if publish.is_empty() && accept.is_empty() {
+                ("removed".to_owned(), String::new())
+            } else {
+                ("active".to_owned(), String::new())
+            }
+        }
+    }
+
+    /// The fragments are sent as listed; a new session (an empty `held`) sends them all again; one no longer
+    /// listed (disabled, removed) is withdrawn with no rules.
+    #[test]
+    fn addon_fragments_are_sent_again_each_session_and_withdrawn_when_gone() {
+        let want = json!([
+            {"owner": "addon-robot-keys", "publish": ["*a.b:json=string@/limelight/json"], "accept": []},
+            {"owner": "addon-photonvision", "publish": ["*c.d:json=string@/photonvision/x"], "accept": ["e.f:value=double@/photonvision/y"]},
+        ]);
+        let sink = Sent::default();
+        let mut held = BTreeMap::new();
+        sync_fragments(&sink, &mut held, &want);
+        assert_eq!(held.len(), 2);
+        assert_eq!(held["addon-robot-keys"]["state"], "active");
+        // A reconnect: the old session's fragments died with it, so all are sent again.
+        held.clear();
+        sync_fragments(&sink, &mut held, &want);
+        let sent = sink.0.borrow().clone();
+        let first = [
+            ("addon-robot-keys".to_owned(), 1, 0),
+            ("addon-photonvision".to_owned(), 1, 1),
+        ];
+        assert_eq!(
+            sent[..2],
+            first[..],
+            "the first session sends both, as listed"
+        );
+        assert_eq!(sent[2..], first[..], "the next session sends both again");
+        // robot-keys disabled: no longer listed, so it is sent empty and no longer held.
+        sink.0.borrow_mut().clear();
+        sync_fragments(&sink, &mut held, &json!([want[1].clone()]));
+        assert_eq!(
+            *sink.0.borrow(),
+            vec![
+                ("addon-photonvision".to_owned(), 1, 1),
+                ("addon-robot-keys".to_owned(), 0, 0)
+            ]
+        );
+        assert_eq!(held.keys().collect::<Vec<_>>(), vec!["addon-photonvision"]);
     }
 }

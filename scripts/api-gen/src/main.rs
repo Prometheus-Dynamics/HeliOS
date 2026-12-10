@@ -288,6 +288,10 @@ type Snapshot = ((u32, u32), Description);
 fn snapshots(root: &Path) -> Result<Vec<Snapshot>, String> {
     let dir = root.join("api/released");
     let mut out = Vec::new();
+    // Nothing released yet: no snapshots, and nothing to hold the file to.
+    if !dir.exists() {
+        return Ok(out);
+    }
     for e in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
         let p = e.map_err(|e| e.to_string())?.path();
         let Some(v) = p
@@ -313,6 +317,10 @@ fn snapshots(root: &Path) -> Result<Vec<Snapshot>, String> {
 /// The promise of docs/addons.md section 3.2, held: the description equals its own version's snapshot, and each
 /// snapshot only adds to the one before it within a major version.
 fn check_compat(current: &Description, snaps: &[Snapshot]) -> Result<(), Vec<String>> {
+    // The check arms at the first release, with its snapshot; until then the interface changes freely.
+    if snaps.is_empty() {
+        return Ok(());
+    }
     let mut faults = Vec::new();
     let version = match interface_version(&current.interface) {
         Ok(v) => v,
@@ -677,6 +685,15 @@ mod tests {
         worse = desc("");
         worse.call.clear();
         assert_eq!(breaks(&old, &worse), vec!["call `a` was removed"]);
+    }
+
+    #[test]
+    fn compat_unreleased_passes_any_change() {
+        let mut grown = desc(
+            "[[call]]\nname = \"b\"\nmodule = \"core\"\nsummary = \"\"\nargs = []\nok = \"null\"\n",
+        );
+        grown.interface = "1.0".into();
+        assert!(check_compat(&grown, &[]).is_ok());
     }
 
     #[test]

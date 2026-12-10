@@ -762,9 +762,7 @@ impl PipelineBridge {
                 ext_lit,
                 fuse_sensors,
             )?,
-            MONO_DEPTH_GRAPH_NAME => {
-                build_mono_depth_graph_json(socket, tag_size_m, cam_lit, ext_lit)?
-            }
+            MONO_DEPTH_GRAPH_NAME => build_mono_depth_graph_json(socket, cam_lit, ext_lit)?,
             STEREO_DEPTH_GRAPH_NAME => match discover_stereo_source(socket) {
                 StereoSourceMode::Dual { left, right } => {
                     build_stereo_depth_graph_json(&left, &right, cam_lit)?
@@ -776,13 +774,11 @@ impl PipelineBridge {
                 }
             },
             STEREO_MAPPING_3D_GRAPH_NAME => match discover_stereo_source(socket) {
-                StereoSourceMode::Dual { left, right } => build_stereo_mapping_3d_dual_graph_json(
-                    &left, &right, tag_size_m, cam_lit, ext_lit,
-                )?,
+                StereoSourceMode::Dual { left, right } => {
+                    build_stereo_mapping_3d_dual_graph_json(&left, &right, cam_lit, ext_lit)?
+                }
                 StereoSourceMode::SideBySide { socket: sbs } => {
-                    build_stereo_mapping_3d_sbs_graph_json(
-                        &sbs, tag_size_m, cam_lit, ext_lit, 1, sbs_swap,
-                    )?
+                    build_stereo_mapping_3d_sbs_graph_json(&sbs, cam_lit, ext_lit, 1, sbs_swap)?
                 }
             },
             ML_DETECT_GRAPH_NAME => {
@@ -1679,7 +1675,7 @@ fn is_usb_or_v4l2_socket(socket: &str) -> bool {
     base.starts_with("usb") || base.starts_with("v4l2")
 }
 
-fn default_camera_lit(socket: &str) -> Lit {
+pub(crate) fn default_camera_lit(socket: &str) -> Lit {
     // Nominal intrinsics (width=0, height=0 accepts any resolution).
     // For USB/V4L2 stereo cameras (e.g. side-by-side UVC stereo after split_sbs), set cx=cy=0.0
     // so eidos:export.depth_json centers the optical axis dynamically on the per-eye resolution.
@@ -2102,6 +2098,9 @@ pub fn build_apriltag_graph_json_with_sensors(
         let edges = vec![
             edge(1, "frame", 2, "frame"),
             edge(2, "detections", 3, "detections"),
+            // The field solve takes the detector's refined corners, as its per-tag poses do; `detections` alone holds
+            // them at the detector's pyramid level (up to a pixel off at level 1).
+            edge(2, "refined_corners", 3, "refined_corners"),
             edge(3, "camera_pose", 6, "camera_pose"),
             edge(4, "sample", 6, "imu"),
             edge(5, "sample", 6, "orientation"),
@@ -2117,6 +2116,7 @@ pub fn build_apriltag_graph_json_with_sensors(
         let edges = vec![
             edge(1, "frame", 2, "frame"),
             edge(2, "detections", 3, "detections"),
+            edge(2, "refined_corners", 3, "refined_corners"),
             edge(2, "detections", 4, "detections"),
             edge(2, "poses", 4, "poses"),
             edge(3, "camera_pose", 4, "camera_pose"),
@@ -2383,7 +2383,9 @@ pub fn build_mapping_3d_graph_json_with_sensors(
         edge(1, "frame", 4, "frame"),
         edge(1, "frame", 5, "frame"),
         edge(2, "detections", 3, "detections"),
+        edge(2, "refined_corners", 3, "refined_corners"),
         edge(2, "detections", 4, "detections"),
+        edge(2, "refined_corners", 4, "refined_corners"),
         edge(2, "detections", 6, "detections"),
         edge(2, "poses", 6, "poses"),
         edge(4, "pose", 5, "pose"),
@@ -2423,9 +2425,9 @@ pub fn build_mapping_3d_graph_json_with_sensors(
 /// Single-camera monocular keyframe depth & 3D SLAM graph (`mono-depth-live`):
 /// `styx.source -> eidos:mapping.live_map -> eidos:dense.map -> eidos:export.depth_json`
 /// plus `eidos:export.map_json -> host:map_json` (no stereo pair required; sweeps depth over keyframes).
+/// Feature-only: no tag detector and no field layout, so the map is in the camera's starting frame.
 pub fn build_mono_depth_graph_json(
     socket: &str,
-    tag_size_m: f64,
     camera: Lit,
     extrinsics: Option<Lit>,
 ) -> Result<String, String> {
@@ -2444,7 +2446,6 @@ pub fn build_mono_depth_graph_json(
     source.consts.insert("latest".to_owned(), Lit::Bool(true));
     source.consts.insert("wait_ms".to_owned(), Lit::Int(16));
 
-    let known_tags = default_known_tags_lit(tag_size_m);
     let rig_ext = extrinsics.unwrap_or_else(default_flu_extrinsics_lit);
 
     let mut mapper = NodeDoc::new("eidos:mapping.live_map");
@@ -2453,7 +2454,6 @@ pub fn build_mono_depth_graph_json(
         .consts
         .insert("calibration".to_owned(), camera.clone());
     mapper.consts.insert("extrinsics".to_owned(), rig_ext);
-    mapper.consts.insert("layout".to_owned(), known_tags);
 
     let mut dense = NodeDoc::new("eidos:dense.map");
     dense.label = Some("Monocular Keyframe Depth".to_owned());
@@ -2668,9 +2668,9 @@ pub fn build_stereo_depth_sbs_graph_json(
 /// (`stereo-mapping-3d-live`):
 /// `styx.source -> eidos:stereo.split_sbs -> {left -> eidos:mapping.live_map, (left, right) -> eidos:depth.stereo}`
 /// emitting both `map_json` and pose-fused `depth_json`.
+/// Feature-only: no tag detector and no field layout, so the map is in the camera's starting frame.
 pub fn build_stereo_mapping_3d_sbs_graph_json(
     socket: &str,
-    tag_size_m: f64,
     camera: Lit,
     extrinsics: Option<Lit>,
     downscale: i64,
@@ -2700,7 +2700,6 @@ pub fn build_stereo_mapping_3d_sbs_graph_json(
         .consts
         .insert("downscale".to_owned(), Lit::Int(downscale.clamp(1, 4)));
 
-    let known_tags = default_known_tags_lit(tag_size_m);
     let rig_ext = extrinsics.unwrap_or_else(default_flu_extrinsics_lit);
 
     let mut mapper = NodeDoc::new("eidos:mapping.live_map");
@@ -2709,7 +2708,6 @@ pub fn build_stereo_mapping_3d_sbs_graph_json(
         .consts
         .insert("calibration".to_owned(), camera.clone());
     mapper.consts.insert("extrinsics".to_owned(), rig_ext);
-    mapper.consts.insert("layout".to_owned(), known_tags);
 
     let mut stereo = NodeDoc::new("eidos:depth.stereo");
     stereo.label = Some("Stereo Depth (SGBM)".to_owned());
@@ -2784,10 +2782,10 @@ pub fn build_stereo_mapping_3d_sbs_graph_json(
 }
 
 /// Live Stereo 3D Reconstruction graph for dual-camera stereo pairs (`stereo-mapping-3d-live`).
+/// Feature-only: no tag detector and no field layout, so the map is in the camera's starting frame.
 pub fn build_stereo_mapping_3d_dual_graph_json(
     left_socket: &str,
     right_socket: &str,
-    tag_size_m: f64,
     camera: Lit,
     extrinsics: Option<Lit>,
 ) -> Result<String, String> {
@@ -2812,7 +2810,6 @@ pub fn build_stereo_mapping_3d_dual_graph_json(
     source.consts.insert("latest".to_owned(), Lit::Bool(true));
     source.consts.insert("wait_ms".to_owned(), Lit::Int(16));
 
-    let known_tags = default_known_tags_lit(tag_size_m);
     let rig_ext = extrinsics.unwrap_or_else(default_flu_extrinsics_lit);
 
     let mut mapper = NodeDoc::new("eidos:mapping.live_map");
@@ -2821,7 +2818,6 @@ pub fn build_stereo_mapping_3d_dual_graph_json(
         .consts
         .insert("calibration".to_owned(), camera.clone());
     mapper.consts.insert("extrinsics".to_owned(), rig_ext);
-    mapper.consts.insert("layout".to_owned(), known_tags);
 
     let mut stereo = NodeDoc::new("eidos:depth.stereo");
     stereo.label = Some("Stereo Depth (SGBM)".to_owned());
@@ -3241,7 +3237,14 @@ mod tests {
         let mounted = GraphDoc::parse(&mounted).expect("valid GraphDoc");
         assert!(mounted.graph.nodes[2].consts.contains_key("extrinsics"));
         assert_eq!(parsed.graph.nodes.len(), 5);
-        assert_eq!(parsed.graph.edges.len(), 6);
+        assert_eq!(parsed.graph.edges.len(), 7);
+        assert!(
+            parsed.graph.edges.iter().any(|e| e.from.node == 2
+                && e.from.port == "refined_corners"
+                && e.to.node == 3
+                && e.to.port == "refined_corners"),
+            "the field solve takes the detector's refined corners"
+        );
         assert_eq!(parsed.graph.nodes[1].id, "styx.source");
         assert_eq!(parsed.graph.nodes[2].id, "eidos:detectors.apriltag_pose");
         assert_eq!(parsed.graph.nodes[3].id, "eidos:aruco.multi_tag_pose");
@@ -3319,7 +3322,6 @@ mod tests {
 
         let mono_json = build_mono_depth_graph_json(
             "/run/styx/cameras/cam0.isp1.sock",
-            0.1651,
             default_camera_lit("/run/styx/cameras/cam0.isp1.sock"),
             None,
         )
@@ -3347,7 +3349,6 @@ mod tests {
 
         let sbs_map_json = build_stereo_mapping_3d_sbs_graph_json(
             "/run/styx/cameras/usb_3-1-deadbeef.sock",
-            0.1651,
             default_camera_lit("/run/styx/cameras/usb_3-1-deadbeef.sock"),
             None,
             2,
@@ -3367,7 +3368,6 @@ mod tests {
         let dual_map_json = build_stereo_mapping_3d_dual_graph_json(
             "/run/styx/cameras/cam0.isp1.sock",
             "/run/styx/cameras/cam1.isp1.sock",
-            0.1651,
             default_camera_lit("/run/styx/cameras/cam0.isp1.sock"),
             None,
         )

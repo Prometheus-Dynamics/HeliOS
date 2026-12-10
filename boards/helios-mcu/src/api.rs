@@ -7,7 +7,7 @@
 pub const API_VERSION: u32 = 1;
 
 /// The board API's interface version (`major.minor`), as add-ons name it.
-pub const INTERFACE: &str = "1.1";
+pub const INTERFACE: &str = "1.0";
 
 /// What a board must have to serve a call or a topic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

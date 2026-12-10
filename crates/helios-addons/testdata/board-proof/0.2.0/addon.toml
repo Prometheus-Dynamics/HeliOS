@@ -10,7 +10,7 @@ boards = ["raze"]
 summary = "Proves install, update, rollback, disable, remove and slot switches on a board"
 
 [requires]
-board-api = "^1.1"
+board-api = "^1.0"
 addon-format = "^1.0"
 
 [[run]]

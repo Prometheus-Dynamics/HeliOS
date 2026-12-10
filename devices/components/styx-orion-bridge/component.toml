@@ -11,7 +11,7 @@ description = "Styx Orion control bridge (styx-orion-bridge) exposing styx.* res
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "be1eef81ad20343c0b29cf6752da532ccbd51a30"  # Styx dev: a buffer given back wakes the V4L2 worker (eventfd), 3A `ae on`, pisp job timeout on the service clock (2026-12-10); before: afbdf608
+ref = "c8c029ec0f0a6c0907060a821b848d8a295da1ff"  # Styx dev: recordings confined to one directory, cam0 hang fixes (exposure clamped to effective, lemnosd deadlines, health from frame age), pair rate , styx-ipc 2.0 (2026-12-09); before: be1eef81
 
 [sources.toolchain]
 rust = "1.100.1"

@@ -18,6 +18,10 @@
 #                                    size and budget check: Gaia's build of helios-mcu (or the named board's image),
 #                                    its size, pack and fleet steps with product.toml's budgets (needs the Gaia the
 #                                    devices lane builds)
+#   scripts/check.sh addon NAME      one add-on (docs/addons.md section 15): its own addons/NAME/check.sh, then its
+#                                    Gaia product under devices/addons/NAME/, the committed gaia.lock remade offline
+#                                    and compared byte for byte (needs the Gaia the devices lane builds). No other
+#                                    lane reads those two directories, and this lane reads nothing else
 #
 # Builds go to $CARGO_TARGET_DIR when set (a shared build runner sets it), else to target/ of this
 # repository; never into boards/ or crates/, whose trees products lock. Everything runs at the lowest CPU and disk
@@ -48,8 +52,39 @@ api_gen_check() {
     && run cargo run --locked --quiet -- --check )
 }
 
+# The Eidos plugin the Raze image builds (components/eidos-plugin's git and ref), built for this host into
+# $CARGO_TARGET_DIR/eidos-plugin from a checkout under $CARGO_TARGET_DIR/eidos-src/<rev> ($HELIOS_EIDOS_GIT to clone
+# from another place, a local Eidos tree for one). Eidos stays out of crates/Cargo.lock (a private repository), so the
+# tests that need it (the tag truth test) are given it here. Sets $eidos_path; on failure leaves it empty and the
+# reason in $eidos_why.
+eidos_why=""
+eidos_path=""
+eidos_plugin() {
+  local comp=$repo/devices/products/helios-raze/components/eidos-plugin/component.toml url rev src
+  url=${HELIOS_EIDOS_GIT:-$(sed -n 's/^git = "\(.*\)"$/\1/p' "$comp")}
+  rev=$(sed -n 's/^ref = "\([0-9a-f]\{40\}\)".*/\1/p' "$comp")
+  [[ -n $url && -n $rev ]] || { eidos_why="no git and ref in $comp"; return 1; }
+  src=$CARGO_TARGET_DIR/eidos-src/$rev
+  if [[ ! -d $src/.git ]]; then
+    rm -rf "$src"
+    git clone -q --no-checkout "$url" "$src" 2>/dev/null && git -C "$src" checkout -q "$rev" 2>/dev/null \
+      || { rm -rf "$src"; eidos_why="Eidos $rev could not be fetched from $url"; return 1; }
+  fi
+  ( cd "$src" && CARGO_TARGET_DIR=$CARGO_TARGET_DIR/eidos-plugin run cargo build --release --locked -q -p eidos-daedalus-plugin ) \
+    || { eidos_why="Eidos $rev's plugin did not build (above)"; return 1; }
+  eidos_path=$CARGO_TARGET_DIR/eidos-plugin/release/libeidos_daedalus_plugin.so
+  [[ -f $eidos_path ]] || { eidos_path=""; eidos_why="the build left no $CARGO_TARGET_DIR/eidos-plugin/release/libeidos_daedalus_plugin.so"; return 1; }
+}
+
+skipped=()
 lane_api() {
   api_gen_check full
+  if eidos_plugin; then
+    export HELIOS_EIDOS_PLUGIN=$eidos_path
+  else
+    unset HELIOS_EIDOS_PLUGIN
+    skipped+=("tag_poses_match_truth and the Eidos parts of the conformance test, no Eidos plugin: ${eidos_why:-not built}")
+  fi
   cd "$repo/crates"
   run cargo fmt --all --check
   run cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -168,6 +203,38 @@ mcu_budgets() {
   run "$repo/scripts/check-boot-qemu.sh" "$rec" "$GAIA_STORE" || die "a helios-mcu image does not boot in QEMU (above)"
 }
 
+# One add-on's lane: its own check, with this script's environment (its target under $CARGO_TARGET_DIR, the job
+# count, the lowest priority), then its Gaia product's lock, as the devices lane checks a product's: gaia lock on a
+# copy of the committed lock with git and curl set to /bin/false must leave it byte for byte the same.
+lane_addon() {  # <name>
+  local name=$1 dir product lock tmp offline
+  [[ $name =~ ^[a-z][a-z0-9-]*$ ]] || die "addon: '$name' is not an add-on name"
+  dir=$repo/addons/$name
+  [[ -x $dir/check.sh ]] || die "addon: $dir/check.sh is missing or not executable"
+  ( cd "$dir" && CARGO_TARGET_DIR=$CARGO_TARGET_DIR/addon-$name run ./check.sh ) || die "addon: $name's own check failed (above)"
+  product=$repo/devices/addons/$name/product.toml
+  if [[ ! -f $product ]]; then
+    echo "check: devices/addons/$name has no product.toml yet: only $name's own check ran" >&2
+    return 0
+  fi
+  gaia_pinned "$repo" || die "addon: the product check needs Gaia at the pin: run the devices lane first (above)"
+  lock=$(dirname "$product")/gaia.lock
+  [[ -f $lock ]] || die "addon: $lock is missing: write it with $GAIA lock $product --lock $lock"
+  tmp=$(mktemp -d)
+  offline=$(command -v false)
+  cp "$lock" "$tmp/gaia.lock"
+  if ! run "$GAIA" lock "$product" --lock "$tmp/gaia.lock" --tool "git=$offline" --tool "curl=$offline"; then
+    rm -rf "$tmp"
+    die "addon: gaia lock needs the network for $name's product (a source not locked for its description); regenerate with: $GAIA lock $product --lock $lock"
+  fi
+  if ! cmp -s "$lock" "$tmp/gaia.lock"; then
+    diff -u "$lock" "$tmp/gaia.lock" >&2 || true
+    rm -rf "$tmp"
+    die "addon: $lock differs from what gaia lock writes; regenerate with: $GAIA lock $product --lock $lock"
+  fi
+  rm -rf "$tmp"
+}
+
 lanes=("$@")
 [[ ${#lanes[@]} -gt 0 ]] || lanes=(api devices)
 i=0
@@ -177,13 +244,20 @@ while [[ $i -lt ${#lanes[@]} ]]; do
     devices) lane_devices ;;
     boards)
       next=${lanes[$((i + 1))]:-}
-      if [[ -n $next && $next != api && $next != devices && $next != boards ]]; then
+      if [[ -n $next && $next != api && $next != devices && $next != boards && $next != addon ]]; then
         lane_boards "$next"; i=$((i + 1))
       else
         lane_boards
       fi ;;
-    *) die "unknown lane '${lanes[$i]}' (api, devices, boards)" ;;
+    addon)
+      [[ -n ${lanes[$((i + 1))]:-} ]] || die "addon needs the add-on's name (scripts/check.sh addon NAME)"
+      lane_addon "${lanes[$((i + 1))]}"; i=$((i + 1)) ;;
+    *) die "unknown lane '${lanes[$i]}' (api, devices, boards, addon NAME)" ;;
   esac
   i=$((i + 1))
 done
-echo "check: ok (${lanes[*]})" >&2
+if [[ ${#skipped[@]} -gt 0 ]]; then
+  echo "check: ok (${lanes[*]}; SKIPPED: ${skipped[*]})" >&2
+else
+  echo "check: ok (${lanes[*]})" >&2
+fi
