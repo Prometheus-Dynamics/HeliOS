@@ -2,10 +2,12 @@
 //! rolling back and removing them, their claims, settings and generated config. Everything that touches the
 //! running system (systemd, mDNS, accounts) goes through [`System`], so this is tested in a scratch directory.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,6 +15,7 @@ use serde_json::{Value, json};
 use crate::manifest::{self, Checked, Claim};
 use crate::package::{self, TrustedKey};
 use crate::page;
+use crate::starts::Starts;
 use crate::version::{Iv, Semver};
 
 /// The board's add-on facts, from `/usr/share/helios/addons.toml` (written by the image).
@@ -84,6 +87,10 @@ pub trait System {
     fn chown(&self, path: &Path, uid: u32, gid: u32) -> Result<(), String>;
     /// Whether an Orion resource of this name is live on the board.
     fn resource_live(&self, resource: &str) -> bool;
+    /// The kernel's id of this boot.
+    fn boot_id(&self) -> String;
+    /// Whether the board's own services are up: the boot has finished.
+    fn up(&self) -> bool;
 }
 
 pub struct Store<S: System> {
@@ -93,6 +100,7 @@ pub struct Store<S: System> {
     pub facts: BoardFacts,
     pub arch: String,
     pub sys: S,
+    pub starts: RefCell<Starts>,
 }
 
 const UPLOAD_CHUNK_MAX: usize = 48 << 10;
@@ -732,6 +740,7 @@ impl<S: System> Store<S> {
     /// Prepares an enabled add-on and starts it, or says why it cannot start. Answers the reason it is
     /// not running, if any.
     fn bring_up(&self, name: &str) -> Result<Option<String>, String> {
+        self.starts.borrow_mut().decided(name);
         let version = self
             .current(name)
             .ok_or_else(|| format!("{name} is not installed"))?;
@@ -758,11 +767,17 @@ impl<S: System> Store<S> {
         let specs = self.unit_specs(name, &version, &m, &env);
         self.sys.write_units(&specs)?;
         let waits = m.manifest.run.iter().all(|r| r.ready.is_none());
+        if !units.is_empty()
+            && let Err(e) = self.starts.borrow_mut().starting()
+        {
+            eprintln!("helios-addond: {name} starts unmarked: {e}");
+        }
         self.sys.restart(&units, waits)?;
         Ok(None)
     }
 
     fn bring_down(&self, name: &str, version: Option<&str>) -> Result<(), String> {
+        self.starts.borrow_mut().decided(name);
         let version = version.map(str::to_owned).or_else(|| self.current(name));
         if let Some(v) = version
             && let Ok(m) = self.manifest_of(name, &v)
@@ -776,19 +791,48 @@ impl<S: System> Store<S> {
         Ok(())
     }
 
-    /// At boot: every enabled add-on is checked and started. Answers one line per add-on.
+    /// At boot: every enabled add-on is checked and started, or is to start late ([`crate::starts`]). Answers one
+    /// line per add-on.
     pub fn boot(&self) -> Vec<String> {
         let _ = fs::create_dir_all(&self.root);
         let _ = fs::remove_dir_all(self.root.join(".incoming"));
-        self.names()
-            .into_iter()
-            .filter(|n| self.enabled(n))
-            .map(|n| match self.bring_up(&n) {
-                Ok(None) => format!("{n}: started"),
-                Ok(Some(why)) => format!("{n}: not started: {why}"),
-                Err(e) => format!("{n}: {e}"),
-            })
-            .collect()
+        let mut names = self.names();
+        names.retain(|n| self.enabled(n));
+        let late = self.starts.borrow_mut().begin(&self.sys.boot_id(), &names);
+        if late {
+            let starts = self.starts.borrow();
+            let why = |n: &String| starts.late(n).unwrap_or_default();
+            return names
+                .iter()
+                .map(|n| format!("{n}: starts late: {}", why(n)))
+                .collect();
+        }
+        names.iter().map(|n| self.start(n)).collect()
+    }
+
+    /// Starts one, and says how that went.
+    fn start(&self, name: &str) -> String {
+        match self.bring_up(name) {
+            Ok(None) => format!("{name}: started"),
+            Ok(Some(why)) => format!("{name}: not started: {why}"),
+            Err(e) => format!("{name}: {e}"),
+        }
+    }
+
+    /// Whether [`Self::step`] has anything to do.
+    pub fn busy(&self) -> bool {
+        self.starts.borrow().busy()
+    }
+
+    /// Looked at every few seconds while [`Self::busy`]: the next late start, and the end of a good one. `now` is the
+    /// time since the helper started. Answers what it did.
+    pub fn step(&self, now: Duration) -> Option<String> {
+        let due = self.starts.borrow_mut().due(now, || self.sys.up());
+        let said = due.map(|name| self.start(&name));
+        match self.starts.borrow_mut().step(now) {
+            Ok(()) => said,
+            Err(e) => Some(e),
+        }
     }
 
     // -------------------------------------------------------------------------------------------- calls
@@ -969,6 +1013,8 @@ impl<S: System> Store<S> {
             ("needs_update", Some(w))
         } else if let Some(w) = Self::claims_unmet(&claims) {
             ("stopped", Some(w))
+        } else if let Some(w) = self.starts.borrow().late(name) {
+            ("starting_late", Some(w))
         } else {
             let st: Vec<String> = units.iter().map(|u| self.sys.unit_state(u)).collect();
             if st.iter().any(|s| s == "failed") {
@@ -1350,7 +1396,9 @@ impl<S: System> Store<S> {
                 .unwrap_or_default()
                 .as_bytes(),
         )?;
-        if self.enabled(&n) && self.item(&n)["state"] != "needs_update" {
+        // One that is yet to start late reads them when it does.
+        let late = self.starts.borrow().late(&n).is_some();
+        if self.enabled(&n) && !late && self.item(&n)["state"] != "needs_update" {
             let claims = read_json(&self.claims_file(&n));
             self.write_config(&n, &claims)?;
             let units = self.units(&n, &m);

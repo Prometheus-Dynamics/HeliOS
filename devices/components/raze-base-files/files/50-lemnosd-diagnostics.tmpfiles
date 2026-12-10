@@ -2,4 +2,4 @@
 # boot (systemd-tmpfiles-setup, after /data is mounted, before every service), because lemnosd's namespace is set up
 # before its commands run and /data is read-only inside it. Read by helios-api's diagnostics capture as itself.
 d /data/diagnostics 0755 root root -
-d /data/diagnostics/lemnos 0755 root root -
+d /data/diagnostics/lemnos 0755 lemnos lemnos -

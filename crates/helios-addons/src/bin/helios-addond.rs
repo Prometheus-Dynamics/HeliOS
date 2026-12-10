@@ -5,7 +5,8 @@
 //! The socket: one JSON request per line, `{"call": NAME, "args": ARGS}`, answered by one line,
 //! `{"ok": RESULT}` or `{"error": TEXT}`.
 //!
-//! usage: `helios-addond [--socket PATH] [--root DIR] [--facts FILE] [--keys FILE] [--group GROUP]`
+//! usage: `helios-addond [--socket PATH] [--root DIR] [--facts FILE] [--keys FILE] [--group GROUP]`, or `helios-addond --stopping
+//! [--root DIR]`, which its unit runs when it is stopped
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -15,10 +16,11 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use helios_addons::cameras::Keeper;
 use helios_addons::package;
+use helios_addons::starts::{self, Starts};
 use helios_addons::store::{BoardFacts, Store, System, UnitSpec};
 use serde_json::{Value, json};
 
@@ -26,8 +28,8 @@ const UNIT_DIR: &str = "/run/systemd/system";
 const MDNS_DIR: &str = "/run/orion/mdns.d";
 const CAMERA_DIR: &str = "/run/styx/cameras";
 const STYX_CONTROL: &str = "/run/styx/control.sock";
-/// How often the cameras held for add-ons are looked at: Styx drops a claim when it restarts.
-const CAMERA_LOOK: Duration = Duration::from_secs(2);
+/// How often the cameras held for add-ons are looked at (Styx drops a claim when it restarts), and their starts.
+const LOOK: Duration = Duration::from_secs(2);
 
 /// The real system. `live` is the board's live `addon-*` Orion resources, as helios-api sends them with each
 /// install (only helios-api talks to Orion).
@@ -233,6 +235,18 @@ impl System for Real {
     fn resource_live(&self, resource: &str) -> bool {
         self.live.contains(resource)
     }
+    fn boot_id(&self) -> String {
+        fs::read_to_string("/proc/sys/kernel/random/boot_id")
+            .map(|s| s.trim().to_owned())
+            .unwrap_or_default()
+    }
+    fn up(&self) -> bool {
+        // It exits non-zero unless all is well, so its word is what counts.
+        Command::new("systemctl")
+            .arg("is-system-running")
+            .output()
+            .is_ok_and(|o| matches!(o.stdout.trim_ascii(), b"running" | b"degraded"))
+    }
 }
 
 /// A camera's name for add-ons (docs/addons.md section 6, `${camera}`), from its Styx socket stem
@@ -257,21 +271,27 @@ fn arg(args: &[String], flag: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_owned())
 }
 
-/// Holds the cameras the add-ons are to hold: looked at after each `call`, and while there are any.
-fn hold_cameras(store: &Mutex<Store<Real>>, calls: &mpsc::Receiver<()>) {
+/// Holds the cameras the add-ons are to hold, and sees to their starts: looked at after each `call`, and every few
+/// seconds while there is anything to do. `began`: when the helper started.
+fn look_after(store: &Mutex<Store<Real>>, calls: &mpsc::Receiver<()>, began: Instant) {
     let mut keeper = Keeper::new(STYX_CONTROL);
     loop {
-        let held = store
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .held_cameras();
+        let (held, busy) = {
+            let store = store.lock().unwrap_or_else(|e| e.into_inner());
+            if store.busy()
+                && let Some(line) = store.step(began.elapsed())
+            {
+                eprintln!("helios-addond: {line}");
+            }
+            (store.held_cameras(), store.busy())
+        };
         keeper.step(&held);
-        let next = if held.is_empty() {
+        let next = if held.is_empty() && !busy {
             calls
                 .recv()
                 .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
         } else {
-            calls.recv_timeout(CAMERA_LOOK)
+            calls.recv_timeout(LOOK)
         };
         if next == Err(mpsc::RecvTimeoutError::Disconnected) {
             return;
@@ -318,9 +338,17 @@ fn serve(conn: UnixStream, store: &Mutex<Store<Real>>, calls: &mpsc::Sender<()>)
 }
 
 fn main() {
+    let began = Instant::now();
     let args: Vec<String> = std::env::args().collect();
     let socket = PathBuf::from(arg(&args, "--socket", "/run/helios-addond/sock"));
     let root = PathBuf::from(arg(&args, "--root", "/data/addons"));
+    // The board or the helper is being stopped, not cut off: the add-ons' start does not count against them.
+    if args.iter().any(|a| a == "--stopping") {
+        if let Err(e) = starts::clear(&root) {
+            eprintln!("helios-addond: {e}");
+        }
+        return;
+    }
     let facts_path = arg(&args, "--facts", "/usr/share/helios/addons.toml");
     let keys_path = arg(&args, "--keys", "/etc/lemnos/slot-keys");
     let group = arg(&args, "--group", "helios");
@@ -340,6 +368,7 @@ fn main() {
         eprintln!("helios-addond: {keys_path} holds no key; every package will be refused");
     }
     let store = Store {
+        starts: Starts::new(&root).into(),
         root,
         run_dir: PathBuf::from("/run/helios-addons"),
         keys,
@@ -367,7 +396,7 @@ fn main() {
     let store = Arc::new(Mutex::new(store));
     let (called, calls) = mpsc::channel();
     let s = Arc::clone(&store);
-    std::thread::spawn(move || hold_cameras(&s, &calls));
+    std::thread::spawn(move || look_after(&s, &calls, began));
     for conn in listener.incoming().flatten() {
         let (s, called) = (Arc::clone(&store), called.clone());
         std::thread::spawn(move || serve(conn, &s, &called));

@@ -13,6 +13,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 ExecStart=/usr/bin/helios-addond --group helios
+# A clean stop, the board's own shutdown included, does not count as a restart the add-ons caused.
+ExecStop=/usr/bin/helios-addond --stopping
 RuntimeDirectory=helios-addond helios-addons
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes

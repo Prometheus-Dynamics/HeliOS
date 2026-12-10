@@ -19,6 +19,9 @@ struct Fake {
     mdns: RefCell<BTreeMap<String, Vec<String>>>,
     listening: BTreeSet<u16>,
     live: BTreeSet<String>,
+    /// This boot's id, and whether it has finished.
+    boot: String,
+    up: RefCell<bool>,
 }
 
 impl System for Fake {
@@ -85,6 +88,12 @@ impl System for Fake {
     fn resource_live(&self, r: &str) -> bool {
         self.live.contains(r)
     }
+    fn boot_id(&self) -> String {
+        self.boot.clone()
+    }
+    fn up(&self) -> bool {
+        *self.up.borrow()
+    }
 }
 
 fn facts(board_api: &str) -> BoardFacts {
@@ -104,6 +113,7 @@ fn store(dir: &Path, sys: Fake) -> Store<Fake> {
         facts: facts("1.0"),
         arch: "aarch64".into(),
         sys,
+        starts: Starts::new(&dir.join("addons")).into(),
     }
 }
 
@@ -634,4 +644,201 @@ fn a_run_that_says_when_it_is_ready() {
         "{dropin}"
     );
     assert!(!*s.sys.waited.borrow());
+}
+
+/// A board with one add-on, whose power goes when a test says.
+struct Board {
+    dir: std::path::PathBuf,
+    boots: u32,
+}
+
+const MAIN: &str = "helios-addon@robot-keys_main.service";
+
+impl Board {
+    fn new(name: &str) -> Self {
+        let dir = scratch(name);
+        let s = store(&dir, Fake::default());
+        install(&s, &sample(&dir, "0.1.0")).unwrap();
+        // The install's own start is a good one.
+        assert_eq!(s.step(secs(0)), None);
+        assert_eq!(s.step(secs(60)), None);
+        assert!(!s.busy());
+        Self { dir, boots: 0 }
+    }
+
+    /// The next boot's helper, and what it said of its add-ons. What was running is gone.
+    fn boot(&mut self) -> (Store<Fake>, Vec<String>) {
+        self.boots += 1;
+        self.again()
+    }
+
+    /// The helper started again in the same boot.
+    fn again(&self) -> (Store<Fake>, Vec<String>) {
+        let sys = Fake {
+            boot: self.boots.to_string(),
+            ..Fake::default()
+        };
+        let s = store(&self.dir, sys);
+        let said = s.boot();
+        (s, said)
+    }
+
+    /// The boots that end soon after the add-ons start, and the one after them.
+    fn after_three_cut_off(&mut self) -> (Store<Fake>, Vec<String>) {
+        for _ in 0..3 {
+            let (s, said) = self.boot();
+            assert_eq!(said, ["robot-keys: started"]);
+            // Looked at until a moment before the start counts as good.
+            assert_eq!(s.step(secs(1)), None);
+            assert_eq!(s.step(secs(60)), None);
+        }
+        self.boot()
+    }
+}
+
+impl Drop for Board {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+fn running(s: &Store<Fake>) -> bool {
+    s.sys.active.borrow().contains(MAIN)
+}
+
+#[test]
+fn three_boots_cut_off_in_a_row_and_the_next_starts_late() {
+    let mut b = Board::new("starts-late");
+    let (s, said) = b.after_three_cut_off();
+    let why = "the board restarted 3 times within a minute of starting these";
+    assert_eq!(said, [format!("robot-keys: starts late: {why}")]);
+    assert!(!running(&s));
+    let item = s.item("robot-keys");
+    assert_eq!(
+        (&item["state"], &item["why"]),
+        (&json!("starting_late"), &json!(why))
+    );
+    // The minute counts from when the board's own services are up.
+    assert_eq!(s.step(secs(10)), None);
+    s.sys.up.replace(true);
+    assert_eq!(s.step(secs(20)), None);
+    assert_eq!(s.step(secs(79)), None);
+    assert!(!running(&s));
+    assert_eq!(s.step(secs(80)).unwrap(), "robot-keys: started");
+    assert!(running(&s));
+    assert_eq!(s.item("robot-keys")["state"], "running");
+    // A minute on it was a good start: the next boot is an ordinary one.
+    assert_eq!(s.step(secs(139)), None);
+    assert!(s.busy());
+    assert_eq!(s.step(secs(140)), None);
+    assert!(!s.busy());
+    assert_eq!(b.boot().1, ["robot-keys: started"]);
+}
+
+#[test]
+fn a_late_start_cut_off_is_late_again() {
+    let mut b = Board::new("starts-again");
+    let (s, _) = b.after_three_cut_off();
+    // Cut off while it waited, it counts for nothing: nothing had been started.
+    s.step(secs(30));
+    let (s, said) = b.boot();
+    assert!(said[0].contains("restarted 3 times"), "{said:?}");
+    s.sys.up.replace(true);
+    s.step(secs(0));
+    s.step(secs(60));
+    assert!(running(&s));
+    let (_, said) = b.boot();
+    assert!(said[0].contains("restarted 4 times"), "{said:?}");
+}
+
+#[test]
+fn a_good_start_or_a_clean_stop_clears_the_count() {
+    let mut b = Board::new("starts-clear");
+    for _ in 0..2 {
+        b.boot();
+    }
+    // The third runs its minute.
+    let (s, _) = b.boot();
+    s.step(secs(0));
+    s.step(secs(60));
+    for _ in 0..3 {
+        assert_eq!(b.boot().1, ["robot-keys: started"]);
+    }
+    // The last of these three is shut down.
+    crate::starts::clear(&b.dir.join("addons")).unwrap();
+    assert_eq!(b.boot().1, ["robot-keys: started"]);
+}
+
+#[test]
+fn the_helper_started_again_is_no_boot() {
+    let mut b = Board::new("starts-helper");
+    b.boot();
+    for _ in 0..5 {
+        assert_eq!(b.again().1, ["robot-keys: started"]);
+    }
+    // Nor in a boot that started late, once its add-ons run.
+    crate::starts::clear(&b.dir.join("addons")).unwrap();
+    let (s, _) = b.after_three_cut_off();
+    s.call("addon.enable", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert_eq!(b.again().1, ["robot-keys: started"]);
+}
+
+#[test]
+fn start_runs_a_late_add_on_at_once_and_stop_ends_its_wait() {
+    let mut b = Board::new("starts-asked");
+    let (s, _) = b.after_three_cut_off();
+    // Settings changed meanwhile are kept, and do not start it.
+    s.call(
+        "addon.settings.set",
+        &json!({"name": "robot-keys", "values": {"json_default": true}}),
+    )
+    .unwrap();
+    assert!(!running(&s));
+    let item = s
+        .call("addon.enable", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert_eq!(item["state"], "running");
+    assert!(running(&s));
+    // It is not started a second time when its turn would have come, and its minute counts.
+    s.sys.up.replace(true);
+    for t in [0, 30, 59] {
+        assert_eq!(s.step(secs(t)), None);
+        assert!(s.busy());
+    }
+    assert_eq!(s.step(secs(60)), None);
+    assert!(!s.busy());
+
+    let (s, _) = b.after_three_cut_off();
+    s.call("addon.disable", &json!({"name": "robot-keys"}))
+        .unwrap();
+    s.sys.up.replace(true);
+    for t in [0, 60, 120] {
+        assert_eq!(s.step(secs(t)), None);
+    }
+    assert!(!running(&s) && !s.busy());
+}
+
+#[test]
+fn a_boot_that_never_finishes_keeps_nothing_off() {
+    let mut b = Board::new("starts-stuck");
+    let (s, _) = b.after_three_cut_off();
+    assert_eq!(s.step(secs(59)), None);
+    assert_eq!(s.step(secs(60)), None);
+    assert_eq!(s.step(secs(119)), None);
+    assert_eq!(s.step(secs(120)).unwrap(), "robot-keys: started");
+}
+
+#[test]
+fn a_mark_that_cannot_be_read_counts_as_one() {
+    let mut b = Board::new("starts-torn");
+    fs::write(b.dir.join("addons/.starting"), b"").unwrap();
+    for _ in 0..2 {
+        assert_eq!(b.boot().1, ["robot-keys: started"]);
+    }
+    assert!(b.boot().1[0].contains("restarted 3 times"));
 }

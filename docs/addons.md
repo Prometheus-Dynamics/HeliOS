@@ -464,6 +464,13 @@ For each add-on with `enabled`: its interfaces (section 3.3) and needed claims a
 mDNS names and NT4 fragment are registered; its instances start. A failed check leaves it stopped with its state and
 reason. The board's own services never wait for an add-on.
 
+An add-on that takes the board down as it starts (more power than the supply gives, a kernel fault) would do so at
+every start, and the board could never be reached to stop it. So when three boots in a row end within a minute of
+starting the add-ons, the next boot starts them late: 60 s after the board's own services are up, one every 20 s.
+Their state reads `starting_late` meanwhile, and says why; `addon.enable` starts one at once. They still start by
+themselves, since a robot switched off and on quickly looks the same from here. Once the add-ons have run a minute, or
+the board is shut down cleanly, the count is gone. The board's own pipelines are not held back.
+
 ## 9. Atlas
 
 ### 9.1 What Atlas learns, and from where
@@ -563,7 +570,7 @@ those marked change are changes under its policy.
 | `addon.claims.set` (change) | `name`, `claim`, `value: ?json`, `take: bool = false` | `addon_claims` | the user's choice: a new value, or `take` an exact value from its holder (the holder's claim becomes unmet) |
 | `addon.nt4.set` (change) | `name`, `publish: [string]`, `accept: [string]`, `on_period: {field: reason}` | `{state, reason?}` | section 10.2 |
 
-`addon_list` items: `{name, title, version, previous?, state: running | starting | stopped | failed | needs_update,
+`addon_list` items: `{name, title, version, previous?, state: running | starting | starting_late | stopped | failed | needs_update,
 why?, page: described | web | none, url?, page_sha256?, interfaces: [{name, range, offered?, met}], claims: [{name,
 kind, value?, met}], signed_by, account, size_bytes, state_bytes, warnings: [string]}`. Atlas fetches `addon.describe` again when
 `page_sha256` changes.
