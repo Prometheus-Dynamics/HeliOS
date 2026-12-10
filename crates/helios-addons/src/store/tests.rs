@@ -14,6 +14,8 @@ use crate::package::tests::{
 struct Fake {
     active: RefCell<BTreeSet<String>>,
     dropins: RefCell<BTreeMap<String, String>>,
+    /// Whether the last start was waited for.
+    waited: RefCell<bool>,
     mdns: RefCell<BTreeMap<String, Vec<String>>>,
     listening: BTreeSet<u16>,
     live: BTreeSet<String>,
@@ -34,18 +36,16 @@ impl System for Fake {
         }
         Ok(())
     }
-    fn start(&self, units: &[String]) -> Result<(), String> {
-        self.active.borrow_mut().extend(units.iter().cloned());
-        Ok(())
-    }
     fn stop(&self, units: &[String]) -> Result<(), String> {
         for u in units {
             self.active.borrow_mut().remove(u);
         }
         Ok(())
     }
-    fn restart(&self, units: &[String]) -> Result<(), String> {
-        self.start(units)
+    fn restart(&self, units: &[String], wait: bool) -> Result<(), String> {
+        self.active.borrow_mut().extend(units.iter().cloned());
+        *self.waited.borrow_mut() = wait;
+        Ok(())
     }
     fn signal_hup(&self, _: &[String]) -> Result<(), String> {
         Ok(())
@@ -146,6 +146,7 @@ fn install_runs_with_claims_config_and_units() {
     assert!(dropin.contains("robot-keys/current/bin/robot-keys\" \"--config\""));
     assert!(dropin.contains("HELIOS_CLAIM_TABLE_CAM0=limelight-cam0"));
     assert!(!dropin.contains("AF_INET"), "no network: {dropin}");
+    assert!(!dropin.contains("Type=") && *s.sys.waited.borrow());
     let config = fs::read_to_string(d.join("run/robot-keys/config.toml")).unwrap();
     assert!(
         config.contains("default-table = \"limelight\"") && config.contains("json_default = false"),
@@ -577,4 +578,25 @@ fn icons_are_listed_served_and_kept_with_their_version() {
     );
     assert_eq!(item(&s)["icon_dark"], Value::Null);
     let _ = fs::remove_dir_all(&d);
+}
+
+/// An add-on that says when it is ready: systemd waits for its notice as long as it asks, and the store does not.
+#[test]
+fn a_run_that_says_when_it_is_ready() {
+    let d = scratch("store-ready");
+    let s = store(&d, Fake::default());
+    let p = sample_with(&d, "0.1.0", |m| {
+        m.replace(
+            "[[run]]",
+            "[[run]]\nready = \"notify\"\nstart_seconds = 200",
+        )
+    });
+    install(&s, &p).unwrap();
+    let dropin = s.sys.dropins.borrow()["helios-addon@robot-keys_main.service"].clone();
+    assert!(
+        dropin.contains("Type=notify\nNotifyAccess=main\nTimeoutStartSec=200\n")
+            && dropin.ends_with("[Unit]\nStartLimitIntervalSec=1260\n"),
+        "{dropin}"
+    );
+    assert!(!*s.sys.waited.borrow());
 }

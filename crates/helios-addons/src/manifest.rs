@@ -105,6 +105,11 @@ pub struct Run {
     pub reload: Option<String>,
     #[serde(default)]
     pub memory_max: Option<String>,
+    /// `notify`: it runs once its main process tells systemd `READY=1`, within `start_seconds`.
+    #[serde(default)]
+    pub ready: Option<String>,
+    #[serde(default)]
+    pub start_seconds: Option<u32>,
     #[serde(default)]
     pub network: bool,
     #[serde(flatten)]
@@ -397,6 +402,17 @@ pub fn check(text: &str, arch: &str, family: &str) -> Result<Checked, String> {
         if let Some(m) = &r.memory_max {
             parse_bytes(m).ok_or_else(|| err(&format!("{at}.memory_max"), "a size like 64M"))?;
         }
+        if r.ready.as_deref().is_some_and(|x| x != "notify") {
+            return Err(err(&format!("{at}.ready"), "`notify`"));
+        }
+        if let Some(x) = r.start_seconds
+            && (r.ready.is_none() || !(1..=600).contains(&x))
+        {
+            return Err(err(
+                &format!("{at}.start_seconds"),
+                "1 to 600, with ready = \"notify\"",
+            ));
+        }
         warn_extra(&mut warnings, &at, &r.extra);
     }
 
@@ -672,6 +688,23 @@ mod tests {
                 .unwrap_err()
                 .contains("run[0].env.LD_PRELOAD")
         );
+        for (line, key) in [
+            ("ready = \"soon\"", "run[0].ready"),
+            ("start_seconds = 200", "run[0].start_seconds"),
+            (
+                "ready = \"notify\"\nstart_seconds = 0",
+                "run[0].start_seconds",
+            ),
+        ] {
+            let t = KEYS.replace("[[run]]", &format!("[[run]]\n{line}"));
+            let e = check(&t, "aarch64", "raze").unwrap_err();
+            assert!(e.contains(key), "{line}: {e}");
+        }
+        let t = KEYS.replace(
+            "[[run]]",
+            "[[run]]\nready = \"notify\"\nstart_seconds = 200",
+        );
+        assert!(check(&t, "aarch64", "raze").unwrap().warnings.is_empty());
     }
 
     #[test]

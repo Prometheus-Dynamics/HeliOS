@@ -63,9 +63,10 @@ pub trait System {
     fn write_units(&self, units: &[UnitSpec]) -> Result<(), String>;
     /// Removes the drop-ins of these units and reloads systemd.
     fn remove_units(&self, units: &[String]) -> Result<(), String>;
-    fn start(&self, units: &[String]) -> Result<(), String>;
     fn stop(&self, units: &[String]) -> Result<(), String>;
-    fn restart(&self, units: &[String]) -> Result<(), String>;
+    /// Starts them, or starts them again. `wait`: until systemd has; without it a slow start (a program that
+    /// says when it is ready) holds nothing up, and reads `activating` meanwhile.
+    fn restart(&self, units: &[String], wait: bool) -> Result<(), String>;
     fn signal_hup(&self, units: &[String]) -> Result<(), String>;
     /// `active`, `activating`, `failed`, `inactive`, ...
     fn unit_state(&self, unit: &str) -> String;
@@ -717,6 +718,12 @@ impl<S: System> Store<S> {
                 if r.network || has_port {
                     d += "RestrictAddressFamilies=AF_INET AF_INET6\n";
                 }
+                if r.ready.is_some() {
+                    let s = r.start_seconds.unwrap_or(90);
+                    d += &format!("Type=notify\nNotifyAccess=main\nTimeoutStartSec={s}\n");
+                    // Five starts that never get ready are a failure too: the template's minute is too short to see them.
+                    d += &format!("[Unit]\nStartLimitIntervalSec={}\n", 60 + 6 * s);
+                }
                 UnitSpec { unit: format!("helios-addon@{name}_{}.service", r.instance), dropin: d }
             })
             .collect()
@@ -750,7 +757,8 @@ impl<S: System> Store<S> {
         self.sys.mdns(name, &mdns)?;
         let specs = self.unit_specs(name, &version, &m, &env);
         self.sys.write_units(&specs)?;
-        self.sys.restart(&units)?;
+        let waits = m.manifest.run.iter().all(|r| r.ready.is_none());
+        self.sys.restart(&units, waits)?;
         Ok(None)
     }
 
@@ -1263,7 +1271,7 @@ impl<S: System> Store<S> {
             for (r, u) in m.manifest.run.iter().zip(&units) {
                 let u = std::slice::from_ref(u);
                 match (restart, r.reload.as_deref()) {
-                    (true, _) | (false, None) => self.sys.restart(u)?,
+                    (true, _) | (false, None) => self.sys.restart(u, r.ready.is_none())?,
                     (false, Some("sighup")) => self.sys.signal_hup(u)?,
                     _ => {}
                 }

@@ -96,13 +96,6 @@ impl System for Real {
         }
         systemctl(&["daemon-reload"]).map(|_| ())
     }
-    fn start(&self, units: &[String]) -> Result<(), String> {
-        if units.is_empty() {
-            Ok(())
-        } else {
-            systemctl(&units_args("start", units)).map(|_| ())
-        }
-    }
     fn stop(&self, units: &[String]) -> Result<(), String> {
         if units.is_empty() {
             Ok(())
@@ -110,13 +103,17 @@ impl System for Real {
             systemctl(&units_args("stop", units)).map(|_| ())
         }
     }
-    fn restart(&self, units: &[String]) -> Result<(), String> {
+    fn restart(&self, units: &[String], wait: bool) -> Result<(), String> {
         if units.is_empty() {
             return Ok(());
         }
         // A unit that failed before is reset, so its start limit does not hold back the new version.
         let _ = systemctl(&units_args("reset-failed", units));
-        systemctl(&units_args("restart", units)).map(|_| ())
+        let mut a = units_args("restart", units);
+        if !wait {
+            a.push("--no-block");
+        }
+        systemctl(&a).map(|_| ())
     }
     fn signal_hup(&self, units: &[String]) -> Result<(), String> {
         let mut a = vec!["kill", "-s", "HUP"];
@@ -124,9 +121,15 @@ impl System for Real {
         systemctl(&a).map(|_| ())
     }
     fn unit_state(&self, unit: &str) -> String {
-        let out = Command::new("systemctl").args(["is-active", unit]).output();
-        out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-            .unwrap_or_else(|_| "unknown".into())
+        let Ok(t) = systemctl(&["show", "-p", "ActiveState", "-p", "Job", unit]) else {
+            return "unknown".into();
+        };
+        let of = |k: &str| t.lines().find_map(|l| l.strip_prefix(k));
+        match of("ActiveState=").unwrap_or("unknown") {
+            // Asked to start and not begun yet.
+            "inactive" if of("Job=").is_some_and(|j| !matches!(j, "" | "0")) => "activating".into(),
+            s => s.to_owned(),
+        }
     }
     fn journal(&self, units: &[String], lines: u32) -> Result<String, String> {
         let mut c = Command::new("journalctl");

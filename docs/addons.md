@@ -222,6 +222,8 @@ One entry per process; each is one instance of the image's unit template (sectio
 | `restart` | ?string | `"always"` | `"always"` (default) or `"on-failure"` |
 | `reload` | ?string | `"sighup"` | how it takes a settings or assignment change without a restart: `"sighup"`, `"watch"` (it watches `${CONFIG}`), or absent (it is restarted) |
 | `memory_max` | ?string | `"64M"` | at most the template's cap |
+| `ready` | ?string | `"notify"` | it reads `starting` until its main process (the one `exec` starts) sends systemd `READY=1` on `$NOTIFY_SOCKET`; absent: it runs as soon as it starts |
+| `start_seconds` | ?int | `200` | with `ready`: how long it may take, 1 to 600 (90 if absent); past it, it is stopped and started again |
 | `network` | ?bool | `true` | outbound IP (an NT client, say); a port claim implies it |
 
 ### 4.5 `[[claim]]`: shared resources
