@@ -151,11 +151,13 @@ impl System for Real {
             } else {
                 fs::create_dir_all(MDNS_DIR).map_err(|e| format!("{MDNS_DIR}: {e}"))?;
                 fs::write(&f, text).map_err(|e| format!("{}: {e}", f.display()))?;
+                // Orion reads only a root-owned file no one else may write.
+                fs::set_permissions(&f, fs::Permissions::from_mode(0o644))
+                    .map_err(|e| format!("{}: {e}", f.display()))?;
                 true
             }
         };
         if changed {
-            // Orion reads the directory at start until its `mdns.declared.reload` lands.
             eprintln!(
                 "helios-addond: mDNS names of {addon}: {}",
                 if aliases.is_empty() {
@@ -164,6 +166,17 @@ impl System for Real {
                     aliases.join(" ")
                 }
             );
+            // Orion reads the files again on asking, and says goodbye only for what was removed. The add-on runs
+            // whether or not its names are announced, so a failed reload is said, not fatal.
+            match Command::new("orion").args(["mdns", "reload"]).output() {
+                Ok(out) if out.status.success() => {}
+                Ok(out) => eprintln!(
+                    "helios-addond: orion mdns reload for {addon} failed ({}): {}",
+                    out.status,
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ),
+                Err(e) => eprintln!("helios-addond: orion mdns reload for {addon}: {e}"),
+            }
         }
         Ok(())
     }

@@ -21,7 +21,7 @@ description = "Orion: the orion binary as the board's comm core and node logic (
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "0e39c2d55bb021a8bcf090b58269041066db9bb9"  # Orion dev: a refused SSH connection told why (identification line and one DISCONNECT), `orion topic publish --rate`, server-form NT4 takes ntcore prefix subscribers (negative subuids) (2026-12-10); before: 64a48a3a
+ref = "c52cb7fd321c6a0e32a92118e048d131e31d5906"  # Orion dev: add-on mDNS names read again on `orion mdns reload` (/run/orion/mdns.d); a refused SSH connection told why, `orion topic publish --rate`, server-form NT4 takes ntcore prefix subscribers (2026-12-10); before: 64a48a3a
 
 # The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
 # lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).
@@ -47,7 +47,7 @@ profile = "service"
 cc = "/src/scripts/zigcc"
 # ORION_REV: the source revision the binary says ("rev <sha>" in orion/version and --version; Orion I167), the
 # 40-hex [sources.src] ref above; check-devices refuses any other value, so a pin move cannot leave it behind.
-env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=0e39c2d55bb021a8bcf090b58269041066db9bb9"
+env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=c52cb7fd321c6a0e32a92118e048d131e31d5906"
 
 [[install]]
 from = "bin/orion"

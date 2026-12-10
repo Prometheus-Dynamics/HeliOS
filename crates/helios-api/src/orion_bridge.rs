@@ -4812,6 +4812,7 @@ mod tests {
             skipped: 0,
             missed: 0,
             fragments: Vec::new(),
+            woken: 0,
         }
     }
 

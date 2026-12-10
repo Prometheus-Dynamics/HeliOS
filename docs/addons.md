@@ -512,8 +512,9 @@ refusal shows the board's words (section 14).
 
 ### 10.3 mDNS
 
-HeliOS writes `/run/orion/mdns.d/addon-<name>.conf` (root-owned, the format of `/etc/orion/mdns.d`) and calls Orion's
-`mdns.declared.reload`; it removes the file and reloads on disable or remove.
+HeliOS writes `/run/orion/mdns.d/addon-<name>.conf` (root-owned, mode 0644, the format of `/etc/orion/mdns.d`) and runs
+`orion mdns reload` (Orion's `MdnsDeclaredReload`, from Orion c52cb7fd); it removes the file and reloads on disable or
+remove. Orion says an mDNS goodbye only for the names removed. A reload that fails is logged and the add-on runs on.
 
 Orion's full text: `/mnt/nvme-wd/coordinator/plans/orion-addon-spec-section.md`.
 
