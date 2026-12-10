@@ -10,8 +10,11 @@ lane checks the result entry for entry against it.
   anything not provided yet throws an exception naming the function. `adapter/tools/natives.py
   check` fails the build on a native PhotonVision's bytecode can reach that is neither implemented
   nor listed, with the step that brings it, in `adapter/pending.list`.
-- `packaging/`: `payload.py` (strip, the checks, the overlay) and `keep.list`; the HeliOS add-on
-  manifest, the launch line and the runtime recipe come with step (f).
+- `packaging/`: `payload.py` (strip, the checks, the overlay), `keep.list`, `added.list` and its
+  page, and the add-on's icon (`icon.svg`, `icon-dark.svg`: a drawing of our own, not
+  PhotonVision's logo; `check_icons.py` holds them to docs/addons.md 4.1 in the lane). The HeliOS
+  add-on manifest (`addon.toml`, naming the icons), the launch line and the runtime recipe come
+  with step (f).
 - `tests/`: the replay against the pinned jar: stock natives, the adapter, and the truth (tags
   rendered by the AprilTag library at known poses).
 

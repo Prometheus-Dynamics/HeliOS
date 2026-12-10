@@ -27,6 +27,9 @@ export PV_TRUTH_DIR
 echo "== adapter: unit tests and the truth test ($PV_TRUTH_DIR)"
 cargo test --offline --locked --lib
 
+echo "== the add-on's icons (docs/addons.md 4.1)"
+python3 -I "$here/packaging/check_icons.py" "$here/packaging/icon.svg" "$here/packaging/icon-dark.svg"
+
 target="${CARGO_TARGET_DIR:?run through run.sh}"
 # The pinned jars, fetched by hand: under this lane's target, else where run.sh's helios-addons target
 # keeps them (scripts/check.sh addon gives each add-on its own target directory).
