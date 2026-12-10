@@ -394,18 +394,26 @@ impl CalibrationBridge {
         // The answer is the message of a frame the capture reached, as the graph gives it:
         // `accepted` with its `view_id`, or the `reason` none was kept. The first frame after
         // the feed may be a tick's that read its inputs before it, so one that kept nothing is
-        // followed by the next, whose tick began once that one had ended and so had the capture.
-        let first = self.next_frame(run_id, fed, CAPTURE_WAIT)?;
-        if first["accepted"].as_bool() == Some(true) {
-            return Ok(first);
-        }
-        if let Some(kept) = kept_since(&now, &first) {
-            return Ok(kept);
-        }
-        let answer = self.next_frame(run_id, frame_time(&first), CAPTURE_WAIT)?;
-        if let Some(kept) = kept_since(&now, &answer) {
-            return Ok(kept);
-        }
+        // followed by the next. A frame that could be kept and was not (`acceptable`, not `accepted`) is one the
+        // capture has not reached, however many of those a busy board gives first.
+        let until = Instant::now() + CAPTURE_WAIT;
+        let mut at = fed;
+        let mut seen = 0;
+        let answer = loop {
+            let frame = self.next_frame(run_id, at, CAPTURE_WAIT)?;
+            if frame["accepted"].as_bool() == Some(true) {
+                return Ok(frame);
+            }
+            if let Some(kept) = kept_since(&now, &frame) {
+                return Ok(kept);
+            }
+            seen += 1;
+            let unreached = frame["acceptable"].as_bool() == Some(true) && Instant::now() < until;
+            if seen >= 2 && !unreached {
+                break frame;
+            }
+            at = frame_time(&frame);
+        };
         if answer["detected"].as_bool() != Some(true) {
             return Err(no_target(&answer));
         }
