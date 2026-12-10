@@ -6,7 +6,9 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::package::tests::{SEED, keys, sample, sample_with, scratch};
+use crate::package::tests::{
+    ICON_SVG, SEED, icon_png, keys, sample, sample_icons, sample_with, scratch,
+};
 
 #[derive(Default)]
 struct Fake {
@@ -509,5 +511,70 @@ fn nt4_fragment_needs_the_manifest_and_a_claimed_table() {
     )
     .unwrap();
     assert_eq!(s.call("nt4.fragments", &json!({})).unwrap(), json!([]));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// addon.list says whether each add-on has an icon, its type and hash; addon.icon gives the bytes; the icon stays
+/// with the version it came with across an update and a rollback.
+#[test]
+fn icons_are_listed_served_and_kept_with_their_version() {
+    let d = scratch("store-icons");
+    let s = store(&d, Fake::default());
+    let first = ICON_SVG.as_bytes().to_vec();
+    install(
+        &s,
+        &sample_icons(&d, "0.1.0", &[("icon", "icon.svg", first.clone())]),
+    )
+    .unwrap();
+    let item = |s: &Store<Fake>| s.call("addon.list", &json!({})).unwrap()[0].clone();
+    let hash = |b: &[u8]| crate::package::hex(&crate::package::sha256(b));
+    assert_eq!(
+        item(&s)["icon"],
+        json!({"type": "svg", "sha256": hash(&first)})
+    );
+    assert_eq!(item(&s)["icon_dark"], Value::Null);
+    let got = s
+        .call("addon.icon", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert_eq!(got["type"], "svg");
+    assert_eq!(
+        crate::b64::decode(got["data_base64"].as_str().unwrap()),
+        Some(first.clone())
+    );
+    let err = s
+        .call(
+            "addon.icon",
+            &json!({"name": "robot-keys", "variant": "dark"}),
+        )
+        .unwrap_err();
+    assert!(err.contains("has no dark icon"), "{err}");
+
+    // An update brings its own icons; a rollback shows the older version's again.
+    let second = icon_png(128);
+    install(
+        &s,
+        &sample_icons(
+            &d,
+            "0.2.0",
+            &[
+                ("icon", "icon.png", second.clone()),
+                ("icon-dark", "icon-dark.svg", first.clone()),
+            ],
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        item(&s)["icon"],
+        json!({"type": "png", "sha256": hash(&second)})
+    );
+    assert_eq!(item(&s)["icon_dark"]["type"], "svg");
+    s.call("addon.rollback", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert_eq!(item(&s)["version"], "0.1.0");
+    assert_eq!(
+        item(&s)["icon"],
+        json!({"type": "svg", "sha256": hash(&first)})
+    );
+    assert_eq!(item(&s)["icon_dark"], Value::Null);
     let _ = fs::remove_dir_all(&d);
 }

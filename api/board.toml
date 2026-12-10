@@ -751,6 +751,13 @@ args = [{ name = "name", type = "string" }]
 ok = "json"
 
 [[call]]
+name = "addon.icon"
+module = "addons"
+summary = "The installed version's icon (`variant` light, or dark for `icon-dark`): `{type, sha256, data_base64}`, type svg or png; addon.list gives each add-on's `icon` and `icon_dark` as `{type, sha256}` or null, so a client fetches only when the hash changes"
+args = [{ name = "name", type = "string" }, { name = "variant", type = "string", default = "light" }]
+ok = "addon_icon"
+
+[[call]]
 name = "addon.settings.get"
 module = "addons"
 summary = "An add-on's settings: each declaration and its value"
@@ -1172,6 +1179,9 @@ fields = [
   { name = "slots", type = "?json" },
   { name = "last_panic", type = "?string" },
 ]
+
+[shape.addon_icon]
+fields = [{ name = "type", type = "string" }, { name = "sha256", type = "string" }, { name = "data_base64", type = "string" }]
 
 # `status` is ok, degraded, held or unknown (nothing to judge by); `issues` are the devices that are not ok. `held`
 # lists the devices whose health is `held` ({device, reason}): a stream whose consumer holds every buffer, so no frame

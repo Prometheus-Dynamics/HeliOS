@@ -257,6 +257,45 @@ impl<S: System> Store<S> {
         manifest::check(&t, &self.arch, &self.facts.family)
     }
 
+    /// The icon of `version` for `variant` (`light`, `dark`), checked again: its type and bytes.
+    fn icon_of(
+        &self,
+        name: &str,
+        version: &str,
+        m: &Checked,
+        variant: &str,
+    ) -> Option<(&'static str, Vec<u8>)> {
+        let a = &m.manifest.addon;
+        let file = match variant {
+            "light" => a.icon.as_ref(),
+            "dark" => a.icon_dark.as_ref(),
+            _ => None,
+        }?;
+        let bytes = fs::read(self.dir(name).join("package").join(version).join(file)).ok()?;
+        let kind = crate::icon::check(file, &bytes).ok()?;
+        Some((kind, bytes))
+    }
+
+    /// `addon.icon`: the current version's icon, as base64, with its type and hash.
+    fn icon(&self, name: &str, variant: &str) -> Result<Value, String> {
+        let n = self.known(name)?;
+        if !matches!(variant, "light" | "dark") {
+            return Err(format!(
+                "addon.icon: variant is light or dark, not `{variant}`"
+            ));
+        }
+        let version = self.current(&n).unwrap_or_default();
+        let m = self.manifest_of(&n, &version)?;
+        let (kind, bytes) = self
+            .icon_of(&n, &version, &m, variant)
+            .ok_or_else(|| format!("{n} {version} has no {variant} icon"))?;
+        Ok(json!({
+            "type": kind,
+            "sha256": package::hex(&package::sha256(&bytes)),
+            "data_base64": crate::b64::encode(&bytes),
+        }))
+    }
+
     fn page_of(&self, name: &str, version: &str) -> Option<(page::Checked, String)> {
         let t = fs::read_to_string(
             self.dir(name)
@@ -795,6 +834,12 @@ impl<S: System> Store<S> {
                 Ok(json!({"text": self.sys.journal(&units, lines)?}))
             }
             "addon.describe" => self.describe(s("name")?),
+            "addon.icon" => self.icon(
+                s("name")?,
+                args.get("variant")
+                    .and_then(Value::as_str)
+                    .unwrap_or("light"),
+            ),
             "addon.settings.get" => self.settings_get(s("name")?),
             "addon.settings.set" => {
                 self.settings_set(s("name")?, args.get("values").unwrap_or(&Value::Null))
@@ -865,6 +910,10 @@ impl<S: System> Store<S> {
             })
             .flatten();
         let page_sha = self.page_of(name, &version).map(|p| p.1);
+        let icon = |variant: &str| {
+            self.icon_of(name, &version, &m, variant)
+                .map(|(kind, bytes)| json!({"type": kind, "sha256": package::hex(&package::sha256(&bytes))}))
+        };
         json!({
             "name": name,
             "title": a.title,
@@ -876,6 +925,8 @@ impl<S: System> Store<S> {
             "page": m.manifest.page.kind(),
             "url": url,
             "page_sha256": page_sha,
+            "icon": icon("light"),
+            "icon_dark": icon("dark"),
             "interfaces": self.interface_rows(&m).into_iter().map(|(n, r, o, met)| json!({"name": n, "range": r, "offered": o, "met": met})).collect::<Vec<_>>(),
             "claims": claims.as_object().into_iter().flatten().map(|(k, c)| json!({
                 "name": k, "kind": c["kind"], "value": c.get("value"), "met": c["met"], "holder": c.get("holder")})).collect::<Vec<_>>(),
@@ -1002,6 +1053,10 @@ impl<S: System> Store<S> {
         fs::write(pkg.join("addon.toml"), &v.manifest_text).map_err(|e| e.to_string())?;
         if let Some(p) = &v.page_text {
             fs::write(pkg.join("page.toml"), p).map_err(|e| e.to_string())?;
+        }
+        // The icons stay with the version they came with, so an update or a rollback shows that version's.
+        for (_, file, _, bytes) in &v.icons {
+            fs::write(pkg.join(file), bytes).map_err(|e| e.to_string())?;
         }
         fs::write(pkg.join("SHA256SUMS"), &v.sums).map_err(|e| e.to_string())?;
         fs::write(pkg.join("addon.sig"), &v.sig).map_err(|e| e.to_string())?;

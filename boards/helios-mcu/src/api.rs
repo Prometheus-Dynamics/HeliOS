@@ -1552,6 +1552,24 @@ pub const CALLS: &[Call] = &[
         ok: "json",
     },
     Call {
+        name: "addon.icon",
+        module: Module::Addons,
+        summary: "The installed version's icon (`variant` light, or dark for `icon-dark`): `{type, sha256, data_base64}`, type svg or png; addon.list gives each add-on's `icon` and `icon_dark` as `{type, sha256}` or null, so a client fetches only when the hash changes",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "variant",
+                ty: "string",
+                default: Some("light"),
+            },
+        ],
+        ok: "addon_icon",
+    },
+    Call {
         name: "addon.settings.get",
         module: Module::Addons,
         summary: "An add-on's settings: each declaration and its value",
@@ -1695,6 +1713,23 @@ pub const TOPICS: &[Topic] = &[
 
 /// Every result shape, by name.
 pub const SHAPES: &[Shape] = &[
+    Shape {
+        name: "addon_icon",
+        fields: &[
+            Field {
+                name: "type",
+                ty: "string",
+            },
+            Field {
+                name: "sha256",
+                ty: "string",
+            },
+            Field {
+                name: "data_base64",
+                ty: "string",
+            },
+        ],
+    },
     Shape {
         name: "board",
         fields: &[

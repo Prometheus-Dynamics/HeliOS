@@ -43,8 +43,10 @@ One file, `<name>-<version>-<arch>.addon`, for example `robot-keys-0.1.0-aarch64
 **The container** is an uncompressed POSIX `ustar` archive. Every header has mode 0644, uid and gid 0, mtime 0, no
 user or group names; it ends with two zero blocks. Its members, in this order:
 
-1. `addon.toml`, the manifest (section 4), and `page.toml` when the add-on has a described page (section 7). These are
-   the component's `[package] members`, in its order; Gaia expands `@setting:<name>@` in their text.
+1. `addon.toml`, the manifest (section 4), `page.toml` when the add-on has a described page (section 7), then the
+   icons `addon.toml` names (`icon`, then `icon-dark`; section 4.1). These are the component's `[package] members`, in
+   this order; Gaia expands `@setting:<name>@` in the text of the first two. A member the manifest does not name is
+   refused, and so is an icon it names that is not there.
 2. `payload.tar.zst`: the add-on's tree. A `ustar` with no root entry and no `./` prefix, entries sorted bytewise,
    mtime 0, owners and modes as the tree has them; its first member is `files.sha256`. zstd level 19, one frame, with
    the content checksum. An add-on with nothing but a page still has a payload, holding only `files.sha256`.
@@ -179,6 +181,18 @@ Types are those of `api/board.toml`: `string`, `bool`, `u16`, `u32`, `u64`, `f64
 | `boards` | ?[string] | `["raze"]` | board families it runs on; absent: any |
 | `summary` | ?string | | one line for Atlas's list |
 | `must_understand` | ?[string] | | features the board must know (section 3.4) |
+| `icon` | ?string | `"icon.svg"` | the add-on's icon in Atlas's list: a file beside `addon.toml` in the package, so `SHA256SUMS` and the signature cover it |
+| `icon-dark` | ?string | `"icon-dark.svg"` | its icon for a dark theme; the same rules |
+
+**Icons.** A file name of `[a-z0-9._-]` (not starting with a dot, at most 40 characters) ending in `.svg` or `.png`,
+at most 64 KiB; a PNG at most 256 by 256 pixels; an SVG with no scripts (`<script>`, `javascript:`, event-handler
+attributes), no references outside itself (`href`, `xlink:href`, `src` or `url()` other than `#id`; no DOCTYPE,
+entity, stylesheet import or `data:` URL) and no embedded foreign content (`foreignObject`, `iframe`, `embed`,
+`object`). A file that breaks a rule is refused with the reason, never cleaned: `helios-addon-pack` and Gaia refuse it
+when packing, the board when installing. An add-on without an icon is fine. The board keeps each version's icons with
+it, so an update shows the new ones and a rollback the older ones; `addon.list` gives each add-on's `icon` and
+`icon_dark` as `{type, sha256}` or null, and `addon.icon {name, variant}` (variant `light` or `dark`) the bytes, so
+Atlas fetches an icon only when its hash changes. Draw your own: an add-on's icon is not another company's logo.
 
 ### 4.2 `[requires]`
 
@@ -525,7 +539,8 @@ those marked change are changes under its policy.
 
 | Call | Args | Answer | Does |
 |---|---|---|---|
-| `addon.list` | — | `addon_list` | every installed add-on |
+| `addon.list` | — | `addon_list` | every installed add-on, each with `icon` and `icon_dark` (`{type, sha256}` or null) |
+| `addon.icon` | `name`, `variant` (`light` or `dark`, default light) | `addon_icon` | `{type, sha256, data_base64}`: the installed version's icon |
 | `addon.keys` | — | `addon_keys` `{keys: [{id, public_key, owner}]}` | the keys this board trusts for add-ons |
 | `addon.upload` (change) | `sha256`, `offset: u64`, `total: u64`, `data_base64` | `{next, total, done}` | one chunk (at most 48 KiB decoded) of a package into staging; works over every link |
 | `addon.install` (change) | `sha256` | `addon_installed` `{name, version, previous?, state, warnings}` | checks the staged package (section 14); unpacks it; keeps state, settings and assignments; switches `current`; starts it if enabled (a new add-on is enabled) |
@@ -569,6 +584,8 @@ version = "0.1.0"
 arch = "aarch64"
 boards = ["raze"]
 summary = "Robot code written for Limelight's library works with this board's cameras"
+icon = "icon.svg"            # beside addon.toml in the package; drawn by us
+icon-dark = "icon-dark.svg"
 
 [requires]
 board-api = "^1.0"
@@ -736,6 +753,7 @@ title = "PhotonVision"
 version = "2027.0.0-beta.1530"
 arch = "aarch64"
 boards = ["raze"]
+icon = "icon.png"            # our own drawing, not the project's logo
 
 [requires]
 board-api = "^1.0"
@@ -837,6 +855,8 @@ check before upload uses the same words.
 | `addon-<name>` not a valid Orion name, or a live resource | `the name <name> cannot be used: <why>` |
 | an older version over a newer | `<version> is older than the installed <installed>; use rollback` |
 | no room on `/data` | `needs <n> MB on /data; <m> MB are free` |
+| an icon named that is not a plain .svg or .png beside `addon.toml` | `addon.icon: \`<file>\` is not an icon: an .svg or .png file beside addon.toml` |
+| an icon that breaks a rule (section 4.1) | `the icon <file> is refused: <why>` (for example `it holds a script`, `<w> by <h> pixels; a PNG icon is at most 256 by 256`, `it refers outside itself (href)`) |
 
 Not refusals: an interface out of range (installed, `needs_update`), an unmet claim (installed, shown with its
 holder), a missing required add-on (installed, `needs_update` naming it).

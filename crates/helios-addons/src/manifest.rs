@@ -73,6 +73,12 @@ pub struct Addon {
     pub summary: Option<String>,
     #[serde(default)]
     pub must_understand: Vec<String>,
+    /// The add-on's icon: an .svg or .png file beside addon.toml (`crate::icon`).
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Its icon for a dark theme, the same rules.
+    #[serde(default, rename = "icon-dark")]
+    pub icon_dark: Option<String>,
     #[serde(flatten)]
     extra: Extra,
 }
@@ -290,6 +296,19 @@ pub fn check(text: &str, arch: &str, family: &str) -> Result<Checked, String> {
             format!("{}/{}", a.arch, boards.join(","))
         };
         return Err(format!("made for {made}; this board is {arch}/{family}"));
+    }
+    for (key, icon) in [("addon.icon", &a.icon), ("addon.icon-dark", &a.icon_dark)] {
+        if let Some(i) = icon
+            && !crate::icon::valid_name(i)
+        {
+            return Err(err(
+                key,
+                format!("`{i}` is not an icon: an .svg or .png file beside addon.toml"),
+            ));
+        }
+    }
+    if a.icon.is_some() && a.icon == a.icon_dark {
+        return Err(err("addon.icon-dark", "names the same file as addon.icon"));
     }
     warn_extra(&mut warnings, "", &manifest.extra);
     warn_extra(&mut warnings, "addon", &a.extra);

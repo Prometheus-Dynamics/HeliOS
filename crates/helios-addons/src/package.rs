@@ -90,6 +90,9 @@ pub struct Verified {
     pub path: PathBuf,
     pub manifest_text: String,
     pub page_text: Option<String>,
+    /// The icons addon.toml names, checked (`crate::icon`): `(variant, file name, type, bytes)`, variant `light`
+    /// for `icon` and `dark` for `icon-dark`.
+    pub icons: Vec<(&'static str, String, &'static str, Vec<u8>)>,
     pub sums: Vec<u8>,
     pub sig: Vec<u8>,
     pub key_owner: String,
@@ -112,6 +115,12 @@ pub fn verify(path: &Path, keys: &[TrustedKey]) -> Result<Verified, String> {
     let mut small: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut payload = None;
     let mut offset = 0u64;
+    // The members in order, each required or not: the icons addon.toml names are known once it is read.
+    let mut order: Vec<(String, bool)> = ["addon.toml"]
+        .iter()
+        .map(|n| (n.to_string(), true))
+        .collect();
+    let mut at = 0usize;
     loop {
         let h = match ustar::read_header(&mut r) {
             Ok(Some(h)) => h,
@@ -130,23 +139,19 @@ pub fn verify(path: &Path, keys: &[TrustedKey]) -> Result<Verified, String> {
                 h.path
             )));
         }
-        let expected: &[&str] = match members.len() {
-            0 => &["addon.toml"],
-            1 => &["page.toml", "payload.tar.zst"],
-            2 if members[1].0 == "page.toml" => &["payload.tar.zst"],
-            2 => &["SHA256SUMS"],
-            3 if members[1].0 == "page.toml" => &["SHA256SUMS"],
-            3 => &["addon.sig"],
-            4 if members[1].0 == "page.toml" => &["addon.sig"],
-            _ => &[],
-        };
-        if !expected.contains(&h.path.as_str()) {
+        // This member is the next in order, or a later one when every one between may be left out.
+        let mut next = at;
+        while next < order.len() && order[next].0 != h.path && !order[next].1 {
+            next += 1;
+        }
+        if next >= order.len() || order[next].0 != h.path {
             return Err(not_pkg(&format!(
                 "{} where {} belongs",
                 h.path,
-                expected.first().unwrap_or(&"the end")
+                order.get(at).map_or("the end", |m| m.0.as_str())
             )));
         }
+        at = next + 1;
         let hash = if h.path == "payload.tar.zst" {
             payload = Some((offset, h.size));
             let mut hasher = Sha256::new();
@@ -177,6 +182,23 @@ pub fn verify(path: &Path, keys: &[TrustedKey]) -> Result<Verified, String> {
             )));
         }
         offset += h.size + ustar::padding(h.size);
+        if h.path == "addon.toml" {
+            let text = std::str::from_utf8(&small["addon.toml"]).unwrap_or_default();
+            order.push(("page.toml".into(), false));
+            for key in ["icon", "icon-dark"] {
+                if let Some(i) = toml_str(text, key) {
+                    if !crate::icon::valid_name(&i) || order.iter().any(|m| m.0 == i) {
+                        return Err(format!(
+                            "addon.{key}: `{i}` is not an icon: an .svg or .png file beside addon.toml"
+                        ));
+                    }
+                    order.push((i, true));
+                }
+            }
+            for n in ["payload.tar.zst", "SHA256SUMS", "addon.sig"] {
+                order.push((n.into(), true));
+            }
+        }
         members.push((h.path, hash));
     }
     // The end: a second zero block, then nothing.
@@ -254,6 +276,14 @@ pub fn verify(path: &Path, keys: &[TrustedKey]) -> Result<Verified, String> {
         }
     }
     let (payload_offset, payload_size) = payload.ok_or_else(|| not_pkg("no payload.tar.zst"))?;
+    let mut icons = Vec::new();
+    for (key, variant) in [("icon", "light"), ("icon-dark", "dark")] {
+        if let Some(i) = toml_str(&manifest_text, key) {
+            let bytes = small.remove(&i).unwrap_or_default();
+            let kind = crate::icon::check(&i, &bytes)?;
+            icons.push((variant, i, kind, bytes));
+        }
+    }
     let page_text = match small.remove("page.toml") {
         Some(b) => Some(String::from_utf8(b).map_err(|_| not_pkg("page.toml is not UTF-8"))?),
         None => None,
@@ -262,6 +292,7 @@ pub fn verify(path: &Path, keys: &[TrustedKey]) -> Result<Verified, String> {
         path: path.to_owned(),
         manifest_text,
         page_text,
+        icons,
         sums,
         sig,
         key_owner: key.owner.clone(),
@@ -521,7 +552,8 @@ pub fn hash_file(p: &Path) -> io::Result<[u8; 32]> {
 // ------------------------------------------------------------------------------------------------- building
 
 /// Builds a package from a tree, as Gaia's node does: `members` are the files before the payload
-/// (addon.toml, then page.toml if any), `tree` the payload's root. Signs with `seed` (32 bytes).
+/// (addon.toml, then page.toml if any, then the icons addon.toml names: `icon`, then `icon-dark`), `tree` the
+/// payload's root. Signs with `seed` (32 bytes).
 #[cfg(unix)]
 pub fn build(
     name: &str,
@@ -636,6 +668,31 @@ pub(crate) mod tests {
 
     /// [`sample`] with its addon.toml changed by `edit`.
     pub fn sample_with(dir: &Path, version: &str, edit: impl Fn(String) -> String) -> PathBuf {
+        sample_members(dir, version, edit, &[])
+    }
+
+    /// [`sample`] with the icons `(manifest key, file, bytes)`, named in addon.toml and packed after page.toml.
+    pub fn sample_icons(dir: &Path, version: &str, icons: &[(&str, &str, Vec<u8>)]) -> PathBuf {
+        let lines: String = icons
+            .iter()
+            .map(|(k, f, _)| format!("{k} = \"{f}\"\n"))
+            .collect();
+        let members: Vec<(&str, Vec<u8>)> = icons.iter().map(|(_, f, b)| (*f, b.clone())).collect();
+        sample_members(
+            dir,
+            version,
+            |m| m.replacen("\n[", &format!("\n{lines}["), 1),
+            &members,
+        )
+    }
+
+    /// [`sample_with`] with `extra` members packed after page.toml.
+    pub fn sample_members(
+        dir: &Path,
+        version: &str,
+        edit: impl Fn(String) -> String,
+        extra: &[(&str, Vec<u8>)],
+    ) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let tree = dir.join(format!("tree-{version}"));
         fs::create_dir_all(tree.join("bin")).unwrap();
@@ -660,17 +717,12 @@ pub(crate) mod tests {
                 .replace("version = \"0.1.0\"", &format!("version = \"{version}\"")),
         );
         let page = include_str!("../testdata/robot-keys/page.toml");
-        let pkg = build(
-            "robot-keys",
-            version,
-            &[
-                ("addon.toml", manifest.into_bytes()),
-                ("page.toml", page.as_bytes().to_vec()),
-            ],
-            &tree,
-            &SEED,
-        )
-        .unwrap();
+        let mut members = vec![
+            ("addon.toml", manifest.into_bytes()),
+            ("page.toml", page.as_bytes().to_vec()),
+        ];
+        members.extend(extra.iter().cloned());
+        let pkg = build("robot-keys", version, &members, &tree, &SEED).unwrap();
         let p = dir.join(format!("robot-keys-{version}-aarch64.addon"));
         fs::write(&p, pkg).unwrap();
         p
@@ -678,6 +730,86 @@ pub(crate) mod tests {
 
     pub fn keys() -> Vec<TrustedKey> {
         parse_keys(&format!("# test\n{} bench\n", public_hex(&SEED)))
+    }
+
+    pub const ICON_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"#;
+
+    pub fn icon_png(side: u32) -> Vec<u8> {
+        let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        b.extend_from_slice(&side.to_be_bytes());
+        b.extend_from_slice(&side.to_be_bytes());
+        b.extend_from_slice(&[8, 6, 0, 0, 0]);
+        b
+    }
+
+    /// The icons addon.toml names are packed beside it, covered by SHA256SUMS and the signature, and checked.
+    #[test]
+    fn icons_are_members_named_by_the_manifest_and_checked() {
+        let d = scratch("icons");
+        let both = sample_icons(
+            &d,
+            "0.1.0",
+            &[
+                ("icon", "icon.svg", ICON_SVG.as_bytes().to_vec()),
+                ("icon-dark", "icon-dark.png", icon_png(64)),
+            ],
+        );
+        let v = verify(&both, &keys()).unwrap();
+        let got: Vec<(&str, &str, &str)> =
+            v.icons.iter().map(|i| (i.0, i.1.as_str(), i.2)).collect();
+        assert_eq!(
+            got,
+            [
+                ("light", "icon.svg", "svg"),
+                ("dark", "icon-dark.png", "png")
+            ]
+        );
+        let sums = String::from_utf8(v.sums.clone()).unwrap();
+        assert!(
+            sums.contains("  icon.svg\n") && sums.contains("  icon-dark.png\n"),
+            "{sums}"
+        );
+
+        // An icon that breaks a rule refuses the package with the reason.
+        let bad = sample_icons(
+            &d,
+            "0.2.0",
+            &[(
+                "icon",
+                "icon.svg",
+                b"<svg><script>x()</script></svg>".to_vec(),
+            )],
+        );
+        let err = verify(&bad, &keys()).unwrap_err();
+        assert!(
+            err.contains("the icon icon.svg is refused: it holds a script"),
+            "{err}"
+        );
+        let big = sample_icons(&d, "0.3.0", &[("icon", "icon.png", icon_png(512))]);
+        let err = verify(&big, &keys()).unwrap_err();
+        assert!(err.contains("512 by 512 pixels"), "{err}");
+
+        // Named and not packed, or packed and not named: refused.
+        let missing = sample_members(
+            &d,
+            "0.4.0",
+            |m| m.replacen("\n[", "\nicon = \"icon.svg\"\n[", 1),
+            &[],
+        );
+        let err = verify(&missing, &keys()).unwrap_err();
+        assert!(err.contains("where icon.svg belongs"), "{err}");
+        let unnamed = sample_members(
+            &d,
+            "0.5.0",
+            |m| m,
+            &[("icon.svg", ICON_SVG.as_bytes().to_vec())],
+        );
+        let err = verify(&unnamed, &keys()).unwrap_err();
+        assert!(
+            err.contains("icon.svg where payload.tar.zst belongs"),
+            "{err}"
+        );
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -772,6 +904,7 @@ pub(crate) mod tests {
                     path: p.to_owned(),
                     manifest_text: String::new(),
                     page_text: None,
+                    icons: Vec::new(),
                     sums: Vec::new(),
                     sig: Vec::new(),
                     key_owner: String::new(),
