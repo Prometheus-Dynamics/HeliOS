@@ -1986,6 +1986,11 @@ if [[ $gaia_built != "$gaia_commit" ]]; then
   die "$gaia was built from '$gaia_built', but devices/gaia.lock pins $gaia_commit: a stale binary. Rebuild Gaia at $gaia_commit, or unset GAIA_BIN."
 fi
 recipes=$dir/src/recipes
+# The add-on icon corpus is one set with Gaia's: helios-addons' tests/icons/VERDICTS (each file's SHA-256 and verdict,
+# which helios-addons' test holds the board's rule and the files to) is Gaia's at the pin, byte for byte. A file or
+# verdict changed on either side fails here until both match.
+cmp -s "$repo/crates/helios-addons/tests/icons/VERDICTS" "$dir/src/crates/core/types/tests/icons/VERDICTS" \
+  || die "crates/helios-addons/tests/icons/VERDICTS is not Gaia's at $gaia_commit (crates/core/types/tests/icons): take Gaia's icon corpus byte for byte (git -C <gaia> archive $gaia_commit crates/core/types/tests/icons | tar x --strip-components=5 -C crates/helios-addons/tests/icons)"
 
 # ---- the Lemnos pin of the board files (PR B45) ------------------------------
 # The products' one Lemnos rev gives the lemnos-ctl every board's Lemnos file is validated with: cloned and built like

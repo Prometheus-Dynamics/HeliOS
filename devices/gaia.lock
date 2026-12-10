@@ -1,6 +1,9 @@
 # The Gaia `dev` commit the descriptions in devices/ are checked with, read by
 # scripts/check-devices.sh. This is HeliOS's pin, written by hand. It is not Gaia's
 # lock: each product's own gaia.lock is written by `gaia lock`.
+# Moved to 85f84269 (2026-12-10, add-on icons): Gaia dev that packs an add-on's icons as members carried byte for byte
+# and checked with the board's rule and words (gaia-types `icon_check`), and the icon corpus shared with
+# helios-addons (the devices lane holds the two VERDICTS files equal). Before: 2960ca80.
 # Moved to 2960ca80 (2026-12-10, add-ons): Gaia dev with the signed-archive recipe that builds add-on packages
 # (docs/addons.md section 4) and `[images.base_libs]`, the libraries (and loader) an image promises to add-ons.
 # Before: 5b66efb1.
@@ -161,4 +164,4 @@
 # disk), config-dir #151, slot-disk-blobs #152 (the first flash carries the bootloader areas).
 version = 1
 url = "https://github.com/Prometheus-Dynamics/Gaia-Image-Builder.git"
-commit = "2960ca8066385ecf4644d9a475f5a79d4994f606"
+commit = "85f84269ba940ed30f5c4d9e1f22c52849b440c8"

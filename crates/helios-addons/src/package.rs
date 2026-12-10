@@ -735,11 +735,7 @@ pub(crate) mod tests {
     pub const ICON_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>"#;
 
     pub fn icon_png(side: u32) -> Vec<u8> {
-        let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
-        b.extend_from_slice(&side.to_be_bytes());
-        b.extend_from_slice(&side.to_be_bytes());
-        b.extend_from_slice(&[8, 6, 0, 0, 0]);
-        b
+        crate::icon::tests::png(side, side)
     }
 
     /// The icons addon.toml names are packed beside it, covered by SHA256SUMS and the signature, and checked.

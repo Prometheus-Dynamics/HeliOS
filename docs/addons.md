@@ -185,7 +185,7 @@ Types are those of `api/board.toml`: `string`, `bool`, `u16`, `u32`, `u64`, `f64
 | `icon-dark` | ?string | `"icon-dark.svg"` | its icon for a dark theme; the same rules |
 
 **Icons.** A file name of `[a-z0-9._-]` (not starting with a dot, at most 40 characters) ending in `.svg` or `.png`,
-at most 64 KiB; a PNG at most 256 by 256 pixels; an SVG with no scripts (`<script>`, `javascript:`, event-handler
+at most 64 KiB; a PNG at most 256 by 256 pixels, with nothing after its end (IEND); an SVG with no scripts (`<script>`, `javascript:`, event-handler
 attributes), no references outside itself (`href`, `xlink:href`, `src` or `url()` other than `#id`; no DOCTYPE,
 entity, stylesheet import or `data:` URL) and no embedded foreign content (`foreignObject`, `iframe`, `embed`,
 `object`). A file that breaks a rule is refused with the reason, never cleaned: `helios-addon-pack` and Gaia refuse it

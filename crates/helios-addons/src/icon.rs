@@ -1,5 +1,5 @@
 //! An add-on's icon (docs/addons.md section 4.1): an SVG or PNG file beside addon.toml, at most 64 KiB, a PNG at
-//! most 256 by 256, an SVG with no scripts, no external references and no embedded foreign content. A file that
+//! most 256 by 256 with nothing after its end (IEND), an SVG with no scripts, no external references and no embedded foreign content. A file that
 //! breaks a rule is refused with the reason, never cleaned: the pack tool and the board say the same words.
 
 /// The most bytes an icon may have.
@@ -35,9 +35,7 @@ pub fn check(name: &str, bytes: &[u8]) -> Result<&'static str, String> {
         ));
     }
     if name.ends_with(".png") {
-        let Some((w, h)) = png_size(bytes) else {
-            return refuse("not a PNG file".into());
-        };
+        let (w, h) = png_size(bytes).map_err(|why| format!("the icon {name} is refused: {why}"))?;
         if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
             return refuse(format!(
                 "{w} by {h} pixels; a PNG icon is at most {MAX_SIDE} by {MAX_SIDE}"
@@ -49,13 +47,34 @@ pub fn check(name: &str, bytes: &[u8]) -> Result<&'static str, String> {
     }
 }
 
-/// A PNG's width and height, from its signature and IHDR chunk.
-fn png_size(b: &[u8]) -> Option<(u32, u32)> {
-    if b.len() < 24 || &b[..8] != b"\x89PNG\r\n\x1a\n" || &b[12..16] != b"IHDR" {
-        return None;
-    }
+/// A PNG's width and height, from its signature and IHDR chunk, after walking its chunks to IEND: anything after
+/// the end is refused (a file can carry a script past it). CRCs are not checked. The same rule as Gaia's
+/// `icon_check`, and the same words.
+fn png_size(b: &[u8]) -> Result<(u32, u32), &'static str> {
+    const NOT: &str = "not a PNG file";
     let be = |i: usize| u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
-    Some((be(16), be(20)))
+    if b.len() < 33 || &b[..8] != b"\x89PNG\r\n\x1a\n" || be(8) != 13 || &b[12..16] != b"IHDR" {
+        return Err(NOT);
+    }
+    let mut at = 8usize;
+    loop {
+        let Some(head) = b.get(at..at + 8) else {
+            return Err(NOT);
+        };
+        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        let next = at
+            .checked_add(12)
+            .and_then(|n| n.checked_add(len))
+            .filter(|n| *n <= b.len())
+            .ok_or(NOT)?;
+        if &head[4..8] == b"IEND" {
+            if next != b.len() {
+                return Err("data after the PNG's end (IEND)");
+            }
+            return Ok((be(16), be(20)));
+        }
+        at = next;
+    }
 }
 
 /// Why an SVG is refused, or `None`. The check is on the text, case ignored: anything that runs, loads from
@@ -130,16 +149,18 @@ fn svg_refusal(bytes: &[u8]) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const PLAIN: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><defs><linearGradient id="g"/></defs><circle cx="8" cy="8" r="6" fill="url(#g)"/><use href="#g"/></svg>"##;
 
-    fn png(w: u32, h: u32) -> Vec<u8> {
+    /// A PNG of `w` by `h` as far as the rule reads one: signature, IHDR, IEND (CRCs left zero).
+    pub fn png(w: u32, h: u32) -> Vec<u8> {
         let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
         b.extend_from_slice(&w.to_be_bytes());
         b.extend_from_slice(&h.to_be_bytes());
-        b.extend_from_slice(&[8, 6, 0, 0, 0]);
+        b.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        b.extend_from_slice(b"\0\0\0\0IEND\0\0\0\0");
         b
     }
 
@@ -166,6 +187,12 @@ mod tests {
                 "icon.png",
                 b"not a png at all, really".to_vec(),
                 "not a PNG",
+            ),
+            ("icon.png", png(16, 16)[..40].to_vec(), "not a PNG"),
+            (
+                "icon.png",
+                [png(16, 16), b"<script>x()</script>".to_vec()].concat(),
+                "data after the PNG's end (IEND)",
             ),
             ("icon.svg", b"<html/>".to_vec(), "no <svg> element"),
             (
@@ -223,6 +250,46 @@ mod tests {
         for (name, bytes, want) in cases {
             let err = check(name, &bytes).expect_err(name);
             assert!(err.contains(want), "{name}: {err} (wanted {want:?})");
+        }
+    }
+
+    /// The icon corpus shared with Gaia (tests/icons, Gaia's crates/core/types/tests/icons byte for byte; the devices
+    /// lane holds VERDICTS to Gaia's at the pin): each file has its SHA-256 and gets its verdict, with the words, and
+    /// every file has a line.
+    #[test]
+    fn the_shared_corpus_gets_its_verdicts() {
+        use sha2::{Digest, Sha256};
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/icons");
+        let verdicts = std::fs::read_to_string(dir.join("VERDICTS")).unwrap();
+        let mut named = std::collections::BTreeSet::new();
+        for line in verdicts
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let [name, sha, verdict, words] = line.split('\t').collect::<Vec<_>>()[..] else {
+                panic!("VERDICTS: not four tab-separated fields: {line:?}");
+            };
+            let bytes = std::fs::read(dir.join(name)).unwrap();
+            let got: String = Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            assert_eq!(got, sha, "{name}: not the corpus's bytes");
+            match (check(name, &bytes), verdict) {
+                (Ok(kind), "svg" | "png") => assert_eq!(kind, verdict, "{name}"),
+                (Err(err), "refused") => {
+                    assert!(err.contains(words), "{name}: {err} (wanted {words:?})")
+                }
+                (got, _) => panic!("{name}: {got:?}, the corpus says {verdict}"),
+            }
+            named.insert(name.to_string());
+        }
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            assert!(
+                name == "VERDICTS" || named.contains(&name),
+                "{name} has no line in VERDICTS"
+            );
         }
     }
 }
