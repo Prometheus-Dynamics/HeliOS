@@ -43,7 +43,7 @@ distance and angle, changing as the camera moves.
 | The picture with the boxes is grey | Stock PhotonVision draws on the grey frame it searched | Nothing; a real one looks so |
 | The frame rate and latency over the picture | They are this PC's, and its load's | Crop them, and quote neither |
 | Tag 18's box comes and goes | It is turned away from the camera for part of the recording (19 and 20 are boxed all through) | Nothing, or cut to where all three are |
-| Settings page: 255.255.255.255, "Linux AARCH64", CPU 99 %, "Unknown" | No team number is set, and the board's platform is named here too | Do not film the Settings page |
+| Settings page: 255.255.255.255, "Linux AARCH64", CPU 99 %, "Unknown" | No team number is set, and the board's platform is named here too | Do not film the Settings page, and never press its Reboot Device: it is this PC that it reboots |
 | The sliders under the picture do nothing to it | It is a recording | Do not move one on camera |
 
 A USB camera's picture was near black by default until 2027.0.0-alpha-2.3: its exposure was asked
