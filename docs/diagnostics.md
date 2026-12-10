@@ -40,7 +40,10 @@ both; on a computer with the board's HTTP API in reach, `scripts/board-capture.s
 
 A thread line is `tid <tab> name <tab> state <tab> wchan`; in `threads-root.txt` the kernel stack follows, indented.
 A soft-ISP helper (`styx-soft-N`) in state `D` beside `styx-isp` in a futex wait is a helper stuck on a frame
-mapping (Styx's reading).
+mapping (Styx's reading). From Styx 1b898e90, a soft-ISP frame held up by its helpers for over 1 s shows in
+`styx-status.txt` as `isp_short=held up:_soft_ISP_helper_N_in_band_B_for_T_ms` (spaces as `_`), and the journal has
+`isp held up: ...` and `isp held up, ended: ...` lines: that beside `styx-isp` in a futex wait is the soft pool, and
+helper N's wchan and stack in `threads-root.txt` say what it is stuck on.
 
 ## How the root part works
 
