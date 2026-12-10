@@ -182,8 +182,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."orion-recovery.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "c52cb7fd321c6a0e32a92118e048d131e31d5906"
-commit = "c52cb7fd321c6a0e32a92118e048d131e31d5906"
+ref = "4a6b7051787dc0295c0eac80b73cf9d0a567cfff"
+commit = "4a6b7051787dc0295c0eac80b73cf9d0a567cfff"
 
 [source."orion-recovery.toolchain.cargo"]
 kind = "download"
@@ -218,8 +218,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "c52cb7fd321c6a0e32a92118e048d131e31d5906"
-commit = "c52cb7fd321c6a0e32a92118e048d131e31d5906"
+ref = "4a6b7051787dc0295c0eac80b73cf9d0a567cfff"
+commit = "4a6b7051787dc0295c0eac80b73cf9d0a567cfff"
 
 [source."orion.toolchain.cargo"]
 kind = "download"
