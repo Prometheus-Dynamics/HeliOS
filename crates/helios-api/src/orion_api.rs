@@ -49,7 +49,7 @@ pub const NAME_MAX: usize = 48;
 /// The record's kind: the device gateway's word for an MCU board.
 const KIND: &str = "device";
 /// The topics: their names after the resource's, their largest sample, and the samples each keeps.
-const TOPICS: [(&str, u32, u32); 7] = [
+const TOPICS: [(&str, u32, u32); 8] = [
     ("board_fast", 64 * 1024, 2),
     ("board", 512 * 1024, 2),
     ("settings", 64 * 1024, 2),
@@ -57,6 +57,7 @@ const TOPICS: [(&str, u32, u32); 7] = [
     ("detections", 512 * 1024, 8),
     ("calibration", 256 * 1024, 8),
     ("outputs", 64 * 1024, 16),
+    ("addons", 256 * 1024, 2),
 ];
 const FIELDS: [Field<'static>; 1] = [Field {
     name: "json",
@@ -113,7 +114,7 @@ fn topic_for(topic: &str, board_id: &str) -> Option<usize> {
             kind
         }
         Some(_) => return None,
-        None if matches!(topic, "settings" | "jobs") => topic,
+        None if matches!(topic, "settings" | "jobs" | "addons") => topic,
         None => return None,
     };
     TOPICS.iter().position(|(t, _, _)| *t == name)
@@ -545,6 +546,7 @@ mod tests {
         assert_eq!(topic_for("detections:raze:T2", BOARD), None);
         assert_eq!(topic_for("calibration:raze:T1", BOARD), Some(5));
         assert_eq!(topic_for("settings", BOARD), Some(2));
+        assert_eq!(topic_for("addons", BOARD), Some(7));
         assert_eq!(topic_for("inventory", BOARD), None);
     }
 

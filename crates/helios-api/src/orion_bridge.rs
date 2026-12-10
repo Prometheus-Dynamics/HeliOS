@@ -1026,6 +1026,31 @@ impl Bridge {
         held.get(owner).cloned().unwrap_or(Value::Null)
     }
 
+    /// Publishes the `addons` topic whenever addon.list changes, also when nothing was asked (an add-on that stops
+    /// or fails by itself), looking every 2 s on a thread of its own so a slow helper never holds up the Orion
+    /// worker. A board without helios-addond publishes nothing.
+    pub fn watch_addons(self: &Arc<Self>, shutdown: Arc<AtomicBool>) {
+        let bridge = Arc::clone(self);
+        let _ = thread::Builder::new()
+            .name("helios-addons-watch".into())
+            .spawn(move || {
+                let sock = crate::addons::socket();
+                let mut last: Option<Value> = None;
+                while !shutdown.load(Ordering::Relaxed) {
+                    if sock.exists()
+                        && let Ok(list) = crate::addons::call(&sock, "addon.list", &json!({}))
+                    {
+                        let now = bridge.with_nt4(list);
+                        if last.as_ref() != Some(&now) {
+                            bridge.publish("addons", now.clone());
+                            last = Some(now);
+                        }
+                    }
+                    thread::sleep(Duration::from_secs(2));
+                }
+            });
+    }
+
     /// addon.list with each add-on's fragment state (`nt4`: `{state, reason}`, or `null`).
     fn with_nt4(&self, mut list: Value) -> Value {
         for item in list.as_array_mut().into_iter().flatten() {

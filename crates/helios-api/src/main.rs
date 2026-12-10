@@ -66,6 +66,7 @@ fn main() {
 
     let shutdown = Arc::new(AtomicBool::new(false));
     let bridge = Bridge::start(VERSION, Arc::clone(&shutdown));
+    bridge.watch_addons(Arc::clone(&shutdown));
 
     let bound = listener
         .local_addr()

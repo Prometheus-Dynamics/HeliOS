@@ -785,6 +785,7 @@ summary = "An add-on's NetworkTables rules (`publish`, `accept`, as nt4.publish 
 args = [{ name = "name", type = "string" }, { name = "publish", type = "[string]", default = "[]" }, { name = "accept", type = "[string]", default = "[]" }, { name = "on_period", type = "json", default = "{}" }]
 ok = "json"
 
+# The add-ons as addon.list gives them, on each change (Orion: `<resource>.addons`, the last 2 kept).
 [[topic]]
 name = "addons"
 module = "addons"
