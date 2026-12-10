@@ -12,9 +12,13 @@ lane checks the result entry for entry against it.
   nor listed, with the step that brings it, in `adapter/pending.list`.
 - `packaging/`: `payload.py` (strip, the checks, the overlay), `keep.list`, `added.list` and its
   page, and the add-on's icon (`icon.svg`, `icon-dark.svg`: a drawing of our own, not
-  PhotonVision's logo; `check_icons.py` holds them to docs/addons.md 4.1 in the lane). The HeliOS
-  add-on manifest (`addon.toml`, naming the icons), the launch line and the runtime recipe come
-  with step (f).
+  PhotonVision's logo; `check_icons.py` holds them to docs/addons.md 4.1 in the lane until Gaia
+  packs them, then goes: the rule lives in helios-addons' icon.rs and Gaia's icon_check). The
+  HeliOS add-on manifest, the launch line and the runtime recipe come with step (f): `addon.toml`
+  here beside the icons, with `icon = "icon.svg"` and `icon-dark = "icon-dark.svg"` under
+  `[addon]` (member names at the package root); the component's `[package] members` are
+  `"addon.toml"`, then `{ file = "icon.svg", icon = true }`, then `{ file = "icon-dark.svg", icon =
+  true }`, in that order (Gaia 5f77fe0a on, which checks them at plan time).
 - `tests/`: the replay against the pinned jar: stock natives, the adapter, and the truth (tags
   rendered by the AprilTag library at known poses).
 
