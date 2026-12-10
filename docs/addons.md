@@ -28,8 +28,8 @@ Every manifest section except `[addon]` is optional. The same format covers:
 
 | Kind | What it has | Example |
 |---|---|---|
-| background service | `[[run]]`, claims, settings, maybe a described page | the robot-library keys add-on (section 11) |
-| program with its own UI | `[[run]]`, a `web` page, claims (port, name) | a vision program with a Java runtime (section 12) |
+| background service | `[[run]]`, claims, settings, maybe a described page | the robot-library keys add-on (section 12) |
+| program with its own UI | `[[run]]`, a `web` page, claims (port, name) | a vision program with a Java runtime (section 13) |
 | settings page | `page.toml` and `[[setting]]`, no process | a page that sets other add-ons' options through board calls |
 | content | `[[content]]`, no process | graphs, ML models, field maps, calibration targets |
 
@@ -87,7 +87,7 @@ Gaia signs `[package].name` and `.version`; it does not read `addon.toml`. **The
 
 **Trust:** the image's key list, the one slots use: `/etc/lemnos/slot-keys`, one line per key, `<64 hex public key>
 <owner>`. At the bench that is the bench key (Gaia reads `ATLAS_BENCH_SEED_FILE` on the build machine and refuses a key
-whose id is not the description's `key_id`); a shipped add-on carries the released key. `addon.keys` (section 9) gives
+whose id is not the description's `key_id`); a shipped add-on carries the released key. `addon.keys` (section 11) gives
 Atlas the same list, so Atlas checks a package before upload with the board's own keys and words.
 
 ## 3. Interfaces and versions
@@ -465,7 +465,7 @@ shows its port and network name there with nothing written for it.
 ### 9.3 Install and update
 
 Atlas checks the package's signature with `addon.keys`, sends it with `addon.upload`, then calls `addon.install`. A
-refusal shows the board's words (section 13).
+refusal shows the board's words (section 14).
 
 ## 10. Orion
 
@@ -509,7 +509,7 @@ those marked change are changes under its policy.
 | `addon.list` | — | `addon_list` | every installed add-on |
 | `addon.keys` | — | `addon_keys` `{keys: [{id, public_key, owner}]}` | the keys this board trusts for add-ons |
 | `addon.upload` (change) | `sha256`, `offset: u64`, `total: u64`, `data_base64` | `{next, total, done}` | one chunk (at most 48 KiB decoded) of a package into staging; works over every link |
-| `addon.install` (change) | `sha256` | `addon_installed` `{name, version, previous?, state, warnings}` | checks the staged package (section 13); unpacks it; keeps state, settings and assignments; switches `current`; starts it if enabled (a new add-on is enabled) |
+| `addon.install` (change) | `sha256` | `addon_installed` `{name, version, previous?, state, warnings}` | checks the staged package (section 14); unpacks it; keeps state, settings and assignments; switches `current`; starts it if enabled (a new add-on is enabled) |
 | `addon.enable` / `addon.disable` (change) | `name` | `addon_state` | starts or stops it, kept across boots |
 | `addon.remove` (change) | `name`, `keep_state: bool = true` | `addon_removed` | stops it; withdraws its fragment, names, content and drop-ins; returns its account and claims; deletes its directory (but `state/` when kept) |
 | `addon.rollback` (change) | `name` | `addon_installed` | swaps `current` and `previous`; restarts it |
