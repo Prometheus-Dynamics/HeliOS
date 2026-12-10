@@ -7,11 +7,12 @@ name = "photonvision-adapter"
 version = "0.1.0"
 edition = "2024"
 license = "GPL-2.0-or-later"
-description = "Native code under an unmodified upstream PhotonVision jar, over Eidos and Styx"
+description = "The native libraries under upstream PhotonVision's unmodified Java, over Eidos and Styx"
 publish = false
 
 [lib]
-# The overlay ships this library as libopencv_java4130.so (overlay/build.sh).
+# The overlay jar lists this library to PhotonVision's loader in place of opencv_java4130,
+# apriltagjni, cscorejni and photontargetingJNI (packaging/payload.py overlay).
 name = "pvadapter"
 crate-type = ["cdylib", "rlib"]
 

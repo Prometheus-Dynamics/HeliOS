@@ -1,6 +1,8 @@
-# The upstream PhotonVision release this add-on runs, byte-identical (the coordinator's decision,
-# 2026-12-09): 2027 only, moving as upstream tags 2027 betas and releases. Each pin is recorded,
-# with its hash, in the lab's downloads.md when fetched.
+# The upstream PhotonVision release this add-on is made from (2027 only, moving as upstream tags
+# 2027 betas and releases): upstream's Java and UI unmodified, its native libraries removed and
+# replaced by ours (README.md; packaging/payload.py redoes it from these jars, and the lane checks
+# the result entry for entry against them). Each pin is recorded, with its hash, in the lab's
+# downloads.md when fetched.
 
 [photonvision]
 version = "v2027.0.0-alpha-2"
@@ -10,6 +12,5 @@ linuxarm64 = { file = "photonvision-v2027.0.0-alpha-2-linuxarm64.jar", size = 11
 linuxx86-64 = { file = "photonvision-v2027.0.0-alpha-2-linuxx86-64.jar", size = 118733368, sha256 = "e83969e850374bd901bdc8645d1e9250c48b4ca3a2acedaa7c622e09a8966837" }
 
 # The adapter's export table (adapter/natives.list) is generated from the Java classes inside the
-# pinned jar itself (tools/natives.py declare), so a pin move is a regenerate. The table in the tree
-# today still comes from the opencv-java 2027-4.13.0-3 and apriltag-java 2027.0.0-alpha-7 jars of
-# step (a); it is regenerated from the pinned jar once that is fetched.
+# pinned jars themselves (adapter/tools/natives.py declare), so a pin move is a regenerate; the lane
+# fails if it differs from what either jar declares.

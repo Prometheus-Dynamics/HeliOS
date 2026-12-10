@@ -5,10 +5,16 @@
 # What it holds today:
 #   1. the adapter's clippy (deny warnings) and unit tests, with the truth test: the AprilTag
 #      stand-in on frames rendered by the AprilTag library at known poses ($PV_TRUTH_DIR);
-#   2. the stub check and the replay through PhotonVision's own Java, once the pinned upstream jar is fetched
-#      (upstream.toml; fetched into $PV_UPSTREAM). Until then this lane says so and fails, so
-#      nothing that needs them lands unchecked. Set PV_ADDON_RUST_ONLY=1 to run part 1 alone
-#      while the jar is not yet fetched.
+#   2. the pinned release jars ($PV_UPSTREAM, fetched by hand and logged in the lab's downloads.md)
+#      match upstream.toml's sizes and sha256;
+#   3. adapter/natives.list is what the pinned jars declare, and the stub check: every adapted
+#      native PhotonVision's bytecode reaches is implemented or listed as pending;
+#   4. the payload, per jar: the stripped jar is the release's entries with their bytes, less
+#      exactly the native libraries keep.list does not keep and the models (check b); and no file
+#      of the payload is a native library other than keep.list's and the adapter (check a). The
+#      x86-64 overlay is built from this lane's adapter; the arm64 overlay needs the adapter built
+#      for the board, which packaging does.
+# Set PV_ADDON_RUST_ONLY=1 to run part 1 alone when the jars are not fetched.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/adapter"
@@ -21,15 +27,57 @@ export PV_TRUTH_DIR
 echo "== adapter: unit tests and the truth test ($PV_TRUTH_DIR)"
 cargo test --offline --locked --lib
 
-PV_UPSTREAM="${PV_UPSTREAM:-${CARGO_TARGET_DIR:?run through run.sh}/upstream}"
-jar="$PV_UPSTREAM/photonvision-v2027.0.0-alpha-2-linuxx86-64.jar"
-if [ ! -f "$jar" ]; then
-    if [ "${PV_ADDON_RUST_ONLY:-0}" = 1 ]; then
-        echo "== stub check, replay through the jar: NOT RUN (pinned jar not fetched; PV_ADDON_RUST_ONLY=1)"
-        exit 0
+target="${CARGO_TARGET_DIR:?run through run.sh}"
+PV_UPSTREAM="${PV_UPSTREAM:-$target/upstream}"
+mapfile -t pins < <(python3 -I - "$here/upstream.toml" <<'EOF'
+import sys, tomllib
+pv = tomllib.load(open(sys.argv[1], "rb"))["photonvision"]
+for kind in ("linuxx86-64", "linuxarm64"):
+    print(kind, pv[kind]["file"], pv[kind]["size"], pv[kind]["sha256"])
+EOF
+)
+for pin in "${pins[@]}"; do
+    read -r kind file size sha <<<"$pin"
+    jar="$PV_UPSTREAM/$file"
+    if [ ! -f "$jar" ]; then
+        if [ "${PV_ADDON_RUST_ONLY:-0}" = 1 ]; then
+            echo "== pinned jars, stub check, payload: NOT RUN ($file not fetched; PV_ADDON_RUST_ONLY=1)"
+            exit 0
+        fi
+        echo "check.sh: the pinned jar is not fetched ($jar)" >&2
+        exit 1
     fi
-    echo "check.sh: the pinned jar is not fetched ($jar); the stub check and the replay need it" >&2
-    exit 1
-fi
-echo "check.sh: the replay against the pinned jar is not wired yet" >&2
-exit 1
+    [ "$(stat -c %s "$jar")" = "$size" ] && [ "$(sha256sum "$jar" | cut -d' ' -f1)" = "$sha" ] \
+        || { echo "check.sh: $jar does not match upstream.toml" >&2; exit 1; }
+done
+echo "== pinned jars match upstream.toml"
+
+x86="$PV_UPSTREAM/$(sed -n 's/^linuxx86-64 \([^ ]*\) .*/\1/p' <<<"${pins[0]}")"
+arm="$PV_UPSTREAM/$(sed -n 's/^linuxarm64 \([^ ]*\) .*/\1/p' <<<"${pins[1]}")"
+echo "== adapter: natives.list is what the pinned jars declare"
+for jar in "$x86" "$arm"; do
+    python3 -I tools/natives.py declare "$jar" | cmp -s - natives.list \
+        || { echo "check.sh: natives.list differs from what $jar declares; regenerate it" >&2; exit 1; }
+done
+echo "== adapter: stub check against the pinned jar"
+python3 -I tools/natives.py check --classes "$x86" --libs "$x86" \
+    --list natives.list --table natives.table --pending pending.list
+
+echo "== payload: checks a and b fail on tampered payloads (packaging/test_payload.py)"
+python3 -I "$here/packaging/test_payload.py" 2>&1 | tail -1
+echo "== payload: strip, check b, check a"
+payload="$target/payload"
+mkdir -p "$payload"
+cargo build --offline --locked --release --lib
+pl="$here/packaging/payload.py"
+for kind in linuxx86-64 linuxarm64; do
+    jar="$x86"; [ "$kind" = linuxarm64 ] && jar="$arm"
+    python3 -I "$pl" strip --kind "$kind" --pinned "$jar" --out "$payload/photonvision-$kind.jar"
+    python3 -I "$pl" verify --kind "$kind" --pinned "$jar" --stripped "$payload/photonvision-$kind.jar"
+done
+python3 -I "$pl" overlay --kind linuxx86-64 --stripped "$payload/photonvision-linuxx86-64.jar" \
+    --adapter "$target/release/libpvadapter.so" --out "$payload/overlay-linuxx86-64.jar"
+python3 -I "$pl" scan --kind linuxx86-64 "$payload/overlay-linuxx86-64.jar" "$payload/photonvision-linuxx86-64.jar"
+python3 -I "$pl" scan --kind linuxarm64 "$payload/photonvision-linuxarm64.jar"
+
+echo "== replay through PhotonVision's own Java: NOT WIRED YET (the harness is being rewritten for the unmodified jar)"

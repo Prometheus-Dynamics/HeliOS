@@ -1,29 +1,91 @@
 # The PhotonVision add-on
 
-Stock PhotonVision on HeliOS: an unmodified upstream PhotonVision release jar (pinned in
-`upstream.toml`, byte-identical to the release) running beside HeliOS as a HeliOS add-on, with
-our native adapter standing where its native libraries are.
+Stock PhotonVision on HeliOS: upstream's Java and UI unmodified, its native libraries removed and
+replaced by ours. The release it is made from is pinned in `upstream.toml` (version and the
+release jars' sha256); `packaging/payload.py` redoes the add-on's jar from that release, and the
+lane checks the result entry for entry against it.
 
-- `adapter/`: the Rust library that stands in for the natives PhotonVision's Java loads (OpenCV's
-  Java API, WPILib's AprilTag JNI; cscore's and photon-targeting's JNI next), over Eidos and Styx.
-  Its JNI exports are generated from the natives the pinned jar declares; anything not provided
-  throws an exception naming the function. `adapter/tools/natives.py check` fails the build on a
-  native PhotonVision's bytecode can reach that is neither implemented nor listed as pending.
-- `overlay/`: builds `overlay.jar`, our `ResourceInformation.json` and our libraries at the jar's
-  native paths. PhotonVision runs as `java -cp overlay.jar:photonvision-<pin>.jar
-  org.photonvision.Main`; its own loader then extracts ours where we replace a library and theirs
-  otherwise, and never extracts what we leave out.
-- `packaging/`: the HeliOS add-on manifest, the launch line and the runtime recipe.
+- `adapter/`: the Rust library that stands in for the native libraries PhotonVision's Java loads
+  from upstream: OpenCV's Java API, WPILib's AprilTag and cscore JNI, and photon-targeting's JNI,
+  over Eidos and Styx. Its JNI exports are generated from the natives the pinned jar declares;
+  anything not provided yet throws an exception naming the function. `adapter/tools/natives.py
+  check` fails the build on a native PhotonVision's bytecode can reach that is neither implemented
+  nor listed, with the step that brings it, in `adapter/pending.list`.
+- `packaging/`: `payload.py` (strip, the checks, the overlay) and `keep.list`; the HeliOS add-on
+  manifest, the launch line and the runtime recipe come with step (f).
 - `tests/`: the replay against the pinned jar: stock natives, the adapter, and the truth (tags
   rendered by the AprilTag library at known poses).
 
 Its Gaia product and component are in `devices/addons/photonvision/`.
 
-Kept small: no upstream source, jars, images or calibration files are committed. Everything
-fetched is pinned by hash in `upstream.toml` (and in the lab's downloads.md when fetched). The one
-generated file committed is `adapter/natives.list`, every native the jars declare: it is generated
-from the pinned jar (`adapter/tools/natives.py declare`), which an offline build doesn't have.
-`natives.table` and `pending.list` are written by hand.
+## What ships of upstream's
+
+`payload.py strip` copies the release jar entry for entry, in order, every entry's bytes, time and
+attributes unchanged, and leaves out every native library (any `.so`/`.dll`/`.dylib`/`.jnilib`
+name or ELF file) not in `packaging/keep.list` and every bundled model. Nothing is added to it and
+no class of theirs is replaced. Left out: OpenCV, cscore, the AprilTag library and JNI,
+photon-targeting, mrcal, TensorFlow Lite and its libraries, RKNN, RGA, libcamera, the YOLO models,
+and every other OS's and architecture's copy of anything.
+
+Kept, for the board's architecture only (`payload.py table` prints the same for linuxx86-64, the
+PC the lane runs on); sizes are bytes unpacked and as packed in the jar:
+
+| linuxarm64 | why | size | packed |
+|---|---|---:|---:|
+| `linux/arm64/shared/libntcore.so`, `libntcorejni.so` | WPILib's NetworkTables, the same library the robot runs: PhotonVision's link to the robot | 1,617,032 | 496,192 |
+| `linux/arm64/shared/libwpiutil.so`, `libwpiutiljni.so` | WPILib runtime, which NetworkTables and PhotonVision's Java load | 1,107,984 | 421,154 |
+| `linux/arm64/shared/libwpinet.so`, `libwpinetjni.so` | WPILib runtime (networking, under NetworkTables) | 1,594,072 | 458,687 |
+| `linux/arm64/shared/libdatalog.so`, `libdatalogjni.so` | WPILib runtime (data log, under NetworkTables) | 237,480 | 84,121 |
+| `linux/arm64/shared/libwpimath.so`, `libwpimathjni.so` | WPILib runtime (math, loaded by PhotonVision's loader) | 4,769,592 | 1,357,690 |
+| `linux/arm64/shared/libwpiHal.so`, `libwpiHaljni.so` | WPILib runtime (HAL, loaded by PhotonVision's loader) | 1,271,880 | 371,002 |
+| `org/sqlite/native/Linux/aarch64/libsqlitejdbc.so` | sqlite-jdbc: PhotonVision's settings database | 1,025,304 | 543,133 |
+| `com/sun/jna/linux-aarch64/libjnidispatch.so` | JNA, which oshi uses for the metrics on every Linux board | 162,288 | 44,555 |
+
+Not kept although PhotonVision's Java can load it: diozero's native, reached only when the hardware
+config names LED pins, which no HeliOS board does.
+
+## How ours load
+
+PhotonVision loads every native library through its own loader,
+`org.photonvision.jni.CombinedRuntimeLoader`: it reads `/ResourceInformation.json` from the
+classpath, extracts each file listed there after checking its MD5, and loads a library by the first
+extracted file whose path contains the library's name. The add-on runs it as `java -cp
+overlay.jar:photonvision.jar org.photonvision.Main`. `overlay.jar` (`payload.py overlay`) holds two
+entries and no class: our `ResourceInformation.json`, listing the kept WPILib libraries (in the
+stripped jar) and the adapter, and the adapter itself, at
+`linux/<arch>/shared/libpvadapter-opencv_java4130-apriltagjni-cscorejni-photontargetingJNI.so`.
+Their loader, unmodified, reads our list ahead of theirs, extracts ours where we replace a library
+and theirs otherwise, and loads the adapter for each of the four names in its file name. What we
+leave out is never listed, so never extracted: asked for it (mrcal, TensorFlow Lite, RKNN,
+libcamera), their loader reports "Could not find library", and PhotonVision carries on as on a
+board without it.
+
+## The checks
+
+In the lane (`check.sh`), failing the build otherwise:
+
+- (a) `payload.py scan`: no file of the payload, nor any entry of a jar in it, is a native library
+  other than `keep.list`'s (in the stripped jar) and the adapter (in the overlay), and the overlay
+  holds nothing but the adapter and its list, so nothing of theirs can be shadowed.
+- (b) `payload.py verify`: the stripped jar is the release jar's entries, in order, each with the
+  release's bytes (sha256), time and attributes, less exactly what `keep.list` and the model rule
+  leave out; nothing added.
+- `packaging/test_payload.py`: each check is run on tampered jars (a changed class, an added or
+  missing or reordered entry, a planted ELF file, a shadowing overlay) and must fail.
+- `natives.py check` against the pinned jar, and `natives.list` equal to what both jars declare.
+
+On the board (the board test, run only with the user's OK): (c) the running PhotonVision's
+`/proc/<pid>/maps` holds none of upstream's OpenCV, cscore, AprilTag or photon-targeting libraries
+(every one of those names resolves to the adapter), only `keep.list`'s, the adapter, the Java
+runtime's and the system's.
+
+## Kept small
+
+No upstream source, jars, images or calibration files are committed. Everything fetched is pinned
+by hash in `upstream.toml` (and in the lab's downloads.md when fetched). The one generated file
+committed is `adapter/natives.list`, every native the jars declare: it is generated from the pinned
+jar (`adapter/tools/natives.py declare`), which an offline build doesn't have, and the lane checks
+it against both jars. `natives.table`, `pending.list` and `keep.list` are written by hand.
 
 Licence: GPL-2.0-or-later, as the rest of HeliOS (`LICENSE` at the repository root). PhotonVision
-itself is GPL-3.0; the add-on runs it unmodified.
+itself is GPL-3.0; the add-on runs its Java and UI unmodified.
