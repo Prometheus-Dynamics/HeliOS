@@ -70,6 +70,12 @@ mode = "0644"
 unit = "board-journal.service"
 enable = true
 
+# The root is an image file on /data, so no shutdown can unmount /data; systemd is told not to try (the file says why).
+[[install]]
+from = { file = "files/10-root-is-on-it.conf" }
+to = "/usr/lib/systemd/system/data.mount.d/10-root-is-on-it.conf"
+mode = "0644"
+
 # The Raze's own Orion lines (move 13; written against Orion 5b94401): the comm core's ways in (the USB link's network
 # and wired Ethernet, mDNS on both) and the application's two data directories; node logic's file roots; and no peer
 # address file from lemnos0-address. Each file says why.
