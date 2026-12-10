@@ -9,7 +9,7 @@ description = "Orion recovery: orion-recovery-bin (binary orion-recovery), the c
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "4a6b7051787dc0295c0eac80b73cf9d0a567cfff"  # Orion dev: AdvantageScope connects, a re-declared topic wakes, add-on mDNS reload, SSH refusal told why, topic publish --rate, NT4 server form takes prefix subscribers (2026-12-10); before: 64a48a3a
+ref = "6dea949bd0c92d679d065ec63203fc8b88a35374"  # Orion dev: shm-* on Lemnos 1f895485, a subscriber that asked before the topic was declared reads from the ring's start (2026-12-10); before: 4a6b7051
 
 # The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
 # lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).
@@ -35,7 +35,7 @@ profile = "service"
 cc = "/src/scripts/zigcc"
 # ORION_REV: the source revision the binary says ("rev <sha>" in orion/version and --version; Orion I167), the
 # 40-hex [sources.src] ref above; check-devices refuses any other value, so a pin move cannot leave it behind.
-env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=4a6b7051787dc0295c0eac80b73cf9d0a567cfff"
+env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=6dea949bd0c92d679d065ec63203fc8b88a35374"
 
 [[install]]
 from = "bin/orion-recovery"

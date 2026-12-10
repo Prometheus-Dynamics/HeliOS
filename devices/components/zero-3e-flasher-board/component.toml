@@ -7,7 +7,7 @@ description = "the RK35xx (Radxa ZERO 3E) flasher board file, its key list, and 
 
 [sources.lemnos]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "5e2ef3d177b2a2cb926b8d66be0aee8f2d2aa0a7"  # Lemnos dev: a waiting call gets its lane in turn, busy refusals say what held it, exposure past the frame clamped (2026-12-09); before: 6facce68
+ref = "1f8954853ef07cb71404f8ebc0e3264e6a946693"  # Lemnos dev: a stream whose consumer holds every buffer is health held (not failed), stall records in LEMNOSD_DIAGNOSTICS (2026-12-10); before: 5e2ef3d1
 
 [sources.toolchain]
 rust = "1.100.1"

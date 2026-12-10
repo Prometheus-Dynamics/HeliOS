@@ -8,7 +8,7 @@ description = "the bcm2712 flasher's lemnos-restart (Lemnos da86d0b3, service pr
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "5e2ef3d177b2a2cb926b8d66be0aee8f2d2aa0a7"  # Lemnos dev: a waiting call gets its lane in turn, busy refusals say what held it, exposure past the frame clamped (2026-12-09); before: 6facce68
+ref = "1f8954853ef07cb71404f8ebc0e3264e6a946693"  # Lemnos dev: a stream whose consumer holds every buffer is health held (not failed), stall records in LEMNOSD_DIAGNOSTICS (2026-12-10); before: 5e2ef3d1
 
 # The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
 # lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).

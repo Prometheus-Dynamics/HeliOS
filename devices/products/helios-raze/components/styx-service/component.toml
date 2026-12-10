@@ -6,7 +6,7 @@ description = "Styx camera service (styx-service with preview feature), tuning t
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "335219c373c9f466c17f1814df34623f9b009da4"  # Styx dev: the C2 exposure stall fixed (a manual set capped to the newest frames, one sensor command per camera-loop pass) and journal lines for state, health, errors and unanswered control writes (2026-12-10); before: c8c029ec
+ref = "4af4147212d541bc4d5bcdca2eaa01b8ebe338da"  # Styx dev: on Lemnos 1f895485 + Orion 6dea949b, a camera held by its consumer is health held (degraded, never a failure); a set with frame 0 is from the newest frame; a replay behind does not burst; a soft ISP frame held up by its helpers is reported (2026-12-10); before: 335219c3
 
 [sources.toolchain]
 rust = "1.100.1"
