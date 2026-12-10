@@ -1,0 +1,13 @@
+# Made by tests/styx-wire/run.sh with @REV@ set to one Styx rev (the adapter's, or the image's).
+[package]
+name = "styx-wire-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "@REV@" }
+styx-control-client = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "@REV@" }
+styx-service = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "@REV@" }
+
+[workspace]

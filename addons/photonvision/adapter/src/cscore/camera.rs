@@ -1,0 +1,559 @@
+//! A Styx camera as cscore's `UsbCamera`.
+//!
+//! - **Which cameras:** the Styx camera service's list (its control socket, `PV_STYX_CONTROL` or
+//!   `/run/styx/control.sock`), each camera with a frame socket. PhotonVision sees each as a USB
+//!   camera: `path` is the camera's frame socket, `otherPaths` its Styx id (`styx:<id>`), the
+//!   name its id. (PhotonVision passes over a USB camera with no other paths on Linux.)
+//! - **Frames:** read from the camera's processed socket (ISP output 1, then 0) when it has one,
+//!   else its own socket, through styx-socket, and converted into the BGR or grey frame
+//!   PhotonVision asks for (`convert`). The frame's time is its Styx timestamp
+//!   (`CLOCK_MONOTONIC`) on `wpi::util::Now()`'s base, so PhotonVision's latency is from capture.
+//! - **Modes** are the camera service's modes; a mode switch is the service's, and the socket
+//!   ends as reconfigured and is read again. Formats PhotonVision knows (MJPEG, YUYV) keep their
+//!   name; any other mode is offered as BGR, the frames PhotonVision gets (it passes over GRAY).
+//! - **Properties** are the camera's controls under the names PhotonVision's USB settings look
+//!   for (`raw_exposure_absolute`, `exposure_auto`, `gain`, `brightness`, ...), set through the
+//!   control socket. A V4L2 camera's own controls are added under cscore's names for them.
+
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use styx_control_client::{ControlClient, Options};
+use styx_format::{FourCc, MediaFormat};
+use styx_service::control::{CameraLine, ControlLine, DeviceLine, Shown};
+use styx_socket::{ReadError, Reader};
+
+use super::rawframe::{BGR, MJPEG, WpiRawFrame, YUYV};
+use super::{LOG_DEBUG, LOG_INFO, LOG_WARNING, Property, VideoMode, convert, log};
+
+/// The camera service's control socket.
+pub fn control_path() -> PathBuf {
+    std::env::var_os("PV_STYX_CONTROL").map_or_else(|| PathBuf::from("/run/styx/control.sock"), PathBuf::from)
+}
+
+fn client() -> ControlClient {
+    let options = Options { timeout: Duration::from_secs(1), ..Options::default() };
+    ControlClient::with_options(control_path(), options)
+}
+
+/// The service's cameras that have a frame socket.
+pub fn list() -> Vec<CameraLine> {
+    match client().list() {
+        Ok(listing) => listing.cameras.into_iter().filter(|c| c.socket.is_some()).collect(),
+        Err(e) => {
+            log(LOG_DEBUG, &format!("Styx camera list: {e}"));
+            Vec::new()
+        }
+    }
+}
+
+/// `PixelFormat` for a Styx mode's format name, as offered to PhotonVision.
+fn mode_format(format: Option<&str>) -> i32 {
+    match format.map(str::trim) {
+        Some("MJPG") | Some("JPEG") => MJPEG,
+        Some("YUYV") => YUYV,
+        _ => BGR,
+    }
+}
+
+struct Live {
+    reader: Reader,
+    socket: PathBuf,
+}
+
+struct Info {
+    id: Option<String>,
+    mode: VideoMode,
+    modes: Vec<VideoMode>,
+    last_frame: Option<Instant>,
+    last_try: Option<Instant>,
+    error: String,
+}
+
+/// A `UsbCamera` over a Styx camera.
+pub struct Camera {
+    pub name: String,
+    pub path: String,
+    live: Mutex<Option<Live>>,
+    info: Mutex<Info>,
+    scratch: Mutex<Vec<u8>>,
+}
+
+impl Camera {
+    pub fn new(name: String, path: String) -> Self {
+        Camera {
+            name,
+            path,
+            live: Mutex::new(None),
+            info: Mutex::new(Info {
+                id: None,
+                mode: VideoMode { pixel_format: BGR, width: 0, height: 0, fps: 0 },
+                modes: Vec::new(),
+                last_frame: None,
+                last_try: None,
+                error: String::new(),
+            }),
+            scratch: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The camera's Styx id: from a `styx:<id>` path, or the listed camera whose socket the path is.
+    pub fn id(&self) -> Option<String> {
+        if let Some(id) = self.info.lock().unwrap().id.clone() {
+            return Some(id);
+        }
+        let id = match self.path.strip_prefix("styx:") {
+            Some(id) => Some(id.to_owned()),
+            None => list().into_iter().find(|c| c.socket.as_deref() == Some(Path::new(&self.path))).map(|c| c.id),
+        };
+        self.info.lock().unwrap().id = id.clone();
+        id
+    }
+
+    pub fn description(&self) -> String {
+        match self.id() {
+            Some(id) => format!("Styx camera {id}"),
+            None => format!("Styx camera at {} (not listed)", self.path),
+        }
+    }
+
+    pub fn error(&self) -> String {
+        self.info.lock().unwrap().error.clone()
+    }
+
+    fn set_error(&self, why: String) {
+        let mut info = self.info.lock().unwrap();
+        if info.error != why {
+            log(LOG_WARNING, &format!("{}: {why}", self.name));
+            info.error = why;
+        }
+    }
+
+    /// Connected: a frame arrived in the last two seconds, or a reader could be connected now.
+    pub fn connected(&self) -> bool {
+        if self.info.lock().unwrap().last_frame.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+            return true;
+        }
+        let mut live = self.live.lock().unwrap();
+        live.is_some() || self.connect(&mut live)
+    }
+
+    /// The sockets to read, best first: the processed outputs, then the camera's own.
+    fn sockets(&self, id: &str) -> Vec<PathBuf> {
+        let Some(line) = list().into_iter().find(|c| c.id == id) else { return Vec::new() };
+        let Some(raw) = line.socket else { return Vec::new() };
+        let mut out = Vec::new();
+        if let Some(dir) = raw.parent().and_then(Path::parent) {
+            for k in [1, 0] {
+                let p = styx_service::isp_socket(dir, id, k);
+                if p.exists() {
+                    out.push(p);
+                }
+            }
+        }
+        out.push(raw);
+        out
+    }
+
+    /// Connects a reader to the first socket whose frames convert, at most twice a second.
+    fn connect(&self, live: &mut Option<Live>) -> bool {
+        {
+            let mut info = self.info.lock().unwrap();
+            if info.last_try.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+                return false;
+            }
+            info.last_try = Some(Instant::now());
+        }
+        let Some(id) = self.id() else {
+            self.set_error(format!("no Styx camera at {}", self.path));
+            return false;
+        };
+        let mut why = format!("Styx camera {id} has no socket");
+        for socket in self.sockets(&id) {
+            match open(&socket) {
+                Ok((reader, format)) if convertible(&format) => {
+                    log(LOG_INFO, &format!("{}: reading {} ({} {}x{})", self.name, socket.display(), format.code, format.resolution.width, format.resolution.height));
+                    let mut info = self.info.lock().unwrap();
+                    info.mode.width = format.resolution.width.get() as i32;
+                    info.mode.height = format.resolution.height.get() as i32;
+                    info.error.clear();
+                    *live = Some(Live { reader, socket });
+                    return true;
+                }
+                Ok((_, format)) => why = format!("{}: {} frames are not converted", socket.display(), format.code),
+                Err(e) => why = format!("{}: {e}", socket.display()),
+            }
+        }
+        self.set_error(why);
+        false
+    }
+
+    /// cscore's `GrabSinkFrameTimeout`: the newest frame whose time differs from `last_time`
+    /// (any new frame when 0) into `frame`, as its preset pixel format, within `timeout`. The
+    /// frame's time on `wpi::util::Now()`'s base (`offset_us` added to its monotonic µs), or 0.
+    pub fn grab(&self, frame: &mut WpiRawFrame, timeout: Duration, last_time: i64, offset_us: i64) -> i64 {
+        let deadline = Instant::now() + timeout;
+        let mut live = self.live.lock().unwrap();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if live.is_none() && !self.connect(&mut live) {
+                if left.is_zero() {
+                    return 0;
+                }
+                std::thread::sleep(left.min(Duration::from_millis(50)));
+                continue;
+            }
+            let l = live.as_mut().unwrap();
+            let next = match l.reader.latest() {
+                Ok(Some(f)) => f,
+                Ok(None) => {
+                    if left.is_zero() {
+                        self.set_error("timed out waiting for a frame".into());
+                        return 0;
+                    }
+                    let _ = l.reader.wait(Some(left));
+                    continue;
+                }
+                Err(ReadError::Ended(end)) => {
+                    log(LOG_INFO, &format!("{}: {} ended ({end:?}); reading again", self.name, l.socket.display()));
+                    *live = None;
+                    self.info.lock().unwrap().last_try = None;
+                    continue;
+                }
+                Err(e) => {
+                    self.set_error(format!("{}: {e:?}", l.socket.display()));
+                    *live = None;
+                    continue;
+                }
+            };
+            let mut scratch = self.scratch.lock().unwrap();
+            let done = next.read(|lease| {
+                let format = *lease.format();
+                let time = (lease.timestamp_ns() / 1000) as i64 + offset_us;
+                if last_time != 0 && time == last_time {
+                    return Ok(None);
+                }
+                let Some(read) = lease.read() else { return Err("the frame is not readable by the CPU".to_owned()) };
+                let pf = if frame.pixel_format == super::rawframe::GRAY { super::rawframe::GRAY } else { BGR };
+                let w = format.resolution.width.get() as usize;
+                let h = format.resolution.height.get() as usize;
+                let stride = if pf == BGR { w * 3 } else { w };
+                if !frame.reserve(stride * h) {
+                    return Err("out of memory".to_owned());
+                }
+                convert::to_packed(&format, &read, pf, frame.bytes(), stride, &mut scratch)?;
+                frame.pixel_format = pf;
+                frame.width = w as i32;
+                frame.height = h as i32;
+                frame.stride = stride as i32;
+                frame.size = stride * h;
+                frame.timestamp = time;
+                frame.timestamp_src = 0;
+                Ok(Some(time))
+            });
+            match done {
+                Ok(Ok(Some(time))) => {
+                    let mut info = self.info.lock().unwrap();
+                    info.last_frame = Some(Instant::now());
+                    info.mode.width = frame.width;
+                    info.mode.height = frame.height;
+                    info.error.clear();
+                    return time;
+                }
+                Ok(Ok(None)) => {
+                    if left.is_zero() {
+                        return 0;
+                    }
+                    let _ = l.reader.wait(Some(left));
+                }
+                Ok(Err(why)) => {
+                    self.set_error(why);
+                    return 0;
+                }
+                // The buffer was reused while it was read: take the next frame.
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// The camera service's modes; for a camera it has none for (a replay), the frames' own size.
+    pub fn modes(&self) -> Vec<VideoMode> {
+        let Some(id) = self.id() else { return Vec::new() };
+        let listed = client().modes(&id);
+        let mut info = self.info.lock().unwrap();
+        let mut out = match listed {
+            Ok(modes) => {
+                let mut out: Vec<VideoMode> = modes
+                    .iter()
+                    .map(|m| VideoMode {
+                        pixel_format: mode_format(m.format.as_deref()),
+                        width: m.width as i32,
+                        height: m.height as i32,
+                        fps: (m.max_fps_milli / 1000) as i32,
+                    })
+                    .collect();
+                out.dedup();
+                if let Some(cur) = modes.iter().find(|m| m.current) {
+                    info.mode.fps = (cur.max_fps_milli / 1000) as i32;
+                    info.mode.pixel_format = mode_format(cur.format.as_deref());
+                    if info.mode.width == 0 {
+                        info.mode.width = cur.width as i32;
+                        info.mode.height = cur.height as i32;
+                    }
+                }
+                out
+            }
+            Err(e) => {
+                log(LOG_DEBUG, &format!("{}: modes: {e}", self.name));
+                Vec::new()
+            }
+        };
+        if out.is_empty() && info.mode.width > 0 {
+            if info.mode.fps == 0 {
+                info.mode.fps = 30;
+            }
+            out.push(VideoMode { pixel_format: BGR, ..info.mode });
+        }
+        info.modes = out.clone();
+        out
+    }
+
+    pub fn mode(&self) -> VideoMode {
+        if self.info.lock().unwrap().modes.is_empty() {
+            self.modes();
+        }
+        self.info.lock().unwrap().mode
+    }
+
+    /// A mode switch through the camera service; the socket is read again in the new mode.
+    pub fn set_mode(&self, mode: VideoMode) -> bool {
+        let Some(id) = self.id() else { return false };
+        let current = self.mode();
+        if current.width == mode.width && current.height == mode.height && current.fps == mode.fps {
+            return true;
+        }
+        match client().switch_mode(&id, mode.width as u32, mode.height as u32, mode.fps.max(0) as u32 * 1000, None) {
+            Ok(_) => {
+                let mut info = self.info.lock().unwrap();
+                info.mode = mode;
+                true
+            }
+            Err(e) => {
+                self.set_error(format!("mode {}x{}@{}: {e}", mode.width, mode.height, mode.fps));
+                false
+            }
+        }
+    }
+
+    /// The camera's controls as cscore properties.
+    pub fn properties(&self) -> Vec<Property> {
+        let Some(id) = self.id() else { return Vec::new() };
+        match client().controls(&id) {
+            Ok(answer) => properties(&answer.standard, &answer.device),
+            Err(e) => {
+                log(LOG_DEBUG, &format!("{}: controls: {e}", self.name));
+                Vec::new()
+            }
+        }
+    }
+
+    /// Sets a property's control.
+    pub fn set(&self, p: &Property, value: i32) -> Result<(), String> {
+        let id = self.id().ok_or_else(|| format!("no Styx camera at {}", self.path))?;
+        let mut c = client();
+        let r = match &p.target {
+            Target::None => return Err(format!("{} is not a control of this camera", p.name)),
+            Target::Standard(name) => c.set_named(&id, name, &value.max(0).to_string(), 0),
+            // Auto on hands the control to the camera; auto off is the manual value set next.
+            Target::Auto(name) if value != 0 => c.set_named(&id, name, "auto", 0),
+            Target::Auto(_) => return Ok(()),
+            // V4L2's exposure menu: 1 is manual (the value set next), the rest automatic.
+            Target::ExposureMode(name) if value != 1 => c.set_named(&id, name, "auto", 0),
+            Target::ExposureMode(_) => return Ok(()),
+            Target::Device(dev) => c.set_device(&id, *dev, i64::from(value)),
+        };
+        r.map_err(|e| format!("{} = {value}: {e}", p.name))
+    }
+}
+
+fn open(socket: &Path) -> Result<(Reader, MediaFormat), String> {
+    let stream = UnixStream::connect(socket).map_err(|e| e.to_string())?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+    let mut reader = Reader::connect(stream).map_err(|e| format!("{e:?}"))?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match reader.latest() {
+            Ok(Some(f)) => {
+                let format = f.read(|l| *l.format()).map_err(|_| "the first frame was torn".to_owned())?;
+                return Ok((reader, format));
+            }
+            Ok(None) if Instant::now() < deadline => {
+                let _ = reader.wait(Some(deadline.saturating_duration_since(Instant::now())));
+            }
+            Ok(None) => return Err("no frame in 2 s".into()),
+            Err(e) => return Err(format!("{e:?}")),
+        }
+    }
+}
+
+fn convertible(format: &MediaFormat) -> bool {
+    convert::convertible(format.code) && format.code != FourCc::new(*b"MJPG")
+}
+
+/// Where a property's value goes.
+#[derive(Clone, Debug)]
+pub enum Target {
+    None,
+    /// A standard control, set by its Styx name.
+    Standard(String),
+    /// The automatic switch of a standard control (a cscore boolean).
+    Auto(String),
+    /// V4L2's `exposure_auto` menu over Styx's exposure.
+    ExposureMode(String),
+    /// A device control by its id (a V4L2 camera's own).
+    Device(u32),
+}
+
+/// cscore's names for Styx's standard controls (the V4L2 names PhotonVision's settings look for),
+/// and the name of each one's automatic switch.
+const NAMES: [(&str, &str, Option<&str>); 10] = [
+    ("exposure", "raw_exposure_absolute", None),
+    ("gain", "gain", Some("gain_automatic")),
+    ("white_balance", "white_balance_temperature", Some("white_balance_automatic")),
+    ("focus", "focus_absolute", Some("focus_auto")),
+    ("brightness", "brightness", None),
+    ("contrast", "contrast", None),
+    ("saturation", "saturation", None),
+    ("hue", "hue", None),
+    ("sharpness", "sharpness", None),
+    ("gamma", "gamma", None),
+];
+
+fn shown(v: &Option<Shown>) -> i32 {
+    match v {
+        Some(Shown::Value(styx_controls::ControlValue::Manual(n))) => *n as i32,
+        Some(Shown::Value(styx_controls::ControlValue::Flag(b))) => i32::from(*b),
+        _ => 0,
+    }
+}
+
+/// cscore's name for a V4L2 control: lower case, every other character `_`, runs folded.
+pub fn cscore_name(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_owned()
+}
+
+fn properties(standard: &[ControlLine], device: &[DeviceLine]) -> Vec<Property> {
+    use styx_select::{Access, Span};
+    let mut out = Vec::new();
+    for line in standard {
+        let Some((_, name, auto)) = NAMES.iter().find(|(s, _, _)| *s == line.name) else { continue };
+        if !matches!(line.access, Access::ReadWrite) {
+            continue;
+        }
+        if let Some(Span::Manual { min, max }) = line.range {
+            out.push(Property {
+                name: (*name).to_owned(),
+                kind: super::KIND_INTEGER,
+                min: min as i32,
+                max: max.min(i32::MAX as u32) as i32,
+                step: line.step.unwrap_or(1) as i32,
+                default: shown(&line.default),
+                choices: Vec::new(),
+                target: Target::Standard(line.name.clone()),
+            });
+        }
+        if line.auto.is_some() {
+            if line.name == "exposure" {
+                out.push(Property {
+                    name: "exposure_auto".into(),
+                    kind: super::KIND_ENUM,
+                    min: 0,
+                    max: 3,
+                    step: 1,
+                    default: 3,
+                    choices: ["Auto Mode", "Manual Mode", "Shutter Priority Mode", "Aperture Priority Mode"]
+                        .map(String::from)
+                        .to_vec(),
+                    target: Target::ExposureMode(line.name.clone()),
+                });
+            } else if let Some(auto) = auto {
+                out.push(Property {
+                    name: (*auto).to_owned(),
+                    kind: super::KIND_BOOLEAN,
+                    min: 0,
+                    max: 1,
+                    step: 1,
+                    default: 1,
+                    choices: Vec::new(),
+                    target: Target::Auto(line.name.clone()),
+                });
+            }
+        }
+    }
+    for d in device {
+        if d.standard.is_some() || !matches!(d.access, Access::ReadWrite) {
+            continue;
+        }
+        let name = cscore_name(&d.name);
+        if name.is_empty() || out.iter().any(|p| p.name == name) {
+            continue;
+        }
+        use styx_controls::DeviceKind;
+        let (kind, choices) = match d.kind {
+            DeviceKind::Integer => (super::KIND_INTEGER, Vec::new()),
+            DeviceKind::Boolean => (super::KIND_BOOLEAN, Vec::new()),
+            DeviceKind::Menu => {
+                let max = d.max.unwrap_or(0).clamp(0, 255) as usize;
+                let mut choices = vec![String::new(); max + 1];
+                for e in &d.menu {
+                    if let Some(c) = choices.get_mut(e.value as usize) {
+                        *c = e.label.clone().unwrap_or_else(|| e.value.to_string());
+                    }
+                }
+                (super::KIND_ENUM, choices)
+            }
+            _ => continue,
+        };
+        out.push(Property {
+            name,
+            kind,
+            min: d.min.unwrap_or(0).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+            max: d.max.unwrap_or(0).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+            step: d.step.unwrap_or(1).min(i32::MAX as u64) as i32,
+            default: d.default.unwrap_or(0).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+            choices,
+            target: Target::Device(d.id),
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cscore_names() {
+        assert_eq!(cscore_name("Exposure Time, Absolute"), "exposure_time_absolute");
+        assert_eq!(cscore_name("White Balance Temperature"), "white_balance_temperature");
+        assert_eq!(cscore_name("Power Line Frequency"), "power_line_frequency");
+    }
+
+    #[test]
+    fn modes_offered() {
+        assert_eq!(mode_format(Some("MJPG")), MJPEG);
+        assert_eq!(mode_format(Some("YUYV")), YUYV);
+        assert_eq!(mode_format(Some("GREY")), BGR);
+        assert_eq!(mode_format(None), BGR);
+    }
+}

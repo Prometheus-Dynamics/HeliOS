@@ -40,6 +40,8 @@ OPLEN[0xC5] = 3
 for op in (0xB9, 0xBA, 0xC8, 0xC9):
     OPLEN[op] = 4
 INVOKES = (0xB6, 0xB7, 0xB8, 0xB9)
+# new, getstatic, putstatic: each runs the class's static initializer (as an invoke does).
+INITIALIZES = (0xBB, 0xB2, 0xB3)
 
 
 class ClassFile:
@@ -125,7 +127,13 @@ class ClassFile:
         while pc < len(code):
             op = code[pc]
             if op in INVOKES:
-                out.append(self.member_ref(struct.unpack_from(">H", code, pc + 1)[0]))
+                ref = self.member_ref(struct.unpack_from(">H", code, pc + 1)[0])
+                out.append(ref)
+                out.append((ref[0], "<clinit>", "()V"))
+            elif op in INITIALIZES:
+                i = struct.unpack_from(">H", code, pc + 1)[0]
+                cls = self.class_name(i) if op == 0xBB else self.member_ref(i)[0]
+                out.append((cls, "<clinit>", "()V"))
             if op == 0xAA:  # tableswitch
                 p = (pc + 4) & ~3
                 lo, hi = struct.unpack_from(">ii", code, p + 4)
@@ -212,6 +220,9 @@ def reached(app, libs):
             continue
         if code:
             work.extend(every[owner].invokes(code))
+        # A class's initializer runs its superclass's first.
+        if name == "<clinit>" and every[owner].super:
+            work.append((every[owner].super, "<clinit>", "()V"))
         # Code a reached class runs without a plain invoke: its finalizer, and its lambdas (the
         # Cleaner that CleanableMat registers calls n_delete from one).
         for (mname, mdesc) in every[owner].methods:

@@ -205,6 +205,17 @@ impl Mat {
         Ok(())
     }
 
+    /// `create`, then `data` (packed rows) written in: how an OpenCV call fills its output.
+    pub fn write_packed(&mut self, rows: i32, cols: i32, typ: i32, data: &[u8]) -> Result<()> {
+        self.create(rows, cols, typ)?;
+        self.make_writable();
+        let row_bytes = self.row_bytes();
+        for r in 0..rows.max(0) as usize {
+            self.row_mut(r)[..row_bytes].copy_from_slice(&data[r * row_bytes..(r + 1) * row_bytes]);
+        }
+        Ok(())
+    }
+
     /// Rows `start..end` as a header over the same pixels.
     pub fn row_range(&self, start: i32, end: i32) -> Result<Self> {
         if start < 0 || end < start || end > self.rows {
@@ -988,6 +999,50 @@ pub fn n_put_d(env: &mut JNIEnv, h: jlong, row: jint, col: jint, count: jint, da
         }
     }
     Ok(n as jint)
+}
+
+/// `cv::rotate(src, dst, code)`: 90° clockwise (0), 180° (1), 90° counter-clockwise (2), any
+/// other code a copy (PhotonVision's no-rotation mode passes -1, with `dst` the same Mat). Into
+/// a new buffer first, so `dst` may be `src`; `dst` keeps its pixels when its size and type match.
+pub fn rotate(_: &mut JNIEnv, src: jlong, dst: jlong, code: jint) -> Result<()> {
+    let s = mat(src)?;
+    if s.empty() {
+        *mat(dst)? = Mat::default();
+        return Ok(());
+    }
+    // No rotation (PhotonVision's DEG_0, every frame): nothing to do in place, else a copy.
+    if !(0..=2).contains(&code) {
+        if src == dst || (s.ptr() == mat(dst)?.ptr() && s.rows == mat(dst)?.rows && s.step == mat(dst)?.step && s.typ == mat(dst)?.typ) {
+            return Ok(());
+        }
+        let copy = s.deep_clone();
+        let d = mat(dst)?;
+        d.create(copy.rows, copy.cols, copy.typ)?;
+        d.make_writable();
+        let rb = copy.row_bytes();
+        for r in 0..copy.rows as usize {
+            d.row_mut(r)[..rb].copy_from_slice(&copy.row(r)[..rb]);
+        }
+        return Ok(());
+    }
+    let (rows, cols, es) = (s.rows as usize, s.cols as usize, s.elem_size());
+    let (out_rows, out_cols) = if code == 0 || code == 2 { (cols, rows) } else { (rows, cols) };
+    let mut out = vec![0u8; out_rows * out_cols * es];
+    for r in 0..rows {
+        let row = s.row(r);
+        for c in 0..cols {
+            let (orow, ocol) = match code {
+                0 => (c, rows - 1 - r),
+                1 => (rows - 1 - r, cols - 1 - c),
+                2 => (cols - 1 - c, r),
+                _ => (r, c),
+            };
+            let at = (orow * out_cols + ocol) * es;
+            out[at..at + es].copy_from_slice(&row[c * es..(c + 1) * es]);
+        }
+    }
+    let typ = s.typ;
+    mat(dst)?.write_packed(out_rows as i32, out_cols as i32, typ, &out)
 }
 
 #[cfg(test)]

@@ -26,6 +26,17 @@ eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", re
 eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593", default-features = false, features = ["std"] }
 eidos-geometry = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593" }
 styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "8b44e97c399b21cfe14827a5b0fe4955c41a853f", default-features = false }
+# Styx's camera sockets and control socket, its colour rows and its JPEG encoder, at the rev Eidos
+# pins (tests/styx_wire.rs holds it to the image's Styx on the wire).
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "8b44e97c399b21cfe14827a5b0fe4955c41a853f" }
+styx-control-client = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "8b44e97c399b21cfe14827a5b0fe4955c41a853f" }
+styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "8b44e97c399b21cfe14827a5b0fe4955c41a853f" }
+styx-jpeg = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "8b44e97c399b21cfe14827a5b0fe4955c41a853f" }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "8b44e97c399b21cfe14827a5b0fe4955c41a853f" }
+styx-service = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "8b44e97c399b21cfe14827a5b0fe4955c41a853f" }
+styx-select = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "8b44e97c399b21cfe14827a5b0fe4955c41a853f" }
+styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "8b44e97c399b21cfe14827a5b0fe4955c41a853f" }
+libc = "0.2"
 jni = "0.21"
 
 [profile.release]

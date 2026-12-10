@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+# The adapter's Styx against the image's Styx, on the wire: the frame socket and the control socket.
+#
+# The adapter reads Styx's camera service through Styx's own crates at the rev Eidos pins (the one
+# Styx rev in adapter/Cargo.lock); the image runs the service at its own pin
+# (devices/products/helios-raze/components/styx-service/component.toml). This holds the two revs
+# together where they meet, both ways round:
+#   - styx-service is built at each rev (with PNG replay) and serves the truth frames as camera
+#     `replay0`, and a V4L2 camera of this machine for real control and mode answers;
+#   - a probe (probe/, the adapter's calls: control list, controls, modes; frames from a camera
+#     socket) is built at each rev and reads each service;
+#   - each probe must parse every control, device and mode line, and read the replayed frames
+#     byte for byte as the truth frames; and on each service the adapter rev's reading must be the
+#     service rev's own reading, line for line.
+# Any difference fails the lane with "move Eidos's Styx pin": the adapter follows Eidos's pin, so
+# the image's Styx moving on the wire is met by moving that pin.
+#
+# Usage: run.sh <out dir>. Needs PV_TRUTH_DIR and run.sh's CARGO_TARGET_DIR. A machine with no real
+# (non-loopback) readable /dev/video* fails unless STYX_WIRE_NO_DEVICE=1 says to check without a
+# device camera's answers; the replay camera's control and mode answers are still read.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+addon="$(cd "$here/../.." && pwd)"
+repo="$(cd "$addon/../.." && pwd)"
+out="${1:?usage: run.sh <out dir>}"
+truth="${PV_TRUTH_DIR:?}"
+target="${CARGO_TARGET_DIR:?run through run.sh}/styx-wire"
+url=https://github.com/Prometheus-Dynamics/Styx.git
+
+fail() {
+    echo "styx-wire: $* — move Eidos's Styx pin" >&2
+    exit 1
+}
+
+component="$repo/devices/products/helios-raze/components/styx-service/component.toml"
+image=$(python3 -I -c 'import sys, tomllib
+s = tomllib.load(open(sys.argv[1], "rb"))["sources"]["src"]
+assert s["git"].rstrip("/").removesuffix(".git").endswith("Prometheus-Dynamics/Styx"), s["git"]
+print(s["ref"])' "$component")
+mapfile -t revs < <(sed -n 's|.*Styx\.git?rev=\([0-9a-f]*\)#.*|\1|p' "$addon/adapter/Cargo.lock" | sort -u)
+[ "${#revs[@]}" = 1 ] || fail "adapter/Cargo.lock holds ${#revs[@]} Styx revs (${revs[*]:-none}), not one"
+adapter="${revs[0]}"
+echo "styx-wire: adapter (Eidos's pin) $adapter, image $image"
+
+rm -rf "$out"
+mkdir -p "$out/png"
+python3 -I - "$truth" "$out/png" <<'EOF'
+import os, struct, sys, zlib
+src, dst = sys.argv[1], sys.argv[2]
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+for i, name in enumerate(sorted(f for f in os.listdir(src) if f.endswith(".pgm"))):
+    b = open(os.path.join(src, name), "rb").read()
+    fields, pos = [], 0
+    while len(fields) < 4:
+        while b[pos:pos + 1].isspace():
+            pos += 1
+        start = pos
+        while not b[pos:pos + 1].isspace():
+            pos += 1
+        fields.append(b[start:pos])
+    w, h = int(fields[1]), int(fields[2])
+    pix = b[pos + 1:pos + 1 + w * h]
+    raw = b"".join(b"\0" + pix[y * w:(y + 1) * w] for y in range(h))
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)) \
+        + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+    open(os.path.join(dst, "%02d-%s.png" % (i, name[:-4])), "wb").write(png)
+EOF
+
+# A real capture node (not a virtual one: v4l2loopback, OBS), readable and writable.
+device=""
+for d in /dev/video*; do
+    [ -r "$d" ] && [ -w "$d" ] || continue
+    case "$(readlink -f "/sys/class/video4linux/$(basename "$d")")" in */virtual/*) continue ;; esac
+    device="$d"
+    break
+done
+if [ -z "$device" ]; then
+    [ "${STYX_WIRE_NO_DEVICE:-}" = 1 ] || { echo "styx-wire: no real /dev/video* for device answers (STYX_WIRE_NO_DEVICE=1 checks without)" >&2; exit 1; }
+    echo "styx-wire: NOT CHECKED: a device camera's control ranges, device controls and modes (no real V4L2 node; STYX_WIRE_NO_DEVICE=1)"
+fi
+
+# Builds: the service at each rev (once per rev: its sources are the rev's), and the probe at
+# each rev (every run: its source is here; Cargo rebuilds only what changed).
+declare -A name=([$adapter]=adapter [$image]=image)
+for rev in "$adapter" "$image"; do
+    if [ ! -x "$target/$rev/bin/styx-service" ]; then
+        CARGO_TARGET_DIR="$target/$rev/service-build" cargo install --offline --locked --quiet \
+            --features replay-png --git "$url" --rev "$rev" styx-service --root "$target/$rev" --force
+    fi
+    mkdir -p "$target/$rev/probe-src/src"
+    sed "s/@REV@/$rev/" "$here/probe/Cargo.toml.in" > "$target/$rev/probe-src/Cargo.toml"
+    cp "$here/probe/src/main.rs" "$target/$rev/probe-src/src/main.rs"
+    CARGO_TARGET_DIR="$target/$rev/probe" cargo build --offline --quiet --release \
+        --manifest-path "$target/$rev/probe-src/Cargo.toml"
+done
+
+# The services' sockets in a short directory: a camera socket's path (<dir>/cameras/<id>-<hash>.sock)
+# must fit a Unix socket address (108 bytes), which a deep out dir does not.
+sockets=$(mktemp -d "${TMPDIR:-/tmp}/styx-wire.XXXXXX")
+[ $((${#sockets} + 60)) -le 107 ] || fail "socket directory $sockets is too long for a camera socket's path"
+pid=""
+trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$sockets"' EXIT
+for svc in "$adapter" "$image"; do
+    run="$out/${name[$svc]}-service"
+    mkdir -p "$run" "$sockets/${name[$svc]}"
+    ln -sfn "$sockets/${name[$svc]}" "$run/sockets"
+    {
+        echo "socket_dir = \"$sockets/${name[$svc]}\""
+        if [ -n "$device" ]; then
+            echo 'backends = ["v4l2"]'
+            echo "cameras = [\"replay0\", \"$device\"]"
+        else
+            echo 'backends = ["libcamera"]'
+            echo 'cameras = ["replay0"]'
+        fi
+        echo '[camera.replay0]'
+        echo "replay = \"$out/png\""
+        echo 'replay_repeat = true'
+        echo 'fps_milli = 10000'
+    } > "$run/service.toml"
+    "$target/$svc/bin/styx-service" "$run/service.toml" > "$run/service.log" 2>&1 &
+    pid=$!
+    for _ in $(seq 50); do
+        [ -S "$run/sockets/control.sock" ] && break
+        sleep 0.1
+    done
+    [ -S "$run/sockets/control.sock" ] || { tail -5 "$run/service.log" >&2; fail "styx-service ${name[$svc]} ($svc) made no control socket"; }
+    sleep 1  # a V4L2 camera opens (the probe waits for replay0 itself)
+    for probe in "$adapter" "$image"; do
+        if ! "$target/$probe/probe/release/styx-wire-probe" "$run/sockets/control.sock" "$truth" > "$run/${name[$probe]}-probe.txt"; then
+            grep '^FAIL' "$run/${name[$probe]}-probe.txt" >&2 || true
+            fail "the ${name[$probe]} rev ($probe) misreads the ${name[$svc]} rev's service ($svc)"
+        fi
+    done
+    kill "$pid"
+    wait "$pid" 2>/dev/null || true
+    pid=""
+    grep -q '^camera replay0 ' "$run/adapter-probe.txt" || fail "no replay0 in the ${name[$svc]} service's list"
+    if [ -n "$device" ] && ! sed -n "\|^camera $device |,/^camera /p" "$run/adapter-probe.txt" | grep -q '^  control .* range=Some'; then
+        fail "the ${name[$svc]} service's device camera $device answered no control with a range (absent?)"
+    fi
+    if ! diff -u "$run/${name[$svc]}-probe.txt" "$run/$([ "${name[$svc]}" = adapter ] && echo image || echo adapter)-probe.txt" > "$run/diff.txt"; then
+        head -20 "$run/diff.txt" >&2
+        fail "the adapter and image revs read the ${name[$svc]} service differently"
+    fi
+    echo "styx-wire: ${name[$svc]} service ($svc): both revs read it alike ($(grep -c '^  control ' "$run/adapter-probe.txt") controls, $(grep -c '^  mode ' "$run/adapter-probe.txt") modes, $(grep -o 'matched=[0-9/]*' "$run/adapter-probe.txt"))"
+done
+echo "styx-wire: PASS"

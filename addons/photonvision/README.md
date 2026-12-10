@@ -21,7 +21,8 @@ lane checks the result entry for entry against it.
   true }`, in that order (Gaia 5f77fe0a on, which checks them at plan time).
 - `tests/`: the replay: PhotonVision's own AprilTag pipeline (`java/.../Replay.java`, compiled
   against the stripped jar) run from the release jar with its natives and from the payload,
-  compared against each other and the truth (`replay/compare.py`, `replay/known-gaps.txt`).
+  compared against each other and the truth (`replay/compare.py`, `replay/known-gaps.txt`); the
+  resize oracle (`resize/`); the Styx wire check (`styx-wire/`: `run.sh` and its probe).
 
 Its Gaia product and component are in `devices/addons/photonvision/`.
 
@@ -93,6 +94,40 @@ leave out is never listed, so never extracted: asked for it (mrcal, TensorFlow L
 libcamera), their loader reports "Could not find library", and PhotonVision carries on as on a
 board without it.
 
+## Cameras and streams
+
+PhotonVision's cameras are Styx's: the adapter's cscore (`adapter/src/cscore/`) offers each camera
+of Styx's camera service that has a frame socket (its control socket is `PV_STYX_CONTROL`, else
+`/run/styx/control.sock`) as a USB camera: path its frame socket, other path `styx:<id>`, name its
+id. Frames are read from the camera's processed output (ISP output 1, then 0) or its own socket,
+converted to the BGR or grey frame PhotonVision asks for with styx-simd's rows, and timed by their
+Styx capture time on WPILib's clock. Modes are the service's (a camera with none, such as a
+replay, offers its frames' size); controls are its controls under the V4L2 names PhotonVision's
+settings look for, set through the control socket. `CvSource` and `MjpegServer` are the adapter's
+own, encoded by styx-jpeg only while someone watches. CameraServer's event listener is taken and
+sends no events (PhotonVision listens to none).
+
+Exposure, gain and mode changes need the control socket's writes, which the add-on's `styx` group
+does not give: they are to come with a camera claim (the add-on claims a camera, and with the claim
+may set its exposure, gain and mode), which HeliOS decides.
+
+## Speed against stock
+
+The add-on is not offered until its per-frame path is at least as fast as stock's on the board.
+Against stock, PC, rough: 1280×720 BGR, the fastest of 200 calls, the adapter's kernels against
+cv2 4.13 (the OpenCV PhotonVision ships is close to it), measured on a loaded build machine at
+`nice 19` (`PV_TIMING=1 cargo test --release --lib resize::timing`, `PV_ADAPTER_THREADS` for 1
+thread; cv2 with `setNumThreads`). Board numbers replace these when they are taken.
+
+| call | adapter, 1 thread | stock, 1 thread | adapter, 4 threads | stock, 4 threads |
+|---|---:|---:|---:|---:|
+| cvtColor BGR2GRAY | 473 µs | 252 µs | 387 µs | 80 µs |
+| cvtColor BGR2HSV | 2710 µs | 1076 µs | 1194 µs | 314 µs |
+| resize to ½ | 356 µs | 210 µs | 349 µs | 72 µs |
+| resize to ¼ | 397 µs | 106 µs | 382 µs | 110 µs |
+
+The camera path's YUV to BGR is not measured yet.
+
 ## The checks
 
 In the lane (`check.sh`), failing the build otherwise:
@@ -117,6 +152,17 @@ In the lane (`check.sh`), failing the build otherwise:
   multi-tag pose must match OpenCV's SQPNP on its own corners. It must find the tags stock finds,
   except the recall gaps listed in `known-gaps.txt` (Eidos's, which tags are found being Eidos's),
   and nothing stock doesn't. A gap that closes fails too, until it is taken off the list.
+- `tests/resize/resize_oracle.py`: the adapter's `resize` (INTER_LINEAR) is cv2's byte for byte, on
+  PhotonVision's divisors and odd sizes, 1, 3 and 4 channels; a unit test holds `cvtColor`
+  (BGR2GRAY, GRAY2BGR, BGR2HSV) to cv2's on every 8-bit colour.
+- Styx on the wire (`tests/styx-wire/run.sh`): the adapter's Styx rev, which must be the one rev in
+  `adapter/Cargo.lock` (Eidos's pin), and the image's pin (`devices/products/helios-raze/
+  components/styx-service/component.toml`) each build the camera service and a probe of the
+  adapter's calls; each probe reads each service, the truth frames replayed as a camera must come
+  through byte for byte, every control, device and mode line must parse, and on each service the
+  two revs' readings must be the same line for line. Else the lane fails with "move Eidos's Styx
+  pin". With no real V4L2 node (the lane's PC has only a loopback one) a device camera's answers
+  are not read, and the lane log says so.
 
 On the board (the board test, run only with the user's OK): (c) the running PhotonVision's
 `/proc/<pid>/maps` holds none of upstream's OpenCV, cscore, AprilTag or photon-targeting libraries

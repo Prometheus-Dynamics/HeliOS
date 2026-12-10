@@ -1,0 +1,259 @@
+//! cscore's `CvSource` (a raw source PhotonVision puts frames into) and `MjpegServer` (an HTTP
+//! server streaming a source as `multipart/x-mixed-replace` JPEG, cscore's protocol: `/stream.mjpg`,
+//! `/?action=stream`, `/?action=snapshot`).
+//!
+//! Nothing is copied or encoded for a stream nobody watches: `putFrame` keeps the frame only
+//! while a client is connected, and each new frame is encoded once, by the first client that
+//! wants it, for every client.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use super::convert::Jpeg;
+use super::{LOG_ERROR, LOG_INFO, LOG_WARNING, VideoMode, log};
+
+const BOUNDARY: &str = "boundarydonotcross";
+
+/// cscore's default JPEG quality for a server with `compression` -1.
+const DEFAULT_COMPRESSION: i32 = 80;
+
+struct Latest {
+    data: Vec<u8>,
+    width: usize,
+    height: usize,
+    stride: usize,
+    pixel_format: i32,
+    seq: u64,
+}
+
+struct Encoded {
+    seq: u64,
+    quality: u8,
+    bytes: Arc<Vec<u8>>,
+    jpeg: Jpeg,
+}
+
+/// A `CvSource`.
+pub struct RawSource {
+    pub name: String,
+    pub is_cv: bool,
+    pub mode: Mutex<VideoMode>,
+    latest: Mutex<Latest>,
+    fresh: Condvar,
+    watchers: AtomicUsize,
+    encoded: Mutex<Encoded>,
+}
+
+impl RawSource {
+    pub fn new(name: String, is_cv: bool, mode: VideoMode) -> Self {
+        RawSource {
+            name,
+            is_cv,
+            mode: Mutex::new(mode),
+            latest: Mutex::new(Latest { data: Vec::new(), width: 0, height: 0, stride: 0, pixel_format: 0, seq: 0 }),
+            fresh: Condvar::new(),
+            watchers: AtomicUsize::new(0),
+            encoded: Mutex::new(Encoded { seq: 0, quality: 0, bytes: Arc::new(Vec::new()), jpeg: Jpeg::new() }),
+        }
+    }
+
+    /// `putRawSourceFrameData`: the frame's bytes (`data`, `size` of them), kept only while
+    /// someone watches.
+    pub fn put(&self, data: &[u8], width: usize, height: usize, stride: usize, pixel_format: i32) {
+        let mut l = self.latest.lock().unwrap();
+        l.seq += 1;
+        if self.watchers.load(Ordering::Acquire) > 0 {
+            l.data.clear();
+            l.data.extend_from_slice(data);
+            l.width = width;
+            l.height = height;
+            l.stride = stride;
+            l.pixel_format = pixel_format;
+        } else {
+            l.data.clear();
+        }
+        drop(l);
+        self.fresh.notify_all();
+    }
+
+    /// The newest frame after `after` as JPEG at `quality`, waiting up to `wait`.
+    fn jpeg_after(&self, after: u64, quality: u8, wait: Duration) -> Option<(u64, Arc<Vec<u8>>)> {
+        let mut l = self.latest.lock().unwrap();
+        while l.seq <= after || l.data.is_empty() {
+            let (next, timeout) = self.fresh.wait_timeout(l, wait).unwrap();
+            l = next;
+            if timeout.timed_out() {
+                return None;
+            }
+        }
+        let seq = l.seq;
+        let mut e = self.encoded.lock().unwrap();
+        if e.seq != seq || e.quality != quality {
+            let mut out = Vec::new();
+            let enc = &mut *e;
+            match enc.jpeg.encode(&l.data, l.width, l.height, l.stride, l.pixel_format, quality, &mut out) {
+                Ok(()) => {
+                    enc.seq = seq;
+                    enc.quality = quality;
+                    enc.bytes = Arc::new(out);
+                }
+                Err(why) => {
+                    log(LOG_ERROR, &format!("{}: {why}", self.name));
+                    return None;
+                }
+            }
+        }
+        Some((seq, e.bytes.clone()))
+    }
+}
+
+/// An `MjpegServer`.
+pub struct Server {
+    pub name: String,
+    pub address: String,
+    pub port: i32,
+    pub source: Mutex<Option<Arc<RawSource>>>,
+    pub compression: AtomicI32,
+    pub default_compression: AtomicI32,
+    stop: AtomicBool,
+}
+
+impl Server {
+    /// Binds `address:port` (all interfaces for an empty address) and serves until released.
+    pub fn start(name: String, address: String, port: i32) -> Arc<Server> {
+        let server = Arc::new(Server {
+            name,
+            address,
+            port,
+            source: Mutex::new(None),
+            compression: AtomicI32::new(-1),
+            default_compression: AtomicI32::new(DEFAULT_COMPRESSION),
+            stop: AtomicBool::new(false),
+        });
+        let host = if server.address.is_empty() { "0.0.0.0" } else { server.address.as_str() };
+        match TcpListener::bind((host, server.port as u16)) {
+            Ok(listener) => {
+                log(LOG_INFO, &format!("{}: serving MJPEG on {host}:{}", server.name, server.port));
+                let s = server.clone();
+                let _ = listener.set_nonblocking(true);
+                thread::Builder::new()
+                    .name(format!("mjpeg-{}", server.port))
+                    .spawn(move || s.accept(listener))
+                    .ok();
+            }
+            Err(e) => log(LOG_ERROR, &format!("{}: cannot listen on {host}:{}: {e}", server.name, server.port)),
+        }
+        server
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    fn accept(self: Arc<Self>, listener: TcpListener) {
+        while !self.stop.load(Ordering::Acquire) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let s = self.clone();
+                    let _ = stream.set_nonblocking(false);
+                    thread::Builder::new().name(format!("mjpeg-{}-client", self.port)).spawn(move || s.client(stream)).ok();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => thread::sleep(Duration::from_millis(100)),
+                Err(e) => {
+                    log(LOG_WARNING, &format!("{}: accept: {e}", self.name));
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    }
+
+    fn quality(&self) -> u8 {
+        let c = self.compression.load(Ordering::Relaxed);
+        let c = if c < 0 { self.default_compression.load(Ordering::Relaxed) } else { c };
+        c.clamp(1, 100) as u8
+    }
+
+    fn client(&self, mut stream: TcpStream) {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut request = String::new();
+        {
+            let mut reader = BufReader::new(&stream);
+            if reader.read_line(&mut request).is_err() {
+                return;
+            }
+            // The headers, read and ignored.
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                line.clear();
+            }
+        }
+        let path = request.split_whitespace().nth(1).unwrap_or("/").to_owned();
+        let stream_kind = if path.starts_with("/stream.mjpg") || path.contains("action=stream") {
+            Some(true)
+        } else if path.contains("action=snapshot") || path.starts_with("/snapshot") {
+            Some(false)
+        } else {
+            None
+        };
+        let Some(streaming) = stream_kind else {
+            let body = "<html><body><img src=\"/stream.mjpg\"></body></html>";
+            let _ = write!(
+                stream,
+                "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            return;
+        };
+        let Some(source) = self.source.lock().unwrap().clone() else {
+            let _ = stream.write_all(b"HTTP/1.0 503 Service Unavailable\r\n\r\nno source\r\n");
+            return;
+        };
+        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+        let _ = stream.set_nodelay(true);
+        source.watchers.fetch_add(1, Ordering::AcqRel);
+        let _guard = Watching(&source);
+        let head = if streaming {
+            format!(
+                "HTTP/1.0 200 OK\r\nConnection: close\r\nServer: CameraServer/1.0\r\nCache-Control: no-store, no-cache, must-revalidate, pre-check=0, post-check=0, max-age=0\r\nPragma: no-cache\r\nAccess-Control-Allow-Origin: *\r\nContent-Type: multipart/x-mixed-replace;boundary={BOUNDARY}\r\n\r\n"
+            )
+        } else {
+            String::new()
+        };
+        if stream.write_all(head.as_bytes()).is_err() {
+            return;
+        }
+        let mut last = 0;
+        while !self.stop.load(Ordering::Acquire) {
+            let Some((seq, jpeg)) = source.jpeg_after(last, self.quality(), Duration::from_secs(1)) else {
+                continue;
+            };
+            last = seq;
+            let part = if streaming {
+                format!("--{BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", jpeg.len())
+            } else {
+                format!("HTTP/1.0 200 OK\r\nConnection: close\r\nContent-Type: image/jpeg\r\nContent-Length: {}\r\n\r\n", jpeg.len())
+            };
+            if stream.write_all(part.as_bytes()).is_err() || stream.write_all(&jpeg).is_err() {
+                return;
+            }
+            if !streaming {
+                return;
+            }
+            if stream.write_all(b"\r\n").is_err() {
+                return;
+            }
+        }
+    }
+}
+
+struct Watching<'a>(&'a RawSource);
+
+impl Drop for Watching<'_> {
+    fn drop(&mut self) {
+        self.0.watchers.fetch_sub(1, Ordering::AcqRel);
+    }
+}

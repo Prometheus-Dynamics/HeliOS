@@ -101,13 +101,14 @@ public final class Replay {
             var rgb = ImageIO.read(image.toFile());
             int w = rgb.getWidth();
             int h = rgb.getHeight();
-            // OpenCV's BGR2GRAY, fixed point (the stock frame provider's conversion).
+            // OpenCV's BGR2GRAY, its 15-bit fixed point (the stock frame provider's conversion; the
+            // adapter's color.rs matches it on every colour).
             byte[] grey = new byte[w * h];
             for (int y = 0; y < h; y++) {
                 for (int x = 0; x < w; x++) {
                     int p = rgb.getRGB(x, y);
                     int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
-                    grey[y * w + x] = (byte) ((r * 4899 + g * 9617 + b * 1868 + (1 << 13)) >> 14);
+                    grey[y * w + x] = (byte) ((r * 9798 + g * 19235 + b * 3735 + (1 << 14)) >> 15);
                 }
             }
             inputs.add(new Input(image.getFileName().toString().replace(".jpg", ""), w, h, grey));

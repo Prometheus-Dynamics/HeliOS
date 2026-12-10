@@ -16,7 +16,13 @@
 #      for the board, which packaging does;
 #   5. the replay (tests/replay/run.sh): PhotonVision's own AprilTag pipeline from the release jar
 #      and from the x86-64 payload on the truth frames and the 2024 field images ($PV_FIELD_DIR),
-#      each against the truth and against each other (tests/replay/compare.py's gate).
+#      each against the truth and against each other (tests/replay/compare.py's gate);
+#   6. the adapter's resize against cv2.resize, every output byte (tests/resize/resize_oracle.py);
+#      its cvtColor is held to cv2's on all 2^24 colours by a unit test;
+#   7. Styx on the wire (tests/styx-wire/run.sh): the adapter's Styx rev (Eidos's pin) and the
+#      image's pin each read the other's camera service alike (frames byte for byte, control and
+#      mode answers line for line), else "move Eidos's Styx pin". Without a real V4L2 node it says
+#      what it did not check (a device camera's answers).
 # Set PV_ADDON_RUST_ONLY=1 to run part 1 alone when the jars are not fetched.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,6 +35,10 @@ PV_TRUTH_DIR="${PV_TRUTH_DIR:-/mnt/nvme-wd/agy/lab/reference/apriltag-truth}"
 export PV_TRUTH_DIR
 echo "== adapter: unit tests and the truth test ($PV_TRUTH_DIR)"
 cargo test --offline --locked --lib
+echo "== adapter: resize against OpenCV's (tests/resize/resize_oracle.py)"
+python3 -I "$here/tests/resize/resize_oracle.py" "${CARGO_TARGET_DIR:?run through run.sh}/resize-oracle"
+echo "== Styx on the wire: the adapter's rev against the image's pin (tests/styx-wire/run.sh)"
+STYX_WIRE_NO_DEVICE="${STYX_WIRE_NO_DEVICE:-1}" "$here/tests/styx-wire/run.sh" "$CARGO_TARGET_DIR/styx-wire-run"
 
 echo "== the add-on's icons (docs/addons.md 4.1)"
 python3 -I "$here/packaging/check_icons.py" "$here/packaging/icon.svg" "$here/packaging/icon-dark.svg"

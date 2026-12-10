@@ -23,10 +23,14 @@
 
 pub mod apriltag;
 pub mod calib3d;
+pub mod color;
+pub mod cscore;
 pub mod filelog;
 pub mod imgproc;
 pub mod linalg;
 pub mod mat;
+pub mod par;
+pub mod resize;
 pub mod timesync;
 #[cfg(test)]
 mod truth_tests;

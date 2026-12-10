@@ -115,3 +115,67 @@ org/photonvision/jni/TimeSyncServer stop (J)V timesync::server_stop
 org/photonvision/jni/QueuedFileLogger create (Ljava/lang/String;)J filelog::create
 org/photonvision/jni/QueuedFileLogger destroy (J)V filelog::destroy
 org/photonvision/jni/QueuedFileLogger getNewLines (J)Ljava/lang/String; filelog::get_new_lines
+
+# --- cscore (CameraServerJNI) and PhotonVision's CscoreExtras, over Styx (cscore/)
+org/photonvision/jni/CscoreExtras grabRawSinkFrameTimeoutLastTime (IJDJ)J cscore::grab_raw_sink_frame_timeout_last_time
+org/photonvision/jni/CscoreExtras wrapRawFrame (J)J cscore::wrap_raw_frame
+org/wpilib/vision/camera/CameraServerJNI createMjpegServer (Ljava/lang/String;Ljava/lang/String;I)I cscore::create_mjpeg_server
+org/wpilib/vision/camera/CameraServerJNI createRawSink (Ljava/lang/String;Z)I cscore::create_raw_sink
+org/wpilib/vision/camera/CameraServerJNI createRawSource (Ljava/lang/String;ZIIII)I cscore::create_raw_source
+org/wpilib/vision/camera/CameraServerJNI createUsbCameraPath (Ljava/lang/String;Ljava/lang/String;)I cscore::create_usb_camera_path
+org/wpilib/vision/camera/CameraServerJNI enumerateSourceProperties (I)[I cscore::enumerate_source_properties
+org/wpilib/vision/camera/CameraServerJNI enumerateSourceVideoModes (I)[Lorg/wpilib/vision/camera/VideoMode; cscore::enumerate_source_video_modes
+org/wpilib/vision/camera/CameraServerJNI enumerateUsbCameras ()[Lorg/wpilib/vision/camera/UsbCameraInfo; cscore::enumerate_usb_cameras
+org/wpilib/vision/camera/CameraServerJNI getEnumPropertyChoices (I)[Ljava/lang/String; cscore::get_enum_property_choices
+org/wpilib/vision/camera/CameraServerJNI getHostname ()Ljava/lang/String; cscore::get_hostname
+org/wpilib/vision/camera/CameraServerJNI getHttpCameraUrls (I)[Ljava/lang/String; cscore::get_http_camera_urls
+org/wpilib/vision/camera/CameraServerJNI getMjpegServerListenAddress (I)Ljava/lang/String; cscore::get_mjpeg_server_listen_address
+org/wpilib/vision/camera/CameraServerJNI getMjpegServerPort (I)I cscore::get_mjpeg_server_port
+org/wpilib/vision/camera/CameraServerJNI getNetworkInterfaces ()[Ljava/lang/String; cscore::get_network_interfaces
+org/wpilib/vision/camera/CameraServerJNI getPropertyDefault (I)I cscore::get_property_default
+org/wpilib/vision/camera/CameraServerJNI getPropertyKind (I)I cscore::get_property_kind
+org/wpilib/vision/camera/CameraServerJNI getPropertyMax (I)I cscore::get_property_max
+org/wpilib/vision/camera/CameraServerJNI getPropertyMin (I)I cscore::get_property_min
+org/wpilib/vision/camera/CameraServerJNI getPropertyName (I)Ljava/lang/String; cscore::get_property_name
+org/wpilib/vision/camera/CameraServerJNI getPropertyStep (I)I cscore::get_property_step
+org/wpilib/vision/camera/CameraServerJNI getSinkError (I)Ljava/lang/String; cscore::get_sink_error
+org/wpilib/vision/camera/CameraServerJNI getSinkKind (I)I cscore::get_sink_kind
+org/wpilib/vision/camera/CameraServerJNI getSinkName (I)Ljava/lang/String; cscore::get_sink_name
+org/wpilib/vision/camera/CameraServerJNI getSinkProperty (ILjava/lang/String;)I cscore::get_sink_property
+org/wpilib/vision/camera/CameraServerJNI getSinkSource (I)I cscore::get_sink_source
+org/wpilib/vision/camera/CameraServerJNI getSourceDescription (I)Ljava/lang/String; cscore::get_source_description
+org/wpilib/vision/camera/CameraServerJNI getSourceKind (I)I cscore::get_source_kind
+org/wpilib/vision/camera/CameraServerJNI getSourceName (I)Ljava/lang/String; cscore::get_source_name
+org/wpilib/vision/camera/CameraServerJNI getSourceProperty (ILjava/lang/String;)I cscore::get_source_property
+org/wpilib/vision/camera/CameraServerJNI getSourceVideoMode (I)Lorg/wpilib/vision/camera/VideoMode; cscore::get_source_video_mode
+org/wpilib/vision/camera/CameraServerJNI getUsbCameraPath (I)Ljava/lang/String; cscore::get_usb_camera_path
+org/wpilib/vision/camera/CameraServerJNI grabRawSinkFrameTimeout (ILorg/wpilib/util/RawFrame;JD)J cscore::grab_raw_sink_frame_timeout
+org/wpilib/vision/camera/CameraServerJNI isSourceConnected (I)Z cscore::is_source_connected
+org/wpilib/vision/camera/CameraServerJNI putRawSourceFrameData (IJIIIII)V cscore::put_raw_source_frame_data
+org/wpilib/vision/camera/CameraServerJNI releaseSink (I)V cscore::release_sink
+org/wpilib/vision/camera/CameraServerJNI releaseSource (I)V cscore::release_source
+org/wpilib/vision/camera/CameraServerJNI setCameraBrightness (II)V cscore::set_camera_brightness
+org/wpilib/vision/camera/CameraServerJNI setCameraExposureAuto (I)V cscore::set_camera_exposure_auto
+org/wpilib/vision/camera/CameraServerJNI setCameraExposureManual (II)V cscore::set_camera_exposure_manual
+org/wpilib/vision/camera/CameraServerJNI setLogger (Lorg/wpilib/vision/camera/CameraServerJNI$LoggerFunction;I)V cscore::set_logger
+org/wpilib/vision/camera/CameraServerJNI setProperty (II)V cscore::set_property
+org/wpilib/vision/camera/CameraServerJNI setSinkEnabled (IZ)V cscore::set_sink_enabled
+org/wpilib/vision/camera/CameraServerJNI setSinkSource (II)V cscore::set_sink_source
+org/wpilib/vision/camera/CameraServerJNI setSourceVideoMode (IIIII)Z cscore::set_source_video_mode
+org/wpilib/vision/camera/CameraServerJNI addPolledListener (IIZ)I cscore::add_polled_listener
+org/wpilib/vision/camera/CameraServerJNI createListenerPoller ()I cscore::create_listener_poller
+org/wpilib/vision/camera/CameraServerJNI destroyListenerPoller (I)V cscore::destroy_listener_poller
+org/wpilib/vision/camera/CameraServerJNI pollListener (I)[Lorg/wpilib/vision/camera/VideoEvent; cscore::poll_listener
+org/wpilib/vision/camera/CameraServerJNI removeListener (I)V cscore::remove_listener
+
+# --- Core
+org/opencv/core/Core rotate_0 (JJI)V mat::rotate
+
+# --- Imgproc colour conversions (color.rs)
+org/opencv/imgproc/Imgproc cvtColor_1 (JJII)V color::cvt_color
+org/opencv/imgproc/Imgproc cvtColor_2 (JJI)V color::cvt_color_default
+
+# --- Imgproc.resize, INTER_LINEAR (resize.rs)
+org/opencv/imgproc/Imgproc resize_0 (JJDDDDI)V resize::resize
+org/opencv/imgproc/Imgproc resize_2 (JJDDD)V resize::resize_size_fx
+org/opencv/imgproc/Imgproc resize_3 (JJDD)V resize::resize_size
