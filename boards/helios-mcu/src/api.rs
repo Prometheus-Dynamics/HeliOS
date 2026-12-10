@@ -19,6 +19,7 @@ pub enum Module {
     Hostname,
     Slots,
     Hardware,
+    Imu,
 }
 
 impl Module {
@@ -34,6 +35,7 @@ impl Module {
         Module::Hostname,
         Module::Slots,
         Module::Hardware,
+        Module::Imu,
     ];
 
     /// The module's name, as `/v1/info` and `board.toml` spell it.
@@ -49,6 +51,7 @@ impl Module {
             Module::Hostname => "hostname",
             Module::Slots => "slots",
             Module::Hardware => "hardware",
+            Module::Imu => "imu",
         }
     }
 }
@@ -1312,6 +1315,87 @@ pub const CALLS: &[Call] = &[
         args: &[],
         ok: "pipeline_detections",
     },
+    Call {
+        name: "imu.stream.start",
+        module: Module::Imu,
+        summary: "Starts the IMU's sample stream (topic `imu:*`), or renews it: it stops by itself `lease_ms` after the last start",
+        args: &[
+            Arg {
+                name: "lease_ms",
+                ty: "u64",
+                default: Some("3000"),
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "imu_stream",
+    },
+    Call {
+        name: "imu.stream.stop",
+        module: Module::Imu,
+        summary: "Stops the IMU's sample stream",
+        args: &[Arg {
+            name: "id",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "null",
+    },
+    Call {
+        name: "imu.calibration.get",
+        module: Module::Imu,
+        summary: "The IMU's sensors, each with whether it is present, its part and the calibration it applies",
+        args: &[Arg {
+            name: "id",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "imu_calibration",
+    },
+    Call {
+        name: "imu.calibration.set",
+        module: Module::Imu,
+        summary: "Stores a sensor's calibration (`settings`: its <sensor>_cal_* keys, as the fit gives them) and applies it",
+        args: &[
+            Arg {
+                name: "sensor",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "settings",
+                ty: "json",
+                default: None,
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "imu_calibration",
+    },
+    Call {
+        name: "imu.calibration.clear",
+        module: Module::Imu,
+        summary: "Removes a sensor's calibration: it reads uncalibrated again",
+        args: &[
+            Arg {
+                name: "sensor",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "id",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "imu_calibration",
+    },
 ];
 
 /// Every update topic.
@@ -1345,6 +1429,11 @@ pub const TOPICS: &[Topic] = &[
         name: "calibration:*",
         module: Module::Calibration,
         data: "calibration_update",
+    },
+    Topic {
+        name: "imu:*",
+        module: Module::Imu,
+        data: "imu_batch",
     },
 ];
 
@@ -2003,6 +2092,145 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "rate_hz",
                 ty: "?f64",
+            },
+        ],
+    },
+    Shape {
+        name: "imu_batch",
+        fields: &[
+            Field {
+                name: "seq",
+                ty: "u64",
+            },
+            Field {
+                name: "sensor",
+                ty: "string",
+            },
+            Field {
+                name: "cal_id",
+                ty: "u32",
+            },
+            Field {
+                name: "t_ns",
+                ty: "[u64]",
+            },
+            Field {
+                name: "x",
+                ty: "[f64]",
+            },
+            Field {
+                name: "y",
+                ty: "[f64]",
+            },
+            Field {
+                name: "z",
+                ty: "[f64]",
+            },
+        ],
+    },
+    Shape {
+        name: "imu_cal_sensor",
+        fields: &[
+            Field {
+                name: "present",
+                ty: "bool",
+            },
+            Field {
+                name: "part",
+                ty: "?string",
+            },
+            Field {
+                name: "cal_id",
+                ty: "u32",
+            },
+            Field {
+                name: "keys",
+                ty: "json",
+            },
+        ],
+    },
+    Shape {
+        name: "imu_cal_sensors",
+        fields: &[
+            Field {
+                name: "accel",
+                ty: "imu_cal_sensor",
+            },
+            Field {
+                name: "gyro",
+                ty: "imu_cal_sensor",
+            },
+            Field {
+                name: "mag",
+                ty: "imu_cal_sensor",
+            },
+        ],
+    },
+    Shape {
+        name: "imu_calibration",
+        fields: &[
+            Field {
+                name: "sensors",
+                ty: "imu_cal_sensors",
+            },
+            Field {
+                name: "mode",
+                ty: "?string",
+            },
+            Field {
+                name: "file",
+                ty: "?string",
+            },
+            Field {
+                name: "health",
+                ty: "?string",
+            },
+        ],
+    },
+    Shape {
+        name: "imu_stream",
+        fields: &[
+            Field {
+                name: "lease_ms",
+                ty: "u64",
+            },
+            Field {
+                name: "sensors",
+                ty: "imu_stream_sensors",
+            },
+        ],
+    },
+    Shape {
+        name: "imu_stream_sensor",
+        fields: &[
+            Field {
+                name: "hz",
+                ty: "f64",
+            },
+            Field {
+                name: "unit",
+                ty: "string",
+            },
+            Field {
+                name: "cal_id",
+                ty: "u32",
+            },
+        ],
+    },
+    Shape {
+        name: "imu_stream_sensors",
+        fields: &[
+            Field {
+                name: "accel",
+                ty: "?imu_stream_sensor",
+            },
+            Field {
+                name: "gyro",
+                ty: "?imu_stream_sensor",
+            },
+            Field {
+                name: "mag",
+                ty: "?imu_stream_sensor",
             },
         ],
     },

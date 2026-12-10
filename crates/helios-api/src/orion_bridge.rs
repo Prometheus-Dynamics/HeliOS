@@ -1426,6 +1426,14 @@ impl Bridge {
                 let to = args.get("to").and_then(Value::as_str).unwrap_or("");
                 local_files_rename(root, from, to)
             }
+            // The IMU calibration tool's calls: described, not yet served on a Linux board.
+            "imu.stream.start"
+            | "imu.stream.stop"
+            | "imu.calibration.get"
+            | "imu.calibration.set"
+            | "imu.calibration.clear" => Err(format!(
+                "`{name}` is not served on this board yet: the IMU's stream and calibration come with lemnosd's calibration contracts"
+            )),
             _ => Err(format!("`{name}` is not on this board")),
         }
     }

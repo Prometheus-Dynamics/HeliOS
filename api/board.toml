@@ -32,7 +32,7 @@ version = 1
 
 # The modules a board can have. A board states its set (an MCU in its firmware's `Board::MODULES`, core and board
 # today; a Linux board has all of them) and reports it in /v1/info.
-modules = ["core", "board", "files", "camera", "vision", "calibration", "nt4", "hostname", "slots", "hardware"]
+modules = ["core", "board", "files", "camera", "vision", "calibration", "nt4", "hostname", "slots", "hardware", "imu"]
 
 # ---------------------------------------------------------------------------------------------------------- core
 [[call]]
@@ -577,6 +577,50 @@ summary = "The active pipeline's newest result: what the detections topic carrie
 args = []
 ok = "pipeline_detections"
 
+# ----------------------------------------------------------------------------------------------------------- imu
+# The board's IMU, for a calibration tool: a stream of its samples while a tool holds a lease, and the calibration
+# its sensors apply. A board without an IMU serves the module too: get says no sensor is present, and start and set
+# are refused. Samples are corrected (the stored calibration applied, as every reader of the sensor gets them): a
+# tool that fits a calibration inverts them with get's keys (lemnos-axis-cal's Correction::raw_of). Units are SI:
+# m/s² (accel), rad/s (gyro), T (mag). The keys are lemnos-axis-cal's, by sensor: <sensor>_cal_offset_x/y/z and
+# <sensor>_cal_matrix_xx..zz (the reading is M·(raw − offset)); `cal_id` is Correction::id() of the values a sensor
+# applies (0: none), the same number on every board and in Atlas.
+
+[[call]]
+name = "imu.stream.start"
+module = "imu"
+summary = "Starts the IMU's sample stream (topic `imu:*`), or renews it: it stops by itself `lease_ms` after the last start"
+args = [{ name = "lease_ms", type = "u64", default = "3000" }, { name = "id", type = "string", default = "" }]
+ok = "imu_stream"
+
+[[call]]
+name = "imu.stream.stop"
+module = "imu"
+summary = "Stops the IMU's sample stream"
+args = [{ name = "id", type = "string", default = "" }]
+ok = "null"
+
+[[call]]
+name = "imu.calibration.get"
+module = "imu"
+summary = "The IMU's sensors, each with whether it is present, its part and the calibration it applies"
+args = [{ name = "id", type = "string", default = "" }]
+ok = "imu_calibration"
+
+[[call]]
+name = "imu.calibration.set"
+module = "imu"
+summary = "Stores a sensor's calibration (`settings`: its <sensor>_cal_* keys, as the fit gives them) and applies it"
+args = [{ name = "sensor", type = "string" }, { name = "settings", type = "json" }, { name = "id", type = "string", default = "" }]
+ok = "imu_calibration"
+
+[[call]]
+name = "imu.calibration.clear"
+module = "imu"
+summary = "Removes a sensor's calibration: it reads uncalibrated again"
+args = [{ name = "sensor", type = "string" }, { name = "id", type = "string", default = "" }]
+ok = "imu_calibration"
+
 # -------------------------------------------------------------------------------------------------------- topics
 [[topic]]
 name = "inventory"
@@ -611,6 +655,13 @@ data = "pipeline_detections"
 name = "calibration:*"
 module = "calibration"
 data = "calibration_update"
+
+# The IMU's samples while a stream is on (imu.stream.start), a batch per sensor at a time (Orion: `<resource>.imu`).
+# `seq` counts the stream's batches; every sample of a batch went through the calibration `cal_id` names.
+[[topic]]
+name = "imu:*"
+module = "imu"
+data = "imu_batch"
 
 # -------------------------------------------------------------------------------------------------------- shapes
 [shape.snapshot]
@@ -1027,4 +1078,58 @@ fields = [
   { name = "euler", type = "?[f64]" },
   { name = "euler_fused", type = "bool" },
   { name = "rate_hz", type = "?f64" },
+]
+
+# imu.stream.start's answer: the stream stops `lease_ms` after this start unless started again. Each sensor the board
+# has, with its sample rate (what the board reads it at), its unit and the calibration it applies.
+[shape.imu_stream]
+fields = [{ name = "lease_ms", type = "u64" }, { name = "sensors", type = "imu_stream_sensors" }]
+
+[shape.imu_stream_sensors]
+fields = [
+  { name = "accel", type = "?imu_stream_sensor" },
+  { name = "gyro", type = "?imu_stream_sensor" },
+  { name = "mag", type = "?imu_stream_sensor" },
+]
+
+[shape.imu_stream_sensor]
+fields = [{ name = "hz", type = "f64" }, { name = "unit", type = "string" }, { name = "cal_id", type = "u32" }]
+
+# A batch of one sensor's samples: `t_ns` the board's monotonic clock in ns, `x`, `y`, `z` the corrected readings.
+[shape.imu_batch]
+fields = [
+  { name = "seq", type = "u64" },
+  { name = "sensor", type = "string" },
+  { name = "cal_id", type = "u32" },
+  { name = "t_ns", type = "[u64]" },
+  { name = "x", type = "[f64]" },
+  { name = "y", type = "[f64]" },
+  { name = "z", type = "[f64]" },
+]
+
+# The IMU's calibration: each sensor, `mode` the orientation's ("6axis", "9axis"; null where the board fuses none),
+# `file` where a Linux board keeps it and in what state (null on an MCU), `health` the IMU's after the last change.
+[shape.imu_calibration]
+fields = [
+  { name = "sensors", type = "imu_cal_sensors" },
+  { name = "mode", type = "?string" },
+  { name = "file", type = "?string" },
+  { name = "health", type = "?string" },
+]
+
+[shape.imu_cal_sensors]
+fields = [
+  { name = "accel", type = "imu_cal_sensor" },
+  { name = "gyro", type = "imu_cal_sensor" },
+  { name = "mag", type = "imu_cal_sensor" },
+]
+
+# One sensor: `part` its chip for a details line (null when the board does not say), `keys` the stored
+# <sensor>_cal_* values (empty when uncalibrated).
+[shape.imu_cal_sensor]
+fields = [
+  { name = "present", type = "bool" },
+  { name = "part", type = "?string" },
+  { name = "cal_id", type = "u32" },
+  { name = "keys", type = "json" },
 ]
