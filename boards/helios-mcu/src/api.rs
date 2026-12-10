@@ -1883,6 +1883,97 @@ pub const SHAPES: &[Shape] = &[
         }],
     },
     Shape {
+        name: "led_ask",
+        fields: &[
+            Field {
+                name: "state",
+                ty: "string",
+            },
+            Field {
+                name: "source",
+                ty: "string",
+            },
+            Field {
+                name: "class",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "led_release",
+        fields: &[Field {
+            name: "released",
+            ty: "bool",
+        }],
+    },
+    Shape {
+        name: "led_request",
+        fields: &[
+            Field {
+                name: "showing",
+                ty: "bool",
+            },
+            Field {
+                name: "because",
+                ty: "?string",
+            },
+        ],
+    },
+    Shape {
+        name: "led_state",
+        fields: &[
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "look",
+                ty: "string",
+            },
+            Field {
+                name: "shipped",
+                ty: "string",
+            },
+            Field {
+                name: "default",
+                ty: "bool",
+            },
+        ],
+    },
+    Shape {
+        name: "led_status",
+        fields: &[
+            Field {
+                name: "state",
+                ty: "string",
+            },
+            Field {
+                name: "source",
+                ty: "string",
+            },
+            Field {
+                name: "class",
+                ty: "string",
+            },
+            Field {
+                name: "covered",
+                ty: "?string",
+            },
+            Field {
+                name: "waiting",
+                ty: "[led_ask]",
+            },
+            Field {
+                name: "leds",
+                ty: "u64",
+            },
+            Field {
+                name: "ceiling",
+                ty: "?u64",
+            },
+        ],
+    },
+    Shape {
         name: "log_entry",
         fields: &[
             Field {

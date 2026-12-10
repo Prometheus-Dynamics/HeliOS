@@ -570,7 +570,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.ring.set",
         module: Module::Hardware,
-        summary: "Sets the board's light ring, one [r, g, b, w] per pixel (1 to 256 pixels)",
+        summary: "Sets the board's light ring, one [r, g, b, w] per pixel (1 to 256 pixels): the LED state `custom`, for `hold_s` seconds (0: until led.release)",
         args: &[
             Arg {
                 name: "pixels",
@@ -583,12 +583,90 @@ pub const CALLS: &[Call] = &[
                 default: Some(""),
             },
             Arg {
+                name: "hold_s",
+                ty: "u32",
+                default: Some("60"),
+            },
+            Arg {
                 name: "id",
                 ty: "string",
                 default: Some(""),
             },
         ],
         ok: "ring_set",
+    },
+    Call {
+        name: "led.states",
+        module: Module::Hardware,
+        summary: "Every LED state: its look, as it is and as the image ships it",
+        args: &[],
+        ok: "[led_state]",
+    },
+    Call {
+        name: "led.state.set",
+        module: Module::Hardware,
+        summary: "Changes a state's look and keeps it. A look is Lemnos's pattern text: a shape (solid, blink, chase, breathe, fade, bloom, comet, halves, off), its #rrggbb colours, then period=MS, brightness=0..255, tail=LEDS",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "look",
+                ty: "string",
+                default: None,
+            },
+        ],
+        ok: "led_state",
+    },
+    Call {
+        name: "led.state.restore",
+        module: Module::Hardware,
+        summary: "Gives a state back the look the image ships",
+        args: &[Arg {
+            name: "name",
+            ty: "string",
+            default: None,
+        }],
+        ok: "led_state",
+    },
+    Call {
+        name: "led.request",
+        module: Module::Hardware,
+        summary: "Shows a state over the board's own for `hold_s` seconds (0: until led.release); `level` is how bright `illuminate` is, in percent",
+        args: &[
+            Arg {
+                name: "state",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "level",
+                ty: "f64",
+                default: Some("100"),
+            },
+            Arg {
+                name: "hold_s",
+                ty: "u32",
+                default: Some("60"),
+            },
+        ],
+        ok: "led_request",
+    },
+    Call {
+        name: "led.release",
+        module: Module::Hardware,
+        summary: "Ends what led.request or board.ring.set asked for",
+        args: &[],
+        ok: "led_release",
+    },
+    Call {
+        name: "led.status",
+        module: Module::Hardware,
+        summary: "What the light ring shows, who asked for it, what covers it and what waits",
+        args: &[],
+        ok: "led_status",
     },
     Call {
         name: "board.power_switch.set",
@@ -1742,6 +1820,11 @@ pub const TOPICS: &[Topic] = &[
         data: "imu_batch",
     },
     Topic {
+        name: "led",
+        module: Module::Hardware,
+        data: "led_status",
+    },
+    Topic {
         name: "addons",
         module: Module::Addons,
         data: "json",
@@ -2685,6 +2768,97 @@ pub const SHAPES: &[Shape] = &[
             name: "units",
             ty: "[string]",
         }],
+    },
+    Shape {
+        name: "led_ask",
+        fields: &[
+            Field {
+                name: "state",
+                ty: "string",
+            },
+            Field {
+                name: "source",
+                ty: "string",
+            },
+            Field {
+                name: "class",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
+        name: "led_release",
+        fields: &[Field {
+            name: "released",
+            ty: "bool",
+        }],
+    },
+    Shape {
+        name: "led_request",
+        fields: &[
+            Field {
+                name: "showing",
+                ty: "bool",
+            },
+            Field {
+                name: "because",
+                ty: "?string",
+            },
+        ],
+    },
+    Shape {
+        name: "led_state",
+        fields: &[
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "look",
+                ty: "string",
+            },
+            Field {
+                name: "shipped",
+                ty: "string",
+            },
+            Field {
+                name: "default",
+                ty: "bool",
+            },
+        ],
+    },
+    Shape {
+        name: "led_status",
+        fields: &[
+            Field {
+                name: "state",
+                ty: "string",
+            },
+            Field {
+                name: "source",
+                ty: "string",
+            },
+            Field {
+                name: "class",
+                ty: "string",
+            },
+            Field {
+                name: "covered",
+                ty: "?string",
+            },
+            Field {
+                name: "waiting",
+                ty: "[led_ask]",
+            },
+            Field {
+                name: "leds",
+                ty: "u64",
+            },
+            Field {
+                name: "ceiling",
+                ty: "?u64",
+            },
+        ],
     },
     Shape {
         name: "log_entry",

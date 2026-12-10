@@ -280,9 +280,53 @@ ok = "calibration_stopped"
 [[call]]
 name = "board.ring.set"
 module = "hardware"
-summary = "Sets the board's light ring, one [r, g, b, w] per pixel (1 to 256 pixels)"
-args = [{ name = "pixels", type = "[[u8]]" }, { name = "resource", type = "string", default = "" }, { name = "id", type = "string", default = "" }]
+summary = "Sets the board's light ring, one [r, g, b, w] per pixel (1 to 256 pixels): the LED state `custom`, for `hold_s` seconds (0: until led.release)"
+args = [{ name = "pixels", type = "[[u8]]" }, { name = "resource", type = "string", default = "" }, { name = "hold_s", type = "u32", default = "60" }, { name = "id", type = "string", default = "" }]
 ok = "ring_set"
+
+# The LED states (docs/led-states.md). The board draws its own: `idle`, `looking` (a pipeline runs), `target` (one sees
+# a target), `fault`. `illuminate` lights a target and `off` is dark: both are asked for.
+[[call]]
+name = "led.states"
+module = "hardware"
+summary = "Every LED state: its look, as it is and as the image ships it"
+args = []
+ok = "[led_state]"
+
+[[call]]
+name = "led.state.set"
+module = "hardware"
+summary = "Changes a state's look and keeps it. A look is Lemnos's pattern text: a shape (solid, blink, chase, breathe, fade, bloom, comet, halves, off), its #rrggbb colours, then period=MS, brightness=0..255, tail=LEDS"
+args = [{ name = "name", type = "string" }, { name = "look", type = "string" }]
+ok = "led_state"
+
+[[call]]
+name = "led.state.restore"
+module = "hardware"
+summary = "Gives a state back the look the image ships"
+args = [{ name = "name", type = "string" }]
+ok = "led_state"
+
+[[call]]
+name = "led.request"
+module = "hardware"
+summary = "Shows a state over the board's own for `hold_s` seconds (0: until led.release); `level` is how bright `illuminate` is, in percent"
+args = [{ name = "state", type = "string" }, { name = "level", type = "f64", default = "100" }, { name = "hold_s", type = "u32", default = "60" }]
+ok = "led_request"
+
+[[call]]
+name = "led.release"
+module = "hardware"
+summary = "Ends what led.request or board.ring.set asked for"
+args = []
+ok = "led_release"
+
+[[call]]
+name = "led.status"
+module = "hardware"
+summary = "What the light ring shows, who asked for it, what covers it and what waits"
+args = []
+ok = "led_status"
 
 [[call]]
 name = "board.power_switch.set"
@@ -810,6 +854,12 @@ summary = "An add-on's NetworkTables rules (`publish`, `accept`, as nt4.publish 
 args = [{ name = "name", type = "string" }, { name = "publish", type = "[string]", default = "[]" }, { name = "accept", type = "[string]", default = "[]" }, { name = "on_period", type = "json", default = "{}" }]
 ok = "json"
 
+# What the light ring shows, as led.status gives it, on each change (Orion: `<resource>.led`, the last 2 kept).
+[[topic]]
+name = "led"
+module = "hardware"
+data = "led_status"
+
 # The add-ons as addon.list gives them, on each change (Orion: `<resource>.addons`, the last 2 kept).
 [[topic]]
 name = "addons"
@@ -978,6 +1028,26 @@ fields = [
   { name = "done", type = "bool" },
   { name = "restarting", type = "bool" },
 ]
+
+# An LED state. `look` is what it shows now and `shipped` what the image gives it; `default` when they are the same.
+[shape.led_state]
+fields = [{ name = "name", type = "string" }, { name = "look", type = "string" }, { name = "shipped", type = "string" }, { name = "default", type = "bool" }]
+
+# Whether an asked-for state shows, and if not, why.
+[shape.led_request]
+fields = [{ name = "showing", type = "bool" }, { name = "because", type = "?string" }]
+
+[shape.led_release]
+fields = [{ name = "released", type = "bool" }]
+
+# `covered` says what stands over the state (an update, the lamp test, locate, a caller holding the ring dark), null
+# when the ring shows it; `waiting` is every other ask, the next to show first. `leds` is 0 on a board with no ring;
+# `ceiling` is the brightness the ring may not go over (0 to 255), null when nothing limits it.
+[shape.led_status]
+fields = [{ name = "state", type = "string" }, { name = "source", type = "string" }, { name = "class", type = "string" }, { name = "covered", type = "?string" }, { name = "waiting", type = "[led_ask]" }, { name = "leds", type = "u64" }, { name = "ceiling", type = "?u64" }]
+
+[shape.led_ask]
+fields = [{ name = "state", type = "string" }, { name = "source", type = "string" }, { name = "class", type = "string" }]
 
 [shape.ring_set]
 fields = [{ name = "ok", type = "bool" }, { name = "resource", type = "string" }, { name = "count", type = "u64" }]

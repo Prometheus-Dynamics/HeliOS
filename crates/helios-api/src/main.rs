@@ -9,6 +9,7 @@ mod describe;
 mod faults;
 mod imu_fusion;
 mod journal;
+mod led;
 mod models;
 mod orion_api;
 mod orion_bridge;

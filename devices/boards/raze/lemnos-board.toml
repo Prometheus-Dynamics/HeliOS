@@ -387,7 +387,9 @@ config = { count = 16, wire = "rgb", offset = 5, brightness = 255 }
 id = "lights"
 driver = "indicator"
 uses = { pixels = "ring" }
-config = { brightness = 255 }
+# state.idle: what shows while no program draws on the ring, so while the board boots and if HeliOS is gone
+# (docs/led-states.md). A slow dim white, unlike any of HeliOS's own.
+config = { brightness = 255, "state.idle" = "breathe #ffffff period=5000 brightness=12" }
 
 # The IMU on the PIO block's I2C bus, SDA GPIO8 and SCL GPIO7 at 400 kHz (dev's hardware bus note). Addresses
 # are dev's: the accelerometer at 0x18 and the gyroscope at 0x68, verified on a board by chip-id reads.

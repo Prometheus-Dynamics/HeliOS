@@ -144,6 +144,10 @@ pub struct PipelineBridge {
     output_sink: Mutex<Option<ResultSink>>,
     /// When the poller started, for results' times when their frames carry none.
     started: Instant,
+    /// Whether a pipeline runs, and when a result last held a target (ms since `started`, 0 for never): what the
+    /// LED manager shows.
+    running: AtomicBool,
+    seen_ms: AtomicU64,
 }
 
 impl PipelineBridge {
@@ -173,6 +177,8 @@ impl PipelineBridge {
             sink: Mutex::new(None),
             output_sink: Mutex::new(None),
             started: Instant::now(),
+            running: AtomicBool::new(false),
+            seen_ms: AtomicU64::new(0),
         })
     }
 
@@ -235,6 +241,7 @@ impl PipelineBridge {
                         stop.store(true, Ordering::Relaxed);
                     }
                     active_runs.clear();
+                    self.running.store(false, Ordering::Relaxed);
                     force_sync = true;
                     thread::sleep(Duration::from_secs(2));
                     continue;
@@ -338,6 +345,8 @@ impl PipelineBridge {
                     }
                 }
 
+                self.running
+                    .store(!active_runs.is_empty(), Ordering::Relaxed);
                 if active_runs.is_empty() {
                     *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = None;
                     *self
@@ -606,6 +615,10 @@ impl PipelineBridge {
     /// preserved for `board.pipeline.detections` without cloning/re-sending them on pure
     /// AprilTag/ML ticks.
     fn give(&self, result: Value, has_heavy: bool) {
+        if sees_target(&result) {
+            let now = self.started.elapsed().as_millis() as u64;
+            self.seen_ms.store(now.max(1), Ordering::Relaxed);
+        }
         let summary = pipeline_summary_from(&result);
         *self
             .latest_summary
@@ -639,6 +652,15 @@ impl PipelineBridge {
         if let Some(sink) = self.sink.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             sink(&result);
         }
+    }
+
+    /// Whether a pipeline runs, and how many milliseconds ago a result last held a target.
+    pub(crate) fn sight(&self) -> (bool, Option<u64>) {
+        let seen = match self.seen_ms.load(Ordering::Relaxed) {
+            0 => None,
+            at => Some((self.started.elapsed().as_millis() as u64).saturating_sub(at)),
+        };
+        (self.running.load(Ordering::Relaxed), seen)
     }
 
     /// Forwards a custom host output port sample to `output_sink` (`outputs:<id>` / `<resource>.outputs`).
@@ -1583,6 +1605,12 @@ fn custom_output_json(
 
 /// Builds a compact ~400 B pipeline summary from a merged pipeline result for 60 Hz `board_fast`,
 /// omitting heavy `depth` (30k-pt grid) and `map` (3D cloud) payloads that stream on `detections:`.
+/// Whether a result holds a target: a tag, or what a model found.
+fn sees_target(result: &Value) -> bool {
+    let any = |v: &Value| v.as_array().is_some_and(|all| !all.is_empty());
+    any(&result["detections"]) || any(&result["ml"]["detections"])
+}
+
 fn pipeline_summary_from(full: &Value) -> Value {
     let Some(obj) = full.as_object() else {
         return Value::Null;

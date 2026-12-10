@@ -5,7 +5,8 @@ that decides what shows, and graphs, add-ons and the board API asking it for a s
 The user's words: when the board is "looking or idling, we have certain LED animations playing", and "one LED
 state manager". The coordinator's decisions (2026-12-10) are taken as given; this file says how they are built.
 
-Status: plan. Built after the next image is flashed, ahead of the Limelight add-on's Step C (its LED key needs it).
+Status: the manager, the board's own states, the calls and the `led` topic are in `crates/helios-api/src/led.rs`. The
+graph node (section 4) and the add-ons' `addon.led.request` come with the Limelight add-on's Step C.
 
 ## 1. Where it sits: Lemnos's layers and the manager's one layer
 
@@ -52,35 +53,28 @@ for HeliOS's.
 
 ## 2. The states
 
-A state is data: a name, a pattern, colours, a speed and a brightness. The defaults ship in the image
-(`/usr/share/helios/led-states.toml`); a user's edits are kept on `/data/helios/led-states.toml` and override a
-default by name; restoring a state to its default deletes the edit.
-
-```toml
-[states.idle]
-pattern = "breathe"     # Lemnos's pattern names: solid, blink, chase, bar, breathe, fade, bloom, comet, halves, off
-colours = ["#0040ff"]
-period_ms = 4000
-brightness = 0.12       # of full, before the ceiling
-```
+A state is a name and a look. A look is a Lemnos pattern in Lemnos's words, drawn by Lemnos's own pattern code
+(`lemnos-driver-indicator`), so the ring and `indicator/1` draw alike: a shape (solid, blink, chase, bar, breathe, fade,
+bloom, comet, halves, off), its `#rrggbb` colours, then `period=`MS, `brightness=`0 to 255, `tail=`LEDs. The looks ship in
+helios-api; a user's edits are kept in `/data/helios/led-states.json` and override one by name; restoring a state
+deletes its edit.
 
 | State | When (default source) | Default look | Brightness |
 |---|---|---|---|
-| `idle` | the board is up, no pipeline runs | blue, slow breathe, 4 s | 12 % |
-| `looking` | a pipeline runs and finds nothing | cyan comet, 1.2 s a turn | 12 % |
-| `target` | a pipeline sees a target (detections > 0) | green, solid | 15 % |
-| `fault` | a fault a user must act on (no camera, a pipeline that cannot start, a calibration missing where one is needed) | amber, blink 1 Hz, halves | 15 % |
-| `illuminate` | a pipeline asks for light on reflective targets, at a level | white, solid, the level asked (0-100 %) | as asked |
+| `idle` | the board is up, no pipeline runs | `breathe #0040ff period=4000` (blue) | 12 % |
+| `looking` | a pipeline runs and finds nothing | `comet #00c8ff period=1200 tail=6` (cyan) | 12 % |
+| `target` | a result held a tag or a detection in the last 0.3 s | `solid #00ff40` (green) | 15 % |
+| `fault` | a pipeline that cannot run or gives nothing, or daedalusd gone, for 3 s | `halves #ff8000 #000000 period=1000` (amber) | 15 % |
+| `illuminate` | a pipeline or a person asks for light on reflective targets, at a level | `solid #ffffff` | as asked |
 | `custom` | the board API's raw frame (`board.ring.set`) | the frame given | as given |
 | `off` | asked for | dark | 0 |
 
 Booting and updating are Lemnos's (section 1) and are listed in the status, not drawn by the manager.
 
-Current draw: Lemnos measures the ring's draw per brightness on Raze #2; the table in the image's record gives
-each default's measured draw on a Raze (the board's own
-INA238, `lemnos.power`, idle baseline subtracted, averaged over 10 s of the animation), filled in at the first
-board session; the defaults are chosen to stay under 60 mA for the ring at the bench's 5 V. `illuminate` at 100 %
-is listed separately as the ring's maximum.
+Current draw (Lemnos, Raze #2, 2026-12-10, all 16 LEDs white, extra at the board's input; the milliamps rest on the
+board file's 0.010 ohm shunt, not confirmed from the schematic): 5 mA at brightness 16, 36 at 32, 65 at 48, 131 at 96,
+207 at 128, 300 at 192, 416 at 255. One colour alone at 255 takes 122 to 134. So no default passes 96, and `level`
+scales `illuminate` from there; a user may set it brighter.
 
 ## 3. Requests, priorities, endings
 
@@ -107,8 +101,9 @@ in the status, in Atlas and in the board's health, and on the ring when illumina
 if the ring supports it) and is not built here.
 
 A request ends when its source ends: a graph's when its run stops or dies (helios-api sees the run end), an
-add-on's when it is stopped or disabled, an API request when its Orion session or HTTP stream goes or on
-`led.release`. Nothing can leave a state stuck.
+add-on's when it is stopped or disabled. The API's ends after its `hold_s` (60 s unless it says; 0 holds it until
+`led.release`), since a call over HTTP has no session to end with; a caller that wants it longer asks again. Nothing
+can leave a state stuck.
 
 Status (`led.status`, and the `led` topic on change): what shows, its class and source, every request waiting
 with why, and Lemnos's layer over the manager if one shows (update, self-test, locate, a ceiling under the
@@ -141,15 +136,15 @@ CPU while animating `looking` (expected well under 1 % of a core).
 
 | Call | Arguments | Answer |
 |---|---|---|
-| `led.states` | | every state: name, its look (pattern, colours, period_ms, brightness), `default: bool` |
-| `led.state.set` | `name`, `look` | the state as kept (an edit, on /data); any look is taken, even a dark one |
+| `led.states` | | every state: `name`, `look`, `shipped` (the image's look), `default: bool` |
+| `led.state.set` | `name`, `look` | the state as kept (an edit, on /data); any look Lemnos can draw is taken, even a dark one |
 | `led.state.restore` | `name` | the state as shipped |
-| `led.request` | `state`, `level?`, `frame?` | `{showing, because?}`; held until `led.release` or the caller goes |
-| `led.release` | | `{released: bool}` |
-| `led.status` | | what shows, who asked, who waits, the Lemnos layer over it |
+| `led.request` | `state`, `level?`, `hold_s?` | `{showing, because?}` |
+| `led.release` | | `{released: bool}`; ends `board.ring.set`'s frame too |
+| `led.status` | | what shows, who asked, who waits, what covers it, how many LEDs, the ceiling |
 
 The `led` topic carries `led.status`'s answer on each change. Atlas edits a state's look with the editor its LED
-Studio already has; `led.state.set` takes that editor's pattern and colours as they are.
+Studio already has and sends it as pattern text.
 
 ## 7. Tests
 

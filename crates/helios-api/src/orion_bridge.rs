@@ -341,7 +341,7 @@ impl Drop for PreviewWorkerExitGuard<'_> {
 
 /// Drains up to `max` already-queued Orion frames without blocking so high-rate streams never build
 /// up a backlog behind a single-frame-per-tick pump.
-fn drain_orion(orion: &Orion, max: usize) -> Result<bool, orion::Error> {
+pub(crate) fn drain_orion(orion: &Orion, max: usize) -> Result<bool, orion::Error> {
     let mut any = false;
     for _ in 0..max {
         if !orion.pump(Duration::ZERO)? {
@@ -547,6 +547,8 @@ pub struct Bridge {
     preview_hub: Arc<PreviewHub>,
     pipelines: Arc<PipelineBridge>,
     calibration: crate::calibration::CalibrationBridge,
+    /// The LED state manager: the one that draws on this board's light ring.
+    leds: Arc<crate::led::Leds>,
     shutdown: Arc<AtomicBool>,
 }
 
@@ -654,6 +656,7 @@ impl Bridge {
             places.calibrations.clone(),
             Arc::clone(&shutdown),
         );
+        let leds = crate::led::Leds::new(&settings_path);
         let bridge = Arc::new(Self {
             version: version.to_owned(),
             feed: Arc::clone(&feed),
@@ -673,6 +676,7 @@ impl Bridge {
                 places.styx_dir,
                 places.calibrations,
             ),
+            leds,
             shutdown: Arc::clone(&shutdown),
         });
         // Each tag result goes out as it is taken, on `detections:<this board's id>`: through the feed alone
@@ -764,6 +768,22 @@ impl Bridge {
                 );
             });
 
+        {
+            let (bridge, addr, shutdown) =
+                (Arc::clone(&bridge), api_addr.clone(), Arc::clone(&shutdown));
+            let _ = thread::Builder::new()
+                .name("helios-leds".into())
+                .spawn(move || {
+                    crate::led::run(
+                        &bridge.leds,
+                        &addr,
+                        || bridge.pipelines.sight(),
+                        |status| bridge.publish("led", status),
+                        &shutdown,
+                    );
+                });
+        }
+
         crate::orion_api::spawn(
             Arc::clone(&bridge) as Arc<dyn crate::orion_api::Served>,
             api_addr,
@@ -775,6 +795,17 @@ impl Bridge {
         }
 
         bridge
+    }
+
+    /// That `target` is this board, whose LEDs the manager draws.
+    fn own_leds(&self, target: Option<&str>) -> Result<(), String> {
+        let fleet = self.fleet.lock().unwrap_or_else(|e| e.into_inner());
+        match target.filter(|id| !id.is_empty()) {
+            Some(id) if fleet.local_id.as_deref() != Some(id) => {
+                Err("a board's LED states are asked of that board".into())
+            }
+            _ => Ok(()),
+        }
     }
 
     fn ensure_peer(self: &Arc<Self>, url: &str) {
@@ -1427,31 +1458,17 @@ impl Bridge {
                     .map_err(|_| "timed out locating board".to_owned())??;
                 Ok(Value::String(out))
             }
+            "led.states" | "led.state.set" | "led.state.restore" | "led.request"
+            | "led.release" | "led.status" => {
+                self.own_leds(target_id)?;
+                self.leds.call(name, &args)
+            }
+            // This board's ring is the LED manager's; another's, or a named strip, is written as given.
+            "board.ring.set" if args["resource"].as_str().unwrap_or("").trim().is_empty() && self.own_leds(target_id).is_ok() => {
+                self.leds.call(name, &args)
+            }
             "board.ring.set" => {
-                let raw_pixels = args
-                    .get("pixels")
-                    .and_then(Value::as_array)
-                    .ok_or_else(|| "board.ring.set requires `pixels` array".to_owned())?;
-                let mut pixels = Vec::with_capacity(raw_pixels.len());
-                for p in raw_pixels {
-                    let arr = p
-                        .as_array()
-                        .ok_or_else(|| "each pixel must be [r,g,b,w]".to_owned())?;
-                    if arr.len() != 4 {
-                        return Err("each pixel must have 4 components [r,g,b,w]".to_owned());
-                    }
-                    let mut rgbw = [0u8; 4];
-                    for (i, ch) in arr.iter().enumerate() {
-                        rgbw[i] = ch
-                            .as_u64()
-                            .and_then(|n| u8::try_from(n).ok())
-                            .ok_or_else(|| "pixel channel must be 0..=255".to_owned())?;
-                    }
-                    pixels.push(rgbw);
-                }
-                if pixels.is_empty() || pixels.len() > 256 {
-                    return Err("pixels must contain between 1 and 256 RGBW entries".to_owned());
-                }
+                let pixels = crate::led::pixels(&args)?;
                 let resource = args
                     .get("resource")
                     .and_then(Value::as_str)
@@ -2826,6 +2843,9 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
     let mut listed: BTreeSet<String> = BTreeSet::new();
     state.slots_resource = None;
     state.ring_resource = None;
+    // The ring to draw on is the indicator's, whose layers keep Lemnos's own looks over ours; else the bare strip.
+    let mut ring_layered = false;
+    let mut ring_count = 0usize;
 
     for res in &lemnos_resources {
         if res.kind != "lemnos.device" {
@@ -2906,7 +2926,11 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         if contracts.iter().any(|c| c.starts_with("system.slots/")) {
             state.slots_resource = Some(res.name.clone());
         }
-        if let Some(tag) = contracts.iter().find(|c| c.starts_with("pixels/")) {
+        let layered = contracts.iter().any(|c| c.starts_with("indicator/"));
+        if let Some(tag) = contracts.iter().find(|c| c.starts_with("pixels/"))
+            && (layered || !ring_layered)
+        {
+            ring_layered = layered;
             state.ring_resource = Some(res.name.clone());
             let count = field_values
                 .iter()
@@ -2919,6 +2943,7 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
                     }
                 })
                 .unwrap_or(16);
+            ring_count = count;
             ring_json = json!({
                 "resource": res.name,
                 "contract": tag,
@@ -3183,6 +3208,11 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         .map(|(boot_ms, text)| json!({ "wall_ms": Value::Null, "boot_ms": boot_ms, "text": text }))
         .collect();
 
+    if state.is_local {
+        bridge
+            .leds
+            .set_ring(state.ring_resource.clone().map(|ring| (ring, ring_count)));
+    }
     let board_topic = format!("board:{}", state.board_id);
     let health = json!({
         "status": health_status,
@@ -3827,35 +3857,26 @@ fn build_styx_payload(raw_args: Option<Value>, known_cameras: &[String]) -> Stri
     val.to_string()
 }
 
+/// How long `board.locate` flashes.
+const LOCATE_S: u32 = 5;
+
+/// Flashes the board's light over everything else it shows (Lemnos `indicator/1`), for [`LOCATE_S`].
 fn handle_locate(orion: &Orion, state: &SessionState) -> Result<String, String> {
-    let Some(res) = state.ring_resource.as_deref() else {
-        return Err("this board has no addressable LED ring (pixels/1)".into());
-    };
-    let count = call_lemnos_method(
+    let light = state
+        .ring_resource
+        .as_deref()
+        .ok_or("this board has no light to flash (indicator/1)")?;
+    call_lemnos_method(
         orion,
-        res,
-        "pixels/1",
-        "pixel_count",
-        &[],
-        Duration::from_secs(2),
-    )
-    .ok()
-    .and_then(|b| String::from_utf8_lossy(&b).trim().parse::<usize>().ok())
-    .map_or(16, |n| n.clamp(1, 256));
-    let crimson = vec![[255_u8, 16, 16, 40]; count];
-    let bright = vec![[255_u8, 255, 255, 220]; count];
-    let off = vec![[0_u8, 0, 0, 0]; count];
-    for _ in 0..4 {
-        send_ring_pixels(orion, res, &crimson)?;
-        thread::sleep(Duration::from_millis(120));
-        send_ring_pixels(orion, res, &bright)?;
-        thread::sleep(Duration::from_millis(100));
-        send_ring_pixels(orion, res, &off)?;
-        thread::sleep(Duration::from_millis(80));
-    }
+        light,
+        "indicator/1",
+        "locate",
+        LOCATE_S.to_string().as_bytes(),
+        Duration::from_secs(3),
+    )?;
     Ok(format!(
-        "flashed {} ({count} LEDs)",
-        res.trim_start_matches("lemnos.")
+        "flashing {} for {LOCATE_S} s",
+        light.trim_start_matches("lemnos.")
     ))
 }
 
@@ -3873,7 +3894,11 @@ fn handle_ring_set(
     Ok(json!({ "ok": true, "resource": res, "count": pixels.len() }))
 }
 
-fn send_ring_pixels(orion: &Orion, resource: &str, pixels: &[[u8; 4]]) -> Result<(), String> {
+pub(crate) fn send_ring_pixels(
+    orion: &Orion,
+    resource: &str,
+    pixels: &[[u8; 4]],
+) -> Result<(), String> {
     for (idx, chunk) in pixels.chunks(MAX_PIXELS_PER_CALL).enumerate() {
         let offset = idx * MAX_PIXELS_PER_CALL;
         let mut payload = String::with_capacity(8 + chunk.len() * 8);
@@ -3921,7 +3946,7 @@ fn handle_slot_call(
     Ok(String::from_utf8_lossy(&out).trim().to_owned())
 }
 
-fn call_lemnos_method(
+pub(crate) fn call_lemnos_method(
     orion: &Orion,
     resource: &str,
     contract: &str,
