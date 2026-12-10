@@ -859,6 +859,15 @@ impl<S: System> Store<S> {
                 args.get("value").cloned().unwrap_or(Value::Null),
                 args.get("take").and_then(Value::as_bool).unwrap_or(false),
             ),
+            "addon.cameras.set" => {
+                let cameras = args.get("cameras").and_then(Value::as_array);
+                let cameras: Option<Vec<&str>> = cameras
+                    .ok_or("addon.cameras.set: `cameras` is required")?
+                    .iter()
+                    .map(Value::as_str)
+                    .collect();
+                self.cameras_set(s("name")?, &cameras.ok_or("`cameras` are camera ids")?)
+            }
             "addon.nt4.set" => self.nt4_set(s("name")?, args),
             // helios-api's own: the fragments it holds on the gateway for the add-ons (not a board-api call).
             "nt4.fragments" => Ok(self.nt4_fragments()),
@@ -872,6 +881,76 @@ impl<S: System> Store<S> {
         } else {
             Err(format!("no add-on {name} is installed"))
         }
+    }
+
+    /// The cameras add-on `name` holds, by Styx's id.
+    fn cameras(&self, name: &str) -> Vec<String> {
+        serde_json::from_value(read_json(&self.dir(name).join("cameras.json"))).unwrap_or_default()
+    }
+
+    fn keep_cameras(&self, name: &str, cameras: &[&str]) -> Result<(), String> {
+        let text = json!(cameras).to_string();
+        write_atomic(&self.dir(name).join("cameras.json"), text.as_bytes())
+    }
+
+    /// The cameras an add-on holds, all of them: one it is given is taken from the add-on that had it.
+    fn cameras_set(&self, name: &str, cameras: &[&str]) -> Result<Value, String> {
+        let name = self.known(name)?;
+        let ok = |id: &str| {
+            (1..=128).contains(&id.len())
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b":._/-".contains(&b))
+        };
+        if let Some(bad) = cameras.iter().find(|id| !ok(id)) {
+            return Err(format!(
+                "`{bad}` is not a camera's id (styx.list gives them)"
+            ));
+        }
+        if !cameras.is_empty() && self.account(&name).is_none() {
+            return Err(format!("{name} runs no program to hold a camera"));
+        }
+        let cameras: BTreeSet<&str> = cameras.iter().copied().collect();
+        for other in self.names().into_iter().filter(|n| *n != name) {
+            let had = self.cameras(&other);
+            let left: Vec<&str> = had
+                .iter()
+                .map(String::as_str)
+                .filter(|id| !cameras.contains(id))
+                .collect();
+            if left.len() != had.len() {
+                self.keep_cameras(&other, &left)?;
+            }
+        }
+        self.keep_cameras(&name, &cameras.iter().copied().collect::<Vec<_>>())?;
+        Ok(json!({"name": name, "cameras": cameras}))
+    }
+
+    /// The cameras the enabled add-ons hold, and the account each is held for.
+    pub fn held_cameras(&self) -> crate::cameras::Held {
+        let mut held = crate::cameras::Held::new();
+        for name in self.names().into_iter().filter(|n| self.enabled(n)) {
+            let cameras = self.cameras(&name);
+            if cameras.is_empty() {
+                continue;
+            }
+            let Some((uid, _)) = self
+                .account(&name)
+                .and_then(|a| self.sys.account_ids(&a, &self.facts.accounts.group))
+            else {
+                continue;
+            };
+            for camera in cameras {
+                held.insert(
+                    camera,
+                    crate::cameras::Holder {
+                        uid,
+                        name: name.clone(),
+                    },
+                );
+            }
+        }
+        held
     }
 
     /// One entry of addon.list.
@@ -940,6 +1019,7 @@ impl<S: System> Store<S> {
                 "name": k, "kind": c["kind"], "value": c.get("value"), "met": c["met"], "holder": c.get("holder")})).collect::<Vec<_>>(),
             "content": m.manifest.content.iter().map(|c| json!({"kind": c.kind, "path": self.dir(name).join("current").join(&c.path), "title": c.title})).collect::<Vec<_>>(),
             "account": self.account(name),
+            "cameras": self.cameras(name),
             "size_bytes": dir_bytes(&self.dir(name).join(&version)),
             "state_bytes": dir_bytes(&self.state_dir(name)),
             "warnings": m.warnings,

@@ -77,7 +77,7 @@ impl System for Fake {
         vec!["cam0".into(), "cam1".into()]
     }
     fn account_ids(&self, _: &str, _: &str) -> Option<(u32, u32)> {
-        None
+        Some((960, 960))
     }
     fn chown(&self, _: &Path, _: u32, _: u32) -> Result<(), String> {
         Ok(())
@@ -163,6 +163,39 @@ fn install_runs_with_claims_config_and_units() {
         .unwrap();
     assert_eq!(desc["page_kind"], "described");
     assert!(desc["calls"].as_array().unwrap().len() >= 8);
+    let _ = fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_camera_is_held_for_the_add_on_it_is_given_to() {
+    let d = scratch("store-cameras");
+    let s = store(&d, Fake::default());
+    install(&s, &sample(&d, "0.1.0")).unwrap();
+    let give = |cameras: &[&str]| {
+        s.call(
+            "addon.cameras.set",
+            &json!({"name": "robot-keys", "cameras": cameras}),
+        )
+    };
+    assert!(s.held_cameras().is_empty());
+    give(&["lemnos:cam0-sensor"]).unwrap();
+    let held = s.held_cameras();
+    assert_eq!(held["lemnos:cam0-sensor"].uid, 960);
+    assert_eq!(held["lemnos:cam0-sensor"].name, "robot-keys");
+    let item = &s.call("addon.list", &json!({})).unwrap()[0];
+    assert_eq!(item["cameras"], json!(["lemnos:cam0-sensor"]));
+    // A name that would be more than one word to Styx is refused, and changes nothing.
+    assert!(give(&["cam0 0 root"]).is_err());
+    assert_eq!(s.held_cameras().len(), 1);
+    // A stopped add-on holds none; started again, it has its own back.
+    s.call("addon.disable", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert!(s.held_cameras().is_empty());
+    s.call("addon.enable", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert_eq!(s.held_cameras().len(), 1);
+    give(&[]).unwrap();
+    assert!(s.held_cameras().is_empty());
     let _ = fs::remove_dir_all(&d);
 }
 

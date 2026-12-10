@@ -8,7 +8,7 @@ description = "Styx native Daedalus source plugin (libstyx_daedalus_source.so, g
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "6500ddf2d1b1719bc7c961526e6e36ce2cddf9b0"  # Styx dev: a camera silent for 3 s is recorded and opened again; V4L2 bounds; eight V4L2 buffers (2026-12-10); before: 6e0719c5
+ref = "ebbed69529814f3ae4470f8010e77b45be58985e"  # Styx dev: a reader learns its service was killed and reconnects; camera claims and control_users; raw-only and held states; an ISP that does not open is tried again (2026-12-10); before: 6500ddf2
 
 [sources.toolchain]
 rust = "1.100.1"

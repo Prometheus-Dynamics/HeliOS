@@ -555,6 +555,7 @@ those marked change are changes under its policy.
 | `addon.settings.get` | `name` | `addon_settings` | section 6 |
 | `addon.settings.set` (change) | `name`, `values: json` | `addon_settings` | section 6 |
 | `addon.claims.get` | `name: ?string` | `addon_claims` | every claim: add-on, name, kind, prefer, exact, needed, assigned value or unmet, holder |
+| `addon.cameras.set` (change) | `name`, `cameras: [string]` | `{name, cameras}` | the cameras the add-on holds, all of them: while it is enabled only it may change their mode and controls, and everyone still reads their frames. Given to one add-on, a camera leaves the one that had it; `[]` gives them back (Atlas's Take). Kept across a restart. An add-on that reads camera sockets (`styx-ipc`) only reads until a camera is given to it |
 | `addon.claims.set` (change) | `name`, `claim`, `value: ?json`, `take: bool = false` | `addon_claims` | the user's choice: a new value, or `take` an exact value from its holder (the holder's claim becomes unmet) |
 | `addon.nt4.set` (change) | `name`, `publish: [string]`, `accept: [string]`, `on_period: {field: reason}` | `{state, reason?}` | section 10.2 |
 

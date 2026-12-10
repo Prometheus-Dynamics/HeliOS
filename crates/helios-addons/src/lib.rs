@@ -6,6 +6,8 @@
 //! - `helios-addond`, the root helper that serves [`store`] to helios-api over a local socket.
 
 pub mod b64;
+#[cfg(unix)]
+pub mod cameras;
 pub mod icon;
 pub mod manifest;
 pub mod package;

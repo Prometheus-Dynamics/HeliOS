@@ -14,8 +14,10 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
+use helios_addons::cameras::Keeper;
 use helios_addons::package;
 use helios_addons::store::{BoardFacts, Store, System, UnitSpec};
 use serde_json::{Value, json};
@@ -23,6 +25,9 @@ use serde_json::{Value, json};
 const UNIT_DIR: &str = "/run/systemd/system";
 const MDNS_DIR: &str = "/run/orion/mdns.d";
 const CAMERA_DIR: &str = "/run/styx/cameras";
+const STYX_CONTROL: &str = "/run/styx/control.sock";
+/// How often the cameras held for add-ons are looked at: Styx drops a claim when it restarts.
+const CAMERA_LOOK: Duration = Duration::from_secs(2);
 
 /// The real system. `live` is the board's live `addon-*` Orion resources, as helios-api sends them with each
 /// install (only helios-api talks to Orion).
@@ -249,7 +254,30 @@ fn arg(args: &[String], flag: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_owned())
 }
 
-fn serve(conn: UnixStream, store: &Mutex<Store<Real>>) {
+/// Holds the cameras the add-ons are to hold: looked at after each `call`, and while there are any.
+fn hold_cameras(store: &Mutex<Store<Real>>, calls: &mpsc::Receiver<()>) {
+    let mut keeper = Keeper::new(STYX_CONTROL);
+    loop {
+        let held = store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .held_cameras();
+        keeper.step(&held);
+        let next = if held.is_empty() {
+            calls
+                .recv()
+                .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
+        } else {
+            calls.recv_timeout(CAMERA_LOOK)
+        };
+        if next == Err(mpsc::RecvTimeoutError::Disconnected) {
+            return;
+        }
+        while calls.try_recv().is_ok() {}
+    }
+}
+
+fn serve(conn: UnixStream, store: &Mutex<Store<Real>>, calls: &mpsc::Sender<()>) {
     let Ok(read) = conn.try_clone() else { return };
     let mut w = conn;
     for line in BufReader::new(read).lines() {
@@ -279,6 +307,7 @@ fn serve(conn: UnixStream, store: &Mutex<Store<Real>>) {
             }
             Err(e) => json!({"error": format!("not a request: {e}")}),
         };
+        let _ = calls.send(());
         if writeln!(w, "{answer}").is_err() {
             return;
         }
@@ -333,9 +362,12 @@ fn main() {
     }
     eprintln!("helios-addond: serving {}", socket.display());
     let store = Arc::new(Mutex::new(store));
+    let (called, calls) = mpsc::channel();
+    let s = Arc::clone(&store);
+    std::thread::spawn(move || hold_cameras(&s, &calls));
     for conn in listener.incoming().flatten() {
-        let s = Arc::clone(&store);
-        std::thread::spawn(move || serve(conn, &s));
+        let (s, called) = (Arc::clone(&store), called.clone());
+        std::thread::spawn(move || serve(conn, &s, &called));
     }
 }
 

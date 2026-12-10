@@ -26,6 +26,7 @@ pub fn changes(name: &str) -> bool {
             | "addon.rollback"
             | "addon.settings.set"
             | "addon.claims.set"
+            | "addon.cameras.set"
             | "addon.nt4.set"
     )
 }

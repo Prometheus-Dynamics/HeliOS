@@ -1776,6 +1776,24 @@ pub const CALLS: &[Call] = &[
         ok: "json",
     },
     Call {
+        name: "addon.cameras.set",
+        module: Module::Addons,
+        summary: "The cameras an add-on holds, all of them (`cameras`: ids as Styx's list gives them): while it is enabled, only it may change their mode and controls, and everyone still reads their frames. One that another add-on held moves to this one; an empty list gives them back",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "cameras",
+                ty: "[string]",
+                default: None,
+            },
+        ],
+        ok: "json",
+    },
+    Call {
         name: "addon.nt4.set",
         module: Module::Addons,
         summary: "An add-on's NetworkTables rules (`publish`, `accept`, as nt4.publish and nt4.accept write them), each under a table it holds by claim; a publish rule not marked `*` (sent as it changes) waits for the gateway's period, so `on_period` names its `topic:field` with the reason",

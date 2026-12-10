@@ -4,6 +4,9 @@
 socket_dir = "/run/styx"
 socket_group = "styx"
 socket_mode = "660"
+# Who may change cameras, besides root: helios-api, and the Orion bridge (which runs as styx). Everyone in the group
+# reads. An add-on changes the cameras helios-addond claims for it (docs/addons.md), and no others.
+control_users = ["helios", "styx"]
 lemnos_socket = "/run/lemnos/lemnosd.sock"
 backends = ["native", "v4l2"]
 scan_ms = 2000
