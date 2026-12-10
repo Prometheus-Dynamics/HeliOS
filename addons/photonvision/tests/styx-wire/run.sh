@@ -110,6 +110,12 @@ sockets=$(mktemp -d "${TMPDIR:-/tmp}/styx-wire.XXXXXX")
 [ $((${#sockets} + 60)) -le 107 ] || fail "socket directory $sockets is too long for a camera socket's path"
 pid=""
 trap '[ -n "$pid" ] && kill "$pid" 2>/dev/null; rm -rf "$sockets"' EXIT
+if [ -n "$device" ]; then
+    # One streamer at a time: the lock Styx's own V4L2 tests take. Not handed to the service, so a
+    # stray one could not keep it.
+    exec 9>> "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/styx-v4l2-devices.lock"
+    flock 9
+fi
 for svc in "$adapter" "$image"; do
     run="$out/${name[$svc]}-service"
     mkdir -p "$run" "$sockets/${name[$svc]}"
@@ -128,7 +134,7 @@ for svc in "$adapter" "$image"; do
         echo 'replay_repeat = true'
         echo 'fps_milli = 10000'
     } > "$run/service.toml"
-    "$target/$svc/bin/styx-service" "$run/service.toml" > "$run/service.log" 2>&1 &
+    "$target/$svc/bin/styx-service" "$run/service.toml" > "$run/service.log" 2>&1 9>&- &
     pid=$!
     for _ in $(seq 50); do
         [ -S "$run/sockets/control.sock" ] && break

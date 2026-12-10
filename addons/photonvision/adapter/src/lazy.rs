@@ -27,8 +27,11 @@ use styx_simd::YuvMatrix;
 use crate::color::{self, COLOR_BGR2GRAY};
 use crate::mat::{Mat, Storage, channels_of, make_type, CV_8U};
 
-/// Camera frames the adapter holds at once, per camera: the newest grab's and the one before.
-pub const HOLD: usize = 2;
+/// Camera frames the adapter holds at once, per camera: the last grab's, until the next grab. Styx
+/// cuts off a reader that keeps more than its ring can spare (one, of a V4L2 camera's four buffers),
+/// and the reader then loses frames reconnecting. (A later Styx says how many:
+/// `Reader::hold_room`; the adapter's pin does not have it yet.)
+pub const HOLD: usize = 1;
 
 /// Frames whose planes were copied out of their lease (detached), since start.
 pub static COPIES: AtomicU64 = AtomicU64::new(0);
@@ -175,6 +178,16 @@ impl Held {
 pub struct Holds(Mutex<Vec<Arc<Held>>>);
 
 impl Holds {
+    /// Before a grab into the RawFrame buffer at `data`: the last grab's frame goes first, so the
+    /// adapter never has both. The buffer's own recipe is dropped, and the frame is given back, or
+    /// detached (copied) when some other Mat still needs it.
+    pub fn before_grab(&self, data: *mut u8) {
+        if let Some(buffer) = frame_storage_at(data) {
+            buffer.discard();
+        }
+        self.release();
+    }
+
     /// A newly grabbed frame. Frames beyond [`HOLD`] go: given back when no Mat uses them,
     /// detached (copied) when one still does.
     pub fn push(&self, frame: Arc<Held>) {

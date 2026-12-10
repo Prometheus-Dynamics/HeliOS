@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use styx_control_client::{ControlClient, Options};
 use styx_format::{FourCc, MediaFormat};
 use styx_service::control::{CameraLine, ControlLine, DeviceLine, Shown};
-use styx_socket::{ReadError, Reader};
+use styx_socket::{ReadError, Reader, StreamEnd};
 
 use crate::lazy::{Base, Held, Holds, Layout, Recipe, SocketFrame};
 
@@ -199,6 +199,7 @@ impl Camera {
     pub fn grab(&self, frame: &mut WpiRawFrame, timeout: Duration, last_time: i64, offset_us: i64) -> i64 {
         let deadline = Instant::now() + timeout;
         let mut live = self.live.lock().unwrap();
+        self.holds.before_grab(frame.data);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if live.is_none() && !self.connect(&mut live) {
@@ -220,7 +221,9 @@ impl Camera {
                     continue;
                 }
                 Err(ReadError::Ended(end)) => {
-                    log(LOG_INFO, &format!("{}: {} ended ({end:?}); reading again", self.name, l.socket.display()));
+                    // A cut-off is this adapter's fault (it kept a frame Styx needed), and costs frames.
+                    let level = if end == StreamEnd::ConsumerFault { LOG_WARNING } else { LOG_INFO };
+                    log(level, &format!("{}: {} ended ({end:?}); reading again", self.name, l.socket.display()));
                     self.holds.release();
                     *live = None;
                     self.info.lock().unwrap().last_try = None;

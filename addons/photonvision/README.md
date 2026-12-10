@@ -114,17 +114,18 @@ sends no events (PhotonVision listens to none).
 A grab does not convert the frame: the RawFrame's buffer gets a recipe (`adapter/src/lazy.rs`),
 the camera frame held in its Styx lease, and so does every Mat over it (`wrapRawFrame`,
 `Mat(ByteBuffer)` over the buffer) and every `copyTo` of it. `cvtColor`, `resize` and the drawing
-calls (`line`, `rectangle`, `circle`, `putText`, `drawContours`) are recorded on their result the same way. A
-recipe runs the first time its pixels are read or written through the adapter, or handed by
+calls (`line`, `rectangle`, `circle`, `putText`, `drawContours`) are recorded on their result the
+same way. A recipe runs the first time its pixels are read or written through the adapter, or handed by
 address to a native that reads them (`AprilTagDetector.detect`, and `CvSource.putFrame` only when
 a stream client watches); `Mat.dataAddr()` itself makes nothing. A write runs first any recipe
 that reads the pixels it overwrites; replacing every pixel drops the storage's own recipe unrun.
 So a frame nobody streams costs no BGR and no drawing.
 
-Frames are held, not copied: the camera holds at most two (the newest grab's and the one before);
-a frame older than that still used by some Mat is copied out of its lease then, and only then,
-so a Mat kept across frames never holds the camera's ring (Styx cuts a reader holding more than
-four buffers).
+Frames are held, not copied: the camera holds at most one, the last grab's, and lets it go before it
+takes the next. If some Mat still needs it then, it is copied out of its lease, and only then, so a
+Mat kept across frames never holds the camera's ring. Styx cuts off a reader that keeps more than the
+ring can spare, and reconnecting loses frames: holding two ran vivid at 44 fps
+of 60, holding one at 60. A cut-off is logged as a warning.
 
 Drawing is recorded but not yet rasterised: that is Eidos's (eidos-draw does not yet draw into a
 borrowed image). Until it is, a watched stream shows the frame without its overlays (logged once);
@@ -172,8 +173,25 @@ thread; cv2 with `setNumThreads`). Board numbers replace these when they are tak
 
 These are each kernel's cost when it runs. Since frames are made when read, the per-frame
 AprilTag path runs none of them (grey is the frame's luma; BGR, resizes and drawing are made only
-for a watched stream). The per-frame path against stock (no stream client, one client, a client
-at a reduced stream size) is measured next, on vivid through each side's own camera path.
+for a watched stream).
+
+The whole per-frame path, each side through its own camera path (stock's cscore, the adapter's
+Styx at `4af41472`) on vivid, 1280×720 YUYV at 60 fps, the same AprilTag pipeline (36h11, decimate
+1, 4 threads). CPU is the time of all threads, the Styx service's included, per processed frame.
+Medians of three alternating rounds on a loaded PC (load average 60 to 165 on 32 threads); a bare
+V4L2 reader got 60 fps in every round.
+
+| case | adapter, fps | stock, fps | adapter, CPU a frame | stock, CPU a frame |
+|---|---:|---:|---:|---:|
+| no stream client | 61 | 30 (26-44) | 9.9 ms | 58.0 ms |
+| one client, full size | 61 | 32 (30-43) | 20.1 ms | 63.3 ms |
+| one client, quarter size | 60 | 30 (27-32) | 10.6 ms | 50.8 ms |
+
+What these leave out: vivid's picture has no tags; stock draws its overlays, the adapter does not
+yet; stock's rate depends on how loaded the PC is; and it is not the board.
+
+Holding the camera's frame (and so reading its luma from the lease) against copying it at the grab
+costs nothing: 60-61 fps both ways at 1280×720, 121-123 at 320×180 and 120 fps.
 
 ## The checks
 
@@ -217,7 +235,7 @@ In the lane (`check.sh`), failing the build otherwise:
   makes no BGR (exact on a grey ramp, every matrix and range; the colour-bar difference pinned);
   a drawn Mat is drawn for every reader (read, written, fed to `cvtColor`, `resize` or `copyTo`,
   handed on by address); a write runs the recipes that read the old pixels; PhotonVision's steady
-  pipeline copies no frame and holds at most two; a Mat kept across twenty frames holds none.
+  pipeline copies no frame and holds at most one; a Mat kept across twenty frames holds none.
 - The colour truths (`adapter/src/truth_tests/colour.rs`): each truth frame as a saturated colour
   scene (black-and-white tags) and under saturated green light, encoded as BT.709 limited NV12 and
   YUYV, through the camera path's grey (the luma) to the truth's tolerances, printed beside cv2's

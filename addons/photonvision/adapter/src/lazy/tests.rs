@@ -273,19 +273,26 @@ fn replacing_every_pixel_drops_the_recipe_unrun() {
 fn the_steady_pipeline_copies_nothing() {
     let counts = Counts::default();
     let holds = Holds::default();
-    let storage_mat = Mat::new(24, 32, make_type(CV_8U, 3)).unwrap();
-    let storage = storage_mat.data.clone().unwrap();
+    // The RawFrame's buffer, and the Mat PhotonVision makes over it.
+    let backing = Mat::new(24, 32, make_type(CV_8U, 3)).unwrap();
+    let data = backing.raw_ptr();
+    let buffer = frame_storage(data, backing.data.as_ref().unwrap().len());
+    let mut frame_mat = backing.clone();
+    frame_mat.data = Some(buffer.clone());
     for k in 0..30 {
+        holds.before_grab(data);
+        assert_eq!(counts.alive.load(Ordering::SeqCst), 0, "frame {k}: the last frame is still held at the next grab");
         let held = nv12(32, 24, 100 + k, &counts);
-        storage.set_recipe(Recipe { base: Base::Camera { frame: held.clone(), grey: false }, ops: Vec::new(), out: Layout::of(&storage_mat) });
+        buffer.set_recipe(Recipe { base: Base::Camera { frame: held.clone(), grey: false }, ops: Vec::new(), out: Layout::of(&frame_mat) });
         holds.push(held);
         assert!(counts.alive.load(Ordering::SeqCst) <= HOLD, "more than HOLD frames held");
         let mut input = Mat::default();
-        copy_to(&storage_mat, &mut input).unwrap();
+        copy_to(&frame_mat, &mut input).unwrap();
         let mut grey = Mat::default();
         defer(&input, &mut grey, Op::Cvt(COLOR_BGR2GRAY), 24, 32, make_type(CV_8U, 1)).unwrap();
         let _ = pixels(&grey);
     }
+    FRAMES.lock().unwrap().remove(&(data as usize));
     // One read a frame, by the grey: none by a copy.
     assert_eq!(counts.reads.load(Ordering::SeqCst), 30, "a frame's planes were read more than once (copied)");
 }
