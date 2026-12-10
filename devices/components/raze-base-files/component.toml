@@ -89,6 +89,11 @@ from = { file = "files/50-lemnosd-diagnostics.conf" }
 to = "/etc/systemd/system/lemnosd.service.d/50-diagnostics.conf"
 mode = "0644"
 
+[[install]]
+from = { file = "files/50-lemnosd-diagnostics.tmpfiles" }
+to = "/usr/lib/tmpfiles.d/50-lemnosd-diagnostics.conf"
+mode = "0644"
+
 # The health marks the slot trial reads (files/40-health-mark.conf says why): one drop-in, on both Orion units.
 [[install]]
 from = { file = "files/40-health-mark.conf" }

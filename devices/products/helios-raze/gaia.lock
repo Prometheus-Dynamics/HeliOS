@@ -123,7 +123,7 @@ digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f9323
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:fcd3e9486220d5fecd4baec02ea9922273e03a72a35596850f900fa836216e25"
+digest = "sha256:64a4c0447e5aae7e5613a0c28e30e520a38855ba8678c1a9d667268b256fa03e"
 
 [source."helios-addond.root"]
 kind = "image"
