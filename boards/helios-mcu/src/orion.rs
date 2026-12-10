@@ -22,6 +22,7 @@ use orion_device_core::{DeviceConfig, Event, INTERFACE_REVISION, SendError, Stre
 use orion_device_topics::{Field, FieldType, Heard as TopicHeard, PublishError, TopicSpec, Topics};
 
 use crate::api::{self, Call, Module};
+use crate::imu::{self, ImuCal, ImuFacts, ImuStream, Sensor};
 use crate::json;
 use crate::log::{self, LogLine, Page, PageAsk};
 use crate::slots::{self, Install, SlotStore, Step, Trial};
@@ -43,7 +44,8 @@ const MAX_ACTIONS: usize = 48;
 const TOPIC_BOARD_FAST: usize = 0;
 const TOPIC_BOARD: usize = 1;
 const TOPIC_SETTINGS: usize = 2;
-const TOPIC_COUNT: usize = 3;
+const TOPIC_IMU: usize = 3;
+const TOPIC_COUNT: usize = 4;
 static TOPIC_FIELDS: [Field; 1] = [Field::new("json", FieldType::Text, "")];
 /// The modules whose calls this core answers.
 #[cfg(feature = "vision")]
@@ -53,9 +55,10 @@ const ANSWERED: &[Module] = &[
     Module::Slots,
     Module::Camera,
     Module::Vision,
+    Module::Imu,
 ];
 #[cfg(not(feature = "vision"))]
-const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots];
+const ANSWERED: &[Module] = &[Module::Core, Module::Board, Module::Slots, Module::Imu];
 /// The journal's one unit.
 const UNIT: &str = "helios-mcu";
 /// The longest a restart (or the bench build's panic) waits, once its answer is written, for the port to say the
@@ -469,6 +472,16 @@ pub struct Calls {
     slots_json: Option<String>,
     /// A call asked for the board to restart once its answer is out (an install done, a rollback).
     restart_after: bool,
+    /// The link's clock at the last service, ms: the IMU stream's lease runs on it.
+    now_ms: u32,
+    /// The board's IMU ([`crate::Board::IMU`]) and the rate the loop reads it at.
+    imu_facts: Option<ImuFacts>,
+    imu_nominal_hz: f32,
+    /// The calibration the IMU applies, and a change the loop has yet to take.
+    imu_cal: ImuCal,
+    imu_cal_changed: bool,
+    /// The IMU's sample stream: its lease and its batches.
+    pub(crate) imu: ImuStream,
 }
 
 impl Calls {
@@ -499,7 +512,91 @@ impl Calls {
             install: None,
             slots_json: None,
             restart_after: false,
+            now_ms: 0,
+            imu_facts: None,
+            imu_nominal_hz: 0.0,
+            imu_cal: ImuCal::default(),
+            imu_cal_changed: false,
+            imu: ImuStream::default(),
         }
+    }
+
+    /// The board's IMU and the rate its loop reads it at, for the `imu` module.
+    pub fn set_imu(&mut self, facts: Option<ImuFacts>, nominal_hz: f32) {
+        self.imu_facts = facts;
+        self.imu_nominal_hz = nominal_hz;
+    }
+
+    /// Whether the IMU's stream runs now (a lease that ran out stops it).
+    #[inline]
+    pub fn imu_streaming(&mut self) -> bool {
+        self.imu.on(self.now_ms)
+    }
+
+    /// A sample the loop read at `t_ns` (as the sensor gave it), for the stream, through the calibration the loop
+    /// applies.
+    pub fn imu_push(&mut self, t_ns: u64, accel_mg: [i32; 3], gyro_mdps: [i32; 3], cal: &ImuCal) {
+        if let Some(facts) = &self.imu_facts {
+            self.imu.push(facts, t_ns, accel_mg, gyro_mdps, cal);
+        }
+    }
+
+    /// The calibration the IMU is to apply, once after each change (a set, a clear, the kept one at start). The
+    /// stream's open batches are closed first, so none spans the change.
+    pub fn take_imu_cal(&mut self) -> Option<ImuCal> {
+        if !core::mem::take(&mut self.imu_cal_changed) {
+            return None;
+        }
+        self.imu.close_all();
+        Some(self.imu_cal)
+    }
+
+    /// `imu.calibration.get`'s answer.
+    fn imu_calibration_json(&self) -> String {
+        let mut out = String::from("{\"sensors\":{");
+        for (i, sensor) in imu::SENSORS.into_iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            let present = self.imu_facts.is_some_and(|f| f.has(sensor));
+            let _ = write!(out, "\"{}\":{{\"present\":{present},\"part\":", imu::name(sensor));
+            match self.imu_facts.filter(|_| present) {
+                Some(f) => json::push_str(&mut out, f.part),
+                None => out.push_str("null"),
+            }
+            let _ = write!(
+                out,
+                ",\"cal_id\":{},\"keys\":{}}}",
+                self.imu_cal.id(sensor),
+                self.imu_cal.keys_json(sensor)
+            );
+        }
+        // An MCU fuses its accelerometer and gyroscope; it keeps the calibration with its settings, in no file.
+        let mode = if self.imu_facts.is_some() { "\"6axis\"" } else { "null" };
+        let _ = write!(out, "}},\"mode\":{mode},\"file\":null,\"health\":null}}");
+        out
+    }
+
+    /// `imu.calibration.set` (`correction` Some) and `.clear` (None) of the sensor `name` names.
+    fn imu_calibration_change(
+        &mut self,
+        call: &str,
+        sensor: &str,
+        correction: impl FnOnce(Sensor) -> Result<Option<imu::Correction>, String>,
+    ) -> Result<String, String> {
+        let Some(s) = imu::sensor_named(sensor) else {
+            return Err(format!("{call}: `sensor` is accel, gyro or mag, not `{sensor}`"));
+        };
+        if !self.imu_facts.is_some_and(|f| f.has(s)) {
+            return Err(format!("{call}: this board has no {sensor} sensor"));
+        }
+        let c = correction(s).map_err(|e| format!("{call}: {e}"))?;
+        if self.imu_cal.get(s) != c.as_ref() {
+            self.imu_cal.set(s, c);
+            self.imu_cal_changed = true;
+            self.settings_to_store = true;
+        }
+        Ok(self.imu_calibration_json())
     }
 
     /// Keeps the board's firmware slots in `store` (`crate::slots`).
@@ -776,12 +873,27 @@ impl Calls {
         settings.apply(stored)?;
         self.settings = settings;
         self.settings_dirty = true;
+        let (cal, refused) = ImuCal::from_settings(stored);
+        if let Some(why) = refused {
+            crate::log!("WARNING: the kept IMU calibration was refused, that sensor reads uncalibrated: {why}");
+        }
+        if cal != ImuCal::default() {
+            self.imu_cal = cal;
+            self.imu_cal_changed = true;
+        }
         Ok(())
     }
 
     /// A user's choices, once after each change: what the board keeps.
     pub fn take_settings_to_store(&mut self) -> Option<String> {
-        core::mem::take(&mut self.settings_to_store).then(|| self.settings.chosen_json())
+        core::mem::take(&mut self.settings_to_store).then(|| {
+            // The choices, and the IMU's calibration under its settings' own names.
+            let mut kept = self.settings.chosen_json();
+            kept.pop();
+            self.imu_cal.push_settings(&mut kept);
+            kept.push('}');
+            kept
+        })
     }
 
     /// The last `board_fast` data the loop gave.
@@ -1081,6 +1193,58 @@ impl Calls {
             "board.slots.pin" | "board.slots.unpin" | "board.slots.keep" => Err(format!(
                 "{name}: an MCU board has two slots, a and b, and an install writes the one not running, so none is pinned or removed to make room"
             )),
+            "imu.stream.start" => {
+                let Some(facts) = self.imu_facts else {
+                    return Err(format!("{name}: this board has no IMU"));
+                };
+                let lease = self.imu.start(self.now_ms, u64_arg("lease_ms", 3000));
+                let hz = self.imu.hz(self.imu_nominal_hz);
+                let mut out = format!("{{\"lease_ms\":{lease},\"sensors\":{{");
+                for (i, sensor) in imu::SENSORS.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(out, "\"{}\":", imu::name(sensor));
+                    if facts.has(sensor) {
+                        let _ = write!(
+                            out,
+                            "{{\"hz\":{hz},\"unit\":\"{}\",\"cal_id\":{}}}",
+                            imu::unit(sensor),
+                            self.imu_cal.id(sensor)
+                        );
+                    } else {
+                        out.push_str("null");
+                    }
+                }
+                out.push_str("}}");
+                Ok(out)
+            }
+            "imu.stream.stop" => {
+                self.imu.stop();
+                Ok("null".to_string())
+            }
+            "imu.calibration.get" => Ok(self.imu_calibration_json()),
+            "imu.calibration.set" => {
+                let settings = json::member(args, "settings").unwrap_or("null").trim();
+                if !settings.starts_with('{') {
+                    return Err(format!(
+                        "{name}: `settings` is an object of the sensor's twelve <sensor>_cal_* values"
+                    ));
+                }
+                self.imu_calibration_change(name, &text_arg("sensor", ""), |s| {
+                    match imu::correction_of(s, settings)? {
+                        Some(c) => Ok(Some(c)),
+                        None => Err(format!(
+                            "`settings` holds none of {}'s keys ({}_cal_offset_x ..); imu.calibration.clear removes a calibration",
+                            imu::name(s),
+                            imu::name(s)
+                        )),
+                    }
+                })
+            }
+            "imu.calibration.clear" => {
+                self.imu_calibration_change(name, &text_arg("sensor", ""), |_| Ok(None))
+            }
             #[cfg(feature = "bench-panic")]
             "support.panic" => Ok("null".to_string()),
             _ => Err(format!("{name} is not on this board")),
@@ -1575,6 +1739,7 @@ impl OrionLink {
             topic("board_fast", 2048),
             topic("board", 1024),
             topic("settings", 512),
+            topic("imu", 2560),
         ]));
         crate::log!(
             "[orion] device {name}: {} actions, {TOPIC_COUNT} topics",
@@ -1633,7 +1798,7 @@ impl OrionLink {
             );
             return;
         };
-        let mut buf = [0u8; crate::SETTINGS_STORED_MAX];
+        let mut buf = alloc::vec![0u8; crate::SETTINGS_STORED_MAX];
         let n = store.load(&mut buf);
         if n > 0 {
             let taken = core::str::from_utf8(&buf[..n])
@@ -1698,6 +1863,7 @@ impl OrionLink {
         // A slot on trial runs its loop: its watchdog is fed.
         #[cfg(feature = "esp-flash")]
         crate::esp::feed_trial_watchdog();
+        self.calls.now_ms = now_ms;
         self.health.pass(now_ms, port);
         let mut runs: Vec<(usize, u64, Vec<u8>)> = Vec::new();
         let mut rx = [0u8; 256];
@@ -1897,6 +2063,21 @@ impl OrionLink {
                 None => false,
             };
         }
+        // The IMU's batches, oldest first, while the link takes them; with the topic not open nobody reads them.
+        while !ending && let Some(batch) = self.calls.imu.front() {
+            match self.topics.publish(&mut self.device.link, TOPIC_IMU, 0, time_ns, batch.as_bytes()) {
+                Ok(_) => {
+                    self.calls.imu.pop();
+                    self.flush(port);
+                }
+                Err(PublishError::Link(SendError::Busy | SendError::NotConnected)) => break,
+                Err(PublishError::NotOpen) => self.calls.imu.pop(),
+                Err(error) => {
+                    crate::log!("[orion] an IMU batch not published: {error:?}");
+                    self.calls.imu.pop();
+                }
+            }
+        }
 
         // The restart waits until its answer has left the board, and so does the bench build's panic, but no longer
         // than ENDING_WAIT_MS.
@@ -1982,6 +2163,101 @@ mod tests {
         modules: &[Module::Core, Module::Board],
         can_restart: true,
     };
+
+    const QMI: ImuFacts = ImuFacts {
+        part: "QMI8658",
+        accel: true,
+        gyro: true,
+        mag: false,
+    };
+
+    fn imu_calls() -> Calls {
+        let mut calls = Calls::new(Identity {
+            modules: &[Module::Core, Module::Board, Module::Imu],
+            ..ID
+        });
+        calls.set_imu(Some(QMI), 100.0);
+        calls
+    }
+
+    /// An accelerometer calibration: 0.1 m/s² off z, the matrix 1.01 on x.
+    const ACCEL_SET: &str = r#"{"sensor":"accel","settings":{"accel_cal_offset_x":0,"accel_cal_offset_y":0,"accel_cal_offset_z":0.1,"accel_cal_matrix_xx":1.01,"accel_cal_matrix_xy":0,"accel_cal_matrix_xz":0,"accel_cal_matrix_yx":0,"accel_cal_matrix_yy":1,"accel_cal_matrix_yz":0,"accel_cal_matrix_zx":0,"accel_cal_matrix_zy":0,"accel_cal_matrix_zz":1}}"#;
+
+    #[test]
+    fn imu_calibration_is_got_set_kept_across_a_restart_and_cleared() {
+        let mut calls = imu_calls();
+        let got = calls.answer("imu.calibration.get", "").unwrap();
+        assert!(
+            got.starts_with(r#"{"sensors":{"accel":{"present":true,"part":"QMI8658","cal_id":0,"keys":{}},"gyro":{"present":true"#),
+            "{got}"
+        );
+        assert!(got.contains(r#""mag":{"present":false,"part":null,"cal_id":0,"keys":{}}"#), "{got}");
+        assert!(got.ends_with(r#""mode":"6axis","file":null,"health":null}"#), "{got}");
+        assert_eq!(calls.take_imu_cal(), None, "nothing changed");
+
+        let set = calls.answer("imu.calibration.set", ACCEL_SET).unwrap();
+        let cal = calls.take_imu_cal().expect("the loop takes the change");
+        let id = cal.id(Sensor::Accel);
+        assert_ne!(id, 0);
+        assert!(set.contains(&format!(r#""accel":{{"present":true,"part":"QMI8658","cal_id":{id},"keys":{{"accel_cal_offset_x":0,"#)), "{set}");
+        assert!(set.contains(r#""accel_cal_offset_z":0.1,"accel_cal_matrix_xx":1.01,"#), "{set}");
+
+        // Kept with the settings, under its own names, and taken again at the next start.
+        let kept = calls.take_settings_to_store().expect("a change is kept");
+        assert!(kept.starts_with(r#"{"accel_cal_offset_x":0,"#), "{kept}");
+        let mut back = imu_calls();
+        back.restore_settings(&kept).unwrap();
+        assert_eq!(back.take_imu_cal(), Some(cal));
+        assert_eq!(back.answer("imu.calibration.get", "").unwrap(), set);
+
+        let cleared = calls.answer("imu.calibration.clear", r#"{"sensor":"accel"}"#).unwrap();
+        assert_eq!(cleared, got, "uncalibrated again");
+        assert_eq!(calls.take_imu_cal(), Some(ImuCal::default()));
+        assert_eq!(calls.take_settings_to_store().as_deref(), Some("{}"));
+    }
+
+    #[test]
+    fn a_refused_imu_calibration_changes_nothing() {
+        let mut calls = imu_calls();
+        let some = r#"{"sensor":"gyro","settings":{"gyro_cal_offset_x":0.01}}"#;
+        let e = calls.answer("imu.calibration.set", some).unwrap_err();
+        assert!(e.contains("gyro_cal_offset_y"), "{e}: the first missing");
+        let flat = ACCEL_SET.replace(r#""accel_cal_matrix_xx":1.01"#, r#""accel_cal_matrix_xx":0.1"#);
+        let e = calls.answer("imu.calibration.set", &flat).unwrap_err();
+        assert!(e.contains("determinant"), "{e}");
+        let e = calls.answer("imu.calibration.set", r#"{"sensor":"mag","settings":{}}"#).unwrap_err();
+        assert!(e.contains("no mag sensor"), "{e}");
+        let e = calls.answer("imu.calibration.set", r#"{"sensor":"accel","settings":{}}"#).unwrap_err();
+        assert!(e.contains("imu.calibration.clear"), "{e}");
+        assert_eq!(calls.take_imu_cal(), None);
+        assert_eq!(calls.take_settings_to_store(), None);
+    }
+
+    #[test]
+    fn the_imu_stream_starts_with_a_lease_and_a_board_without_an_imu_refuses_it() {
+        let mut calls = imu_calls();
+        calls.now_ms = 1000;
+        assert!(!calls.imu_streaming());
+        let started = calls.answer("imu.stream.start", r#"{"lease_ms":2000}"#).unwrap();
+        assert_eq!(
+            started,
+            r#"{"lease_ms":2000,"sensors":{"accel":{"hz":100,"unit":"m/s2","cal_id":0},"gyro":{"hz":100,"unit":"rad/s","cal_id":0},"mag":null}}"#
+        );
+        assert!(calls.imu_streaming());
+        calls.now_ms = 3000;
+        assert!(!calls.imu_streaming(), "the lease ran out");
+        calls.answer("imu.stream.start", "").unwrap();
+        assert!(calls.imu_streaming());
+        calls.answer("imu.stream.stop", "").unwrap();
+        assert!(!calls.imu_streaming());
+
+        let mut none = imu_calls();
+        none.set_imu(None, 100.0);
+        assert!(none.answer("imu.stream.start", "").unwrap_err().contains("no IMU"));
+        let got = none.answer("imu.calibration.get", "").unwrap();
+        assert!(got.contains(r#""accel":{"present":false,"part":null"#), "{got}");
+        assert!(got.contains(r#""mode":null"#), "{got}");
+    }
 
     #[test]
     fn the_name_is_the_board_and_its_chip_id() {

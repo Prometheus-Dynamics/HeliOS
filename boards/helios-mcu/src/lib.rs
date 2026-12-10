@@ -29,6 +29,7 @@ pub mod board;
 #[cfg(feature = "vision")]
 pub mod camera;
 pub mod dashboard;
+pub mod imu;
 pub mod esp;
 pub mod json;
 pub mod log;
@@ -59,12 +60,19 @@ pub const MODULES: &[api::Module] = &[
     api::Module::Slots,
     api::Module::Camera,
     api::Module::Vision,
+    api::Module::Imu,
 ];
 #[cfg(not(feature = "vision"))]
-pub const MODULES: &[api::Module] = &[api::Module::Core, api::Module::Board, api::Module::Slots];
+pub const MODULES: &[api::Module] = &[
+    api::Module::Core,
+    api::Module::Board,
+    api::Module::Slots,
+    api::Module::Imu,
+];
 
-/// The most bytes of settings a board keeps ([`SettingsStore::store`]): a user's choices as JSON.
-pub const SETTINGS_STORED_MAX: usize = 512;
+/// The most bytes of settings a board keeps ([`SettingsStore::store`]): a user's choices as JSON, with its IMU's
+/// calibration (two sensors' twelve `<sensor>_cal_*` values take about 900).
+pub const SETTINGS_STORED_MAX: usize = 1536;
 
 /// The firmware modules this build has on, for the boot log (`screen,vision,camera`; `-` for none).
 pub fn module_names() -> &'static str {

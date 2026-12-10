@@ -26,6 +26,7 @@ use eidos_detectors::aruco::TrackedTagOutput;
 #[cfg(feature = "screen")]
 use crate::board::Screen;
 use crate::board::{Attitude, Board, HeapUse};
+use crate::imu::ImuCal;
 #[cfg(feature = "camera")]
 use crate::camera::Camera;
 #[cfg(feature = "vision")]
@@ -302,6 +303,8 @@ pub struct Core<B: Board, E: Executor> {
     soc_temp_c_x10: i16,
     prev_button: bool,
     attitude: Option<Attitude>,
+    /// The calibration the IMU's readings go through ([`crate::imu`]), as the link last gave it.
+    imu_cal: ImuCal,
     last_imu_us: u64,
     last_rtc_us: u64,
     rtc_hms: Option<(u8, u8, u8)>,
@@ -471,7 +474,10 @@ impl<B: Board, E: Executor> Core<B, E> {
 
         let boot_us = clock.now_us();
         let prev_button = board.button_pressed();
-        let attitude = board.read_attitude(0);
+        link.calls
+            .set_imu(B::IMU, 1_000_000.0 / IMU_PERIOD_US as f32);
+        let imu_cal = link.calls.take_imu_cal().unwrap_or_default();
+        let attitude = board.read_attitude(0, &imu_cal);
         let rtc_hms = board.rtc_hms();
         let mut core = Self {
             board,
@@ -505,6 +511,7 @@ impl<B: Board, E: Executor> Core<B, E> {
             soc_temp_c_x10,
             prev_button,
             attitude,
+            imu_cal,
             last_imu_us: boot_us,
             last_rtc_us: boot_us,
             rtc_hms,
@@ -627,9 +634,20 @@ impl<B: Board, E: Executor> Core<B, E> {
             let dt_us = frame_start_us
                 .saturating_sub(self.last_imu_us)
                 .min(IMU_MAX_DT_US) as u32;
-            if let Some(attitude) = self.board.read_attitude(dt_us) {
+            if let Some(cal) = self.link.calls.take_imu_cal() {
+                self.imu_cal = cal;
+            }
+            if let Some(attitude) = self.board.read_attitude(dt_us, &self.imu_cal) {
                 self.attitude = Some(attitude);
                 self.last_imu_us = frame_start_us;
+                if self.link.calls.imu_streaming() {
+                    self.link.calls.imu_push(
+                        frame_start_us * 1000,
+                        attitude.accel_mg,
+                        attitude.gyro_mdps,
+                        &self.imu_cal,
+                    );
+                }
             }
         }
         if fresh
@@ -1653,7 +1671,7 @@ mod tests {
         fn button_reset(&mut self) {
             self.heading_resets += 1;
         }
-        fn read_attitude(&mut self, dt_us: u32) -> Option<Attitude> {
+        fn read_attitude(&mut self, dt_us: u32, _cal: &crate::imu::ImuCal) -> Option<Attitude> {
             self.imu_reads.push(dt_us);
             self.imu
         }
@@ -1950,6 +1968,7 @@ mod tests {
                 pitch_x10: -32,
                 yaw_x10: 900,
                 temp_c_x10: 312,
+                ..Attitude::default()
             }),
             ..CompactBoard::default()
         };

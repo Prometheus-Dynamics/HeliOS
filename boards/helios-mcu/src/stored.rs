@@ -3,6 +3,8 @@
 //! record standing. A record is a header (magic, sequence number, length, CRC-32 of the bytes) and the bytes; the
 //! valid record with the highest sequence number is the one kept.
 
+use alloc::vec;
+
 use crate::SETTINGS_STORED_MAX;
 
 /// `HSET`, little-endian.
@@ -77,10 +79,7 @@ impl<F: SectorFlash> Stored<F> {
     }
 
     /// The newest valid record: its sector (0 or 1), sequence number and length. Its bytes are left in `buf`.
-    fn newest(
-        &mut self,
-        buf: &mut [u8; HEADER + SETTINGS_STORED_MAX],
-    ) -> Option<(u32, u32, usize)> {
+    fn newest(&mut self, buf: &mut [u8]) -> Option<(u32, u32, usize)> {
         let mut best: Option<(u32, u32, usize)> = None;
         for sector in 0..2 {
             let Some((seq, len)) = self.record(sector, buf) else {
@@ -97,11 +96,7 @@ impl<F: SectorFlash> Stored<F> {
     }
 
     /// The record in `sector`, if it is whole: its sequence number and length, its bytes in `buf`.
-    fn record(
-        &mut self,
-        sector: u32,
-        buf: &mut [u8; HEADER + SETTINGS_STORED_MAX],
-    ) -> Option<(u32, usize)> {
+    fn record(&mut self, sector: u32, buf: &mut [u8]) -> Option<(u32, usize)> {
         let offset = sector * F::SECTOR;
         if !self.flash.read(offset, &mut buf[..HEADER]) {
             return None;
@@ -122,7 +117,8 @@ impl<F: SectorFlash> Stored<F> {
 
     /// The bytes last stored, copied into `out`; their length, 0 when none are kept.
     pub fn load(&mut self, out: &mut [u8]) -> usize {
-        let mut buf = [0u8; HEADER + SETTINGS_STORED_MAX];
+        // On the heap: a record is larger than a small chip's loop can spare of its stack.
+        let mut buf = vec![0u8; HEADER + SETTINGS_STORED_MAX];
         match self.newest(&mut buf) {
             Some((_, _, len)) if len <= out.len() => {
                 out[..len].copy_from_slice(&buf[HEADER..HEADER + len]);
@@ -137,7 +133,7 @@ impl<F: SectorFlash> Stored<F> {
         if bytes.len() > SETTINGS_STORED_MAX {
             return false;
         }
-        let mut buf = [0u8; HEADER + SETTINGS_STORED_MAX];
+        let mut buf = vec![0u8; HEADER + SETTINGS_STORED_MAX];
         let (sector, seq) = match self.newest(&mut buf) {
             Some((sector, seq, _)) => (1 - sector, seq.wrapping_add(1)),
             None => (0, 1),
@@ -152,7 +148,7 @@ impl<F: SectorFlash> Stored<F> {
         if !self.flash.rewrite_sector(sector * F::SECTOR, &buf[..len]) {
             return false;
         }
-        let mut back = [0u8; HEADER + SETTINGS_STORED_MAX];
+        let mut back = vec![0u8; HEADER + SETTINGS_STORED_MAX];
         self.record(sector, &mut back) == Some((seq, bytes.len()))
     }
 }

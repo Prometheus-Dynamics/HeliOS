@@ -32,6 +32,14 @@
 # two ESP32-S3s' .text over their caps: re-measured, each .text cap is the new size plus 10%, rounded up to 4 KiB (the
 # 3.16: 610,037 B, 656K; the 1.47b: 669,545 B, 720K). The other ELF budgets are unchanged.
 #
+# The IMU calibration (the API's `imu` module: lemnos-axis-cal, the stream's batches and the <sensor>_cal_* settings
+# kept with the user's) took the C3's .text over its cap: the keys are written shortest and read back as the same f32,
+# so the id is the same on the board, in Atlas and across a restart, and that brings core's float formatting and
+# parsing (about 13 KB on a chip with no FPU). Re-measured at the change, each the size plus 10% rounded up to 4 KiB:
+# C3 .text 626,244 B, cap 676K, and flash 753,500 B, max_flash_bytes 831,488; C5 (no IMU, but the module answers
+# that) .text 607,756 B, cap 656K, flash 740,032 B, max_flash_bytes 815,104,
+# and its merged image 871,216 B, max_bytes 958,464. The S3s and the P4 stay inside theirs (.text 725,601, 648,249, 667,750 B).
+#
 # The firmware depends on Eidos, a private repository: a real build gives Gaia a clone of it,
 #   scripts/build-product.sh helios-mcu --jobs 6 --git-local https://github.com/Prometheus-Dynamics/Eidos.git=<clone>
 # (or [git.local] in Gaia's user config). The clone must hold the commit boards/Cargo.lock names.
@@ -67,11 +75,11 @@ flash_freq = "80mhz"
 xtal_freq = "48mhz"
 skip_padding = true
 partition_table_file = { source = "esp32-c5-lcd-147.src", path = "partitions-ab.csv" }
-max_bytes = 868352
-max_flash_bytes = 729088
+max_bytes = 958464
+max_flash_bytes = 815104
 ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 360448
-section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=584K,.rodata=112K,.data=4K,.bss=280K,.dram2_uninit=72K"
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=656K,.rodata=112K,.data=4K,.bss=280K,.dram2_uninit=72K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]
@@ -93,10 +101,10 @@ xtal_freq = "40mhz"
 skip_padding = true
 partition_table_file = { source = "esp32-c3-lcd-147.src", path = "partitions-ab.csv" }
 max_bytes = 913408
-max_flash_bytes = 741376
+max_flash_bytes = 831488
 ram_exclude = ".stack,.rtc_fast.persistent"
 max_ram_bytes = 368640
-section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=600K,.rodata=116K,.data=4K,.bss=288K,.dram2_uninit=72K"
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=676K,.rodata=116K,.data=4K,.bss=288K,.dram2_uninit=72K"
 forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
 
 [[images]]

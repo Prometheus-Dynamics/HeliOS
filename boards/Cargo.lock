@@ -1321,6 +1321,7 @@ dependencies = [
  "esp-hal",
  "esp-println",
  "esp-storage",
+ "lemnos-axis-cal",
  "lemnos-contract-display",
  "lemnos-driver-st7789",
  "lemnos-driver-ws2812",

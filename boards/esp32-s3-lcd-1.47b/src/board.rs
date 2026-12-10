@@ -74,6 +74,12 @@ pub struct S3Board<'d> {
 impl<'d> Board for S3Board<'d> {
     const ID: &'static str = "esp32-s3-147b";
     const CHIP: &'static str = "esp32s3";
+    const IMU: Option<helios_mcu::imu::ImuFacts> = Some(helios_mcu::imu::ImuFacts {
+        part: "QMI8658",
+        accel: true,
+        gyro: true,
+        mag: false,
+    });
     const CAPS: BoardCaps = BoardCaps {
         board_name: "ESP32-S3 1.47B",
         chip_label: "240M 2C 8M PS",
@@ -179,14 +185,17 @@ impl<'d> Board for S3Board<'d> {
         self.fusion.set_yaw_deg_x10(0);
     }
 
-    fn read_attitude(&mut self, dt_us: u32) -> Option<Attitude> {
+    fn read_attitude(&mut self, dt_us: u32, cal: &helios_mcu::imu::ImuCal) -> Option<Attitude> {
         let sample = self.imu.as_mut()?.read_fixed().ok()?;
-        let att = self.fusion.update(sample.accel_mg, sample.gyro_mdps, dt_us);
+        let (accel, gyro) = cal.fixed(sample.accel_mg, sample.gyro_mdps);
+        let att = self.fusion.update(accel, gyro, dt_us);
         Some(Attitude {
             roll_x10: att.roll_deg_x10,
             pitch_x10: att.pitch_deg_x10,
             yaw_x10: att.yaw_deg_x10,
             temp_c_x10: sample.temp_c_x10,
+            accel_mg: sample.accel_mg,
+            gyro_mdps: sample.gyro_mdps,
         })
     }
 }

@@ -23,6 +23,10 @@ pub struct Attitude {
     pub pitch_x10: i16,
     pub yaw_x10: i16,
     pub temp_c_x10: i16,
+    /// The sample fused, as the sensor gave it (before the calibration): milli-g and milli-degrees per second.
+    /// The IMU's stream ([`crate::imu`]) takes it.
+    pub accel_mg: [i32; 3],
+    pub gyro_mdps: [i32; 3],
 }
 
 /// One physical peripheral on an MCU board, reported by `board.hardware` and `controller.status`.
@@ -52,6 +56,8 @@ pub trait Board {
     const STATIC_PSRAM_KB: u32 = 0;
     /// Whether [`Board::restart`] restarts the board.
     const CAN_RESTART: bool = false;
+    /// The board's IMU: its part and sensors (the API's `imu` module); `None` without one.
+    const IMU: Option<crate::imu::ImuFacts> = None;
 
     /// The board's microsecond clock. Plain data, copied into the loop.
     type Clock: Clock + Copy;
@@ -99,9 +105,9 @@ pub trait Board {
     }
     /// The button was pressed: the board starts over what it keeps of its own (an IMU's heading).
     fn button_reset(&mut self) {}
-    /// Reads the IMU and fuses the reading, `dt_us` after the last one (0 the first time); the board keeps the
-    /// filter. `None` without an IMU, or when it did not answer.
-    fn read_attitude(&mut self, _dt_us: u32) -> Option<Attitude> {
+    /// Reads the IMU and fuses the reading through `cal` ([`crate::imu::ImuCal::fixed`]), `dt_us` after the last
+    /// one (0 the first time); the board keeps the filter. `None` without an IMU, or when it did not answer.
+    fn read_attitude(&mut self, _dt_us: u32, _cal: &crate::imu::ImuCal) -> Option<Attitude> {
         None
     }
     /// The real-time clock's hour, minute and second; `None` without one, or when it did not answer.

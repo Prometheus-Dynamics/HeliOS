@@ -185,6 +185,16 @@ pub fn as_u64(value: &str) -> Option<u64> {
     value.trim().parse().ok()
 }
 
+/// A JSON number, as an `f64` (an integer too). `None` for anything else, a string holding digits included.
+pub fn as_f64(value: &str) -> Option<f64> {
+    let v = value.trim();
+    let first = v.bytes().next()?;
+    (first == b'-' || first.is_ascii_digit())
+        .then(|| v.parse::<f64>().ok())
+        .flatten()
+        .filter(|n| n.is_finite())
+}
+
 /// `true` or `false`.
 pub fn as_bool(value: &str) -> Option<bool> {
     match value.trim() {

@@ -47,6 +47,12 @@ pub struct S316Board<'b, 'd> {
 impl<'b, 'd> Board for S316Board<'b, 'd> {
     const ID: &'static str = "esp32-s3-316";
     const CHIP: &'static str = "esp32s3";
+    const IMU: Option<helios_mcu::imu::ImuFacts> = Some(helios_mcu::imu::ImuFacts {
+        part: "QMI8658",
+        accel: true,
+        gyro: true,
+        mag: false,
+    });
     const CAPS: BoardCaps = BOARD_CAPS;
     // The dashboard's SRAM is the internal heap: the static buffers are in PSRAM.
     const STATIC_SRAM_KB: u32 = 0;
@@ -125,14 +131,17 @@ impl<'b, 'd> Board for S316Board<'b, 'd> {
     // No `soc_temp_c_x10`: esp-hal 1.2.3 has no TSENS for the S3; the IMU's temperature stands in. No button:
     // GPIO0 is the Rev 1.1 panel's chip select.
 
-    fn read_attitude(&mut self, dt_us: u32) -> Option<Attitude> {
+    fn read_attitude(&mut self, dt_us: u32, cal: &helios_mcu::imu::ImuCal) -> Option<Attitude> {
         let sample = self.imu.as_mut()?.read_fixed().ok()?;
-        let att = self.fusion.update(sample.accel_mg, sample.gyro_mdps, dt_us);
+        let (accel, gyro) = cal.fixed(sample.accel_mg, sample.gyro_mdps);
+        let att = self.fusion.update(accel, gyro, dt_us);
         Some(Attitude {
             roll_x10: att.roll_deg_x10,
             pitch_x10: att.pitch_deg_x10,
             yaw_x10: att.yaw_deg_x10,
             temp_c_x10: sample.temp_c_x10,
+            accel_mg: sample.accel_mg,
+            gyro_mdps: sample.gyro_mdps,
         })
     }
 
