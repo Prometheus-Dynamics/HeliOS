@@ -1760,7 +1760,7 @@ const DEFAULT_FIELD_TAGS: &[(u32, f64, f64, f64, f64, f64, f64)] = &[
 /// from behind marker = right facing marker, `+Z` up) into the unit quaternion `[w, x, y, z]` of
 /// `reference_from_tag` in Eidos's marker frame (`+x` right on face, `+y` down on face, `+z` into
 /// marker).
-fn wpilib_tag_to_eidos_quat(roll_deg: f64, pitch_deg: f64, yaw_deg: f64) -> [f64; 4] {
+pub(crate) fn wpilib_tag_to_eidos_quat(roll_deg: f64, pitch_deg: f64, yaw_deg: f64) -> [f64; 4] {
     let (sr, cr) = roll_deg.to_radians().sin_cos();
     let (sp, cp) = pitch_deg.to_radians().sin_cos();
     let (sy, cy) = yaw_deg.to_radians().sin_cos();
@@ -3420,29 +3420,6 @@ mod tests {
                 right: "/run/styx/cameras/lemnos_cam1-2222.isp1.sock".to_owned(),
             }
         );
-    }
-
-    #[test]
-    fn wpilib_tag_quat_maps_blue_wall_tag_into_eidos_marker_axes() {
-        // Tag facing +X_field (yaw=0): +x_tag = +Y_field, +y_tag = -Z_field, +z_tag = -X_field.
-        let [w, x, y, z] = wpilib_tag_to_eidos_quat(0.0, 0.0, 0.0);
-        let rot = |v: [f64; 3]| -> [f64; 3] {
-            let [vx, vy, vz] = v;
-            let tx = 2.0 * (y * vz - z * vy);
-            let ty = 2.0 * (z * vx - x * vz);
-            let tz = 2.0 * (x * vy - y * vx);
-            [
-                vx + w * tx + (y * tz - z * ty),
-                vy + w * ty + (z * tx - x * tz),
-                vz + w * tz + (x * ty - y * tx),
-            ]
-        };
-        let ex = rot([1.0, 0.0, 0.0]);
-        let ey = rot([0.0, 1.0, 0.0]);
-        let ez = rot([0.0, 0.0, 1.0]);
-        assert!((ex[1] - 1.0).abs() < 1e-9 && ex[0].abs() < 1e-9 && ex[2].abs() < 1e-9);
-        assert!((ey[2] + 1.0).abs() < 1e-9 && ey[0].abs() < 1e-9 && ey[1].abs() < 1e-9);
-        assert!((ez[0] + 1.0).abs() < 1e-9 && ez[1].abs() < 1e-9 && ez[2].abs() < 1e-9);
     }
 
     #[test]

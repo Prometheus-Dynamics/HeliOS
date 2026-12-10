@@ -7,7 +7,7 @@ description = "Eidos native Daedalus plugin (libeidos_daedalus_plugin.so, NEON, 
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Eidos.git"
-ref = "2135873f42c7bbbb4941c666ea7ce6c66431e898"  # Eidos dev: 200x150 (30k-pt) flying-pixel-free depth grid + fx/fy/cx/cy + world_from_cam (2026-12-08); before: 8d9abd6f
+ref = "5a8c06e2ccb981236e2a8d2cdb740954ee528593"  # Eidos dev: tag frame is the doc's (corner 0 printed top-left, AprilTag library frame) (2026-12-10); before: 2135873f
 
 [sources.toolchain]
 rust = "1.100.1"

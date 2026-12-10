@@ -412,6 +412,16 @@ fn camera(
     stop: Arc<AtomicBool>,
 ) -> thread::JoinHandle<()> {
     let views: Vec<Vec<u8>> = VIEWS.iter().map(|pose| chessboard_view(*pose)).collect();
+    camera_of(socket, views, showing, stop)
+}
+
+/// [`camera`] serving `views` (grey, [`CAMERA`] sized) instead of the chessboard's.
+fn camera_of(
+    socket: PathBuf,
+    views: Vec<Vec<u8>>,
+    showing: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+) -> thread::JoinHandle<()> {
     let blank = vec![200_u8; (CAMERA.0 * CAMERA.1) as usize];
     let listener = UnixListener::bind(&socket).unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -1305,4 +1315,415 @@ fn every_optional_input_of_a_deployed_graph_is_given_or_named() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(faults.is_empty(), "\n{}", faults.join("\n"));
+}
+
+/// tag36h11 as the AprilTag library defines it (v3.4.5 `tag36h11.c`): the codes of ids 9 and 10, and where each of
+/// the 36 bits sits in the 10 x 10 tag image (`bit_x`, `bit_y`; bit 0 is the code's highest).
+const TAG36H11_9: u64 = 0x0000_0002_1f51_213c;
+const TAG36H11_10: u64 = 0x0000_0003_3eb1_9ca6;
+const TAG36H11_BIT_X: [u32; 36] = [
+    1, 2, 3, 4, 5, 2, 3, 4, 3, 6, 6, 6, 6, 6, 5, 5, 5, 4, 6, 5, 4, 3, 2, 5, 4, 3, 4, 1, 1, 1, 1, 1,
+    2, 2, 2, 3,
+];
+const TAG36H11_BIT_Y: [u32; 36] = [
+    1, 1, 1, 1, 1, 2, 2, 2, 3, 1, 2, 3, 4, 5, 2, 3, 4, 3, 6, 6, 6, 6, 6, 5, 5, 5, 4, 6, 5, 4, 3, 2,
+    5, 4, 3, 4,
+];
+
+/// The tag's image as the AprilTag library's `apriltag_to_image` draws it: 10 x 10 cells, row 0 at the top as
+/// printed, a white outer ring, a black border, the data bits white where set.
+fn tag36h11_image(code: u64) -> [[bool; 10]; 10] {
+    let mut white = [[false; 10]; 10];
+    for i in 0..10 {
+        white[0][i] = true;
+        white[9][i] = true;
+        white[i][0] = true;
+        white[i][9] = true;
+    }
+    for i in 0..36 {
+        if code & (1_u64 << (35 - i)) != 0 {
+            white[(TAG36H11_BIT_Y[i] + 1) as usize][(TAG36H11_BIT_X[i] + 1) as usize] = true;
+        }
+    }
+    white
+}
+
+/// A rotation's matrix from WPILib's roll, pitch, yaw (radians): `Rz(yaw) Ry(pitch) Rx(roll)`.
+fn rpy(roll: f64, pitch: f64, yaw: f64) -> [[f64; 3]; 3] {
+    let (sr, cr) = roll.sin_cos();
+    let (sp, cp) = pitch.sin_cos();
+    let (sy, cy) = yaw.sin_cos();
+    [
+        [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+        [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+        [-sp, cp * sr, cp * cr],
+    ]
+}
+
+fn mul(a: [[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|r| a[r][0] * v[0] + a[r][1] * v[1] + a[r][2] * v[2])
+}
+
+fn mat_mul(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    [0, 1, 2].map(|r| [0, 1, 2].map(|c| (0..3).map(|k| a[r][k] * b[k][c]).sum()))
+}
+
+fn transpose(a: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    [0, 1, 2].map(|r| [0, 1, 2].map(|c| a[c][r]))
+}
+
+fn quat_matrix([w, x, y, z]: [f64; 4]) -> [[f64; 3]; 3] {
+    [
+        [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y - w * z),
+            2.0 * (x * z + w * y),
+        ],
+        [
+            2.0 * (x * y + w * z),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z - w * x),
+        ],
+        [
+            2.0 * (x * z - w * y),
+            2.0 * (y * z + w * x),
+            1.0 - 2.0 * (x * x + y * y),
+        ],
+    ]
+}
+
+/// The angle between two rotations, in degrees.
+fn angle_deg(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> f64 {
+    let d = mat_mul(transpose(a), b);
+    (((d[0][0] + d[1][1] + d[2][2] - 1.0) / 2.0).clamp(-1.0, 1.0))
+        .acos()
+        .to_degrees()
+}
+
+/// Camera optical (x right, y down, z forward) in robot FLU (x forward, y left, z up): HeliOS's default mount.
+const FLU_FROM_OPTICAL: [[f64; 3]; 3] = [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]];
+
+/// Eidos's tag frame (`square_object_corners`: x right and y down the marker as a camera facing it sees it, z
+/// into it) in WPILib's tag frame (x out of the face, y to the left of a viewer behind the tag, z up).
+const WPI_TAG_FROM_EIDOS_TAG: [[f64; 3]; 3] = [[0.0, 0.0, -1.0], [1.0, 0.0, 0.0], [0.0, -1.0, 0.0]];
+
+/// The truth scene: tags 9 and 10 of the 2026 field (both facing +x), and the camera's field pose (FLU).
+const TRUTH_TAGS: [(u32, u64, [f64; 3]); 2] = [
+    (9, TAG36H11_9, [12.519177, 3.679038, 1.12395]),
+    (10, TAG36H11_10, [12.519177, 4.034638, 1.12395]),
+];
+const TRUTH_CAMERA: [f64; 3] = [14.10, 3.95, 0.92];
+/// Roll, pitch, yaw of the camera (degrees): facing the tags (yaw near 180), tilted up 6, rolled 4.
+const TRUTH_CAMERA_RPY: [f64; 3] = [4.0, -6.0, 172.0];
+const TAG_SIDE_M: f64 = 0.1651;
+/// The focal length the tag graph assumes for an uncalibrated `isp1` stream (pipeline_bridge's
+/// `default_camera_lit`: 580 px, the principal point at the centre), so the truth scene needs no calibration.
+const TRUTH_FOCAL: f64 = 580.0;
+
+/// The view of the truth scene, grey, ray-cast: each pixel's ray (2 x 2 samples) meets the tags' plane, and the
+/// tag image's cell there gives its shade. `turned` draws each tag turned 180 degrees about its normal, the fault
+/// the test must catch.
+fn tag_view(turned: bool) -> Vec<u8> {
+    let (w, h) = CAMERA;
+    let (cx, cy) = (f64::from(w) / 2.0, f64::from(h) / 2.0);
+    let [r, p, y] = TRUTH_CAMERA_RPY.map(f64::to_radians);
+    let field_from_optical = mat_mul(rpy(r, p, y), FLU_FROM_OPTICAL);
+    let images: Vec<_> = TRUTH_TAGS.iter().map(|t| tag36h11_image(t.1)).collect();
+    let cell = TAG_SIDE_M / 8.0;
+    let shade = |u: f64, v: f64| -> f64 {
+        let ray = mul(
+            field_from_optical,
+            [(u - cx) / TRUTH_FOCAL, (v - cy) / TRUTH_FOCAL, 1.0],
+        );
+        // Every tag faces +x: the plane x = tag x.
+        for (i, (_, _, at)) in TRUTH_TAGS.iter().enumerate() {
+            let t = (at[0] - TRUTH_CAMERA[0]) / ray[0];
+            if t <= 0.0 {
+                continue;
+            }
+            let ly = TRUTH_CAMERA[1] + t * ray[1] - at[1];
+            let lz = TRUTH_CAMERA[2] + t * ray[2] - at[2];
+            // Seen from the front (looking along -x), the image's left is the tag's -y, its top +z.
+            let (mut col, mut row) = (ly / cell + 5.0, 5.0 - lz / cell);
+            if !(0.0..10.0).contains(&col) || !(0.0..10.0).contains(&row) {
+                continue;
+            }
+            if turned {
+                (col, row) = (10.0 - col, 10.0 - row);
+            }
+            let white = images[i][(row.floor() as usize).min(9)][(col.floor() as usize).min(9)];
+            return if white { 230.0 } else { 25.0 };
+        }
+        120.0
+    };
+    let mut pixels = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (u, v) = (f64::from(x), f64::from(y));
+            // Pixel centres at whole coordinates, as the detector and the pinhole model take them.
+            let sum: f64 = [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)]
+                .iter()
+                .map(|(du, dv)| shade(u + du, v + dv))
+                .sum();
+            pixels.push((sum / 4.0).round() as u8);
+        }
+    }
+    pixels
+}
+
+/// What the tag graph published of the truth scene, against the truth: the largest position error (m) and
+/// rotation error (degrees) of the per-tag poses and of `robot_pose`.
+fn tag_truth_errors(result: &Value) -> (f64, f64, f64, f64) {
+    let [r, p, y] = TRUTH_CAMERA_RPY.map(f64::to_radians);
+    let field_from_flu = rpy(r, p, y);
+    let field_from_optical = mat_mul(field_from_flu, FLU_FROM_OPTICAL);
+    let optical_from_field = transpose(field_from_optical);
+    let f64s = |v: &Value| -> Vec<f64> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect()
+    };
+    let (mut tag_m, mut tag_deg) = (0.0_f64, 0.0_f64);
+    let poses = result["poses"].as_array().unwrap();
+    assert_eq!(poses.len(), 2, "both tags have a pose: {result}");
+    for pose in poses {
+        let id = pose["id"].as_u64().unwrap() as u32;
+        let (_, _, at) = TRUTH_TAGS.iter().find(|t| t.0 == id).unwrap();
+        let rel = [0, 1, 2].map(|k| at[k] - TRUTH_CAMERA[k]);
+        let want_t = mul(optical_from_field, rel);
+        let got_t = f64s(&pose["translation"]);
+        let err = (0..3)
+            .map(|k| (got_t[k] - want_t[k]).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        tag_m = tag_m.max(err);
+        // camera_from_tag (Eidos's tag frame) taken to the field must be the tag's own field rotation (yaw 0).
+        let q = f64s(&pose["quat"]);
+        let optical_from_eidos_tag = quat_matrix([q[0], q[1], q[2], q[3]]);
+        let field_from_wpi_tag = mat_mul(
+            mat_mul(field_from_optical, optical_from_eidos_tag),
+            transpose(WPI_TAG_FROM_EIDOS_TAG),
+        );
+        tag_deg = tag_deg.max(angle_deg(field_from_wpi_tag, rpy(0.0, 0.0, 0.0)));
+    }
+    let robot = &result["robot_pose"];
+    if robot["valid"] != true {
+        return (tag_m, tag_deg, f64::INFINITY, f64::INFINITY);
+    }
+    let got_t = f64s(&robot["translation"]);
+    let robot_m = (0..3)
+        .map(|k| (got_t[k] - TRUTH_CAMERA[k]).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    let q = f64s(&robot["quat"]);
+    let robot_deg = angle_deg(quat_matrix([q[0], q[1], q[2], q[3]]), field_from_flu);
+    (tag_m, tag_deg, robot_m, robot_deg)
+}
+
+/// The tag graph against truth: tags 9 and 10 of the 2026 field, drawn as the AprilTag library draws them
+/// (`apriltag_to_image`) and placed as WPILib places a tag, seen from a known field pose by a known pinhole, run
+/// through `board.pipeline.activate` as a board runs it, with the board's own field layout and default mount.
+/// Each per-tag pose (`poses`, camera from tag in the AprilTag library's tag frame: x right, y down, z into the
+/// tag, as printed and seen from the front) and the field pose (`robot_pose`) must be within 2 cm and 1 degree
+/// of truth; the same tags drawn turned 180 degrees about their normal must not be. Needs Eidos's plugin
+/// (`HELIOS_EIDOS_PLUGIN`).
+#[test]
+fn tag_poses_match_truth() {
+    let dir = scratch("tag-truth");
+    let (_daedalus, _listener, sock, has_eidos) = daedalus_host(&dir);
+    if !has_eidos {
+        eprintln!("tag_poses_match_truth: no Eidos plugin (HELIOS_EIDOS_PLUGIN): not run");
+        return;
+    }
+    let board = TestBoard::start_with(
+        "helios-tag-truth",
+        Options {
+            heartbeat_ms: Some(60_000),
+            ..Options::default()
+        },
+    );
+    let lemnos = board.connect("lemnos-orion").unwrap();
+    let fields = [Field {
+        name: "value",
+        ty: FieldType::Text,
+        unit: "",
+        type_name: "",
+    }];
+    let mut serial = lemnos
+        .declare(&TopicDecl {
+            name: "hello.serial",
+            fields: &fields,
+            history: 1,
+            expiry_ms: 0,
+            max_payload: 1024,
+            on_subscribe: OnSubscribe::Latest,
+        })
+        .unwrap();
+    serial
+        .publish(FieldId(0), SampleTime::from_nanos(1), b"7a6d0001")
+        .unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let styx_dir = dir.join("styx");
+    std::fs::create_dir_all(&styx_dir).unwrap();
+    let showing = Arc::new(AtomicUsize::new(0));
+    let camera_socket = styx_dir.join("cam0.isp1.sock");
+    let camera_thread = camera_of(
+        camera_socket.clone(),
+        vec![tag_view(false), tag_view(true)],
+        Arc::clone(&showing),
+        Arc::clone(&shutdown),
+    );
+    let bridge = Bridge::start_at(
+        Places {
+            orion: board.address(),
+            daedalus_sock: sock,
+            styx_dir,
+            settings: dir.join("settings.json"),
+            calibrations: dir.join("calibrations"),
+            peers: Vec::new(),
+        },
+        "0.0.0-test",
+        Arc::clone(&shutdown),
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while crate::orion_api::Served::board_id(bridge.as_ref()).is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "the bridge never named the board"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    answer(
+        &bridge,
+        "board.pipeline.activate",
+        json!({ "socket": camera_socket.to_string_lossy() }),
+    );
+    // The newest result with both tags posed and a field pose, taken after `since`.
+    let posed = |since: Instant, field: bool| -> Value {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let got = answer(&bridge, "board.pipeline.detections", json!({}));
+            if Instant::now() > since + Duration::from_secs(2)
+                && got["poses"].as_array().is_some_and(|p| p.len() == 2)
+                && (!field || got["robot_pose"]["valid"] == true)
+            {
+                return got;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no result with both tags posed{}: {got}",
+                if field { " and a field pose" } else { "" }
+            );
+            thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let upright_result = posed(Instant::now(), true);
+    showing.store(1, Ordering::Relaxed);
+    let turned_result = posed(Instant::now(), false);
+    let upright = tag_truth_errors(&upright_result);
+    let turned = tag_truth_errors(&turned_result);
+    // HELIOS_TAG_TRUTH_DUMP=<dir>: the scene for a reproduction elsewhere: both frames as raw GREY8 (640x400, stride
+    // 640), the graph document the board deploys for it, each frame's whole result, and the truth.
+    if let Some(out) = std::env::var_os("HELIOS_TAG_TRUTH_DUMP").map(PathBuf::from) {
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("upright.gray"), tag_view(false)).unwrap();
+        std::fs::write(out.join("turned.gray"), tag_view(true)).unwrap();
+        let socket = camera_socket.to_string_lossy().into_owned();
+        let graph = crate::pipeline_bridge::build_apriltag_graph_json(
+            &socket,
+            "apriltag_36h11",
+            true,
+            1,
+            TAG_SIDE_M,
+            crate::pipeline_bridge::default_camera_lit(&socket),
+            None,
+        )
+        .unwrap();
+        std::fs::write(out.join("graph.json"), graph).unwrap();
+        for (name, result) in [("upright", &upright_result), ("turned", &turned_result)] {
+            std::fs::write(
+                out.join(format!("{name}.result.json")),
+                serde_json::to_vec_pretty(result).unwrap(),
+            )
+            .unwrap();
+        }
+        let truth = json!({
+            "frame": "WPILib field (blue origin), metres; rotations as roll, pitch, yaw in degrees, R = Rz(yaw) Ry(pitch) Rx(roll)",
+            "camera_position": TRUTH_CAMERA,
+            "camera_rpy_deg": TRUTH_CAMERA_RPY,
+            "rig": "the robot (FLU) is the camera's position with the camera's rpy; rig_from_camera is FLU from optical, no translation",
+            "intrinsics": {"fx": TRUTH_FOCAL, "fy": TRUTH_FOCAL, "cx": 320.0, "cy": 200.0, "distortion": "none", "pixel_centres": "whole coordinates"},
+            "tags": TRUTH_TAGS.iter().map(|(id, code, at)| json!({"id": id, "family": "tag36h11", "code": format!("{code:#x}"), "position": at, "rpy_deg": [0.0, 0.0, 0.0], "side_m": TAG_SIDE_M})).collect::<Vec<_>>(),
+            "render": "each tag is the AprilTag library's apriltag_to_image bitmap (10x10, rows top-down), upright and unmirrored seen from the front; turned.gray draws it turned 180 degrees about its normal",
+            "errors": {"upright": [upright.0, upright.1, upright.2, upright.3], "turned": [turned.0, turned.1, turned.2, turned.3], "order": "per-tag m, per-tag deg, field m, field deg"},
+        });
+        std::fs::write(
+            out.join("truth.json"),
+            serde_json::to_vec_pretty(&truth).unwrap(),
+        )
+        .unwrap();
+    }
+    answer(&bridge, "board.pipeline.stop", json!({}));
+    shutdown.store(true, Ordering::Relaxed);
+    camera_thread.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!(
+        "tag truth, upright: per-tag {:.4} m {:.3} deg, field {:.4} m {:.3} deg; turned: per-tag {:.4} m {:.3} deg, field {:.4} m {:.3} deg",
+        upright.0, upright.1, upright.2, upright.3, turned.0, turned.1, turned.2, turned.3
+    );
+    let within = |e: (f64, f64, f64, f64)| e.0 <= 0.02 && e.1 <= 1.0 && e.2 <= 0.02 && e.3 <= 1.0;
+    assert!(
+        within(upright),
+        "the tags as printed are not posed as WPILib places them (per-tag {:.4} m {:.3} deg, field {:.4} m {:.3} deg)",
+        upright.0,
+        upright.1,
+        upright.2,
+        upright.3
+    );
+    assert!(
+        !within(turned),
+        "tags drawn turned 180 degrees are posed as truth: the test cannot see a turned tag frame"
+    );
+}
+
+/// HeliOS's field-layout conversion (`wpilib_tag_to_eidos_quat`) puts Eidos's tag corners where the reference
+/// rendering prints them, for any tag pose: corner 0 at the printed top-left, then top-right, bottom-right,
+/// bottom-left (Eidos docs/pose.md, "Tag (object) frame and corner order"). The rendering is `tag_view`'s, the
+/// AprilTag library's `apriltag_to_image` placed as WPILib places a tag: seen from the front, the image's left is
+/// the tag's -y and its top +z, so its corners are (0, -h, +h), (0, +h, +h), (0, +h, -h), (0, -h, -h) in the tag's
+/// WPILib frame.
+#[test]
+fn the_layout_conversion_puts_eidos_corners_where_the_tag_is_printed() {
+    let h = TAG_SIDE_M / 2.0;
+    let eidos = [[-h, -h, 0.0], [h, -h, 0.0], [h, h, 0.0], [-h, h, 0.0]];
+    let printed = [[0.0, -h, h], [0.0, h, h], [0.0, h, -h], [0.0, -h, -h]];
+    let poses = [
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 180.0],
+        [0.0, 0.0, 90.0],
+        [0.0, 0.0, -60.0],
+        [0.0, 30.0, 0.0],
+        [10.0, -20.0, 135.0],
+    ];
+    for [roll, pitch, yaw] in poses {
+        let field_from_eidos = quat_matrix(crate::pipeline_bridge::wpilib_tag_to_eidos_quat(
+            roll, pitch, yaw,
+        ));
+        let field_from_wpi = rpy(roll.to_radians(), pitch.to_radians(), yaw.to_radians());
+        for (i, (e, p)) in eidos.iter().zip(printed).enumerate() {
+            let got = mul(field_from_eidos, *e);
+            let want = mul(field_from_wpi, p);
+            let off = (0..3).map(|k| (got[k] - want[k]).abs()).fold(0.0, f64::max);
+            assert!(
+                off < 1e-9,
+                "tag at roll {roll} pitch {pitch} yaw {yaw}: Eidos corner {i} is {got:?}, printed at {want:?}"
+            );
+        }
+    }
+    // The printed image is the reference's: row 0 at the top, column 0 at the left, the black border's top-left
+    // cell at (1, 1) inside the white ring.
+    let image = tag36h11_image(TAG36H11_10);
+    assert!(image[0][0] && !image[1][1] && !image[1][8] && !image[8][8] && !image[8][1]);
 }

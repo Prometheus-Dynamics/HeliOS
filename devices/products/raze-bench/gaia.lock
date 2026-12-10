@@ -10,7 +10,7 @@ commit = "e35aed18fea2e2d25d98352e5a5bd357c170bd4d"
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:89e608e0cf84e02e8aee3a94bbd947afebaa6c35d47c8210be16368c846c6775"
+digest = "sha256:ed16f90df2d81c9d1e4482de7651a917fc06d0b8cd98ccd45ed46b8ddba84108"
 
 [source."lemnos-ctl.root"]
 kind = "image"

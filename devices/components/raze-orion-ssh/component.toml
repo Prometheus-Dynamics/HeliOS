@@ -1,15 +1,22 @@
 # The Raze's way in over SSH (coordinator's ruling 2026-11-18; Lemnos IMG-REQ-raze 27): Orion's own SSH server, on
 # lemnosd's USB network interface (lemnos0) and, since move 13 (Orion 5b94401's interface lists), wired Ethernet (end0),
 # never a wildcard. No sshd on the image. Orion binds port 22 on each and keeps retrying, so a gadget that comes up after
-# the comm core is fine. Set through the environment
-# (Orion reads ORION_* over orion.conf), so the shared orion.conf stays as it is: zero-3e-bench runs dropbear on 22.
+# the comm core is fine. Set through the environment (Orion reads ORION_* over orion.conf, and no other file), so the shared
+# orion.conf stays as it is: zero-3e-bench runs dropbear on 22. The same drop-in goes to orion-comm, which listens, and
+# orion-login, which lets a login in: with it on orion-comm alone the helper held the SSH way in off and refused every
+# login, the security switch on or off (Raze #2, dev.1232).
 # Host key: orion.conf's ssh.host_key, on /data (it survives boots and slot changes). Logins go through Orion's trust
 # store. Untested on board.
 version = 1
 name = "raze-orion-ssh"
-description = "Orion's SSH on the Raze's USB network interface lemnos0 and wired Ethernet end0 (a drop-in for orion-comm)."
+description = "Orion's SSH on the Raze's USB network interface lemnos0 and wired Ethernet end0 (a drop-in for orion-comm and orion-login)."
 
 [[install]]
-from = { file = "files/20-ssh-lemnos0.conf" }
-to = "/etc/systemd/system/orion-comm.service.d/20-ssh-lemnos0.conf"
+from = { file = "files/20-ssh.conf" }
+to = "/etc/systemd/system/orion-comm.service.d/20-ssh.conf"
+mode = "0644"
+
+[[install]]
+from = { file = "files/20-ssh.conf" }
+to = "/etc/systemd/system/orion-login.service.d/20-ssh.conf"
 mode = "0644"
