@@ -8,7 +8,7 @@ description = "the bcm2712 flasher's lemnosd (Lemnos da86d0b3, service profile)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "bfd6340a80f09f19558a1160834ff5c656426e36"  # Lemnos dev: the ISP comes back after its camera service is killed; less CPU; a lost Orion connection is made again; the flasher proves its board (2026-12-10); before: a19ada09
+ref = "71efcfbe5d10c758637cf7bc299c05830d40e28f"  # Lemnos dev: a connection that ends is made again at once
 
 # The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
 # lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).

@@ -105,7 +105,10 @@ impl System for Real {
         if units.is_empty() {
             Ok(())
         } else {
-            systemctl(&units_args("stop", units)).map(|_| ())
+            systemctl(&units_args("stop", units))?;
+            // One that failed stays a failed unit of the board when it is stopped, and when it is gone.
+            let _ = systemctl(&units_args("reset-failed", units));
+            Ok(())
         }
     }
     fn restart(&self, units: &[String], wait: bool) -> Result<(), String> {

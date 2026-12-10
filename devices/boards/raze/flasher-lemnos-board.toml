@@ -1,4 +1,4 @@
-# The Raze's flasher board file: Lemnos testing/boards/bcm2712-flasher.toml at bfd6340a, byte for byte except
+# The Raze's flasher board file: Lemnos testing/boards/bcm2712-flasher.toml at 71efcfbe, byte for byte except
 # [board] id, which is the Raze's own ("raze"; a manifest names the board it is for, and the Raze's images name
 # raze), and what proves the hardware is a Raze (`proof`): its power monitor or its IMU, as lemnos-board.toml has
 # them. Do not edit it any other way: take a new copy from Lemnos when the flasher's Lemnos rev moves.

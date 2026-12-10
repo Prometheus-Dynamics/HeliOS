@@ -6,7 +6,7 @@ description = "Styx recording CLI (styx-record)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "ebbed69529814f3ae4470f8010e77b45be58985e"  # Styx dev: a reader learns its service was killed and reconnects; camera claims and control_users; raw-only and held states; an ISP that does not open is tried again (2026-12-10); before: 6500ddf2
+ref = "75ae0f01235f1afb8ddc201e9713ae8381d04a7b"  # Styx dev: JPEG and USB colours; a mode switch answered is over; every frame rate of a mode
 
 [sources.toolchain]
 rust = "1.100.1"
