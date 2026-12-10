@@ -1,0 +1,4 @@
+# The board API's modules (api/board.toml `modules`) this firmware can serve: scripts/api-gen writes only their calls
+# and topics into src/api.rs, so a microcontroller's flash carries no call it never answers (the add-on, calibration,
+# file and NT4 calls are Linux boards'). Every module a build serves (src/lib.rs MODULES) is here; a test holds that.
+modules = ["core", "board", "slots", "camera", "vision", "imu"]

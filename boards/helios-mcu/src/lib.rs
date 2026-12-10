@@ -332,6 +332,24 @@ pub(crate) fn fast_sqrt_f32(x: f32) -> f32 {
 mod tests {
     use super::*;
 
+    /// Every module this build serves has its calls in the generated table: scripts/api-gen writes only the modules
+    /// api-modules.toml names, so a module served here and missing there would have no calls.
+    #[test]
+    fn every_served_module_is_in_the_generated_table() {
+        let listed = include_str!("../api-modules.toml");
+        for m in MODULES {
+            let name = m.name();
+            assert!(
+                listed.split('"').any(|word| word == name),
+                "{name} is served but api-modules.toml does not name it"
+            );
+            assert!(
+                api::CALLS.iter().any(|c| c.module == *m),
+                "{name} is served and has no call in api.rs"
+            );
+        }
+    }
+
     #[test]
     fn telemetry_is_board_fast_json() {
         let tel = Telemetry {

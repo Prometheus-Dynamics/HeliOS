@@ -21,6 +21,32 @@ const OUTPUTS: [&str; 2] = [
     "crates/helios-api/src/api.rs",
     "boards/helios-mcu/src/api.rs",
 ];
+/// For an output whose program serves only some modules: the file beside it naming them (`modules = [...]`). The
+/// output then holds only those modules' calls and topics (every module stays in `Module`, and every shape).
+const SERVED: [(&str, &str); 1] = [(
+    "boards/helios-mcu/src/api.rs",
+    "boards/helios-mcu/api-modules.toml",
+)];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Served {
+    modules: Vec<String>,
+}
+
+/// The modules `out` serves: all of them, or the list its `SERVED` file names (each one the description's).
+fn served(root: &Path, out: &str, d: &Description) -> Result<Option<BTreeSet<String>>, String> {
+    let Some((_, file)) = SERVED.iter().find(|(o, _)| *o == out) else {
+        return Ok(None);
+    };
+    let path = root.join(file);
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let s: Served = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(m) = s.modules.iter().find(|m| !d.modules.contains(m)) {
+        return Err(format!("{file}: `{m}` is not a module of {DESCRIPTION}"));
+    }
+    Ok(Some(s.modules.into_iter().collect()))
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -383,7 +409,8 @@ fn camel(name: &str) -> String {
         .collect()
 }
 
-fn generate(d: &Description) -> String {
+fn generate(d: &Description, only: Option<&BTreeSet<String>>) -> String {
+    let kept = |module: &str| only.is_none_or(|m| m.contains(module));
     let mut out = String::new();
     let w = &mut out;
     let _ = writeln!(
@@ -475,9 +502,17 @@ fn generate(d: &Description) -> String {
         w,
         "pub struct Shape {{\n    pub name: &'static str,\n    pub fields: &'static [Field],\n}}\n"
     );
-    let _ = writeln!(w, "/// Every call, in the description's order.");
+    let _ = writeln!(
+        w,
+        "/// Every call{}, in the description's order.",
+        if only.is_some() {
+            " of the modules this program serves"
+        } else {
+            ""
+        }
+    );
     let _ = writeln!(w, "pub const CALLS: &[Call] = &[");
-    for c in &d.call {
+    for c in d.call.iter().filter(|c| kept(&c.module)) {
         let _ = writeln!(w, "    Call {{");
         let _ = writeln!(w, "        name: {:?},", c.name);
         let _ = writeln!(w, "        module: Module::{},", camel(&c.module));
@@ -499,9 +534,17 @@ fn generate(d: &Description) -> String {
         let _ = writeln!(w, "    }},");
     }
     let _ = writeln!(w, "];\n");
-    let _ = writeln!(w, "/// Every update topic.");
+    let _ = writeln!(
+        w,
+        "/// Every update topic{}.",
+        if only.is_some() {
+            " of the modules this program serves"
+        } else {
+            ""
+        }
+    );
     let _ = writeln!(w, "pub const TOPICS: &[Topic] = &[");
-    for t in &d.topic {
+    for t in d.topic.iter().filter(|t| kept(&t.module)) {
         let _ = writeln!(
             w,
             "    Topic {{ name: {:?}, module: Module::{}, data: {:?} }},",
@@ -579,9 +622,10 @@ fn run(check_only: bool) -> Result<(), String> {
     check(&description).map_err(|faults| format!("{DESCRIPTION}:\n  {}", faults.join("\n  ")))?;
     check_compat(&description, &snapshots(&root)?)
         .map_err(|faults| format!("{DESCRIPTION}, as an interface:\n  {}", faults.join("\n  ")))?;
-    let generated = rustfmt(&generate(&description))?;
     let mut stale = Vec::new();
     for out in OUTPUTS {
+        let only = served(&root, out, &description)?;
+        let generated = rustfmt(&generate(&description, only.as_ref()))?;
         let target = root.join(out);
         let now = std::fs::read_to_string(&target).unwrap_or_default();
         if now == generated {

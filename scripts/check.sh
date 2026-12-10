@@ -202,6 +202,9 @@ mcu_budgets() {
     return 0
   fi
   rec=$(gaia_run_record "$product" "$(dirname "$GAIA_STORE")/runs" "$t0_ns") || die "helios-mcu's run record was not found (above)"
+  # Each image's room before its code moves a whole 64 KiB flash page, and under its budget (the script says why).
+  run python3 -I "$repo/scripts/check-mcu-headroom.py" "$rec" "$GAIA_STORE" "$product" "${MCU_PAGE_FLOOR:-4096}" \
+    || die "a helios-mcu image is within ${MCU_PAGE_FLOOR:-4096} bytes of a flash page step (above)"
   run "$repo/scripts/check-boot-qemu.sh" "$rec" "$GAIA_STORE" || die "a helios-mcu image does not boot in QEMU (above)"
 }
 
