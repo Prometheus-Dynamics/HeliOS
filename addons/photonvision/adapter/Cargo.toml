@@ -1,0 +1,30 @@
+# Its own workspace: not a member of HeliOS's (crates/Cargo.toml), so HeliOS's builds and gate
+# don't compile it, and its own lane doesn't compile HeliOS.
+[workspace]
+
+[package]
+name = "photonvision-adapter"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+description = "Native code under an unmodified upstream PhotonVision jar, over Eidos and Styx"
+publish = false
+
+[lib]
+# The overlay ships this library as libopencv_java4130.so (overlay/build.sh).
+name = "pvadapter"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Eidos at the rev photon-styx used for step (a); one rev of each Eidos crate.
+eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a", default-features = false }
+eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a", default-features = false }
+eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a", default-features = false, features = ["std"] }
+eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a" }
+eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a", default-features = false, features = ["std"] }
+eidos-geometry = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "13bd9366112592e639d4884d8ef0eb3f77137a5a" }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e5f697e2f8789c2a0dd12459f62d3cf5a9f84337", default-features = false }
+jni = "0.21"
+
+[profile.release]
+debug = false
