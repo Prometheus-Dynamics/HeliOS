@@ -3000,3 +3000,11 @@ org/wpilib/vision/apriltag/jni/AprilTagJNI getDetectorQTP (J)Lorg/wpilib/vision/
 org/wpilib/vision/apriltag/jni/AprilTagJNI removeFamily (JLjava/lang/String;)V
 org/wpilib/vision/apriltag/jni/AprilTagJNI setDetectorConfig (JLorg/wpilib/vision/apriltag/AprilTagDetector$Config;)V
 org/wpilib/vision/apriltag/jni/AprilTagJNI setDetectorQTP (JLorg/wpilib/vision/apriltag/AprilTagDetector$QuadThresholdParameters;)V
+org/photonvision/jni/TimeSyncClient create (Ljava/lang/String;ID)J
+org/photonvision/jni/TimeSyncClient getLatestMetadata (J)Lorg/photonvision/jni/TimeSyncClient$PingMetadata;
+org/photonvision/jni/TimeSyncClient getOffset (J)J
+org/photonvision/jni/TimeSyncClient start (J)V
+org/photonvision/jni/TimeSyncClient stop (J)V
+org/photonvision/jni/TimeSyncServer create (I)J
+org/photonvision/jni/TimeSyncServer start (J)V
+org/photonvision/jni/TimeSyncServer stop (J)V

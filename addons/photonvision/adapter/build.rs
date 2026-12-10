@@ -64,7 +64,13 @@ fn main() {
 
 /// "OpenCV Imgproc.HoughCircles" from org/opencv/imgproc/Imgproc + HoughCircles_0.
 fn describe(class: &str, name: &str) -> (&'static str, String) {
-    let library = if class.starts_with("org/opencv/") { "OpenCV" } else { "AprilTag" };
+    let library = if class.starts_with("org/opencv/") {
+        "OpenCV"
+    } else if class.starts_with("org/photonvision/") {
+        "PhotonVision"
+    } else {
+        "AprilTag"
+    };
     let simple = class.rsplit('/').next().unwrap().replace('$', ".");
     let mut func = name.strip_prefix("n_").unwrap_or(name);
     if let Some(i) = func.rfind('_')

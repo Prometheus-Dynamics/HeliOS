@@ -25,6 +25,7 @@ pub mod imgproc;
 pub mod linalg;
 pub mod mat;
 pub mod tagframe;
+pub mod timesync;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
