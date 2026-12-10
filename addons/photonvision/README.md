@@ -1,7 +1,6 @@
 # The PhotonVision add-on
 
-Stock PhotonVision on HeliOS: upstream's Java and UI unmodified, its native libraries removed and
-replaced by ours. The release it is made from is pinned in `upstream.toml` (version and the
+Stock PhotonVision on HeliOS: upstream's Java and UI unmodified; native libraries, models and the offline manual removed; one page added where the manual was. Our native library stands in for theirs. The release it is made from is pinned in `upstream.toml` (version and the
 release jars' sha256); `packaging/payload.py` redoes the add-on's jar from that release, and the
 lane checks the result entry for entry against it.
 
@@ -23,12 +22,13 @@ Its Gaia product and component are in `devices/addons/photonvision/`.
 `payload.py strip` copies the release jar entry for entry, in order, every entry's bytes, time and
 attributes unchanged, and leaves out every native library (any `.so`/`.dll`/`.dylib`/`.jnilib`
 name or ELF file) not in `packaging/keep.list`, every bundled model, and PhotonVision's offline
-manual. Nothing is added to it and no class of theirs is replaced. Left out of the board's jar
+manual. One page is added (`packaging/added.list`), in place of the manual's index; nothing else
+is added and no class of theirs is replaced. Left out of the board's jar
 (`linuxarm64`; the PC's differs only in the architecture of the native libraries):
 
 | left out | files | size | packed |
 |---|---:|---:|---:|
-| PhotonVision's offline manual (`web/docs/`) | 314 | 57,028,433 | 47,185,145 |
+| PhotonVision's offline manual (`web/docs/`; its index replaced by our page) | 313 | 56,984,547 | 47,176,697 |
 | sqlite-jdbc's copies for other OSes and architectures | 22 | 22,069,404 | 12,058,567 |
 | OpenCV | 16 | 32,972,112 | 12,049,698 |
 | YOLO models and their licence (`models/`) | 5 | 14,888,274 | 10,480,372 |
@@ -42,13 +42,15 @@ manual. Nothing is added to it and no class of theirs is replaced. Left out of t
 | diozero (every architecture) | 7 | 291,336 | 90,222 |
 | libcamera JNI | 1 | 165,176 | 48,417 |
 
-The manual is upstream's, much of it for stock installs and hardware; it is at
-`https://docs.photonvision.org`. Without it, the UI's Docs page frames the server's own answer for
-`docs/index.html`, the plain text `Endpoint GET /docs/index.html not found`. The overlay cannot put
-a page there: PhotonVision's web server (Javalin, `staticFiles.add("web")`) serves `web/` from the
-one classpath entry that resolves it, so an overlay entry under `web/` is either never served or,
-given the directory entries that make it resolve, takes `web/` from the stripped jar and the whole
-UI with it (tried on the pinned jar).
+The manual is upstream's, much of it for stock installs and hardware. In its place, at
+`web/docs/index.html` (the page the UI's Docs tab frames), the strip puts `packaging/docs-index.html`:
+a short static page saying the manual is not bundled, giving the pinned version's manual
+(`https://docs.photonvision.org/en/v2027.0.0-alpha-2/`), and that its camera, image and install
+pages describe stock hardware. It is in the stripped jar rather than the overlay because
+PhotonVision's web server (Javalin, `staticFiles.add("web")`) serves `web/` from the one classpath
+entry that resolves it: an overlay page under `web/` is either never served or takes the whole UI's
+`web/` root with it (both tried on the pinned jar). Without any page, the tab showed the server's
+plain-text 404. A pin move updates the page's version and its hash in `added.list`.
 
 Kept, for the board's architecture only (`payload.py table` prints the same for linuxx86-64, the
 PC the lane runs on); sizes are bytes unpacked and as packed in the jar:
@@ -91,10 +93,13 @@ In the lane (`check.sh`), failing the build otherwise:
   other than `keep.list`'s (in the stripped jar) and the adapter (in the overlay), and the overlay
   holds nothing but the adapter and its list, so nothing of theirs can be shadowed.
 - (b) `payload.py verify`: the stripped jar is the release jar's entries, in order, each with the
-  release's bytes (sha256), time and attributes, less exactly what `keep.list` and the model rule
-  leave out (native libraries, models, the manual); nothing added.
+  release's bytes (sha256), time and attributes, less exactly what `keep.list` and the model and
+  manual rules leave out, plus `added.list`'s one page, in the place of the release's entry of that
+  name and with the bytes the list hashes; anything else added fails.
 - `packaging/test_payload.py`: each check is run on tampered jars (a changed class, an added or
-  missing or reordered entry, a planted ELF file, a shadowing overlay) and must fail.
+  missing or reordered entry, a second added file, a changed added page or one whose source no
+  longer has the listed hash, a planted ELF file, a page of the manual, a shadowing overlay) and
+  must fail.
 - `natives.py check` against the pinned jar, and `natives.list` equal to what both jars declare.
 
 On the board (the board test, run only with the user's OK): (c) the running PhotonVision's
@@ -111,4 +116,4 @@ jar (`adapter/tools/natives.py declare`), which an offline build doesn't have, a
 it against both jars. `natives.table`, `pending.list` and `keep.list` are written by hand.
 
 Licence: GPL-2.0-or-later, as the rest of HeliOS (`LICENSE` at the repository root). PhotonVision
-itself is GPL-3.0; the add-on runs its Java and UI unmodified.
+itself is GPL-3.0; the add-on runs its Java and UI unmodified, with the one page above added.

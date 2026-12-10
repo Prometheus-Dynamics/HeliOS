@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""The add-on's payload: upstream's Java and UI unmodified, its native libraries removed and ours in
-their place.
+"""The add-on's payload: upstream's Java and UI unmodified; native libraries, models and the offline
+manual removed; one page added where the manual was; our native library in place of theirs.
 
   payload.py strip   --kind K --pinned <release jar> --out <jar>
       Copies the pinned release jar entry for entry, in order, with each entry's bytes and metadata
       unchanged, leaving out every native library not in keep.list for K, every bundled model, and
-      the bundled manual (web/docs/).
+      the bundled manual (web/docs/); added.list's one page goes where the manual's index was.
   payload.py verify  --kind K --pinned <release jar> --stripped <jar>
       Check (b): the stripped jar is the release jar's entries in order, each with its name, bytes
       (sha256), time and attributes, less exactly the native libraries keep.list does not keep, the
-      models and the manual; nothing is added.
+      models and the manual, plus added.list's entries with the bytes it hashes; nothing else added.
   payload.py overlay --kind K --stripped <jar> --adapter <libpvadapter.so> --out <jar>
       The overlay jar, placed before the stripped jar on the classpath. It holds no classes: only
       the adapter library and a ResourceInformation.json that lists it and the kept WPILib
@@ -21,7 +21,8 @@ their place.
   payload.py scan    --kind K <file|dir>...
       Check (a): no file in the payload, and no entry of a jar in it, is a native library (ELF
       magic, or a .so/.dll/.dylib/.jnilib name) other than keep.list's for K and the adapter, no
-      model and no page of the manual, and the overlay holds only the adapter and its list.
+      model and no page of the manual but added.list's, and the overlay holds only the adapter and
+      its list.
   payload.py table   --pinned-dir <dir>
       The README's table of what is kept, with sizes, per jar.
 """
@@ -71,7 +72,7 @@ def is_model(name):
 def is_docs(name):
     """PhotonVision's offline manual, bundled into the UI: not shipped (the coordinator's ruling,
     2026-12-10; it is upstream's manual, much of it for stock installs and hardware)."""
-    return name.startswith(DOCS)
+    return name.startswith(DOCS) and name != DOCS  # the directory itself stays: added.list's page is in it
 
 
 def removed(kind, keep, info, data):
@@ -91,15 +92,47 @@ def adapter_path(kind):
     return KINDS[kind] + "/shared/" + ADAPTER
 
 
+def added_list():
+    """{path: (sha256, bytes)} from added.list; exits if a source's bytes do not have its hash."""
+    out = {}
+    with open(os.path.join(HERE, "added.list")) as fh:
+        for line in fh:
+            line = line.split("#", 1)[0].split()
+            if not line:
+                continue
+            path, sha, source = line
+            with open(os.path.join(HERE, os.path.relpath(source, "packaging")), "rb") as src:
+                data = src.read()
+            if hashlib.sha256(data).hexdigest() != sha:
+                sys.exit("added.list: %s does not have the sha256 the list names for %s" % (source, path))
+            out[path] = (sha, data)
+    return out
+
+
+def shipped(kind, src):
+    """The stripped jar's entries, in order, as (release entry, bytes, added): the release's entries
+    less those left out, and each added.list entry in place of the release's entry of that name."""
+    keep = keep_list(kind)
+    added = added_list()
+    placed = set()
+    for info in src.infolist():
+        data = src.read(info)
+        if info.filename in added and info.filename not in placed:
+            placed.add(info.filename)
+            yield info, added[info.filename][1], True
+        elif not removed(kind, keep, info, data):
+            yield info, data, False
+    missing = sorted(set(added) - placed)
+    if missing:
+        sys.exit("added.list: the release jar has no entry to put these in place of: %s" % ", ".join(missing))
+
+
 def cmd_strip(kind, pinned, out):
     keep = keep_list(kind)
     seen = set()
     tmp = out + ".part"
     with zipfile.ZipFile(pinned) as src, zipfile.ZipFile(tmp, "w") as dst:
-        for info in src.infolist():
-            data = src.read(info)
-            if removed(kind, keep, info, data):
-                continue
+        for info, data, _ in shipped(kind, src):
             seen.add(info.filename)
             out_info = copy.copy(info)
             dst.writestr(out_info, data, compress_type=info.compress_type)
@@ -115,19 +148,17 @@ def cmd_strip(kind, pinned, out):
 
 
 def cmd_verify(kind, pinned, stripped):
-    keep = keep_list(kind)
     bad = []
     # The release jar repeats some names (licence and notice files of the libraries it bundles), so
     # the stripped jar is compared as a sequence: the release's entries, in order, less those left
-    # out, each with the release's name, bytes and metadata.
+    # out, each with the release's name, bytes and metadata; and in place of the release's entry of
+    # the same name, each added.list entry with the bytes the list hashes.
     with zipfile.ZipFile(pinned) as a, zipfile.ZipFile(stripped) as b:
+        total = len(a.infolist())
         expect = []
-        total = 0
-        for info in a.infolist():
-            data = a.read(info)
-            total += 1
-            if removed(kind, keep, info, data):
-                continue
+        n_added = 0
+        for info, data, is_added in shipped(kind, a):
+            n_added += is_added
             expect.append((info.filename, hashlib.sha256(data).hexdigest(), info.date_time, info.external_attr))
         got = [(i.filename, hashlib.sha256(b.read(i)).hexdigest(), i.date_time, i.external_attr)
                for i in b.infolist()]
@@ -135,15 +166,17 @@ def cmd_verify(kind, pinned, stripped):
         ref = {e[0] for e in expect}
         for n, (g, e) in enumerate(zip(got, expect)):
             if g != e:
-                bad.append("entry %d: %s, the release has %s here" % (n, g[0], e[0]))
+                what = "bytes or metadata differ" if g[0] == e[0] else "the release has %s here" % e[0]
+                bad.append("entry %d: %s: %s" % (n, g[0], what))
                 break
         bad += ["added: %s" % g[0] for g in got if g[0] not in ref][:20]
         if len(got) != len(expect):
             bad.append("%d entries, expected %d" % (len(got), len(expect)))
     for line in bad:
         print("verify: " + line)
-    print("verify %s: %d of the release's %d entries ship with the release's bytes, %d left out, %s"
-          % (kind, len(got), total, total - len(got), "FAILED" if bad else "ok"))
+    print("verify %s: %d of the release's %d entries ship with the release's bytes, %d left out, "
+          "%d added in place (added.list), %s"
+          % (kind, len(got) - n_added, total, total - len(got), n_added, "FAILED" if bad else "ok"))
     return 1 if bad else 0
 
 
@@ -185,6 +218,7 @@ def cmd_overlay(kind, stripped, adapter, out):
 
 def cmd_scan(kind, paths):
     keep = keep_list(kind)
+    added = added_list()
     ours = {adapter_path(kind)}
     bad = []
     count = [0, 0]
@@ -205,7 +239,7 @@ def cmd_scan(kind, paths):
             n = info.filename
             if is_model(n):
                 bad.append("%s: a model: %s" % (label, n))
-            if is_docs(n):
+            if is_docs(n) and not (n in added and hashlib.sha256(z.read(info)).hexdigest() == added[n][0]):
                 bad.append("%s: the bundled manual: %s" % (label, n))
             if is_native(n, head):
                 count[1] += 1

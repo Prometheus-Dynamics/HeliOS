@@ -1,8 +1,8 @@
 # The upstream PhotonVision release this add-on is made from (2027 only, moving as upstream tags
-# 2027 betas and releases): upstream's Java and UI unmodified, its native libraries removed and
-# replaced by ours (README.md; packaging/payload.py redoes it from these jars, and the lane checks
-# the result entry for entry against them). Each pin is recorded, with its hash, in the lab's
-# downloads.md when fetched.
+# 2027 betas and releases): upstream's Java and UI unmodified; native libraries, models and the
+# offline manual removed; one page added where the manual was (README.md; packaging/payload.py
+# redoes it from these jars, and the lane checks the result entry for entry against them). Each pin
+# is recorded, with its hash, in the lab's downloads.md when fetched.
 
 [photonvision]
 version = "v2027.0.0-alpha-2"
@@ -13,4 +13,5 @@ linuxx86-64 = { file = "photonvision-v2027.0.0-alpha-2-linuxx86-64.jar", size = 
 
 # The adapter's export table (adapter/natives.list) is generated from the Java classes inside the
 # pinned jars themselves (adapter/tools/natives.py declare), so a pin move is a regenerate; the lane
-# fails if it differs from what either jar declares.
+# fails if it differs from what either jar declares. packaging/docs-index.html names the pinned
+# version's online manual; the lane fails if it does not name this version.

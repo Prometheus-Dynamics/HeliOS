@@ -1,0 +1,7 @@
+# The only entries the shipped jar has that the release jar does not have, each in place of the
+# release entry of the same name, with that entry's time and attributes. payload.py strip adds them;
+# check b (payload.py verify) fails on any other added entry, and on one of these whose bytes do not
+# have this sha256. Every other shipped entry is the release's bytes.
+#
+# path in the jar        sha256                                                            source
+web/docs/index.html      125c2921f15ccf4cc1196ee12b4a19d1d701b1d6a0ba1db865f9d76d0679775f  packaging/docs-index.html
