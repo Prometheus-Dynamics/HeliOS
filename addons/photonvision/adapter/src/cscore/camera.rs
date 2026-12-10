@@ -25,6 +25,8 @@ use styx_format::{FourCc, MediaFormat};
 use styx_service::control::{CameraLine, ControlLine, DeviceLine, Shown};
 use styx_socket::{ReadError, Reader};
 
+use crate::lazy::{Base, Held, Holds, Layout, Recipe, SocketFrame};
+
 use super::rawframe::{BGR, MJPEG, WpiRawFrame, YUYV};
 use super::{LOG_DEBUG, LOG_INFO, LOG_WARNING, Property, VideoMode, convert, log};
 
@@ -78,7 +80,8 @@ pub struct Camera {
     pub path: String,
     live: Mutex<Option<Live>>,
     info: Mutex<Info>,
-    scratch: Mutex<Vec<u8>>,
+    /// The frames this camera's grabs hold (at most `lazy::HOLD`).
+    holds: Holds,
 }
 
 impl Camera {
@@ -95,7 +98,7 @@ impl Camera {
                 last_try: None,
                 error: String::new(),
             }),
-            scratch: Mutex::new(Vec::new()),
+            holds: Holds::default(),
         }
     }
 
@@ -218,63 +221,57 @@ impl Camera {
                 }
                 Err(ReadError::Ended(end)) => {
                     log(LOG_INFO, &format!("{}: {} ended ({end:?}); reading again", self.name, l.socket.display()));
+                    self.holds.release();
                     *live = None;
                     self.info.lock().unwrap().last_try = None;
                     continue;
                 }
                 Err(e) => {
                     self.set_error(format!("{}: {e:?}", l.socket.display()));
+                    self.holds.release();
                     *live = None;
                     continue;
                 }
             };
-            let mut scratch = self.scratch.lock().unwrap();
-            let done = next.read(|lease| {
-                let format = *lease.format();
-                let time = (lease.timestamp_ns() / 1000) as i64 + offset_us;
-                if last_time != 0 && time == last_time {
-                    return Ok(None);
-                }
-                let Some(read) = lease.read() else { return Err("the frame is not readable by the CPU".to_owned()) };
-                let pf = if frame.pixel_format == super::rawframe::GRAY { super::rawframe::GRAY } else { BGR };
-                let w = format.resolution.width.get() as usize;
-                let h = format.resolution.height.get() as usize;
-                let stride = if pf == BGR { w * 3 } else { w };
-                if !frame.reserve(stride * h) {
-                    return Err("out of memory".to_owned());
-                }
-                convert::to_packed(&format, &read, pf, frame.bytes(), stride, &mut scratch)?;
-                frame.pixel_format = pf;
-                frame.width = w as i32;
-                frame.height = h as i32;
-                frame.stride = stride as i32;
-                frame.size = stride * h;
-                frame.timestamp = time;
-                frame.timestamp_src = 0;
-                Ok(Some(time))
-            });
-            match done {
-                Ok(Ok(Some(time))) => {
-                    let mut info = self.info.lock().unwrap();
-                    info.last_frame = Some(Instant::now());
-                    info.mode.width = frame.width;
-                    info.mode.height = frame.height;
-                    info.error.clear();
-                    return time;
-                }
-                Ok(Ok(None)) => {
-                    if left.is_zero() {
-                        return 0;
-                    }
-                    let _ = l.reader.wait(Some(left));
-                }
-                Ok(Err(why)) => {
-                    self.set_error(why);
+            // The frame's identity only; its pixels stay in its buffer, held, until read.
+            let Ok((format, time)) = next.read(|lease| (*lease.format(), (lease.timestamp_ns() / 1000) as i64 + offset_us)) else {
+                // The buffer was reused while it was read: take the next frame.
+                continue;
+            };
+            if last_time != 0 && time == last_time {
+                if left.is_zero() {
                     return 0;
                 }
-                // The buffer was reused while it was read: take the next frame.
-                Err(_) => {}
+                let _ = l.reader.wait(Some(left));
+                continue;
             }
+            let pf = if frame.pixel_format == super::rawframe::GRAY { super::rawframe::GRAY } else { BGR };
+            let w = format.resolution.width.get() as usize;
+            let h = format.resolution.height.get() as usize;
+            let stride = if pf == BGR { w * 3 } else { w };
+            if !frame.reserve(stride * h) {
+                self.set_error("out of memory".to_owned());
+                return 0;
+            }
+            // wpiutil frees the buffer through this, which forgets its recipe first.
+            frame.free_func = Some(crate::lazy::free_frame_data);
+            frame.pixel_format = pf;
+            frame.width = w as i32;
+            frame.height = h as i32;
+            frame.stride = stride as i32;
+            frame.size = stride * h;
+            frame.timestamp = time;
+            frame.timestamp_src = 0;
+            let held = Held::new(format, Box::new(SocketFrame(next)));
+            let layout = Layout { rows: h, cols: w, typ: super::rawframe::cv_type(pf), step: stride };
+            crate::lazy::frame_storage(frame.data, stride * h).set_recipe(Recipe { base: Base::Camera { frame: held.clone(), grey: pf == super::rawframe::GRAY }, ops: Vec::new(), out: layout });
+            self.holds.push(held);
+            let mut info = self.info.lock().unwrap();
+            info.last_frame = Some(Instant::now());
+            info.mode.width = frame.width;
+            info.mode.height = frame.height;
+            info.error.clear();
+            return time;
         }
     }
 

@@ -330,6 +330,8 @@ pub fn detect(env: &mut JNIEnv, h: jlong, width: jint, height: jint, stride: jin
     if width <= 0 || height <= 0 || stride < width || buf == 0 {
         return Err(Error::Arg(format!("bad image {width}x{height} stride {stride}")));
     }
+    // The Mat's pixels may not be made yet (Mat.dataAddr() does not make them).
+    crate::lazy::fill_at(buf as usize);
     // SAFETY: AprilTagDetector.detect passes the address of a CV_8UC1 Mat's pixels, valid for the
     // call, `stride * height` bytes.
     let pixels = unsafe { std::slice::from_raw_parts(buf as *const u8, stride as usize * height as usize) };

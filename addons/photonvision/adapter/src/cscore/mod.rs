@@ -740,8 +740,12 @@ pub fn wrap_raw_frame(_: &mut JNIEnv, ptr: jlong) -> Result<jlong> {
         return Ok(crate::mat::into_handle(crate::mat::Mat::default()));
     }
     let len = frame.stride as usize * frame.height as usize;
-    // SAFETY: `len` bytes of the frame's data; PhotonVision keeps the frame alive with the Mat.
-    let storage = unsafe { crate::mat::Storage::external(frame.data, len, true, Box::new(())) };
+    // The frame's own storage, with its recipe; a buffer the adapter did not fill is wrapped as is.
+    let storage = match crate::lazy::frame_storage_at(frame.data) {
+        Some(s) if s.len() >= len => s,
+        // SAFETY: `len` bytes of the frame's data; PhotonVision keeps the frame alive with the Mat.
+        _ => unsafe { crate::mat::Storage::external(frame.data, len, true, Box::new(())) },
+    };
     let m = crate::mat::Mat::over(storage, frame.height, frame.width, typ, frame.stride as usize, 0)?;
     Ok(crate::mat::into_handle(m))
 }
@@ -764,6 +768,12 @@ pub fn put_raw_source_frame_data(_: &mut JNIEnv, h: jint, data: jlong, size: jin
     if data == 0 || size <= 0 {
         return Ok(());
     }
+    // Nobody watching: the frame is not kept, so its pixels need not be made (or drawn).
+    if !raw.watched() {
+        raw.put(&[], width.max(0) as usize, height.max(0) as usize, stride.max(0) as usize, pf);
+        return Ok(());
+    }
+    crate::lazy::fill_at(data as usize);
     // SAFETY: CvSource.putFrame passes its Mat's data and size, valid for this call.
     let bytes = unsafe { std::slice::from_raw_parts(data as *const u8, size as usize) };
     raw.put(bytes, width.max(0) as usize, height.max(0) as usize, stride.max(0) as usize, pf);

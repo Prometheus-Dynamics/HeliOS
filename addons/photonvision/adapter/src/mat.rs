@@ -9,7 +9,8 @@
 //! Only 2-D matrices are provided (OpenCV's n-dimensional forms throw).
 
 use std::any::Any;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use jni::JNIEnv;
 use jni::objects::{JByteBuffer, JDoubleArray, JFloatArray, JIntArray, JByteArray, JShortArray, JPrimitiveArray};
@@ -51,12 +52,22 @@ enum Owner {
     External(#[allow(dead_code)] Box<dyn Any + Send + Sync>),
 }
 
-/// Pixel memory shared by [`Mat`] headers.
+/// Pixel memory shared by [`Mat`] headers, and how to make its pixels when they are not made yet
+/// (a [`crate::lazy::Recipe`], run on the first access through the adapter).
 pub struct Storage {
     ptr: *mut u8,
     len: usize,
     writable: bool,
     _owner: Owner,
+    lazy: Mutex<Lazy>,
+    pending: AtomicBool,
+}
+
+#[derive(Default)]
+struct Lazy {
+    recipe: Option<crate::lazy::Recipe>,
+    /// Storages whose recipes read this one's pixels: run before this one is written.
+    dependents: Vec<Weak<Storage>>,
 }
 
 // SAFETY: the pointer is owned by `_owner` for the storage's life; access discipline is OpenCV's
@@ -65,10 +76,119 @@ unsafe impl Send for Storage {}
 unsafe impl Sync for Storage {}
 
 impl Storage {
+    fn make(ptr: *mut u8, len: usize, writable: bool, owner: Owner) -> Arc<Self> {
+        Arc::new(Self { ptr, len, writable, _owner: owner, lazy: Mutex::default(), pending: AtomicBool::new(false) })
+    }
+
     fn heap(len: usize) -> Arc<Self> {
         let mut words = vec![0u64; len.div_ceil(8).max(1)];
         let ptr = words.as_mut_ptr().cast::<u8>();
-        Arc::new(Self { ptr, len, writable: true, _owner: Owner::Heap(words) })
+        Self::make(ptr, len, true, Owner::Heap(words))
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Whether a recipe waits to run.
+    pub fn pending(&self) -> bool {
+        self.pending.load(Ordering::Acquire)
+    }
+
+    /// The waiting recipe, copied.
+    pub fn recipe(&self) -> Option<crate::lazy::Recipe> {
+        if !self.pending() {
+            return None;
+        }
+        self.lazy.lock().unwrap().recipe.clone()
+    }
+
+    /// Makes the pixels if a recipe waits.
+    pub fn run(&self) {
+        if !self.pending() {
+            return;
+        }
+        let mut lazy = self.lazy.lock().unwrap();
+        if let Some(recipe) = lazy.recipe.take() {
+            // SAFETY: the storage's own `len` bytes; OpenCV's discipline (no two threads write one
+            // Mat at once) is the caller's, as for any write.
+            let mem = unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) };
+            recipe.run(mem);
+            crate::lazy::unregister(self.ptr as usize);
+        }
+        self.pending.store(false, Ordering::Release);
+    }
+
+    /// Before the pixels change: make them, and make every recipe that reads them.
+    pub fn before_write(&self) {
+        self.run();
+        let dependents = std::mem::take(&mut self.lazy.lock().unwrap().dependents);
+        for d in dependents.iter().filter_map(Weak::upgrade) {
+            d.run();
+        }
+    }
+
+    /// Before the pixels are all replaced: recipes that read them run, this one's is dropped.
+    pub fn discard(&self) {
+        let dependents = {
+            let mut lazy = self.lazy.lock().unwrap();
+            if lazy.recipe.take().is_some() {
+                crate::lazy::unregister(self.ptr as usize);
+            }
+            self.pending.store(false, Ordering::Release);
+            std::mem::take(&mut lazy.dependents)
+        };
+        for d in dependents.iter().filter_map(Weak::upgrade) {
+            d.run();
+        }
+    }
+
+    /// The pixels are to be `recipe`'s (all of them, replacing what is there).
+    pub fn set_recipe(self: &Arc<Self>, recipe: crate::lazy::Recipe) {
+        self.discard();
+        if let crate::lazy::Base::Pixels(m) = &recipe.base
+            && let Some(base) = &m.data
+        {
+            base.lazy.lock().unwrap().dependents.push(Arc::downgrade(self));
+        }
+        self.lazy.lock().unwrap().recipe = Some(recipe);
+        self.pending.store(true, Ordering::Release);
+        crate::lazy::register(self.ptr as usize, self.len, Arc::downgrade(self));
+    }
+
+    /// `op` on the pixels as they are (or will be): added to the waiting recipe, or a recipe on
+    /// the pixels in place.
+    pub fn append(self: &Arc<Self>, op: crate::lazy::Op) {
+        let dependents = std::mem::take(&mut self.lazy.lock().unwrap().dependents);
+        for d in dependents.iter().filter_map(Weak::upgrade) {
+            d.run();
+        }
+        let mut lazy = self.lazy.lock().unwrap();
+        match &mut lazy.recipe {
+            Some(r) => r.ops.push(op),
+            None => {
+                lazy.recipe = Some(crate::lazy::Recipe {
+                    base: crate::lazy::Base::InPlace,
+                    ops: vec![op],
+                    out: crate::lazy::Layout { rows: 0, cols: 0, typ: 0, step: 0 },
+                });
+                self.pending.store(true, Ordering::Release);
+                drop(lazy);
+                crate::lazy::register(self.ptr as usize, self.len, Arc::downgrade(self));
+            }
+        }
+    }
+
+    /// The memory is gone (its owner freed it): the recipe is dropped unrun.
+    pub fn forget(&self) {
+        if self.lazy.lock().unwrap().recipe.take().is_some() {
+            crate::lazy::unregister(self.ptr as usize);
+        }
+        self.pending.store(false, Ordering::Release);
     }
 
     /// Memory at `ptr` (`len` bytes) that `owner` keeps alive.
@@ -76,7 +196,15 @@ impl Storage {
     /// # Safety
     /// `ptr..ptr+len` must stay valid (and, if `writable`, writable) while `owner` lives.
     pub unsafe fn external(ptr: *mut u8, len: usize, writable: bool, owner: Box<dyn Any + Send + Sync>) -> Arc<Self> {
-        Arc::new(Self { ptr, len, writable, _owner: Owner::External(owner) })
+        Self::make(ptr, len, writable, Owner::External(owner))
+    }
+}
+
+impl Drop for Storage {
+    fn drop(&mut self) {
+        if self.lazy.get_mut().map(|l| l.recipe.is_some()).unwrap_or(false) {
+            crate::lazy::unregister(self.ptr as usize);
+        }
     }
 }
 
@@ -153,8 +281,26 @@ impl Mat {
         self.data.as_ref().is_some_and(|d| d.writable)
     }
 
-    /// Address of element (0, 0); null when empty.
+    /// Address of element (0, 0), for writing (or reading) through it: the pixels are made, and
+    /// every recipe reading them runs first. Null when empty.
     pub fn ptr(&self) -> *mut u8 {
+        if let Some(d) = &self.data {
+            d.before_write();
+        }
+        self.raw_ptr()
+    }
+
+    /// Address of element (0, 0), for reading: the pixels are made first.
+    pub fn read_ptr(&self) -> *const u8 {
+        if let Some(d) = &self.data {
+            d.run();
+        }
+        self.raw_ptr()
+    }
+
+    /// Address of element (0, 0) as it is: pixels not made yet stay unmade (`Mat.dataAddr()`;
+    /// whoever reads there calls [`crate::lazy::fill_at`]).
+    pub fn raw_ptr(&self) -> *mut u8 {
         match &self.data {
             // SAFETY: `offset` lies within the storage (checked when the header was made).
             Some(d) => unsafe { d.ptr.add(self.offset) },
@@ -162,11 +308,16 @@ impl Mat {
         }
     }
 
+    /// Whether this header is all of its storage, continuous from its start.
+    pub fn whole(&self) -> bool {
+        self.data.as_ref().is_some_and(|d| self.offset == 0 && self.is_continuous() && self.row_bytes() * self.rows.max(0) as usize == d.len)
+    }
+
     /// Row `r`'s bytes.
     pub fn row(&self, r: usize) -> &[u8] {
         debug_assert!(r < self.rows as usize);
         // SAFETY: row `r` lies within the storage, which outlives `self`'s borrow.
-        unsafe { std::slice::from_raw_parts(self.ptr().add(r * self.step), self.row_bytes()) }
+        unsafe { std::slice::from_raw_parts(self.read_ptr().add(r * self.step), self.row_bytes()) }
     }
 
     /// Row `r`'s bytes for writing; read-only memory is copied first.
@@ -209,6 +360,12 @@ impl Mat {
     pub fn write_packed(&mut self, rows: i32, cols: i32, typ: i32, data: &[u8]) -> Result<()> {
         self.create(rows, cols, typ)?;
         self.make_writable();
+        // Every pixel is replaced: a waiting recipe need not run.
+        if self.whole()
+            && let Some(d) = &self.data
+        {
+            d.discard();
+        }
         let row_bytes = self.row_bytes();
         for r in 0..rows.max(0) as usize {
             self.row_mut(r)[..row_bytes].copy_from_slice(&data[r * row_bytes..(r + 1) * row_bytes]);
@@ -432,7 +589,14 @@ fn buffer_mat(env: &mut JNIEnv, rows: jint, cols: jint, typ: jint, buf: jobject,
     let ptr = env.get_direct_buffer_address(&buf).map_err(|_| Error::Cv("the ByteBuffer is not direct".into()))?;
     let len = env.get_direct_buffer_capacity(&buf)?;
     let owner = env.new_global_ref(&buf)?;
-    let storage = Arc::new(Storage { ptr, len, writable: true, _owner: Owner::Java(owner) });
+    // A buffer over a RawFrame's bytes (CvSink.grabFrame) shares the frame's storage and recipe.
+    if let Some(frame) = crate::lazy::frame_storage_at(ptr)
+        && frame.len() >= len
+    {
+        let step = step.filter(|s| *s != 0).unwrap_or(cols as usize * elem_size_of(typ));
+        return Ok(into_handle(Mat::over(frame, rows, cols, typ & 0xFFF, step, 0)?));
+    }
+    let storage = Storage::make(ptr, len, true, Owner::Java(owner));
     let step = step.filter(|s| *s != 0).unwrap_or(cols as usize * elem_size_of(typ));
     Ok(into_handle(Mat::over(storage, rows, cols, typ & 0xFFF, step, 0)?))
 }
@@ -519,7 +683,7 @@ pub fn n_is_submatrix(_: &mut JNIEnv, h: jlong) -> Result<jboolean> {
     Ok(mat(h)?.submatrix as jboolean)
 }
 pub fn n_data_addr(_: &mut JNIEnv, h: jlong) -> Result<jlong> {
-    Ok(mat(h)?.ptr() as jlong)
+    Ok(mat(h)?.raw_ptr() as jlong)
 }
 pub fn n_step1(_: &mut JNIEnv, h: jlong) -> Result<jlong> {
     let m = mat(h)?;
@@ -589,8 +753,11 @@ pub fn copy_to(src: &Mat, dst: &mut Mat) -> Result<()> {
         return Ok(());
     }
     let snapshot = src.clone();
+    if crate::lazy::defer_copy(&snapshot, dst)? {
+        return Ok(());
+    }
     dst.create(snapshot.rows, snapshot.cols, snapshot.typ)?;
-    if dst.ptr() == snapshot.ptr() && dst.step == snapshot.step {
+    if dst.raw_ptr() == snapshot.raw_ptr() && dst.step == snapshot.step {
         return Ok(());
     }
     for r in 0..snapshot.rows as usize {
@@ -1012,7 +1179,7 @@ pub fn rotate(_: &mut JNIEnv, src: jlong, dst: jlong, code: jint) -> Result<()> 
     }
     // No rotation (PhotonVision's DEG_0, every frame): nothing to do in place, else a copy.
     if !(0..=2).contains(&code) {
-        if src == dst || (s.ptr() == mat(dst)?.ptr() && s.rows == mat(dst)?.rows && s.step == mat(dst)?.step && s.typ == mat(dst)?.typ) {
+        if src == dst || (s.raw_ptr() == mat(dst)?.raw_ptr() && s.rows == mat(dst)?.rows && s.step == mat(dst)?.step && s.typ == mat(dst)?.typ) {
             return Ok(());
         }
         let copy = s.deep_clone();

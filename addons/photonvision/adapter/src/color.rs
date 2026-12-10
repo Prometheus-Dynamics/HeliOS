@@ -61,6 +61,15 @@ pub fn bgr_to_hsv(b: u8, g: u8, r: u8) -> [u8; 3] {
     [h as u8, s as u8, v as u8]
 }
 
+/// Channels `code` makes, for the codes provided.
+pub fn channels_after(code: i32) -> Option<usize> {
+    match code {
+        COLOR_BGR2GRAY => Some(1),
+        COLOR_GRAY2BGR | COLOR_BGR2HSV => Some(3),
+        _ => None,
+    }
+}
+
 /// A row of packed BGR to grey, OpenCV's `BGR2GRAY`.
 pub fn bgr_to_gray_row(src: &[u8], dst: &mut [u8]) {
     for (d, p) in dst.iter_mut().zip(src.as_chunks::<3>().0) {
@@ -109,6 +118,12 @@ pub fn cvt_color(_: &mut JNIEnv, src: jlong, dst: jlong, code: jint, dst_cn: jin
         return Err(Error::Unsupported(format!("HeliOS adapter: cvtColor GRAY2BGR to {dst_cn} channels is not provided")));
     }
     let (rows, cols) = (s.rows.max(0) as usize, s.cols.max(0) as usize);
+    // Recorded, run when the result is read (BGR2GRAY of a camera frame is then its luma).
+    let src_header = s.clone();
+    if crate::lazy::defer(&src_header, m(dst)?, crate::lazy::Op::Cvt(code), rows as i32, cols as i32, make_type(CV_8U, to as i32))? {
+        return Ok(());
+    }
+    let s = &src_header;
     let mut out = vec![0u8; rows * cols * to];
     convert(code, |r| &s.row(r)[..cols * from], cols, &mut out);
     m(dst)?.write_packed(rows as i32, cols as i32, make_type(CV_8U, to as i32), &out)

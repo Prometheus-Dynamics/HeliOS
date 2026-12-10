@@ -63,6 +63,11 @@ impl RawSource {
 
     /// `putRawSourceFrameData`: the frame's bytes (`data`, `size` of them), kept only while
     /// someone watches.
+    /// Whether a stream client is watching (and a put frame is kept).
+    pub fn watched(&self) -> bool {
+        self.watchers.load(Ordering::Acquire) > 0
+    }
+
     pub fn put(&self, data: &[u8], width: usize, height: usize, stride: usize, pixel_format: i32) {
         let mut l = self.latest.lock().unwrap();
         l.seq += 1;

@@ -177,5 +177,12 @@ org/opencv/imgproc/Imgproc cvtColor_2 (JJI)V color::cvt_color_default
 
 # --- Imgproc.resize, INTER_LINEAR (resize.rs)
 org/opencv/imgproc/Imgproc resize_0 (JJDDDDI)V resize::resize
+org/opencv/imgproc/Imgproc circle_2 (JDDIDDDDI)V draw::circle_2
+org/opencv/imgproc/Imgproc drawContours_4 (JJIDDDDI)V draw::draw_contours_4
+org/opencv/imgproc/Imgproc line_2 (JDDDDDDDDI)V draw::line_2
+org/opencv/imgproc/Imgproc line_3 (JDDDDDDDD)V draw::line_3
+org/opencv/imgproc/Imgproc putText_2 (JLjava/lang/String;DDIDDDDDI)V draw::put_text_2
+org/opencv/imgproc/Imgproc rectangle_2 (JDDDDDDDDI)V draw::rectangle_2
+org/opencv/imgproc/Imgproc rectangle_6 (JIIIIDDDDI)V draw::rectangle_6
 org/opencv/imgproc/Imgproc resize_2 (JJDDD)V resize::resize_size_fx
 org/opencv/imgproc/Imgproc resize_3 (JJDD)V resize::resize_size

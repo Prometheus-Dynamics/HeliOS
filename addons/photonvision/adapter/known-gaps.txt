@@ -1,0 +1,5 @@
+# What the adapter waits on another component for. Each line is checked by a unit test against
+# the adapter itself, so the lane fails when the gap closes and the line is still here.
+#
+# what  gap
+draw    stream overlays (line, rectangle, circle, putText, drawContours) are recorded on the Mat, not rasterised: eidos-draw does not yet draw into a borrowed image; with a viewer the stream shows the frame without overlays (logged once)

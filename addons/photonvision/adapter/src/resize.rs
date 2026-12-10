@@ -179,10 +179,16 @@ pub fn resize(_: &mut JNIEnv, src: jlong, dst: jlong, dsize_w: jdouble, dsize_h:
         return Err(Error::Cv("resize: empty source or destination".into()));
     }
     let typ = s.typ;
+    let src_header = s.clone();
+    let op = crate::lazy::Op::Resize { w: dw as usize, h: dh as usize, inv_x, inv_y };
+    if crate::lazy::defer(&src_header, m(dst)?, op, dh, dw, typ)? {
+        return Ok(());
+    }
+    let s = &src_header;
     let packed = {
         let stride = s.step;
         // SAFETY: the Mat's h rows, `step` apart, each `w·cn` bytes long.
-        let all = unsafe { std::slice::from_raw_parts(s.ptr(), stride * (h - 1) + s.row_bytes()) };
+        let all = unsafe { std::slice::from_raw_parts(s.read_ptr(), stride * (h - 1) + s.row_bytes()) };
         resize_u8(all, w, h, s.channels() as usize, stride, dw as usize, dh as usize, inv_x, inv_y)
     };
     m(dst)?.write_packed(dh, dw, typ, &packed)

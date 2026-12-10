@@ -26,12 +26,6 @@ org/opencv/objdetect/Objdetect getPredefinedDictionary_0 (I)J aruco
 org/opencv/imgcodecs/Imgcodecs imencode_0 (Ljava/lang/String;JJJ)Z b
 org/opencv/imgcodecs/Imgcodecs imread_1 (Ljava/lang/String;)J b
 org/opencv/imgcodecs/Imgcodecs imwrite_1 (Ljava/lang/String;J)Z b
-org/opencv/imgproc/Imgproc circle_2 (JDDIDDDDI)V b
-org/opencv/imgproc/Imgproc line_2 (JDDDDDDDDI)V b
-org/opencv/imgproc/Imgproc line_3 (JDDDDDDDD)V b
-org/opencv/imgproc/Imgproc putText_2 (JLjava/lang/String;DDIDDDDDI)V b
-org/opencv/imgproc/Imgproc rectangle_2 (JDDDDDDDDI)V b
-org/opencv/imgproc/Imgproc rectangle_6 (JIIIIDDDDI)V b
 org/opencv/calib3d/Calib3d fisheye_distortPoints_1 (JJJJ)V c
 org/opencv/calib3d/Calib3d fisheye_projectPoints_2 (JJJJJJ)V c
 org/opencv/calib3d/Calib3d projectPoints_1 (JJJJJJJ)V c
@@ -46,7 +40,6 @@ org/opencv/imgproc/Imgproc Laplacian_3 (JJII)V c
 org/opencv/imgproc/Imgproc approxPolyDP_0 (JJDZ)V c
 org/opencv/imgproc/Imgproc arcLength_0 (JZ)D c
 org/opencv/imgproc/Imgproc convexHull_2 (JJ)V c
-org/opencv/imgproc/Imgproc drawContours_4 (JJIDDDDI)V c
 org/opencv/imgproc/Imgproc findContours_1 (JJJII)V c
 org/opencv/imgproc/Imgproc fitEllipse_0 (J)[D c
 org/opencv/imgproc/Imgproc moments_1 (J)[D c

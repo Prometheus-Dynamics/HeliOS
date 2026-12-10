@@ -11,14 +11,16 @@ lane checks the result entry for entry against it.
   check` fails the build on a native PhotonVision's bytecode can reach that is neither implemented
   nor listed, with the step that brings it, in `adapter/pending.list`.
 - `packaging/`: `payload.py` (strip, the checks, the overlay), `keep.list`, `added.list` and its
-  page, and the add-on's icon (`icon.svg`, `icon-dark.svg`: a drawing of our own, not
-  PhotonVision's logo; `check_icons.py` holds them to docs/addons.md 4.1 in the lane until Gaia
-  packs them, then goes: the rule lives in helios-addons' icon.rs and Gaia's icon_check). The
-  HeliOS add-on manifest, the launch line and the runtime recipe come with step (f): `addon.toml`
-  here beside the icons, with `icon = "icon.svg"` and `icon-dark = "icon-dark.svg"` under
-  `[addon]` (member names at the package root); the component's `[package] members` are
-  `"addon.toml"`, then `{ file = "icon.svg", icon = true }`, then `{ file = "icon-dark.svg", icon =
-  true }`, in that order (Gaia 5f77fe0a on, which checks them at plan time).
+  page, and the add-on's icon (`icon.png`: PhotonVision's own round logo, from the pinned release
+  jar's `web/docs/_static/RoundLogo.png`, 501×501, sha256 `6c3497f6…f1178750`, scaled to 256×256
+  by Pillow 12.2's `resize((256, 256), LANCZOS)` and saved with `optimize=True`: 30656 bytes,
+  sha256 `8fdc43ff…2688b881d0`. Its own blue disc reads on dark and light, so there is no dark
+  variant. `check_icons.py` holds it to docs/addons.md 4.1 in the lane until Gaia packs it, then
+  goes: the rule lives in helios-addons' icon.rs and Gaia's icon_check). The HeliOS add-on
+  manifest, the launch line and the runtime recipe come with step (f): `addon.toml` here beside
+  the icon, with `icon = "icon.png"` under `[addon]` (member names at the package root); the
+  component's `[package] members` are `"addon.toml"`, then `{ file = "icon.png", icon = true }`,
+  in that order (Gaia 5f77fe0a on, which checks them at plan time).
 - `tests/`: the replay: PhotonVision's own AprilTag pipeline (`java/.../Replay.java`, compiled
   against the stripped jar) run from the release jar with its natives and from the payload,
   compared against each other and the truth (`replay/compare.py`, `replay/known-gaps.txt`); the
@@ -99,13 +101,55 @@ board without it.
 PhotonVision's cameras are Styx's: the adapter's cscore (`adapter/src/cscore/`) offers each camera
 of Styx's camera service that has a frame socket (its control socket is `PV_STYX_CONTROL`, else
 `/run/styx/control.sock`) as a USB camera: path its frame socket, other path `styx:<id>`, name its
-id. Frames are read from the camera's processed output (ISP output 1, then 0) or its own socket,
-converted to the BGR or grey frame PhotonVision asks for with styx-simd's rows, and timed by their
-Styx capture time on WPILib's clock. Modes are the service's (a camera with none, such as a
+id. Frames are read from the camera's processed output (ISP output 1, then 0) or its own socket
+and timed by their Styx capture time on WPILib's clock; their pixels are made only when read
+(below). Modes are the service's (a camera with none, such as a
 replay, offers its frames' size); controls are its controls under the V4L2 names PhotonVision's
 settings look for, set through the control socket. `CvSource` and `MjpegServer` are the adapter's
 own, encoded by styx-jpeg only while someone watches. CameraServer's event listener is taken and
 sends no events (PhotonVision listens to none).
+
+### Frames are made when read
+
+A grab does not convert the frame: the RawFrame's buffer gets a recipe (`adapter/src/lazy.rs`),
+the camera frame held in its Styx lease, and so does every Mat over it (`wrapRawFrame`,
+`Mat(ByteBuffer)` over the buffer) and every `copyTo` of it. `cvtColor`, `resize` and the drawing
+calls (`line`, `rectangle`, `circle`, `putText`, `drawContours`) are recorded on their result the same way. A
+recipe runs the first time its pixels are read or written through the adapter, or handed by
+address to a native that reads them (`AprilTagDetector.detect`, and `CvSource.putFrame` only when
+a stream client watches); `Mat.dataAddr()` itself makes nothing. A write runs first any recipe
+that reads the pixels it overwrites; replacing every pixel drops the storage's own recipe unrun.
+So a frame nobody streams costs no BGR and no drawing.
+
+Frames are held, not copied: the camera holds at most two (the newest grab's and the one before);
+a frame older than that still used by some Mat is copied out of its lease then, and only then,
+so a Mat kept across frames never holds the camera's ring (Styx cuts a reader holding more than
+four buffers).
+
+Drawing is recorded but not yet rasterised: that is Eidos's (eidos-draw does not yet draw into a
+borrowed image). Until it is, a watched stream shows the frame without its overlays (logged once);
+`adapter/known-gaps.txt` lists it, and a unit test fails when the adapter rasterises and the gap is
+still listed, or the reverse.
+
+### Grey is the frame's luma
+
+`BGR2GRAY` of an untouched camera frame is the frame's luma, not OpenCV's grey of the converted
+BGR: a GREY frame as it is; YUV's Y, range-expanded by the frame's own matrix in one pass
+(`((Y - offset)·scale + 128) >> 8`, the value a neutral pixel's BGR has). No BGR is made. On greys
+this is exactly OpenCV's grey; on saturated colours it differs, deliberately: a BT.709 frame's luma
+weighs green 0.7152 where BT.601's grey (OpenCV's) weighs it 0.587, so full-saturation green and
+magenta differ by 33 levels, red and cyan by 22, blue and yellow by 10 (75 % bars: 24, 16, 8),
+pinned by a unit test. What PhotonVision does with grey is find black-and-white targets, and the
+colour truths show the luma loses nothing there (the checks, below).
+
+### BGR follows the frame's tag
+
+When something reads BGR (the stream, HSV, drawing), it is Styx's conversion by the frame's colour
+tag: within 1 of cv2 for a frame tagged as cv2 assumes, and correct to the frame's tag otherwise
+(cv2's `YUV2BGR` assumes BT.601 limited range whatever the frame is). One place decides a frame's
+colour, Styx's tag; an untagged frame (Styx converts it as BT.709 limited) is Styx's to tag.
+
+### Camera settings
 
 Exposure, gain and mode changes need the control socket's writes, which the add-on's `styx` group
 does not give: they are to come with a camera claim (the add-on claims a camera, and with the claim
@@ -126,7 +170,10 @@ thread; cv2 with `setNumThreads`). Board numbers replace these when they are tak
 | resize to ½ | 356 µs | 210 µs | 349 µs | 72 µs |
 | resize to ¼ | 397 µs | 106 µs | 382 µs | 110 µs |
 
-The camera path's YUV to BGR is not measured yet.
+These are each kernel's cost when it runs. Since frames are made when read, the per-frame
+AprilTag path runs none of them (grey is the frame's luma; BGR, resizes and drawing are made only
+for a watched stream). The per-frame path against stock (no stream client, one client, a client
+at a reduced stream size) is measured next, on vivid through each side's own camera path.
 
 ## The checks
 
@@ -161,8 +208,21 @@ In the lane (`check.sh`), failing the build otherwise:
   adapter's calls; each probe reads each service, the truth frames replayed as a camera must come
   through byte for byte, every control, device and mode line must parse, and on each service the
   two revs' readings must be the same line for line. Else the lane fails with "move Eidos's Styx
-  pin". With no real V4L2 node (the lane's PC has only a loopback one) a device camera's answers
-  are not read, and the lane log says so.
+  pin". The first real (non-loopback) V4L2 node is a device camera too, found by Styx's scan
+  (`sysfs:<its device>`; the lane's PC has vivid): it must answer ranged controls, device
+  controls and modes, read alike by both revs. With none, its answers are not read, and the lane
+  log says "NOT CHECKED".
+- The deferred pixels (`adapter/src/lazy/tests.rs`): a camera Mat is made when read and only then;
+  `copyTo` passes the recipe on without making either; grey of a camera frame is its luma and
+  makes no BGR (exact on a grey ramp, every matrix and range; the colour-bar difference pinned);
+  a drawn Mat is drawn for every reader (read, written, fed to `cvtColor`, `resize` or `copyTo`,
+  handed on by address); a write runs the recipes that read the old pixels; PhotonVision's steady
+  pipeline copies no frame and holds at most two; a Mat kept across twenty frames holds none.
+- The colour truths (`adapter/src/truth_tests/colour.rs`): each truth frame as a saturated colour
+  scene (black-and-white tags) and under saturated green light, encoded as BT.709 limited NV12 and
+  YUYV, through the camera path's grey (the luma) to the truth's tolerances, printed beside cv2's
+  grey of cscore's BT.601 BGR through the same detector. The luma meets the truth on all 36 tags;
+  under green light it is at least as close as cv2's grey (worst corner 0.20 px against 0.28).
 
 On the board (the board test, run only with the user's OK): (c) the running PhotonVision's
 `/proc/<pid>/maps` holds none of upstream's OpenCV, cscore, AprilTag or photon-targeting libraries

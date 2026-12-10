@@ -76,13 +76,14 @@ fn angle_deg(a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]) -> f64 {
     ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos().to_degrees()
 }
 
-#[test]
-fn adapter_matches_the_rendered_truth() {
-    let Some(dir) = std::env::var_os("PV_TRUTH_DIR") else {
-        eprintln!("PV_TRUTH_DIR unset: the truth test runs from check.sh");
-        return;
-    };
-    let dir = Path::new(&dir);
+/// The calibration the truth was rendered through, as PhotonVision's pose step uses it.
+struct Setup {
+    calibration: CameraCalibration,
+    intrinsics: CameraIntrinsics,
+    kk: [f64; 4],
+}
+
+fn setup(dir: &Path) -> Setup {
     let cal: Value = serde_json::from_slice(&std::fs::read(dir.join("lifecam_1280.json")).unwrap()).unwrap();
     let k = numbers(&cal["cameraIntrinsics"]["data"]);
     let d = numbers(&cal["distCoeffs"]["data"]);
@@ -93,53 +94,85 @@ fn adapter_matches_the_rendered_truth() {
         undistort_iters: 5,
         lens_model: LensModel::Pinhole,
     };
-    let kk = [k[0], k[4], k[2], k[5]];
+    Setup { calibration, intrinsics, kk: [k[0], k[4], k[2], k[5]] }
+}
 
-    let mut failures = Vec::new();
-    let mut tags = 0;
-    for line in std::fs::read_to_string(dir.join("truth.jsonl")).unwrap().lines().filter(|l| !l.trim().is_empty()) {
-        let truth: Value = serde_json::from_str(line).unwrap();
-        let frame = truth["frame"].as_str().unwrap();
-        let (pixels, w, h) = pgm(&dir.join(format!("{frame}.pgm")));
-        let mut det = Detector::new();
-        assert!(det.add_family("tag36h11", 1));
-        let found = apriltag::detect_grey(&mut det, &pixels, w, h, w as usize).unwrap();
-        for tag in truth["tags"].as_array().unwrap() {
-            tags += 1;
+/// One truth tag on a grey frame: worst corner (px), pose translation (m), range (m) and
+/// rotation (deg); `None` when the tag is not found.
+type Measured = Option<(f64, f64, f64, f64)>;
+
+/// Detect on `pixels` and measure each of `tags` against its truth, on PhotonVision's path
+/// (detect, undistort the corners as `AprilTagPoseEstimatorPipe` does, estimate).
+fn measure(s: &Setup, pixels: &[u8], w: u32, h: u32, tags: &[Value]) -> Vec<(i32, Measured)> {
+    let mut det = Detector::new();
+    assert!(det.add_family("tag36h11", 1));
+    let found = apriltag::detect_grey(&mut det, pixels, w, h, w as usize).unwrap();
+    tags.iter()
+        .map(|tag| {
             let id = tag["id"].as_i64().unwrap() as i32;
-            let Some(f) = found.iter().find(|f| f.id == id) else {
-                failures.push(format!("{frame} tag {id}: not found"));
-                continue;
-            };
+            let Some(f) = found.iter().find(|f| f.id == id) else { return (id, None) };
             // Truth corners are in OpenCV's pixel-centre convention, the adapter's in apriltag's.
             let want = numbers(&tag["corners"]);
             let corner = (0..4)
                 .map(|i| (f.corners[2 * i] - 0.5 - want[2 * i]).hypot(f.corners[2 * i + 1] - 0.5 - want[2 * i + 1]))
                 .fold(0.0, f64::max);
-            // AprilTagPoseEstimatorPipe: undistortImagePoints on the detection's corners, then estimate.
             let pts: Vec<PixelCoordinate> = (0..4).map(|i| PixelCoordinate { u: f.corners[2 * i], v: f.corners[2 * i + 1] }).collect();
-            let und = undistort_points(&pts, &calibration, intrinsics);
+            let und = undistort_points(&pts, &s.calibration, s.intrinsics);
             let mut c = [0.0; 8];
             for (i, p) in und.iter().enumerate() {
                 let p = p.expect("corner undistorts");
                 c[2 * i] = p.u;
                 c[2 * i + 1] = p.v;
             }
-            let (best, ..) = apriltag::estimate(&c, TAG_SIZE, kk).expect("pose");
+            let (best, ..) = apriltag::estimate(&c, TAG_SIZE, s.kk).expect("pose");
             let (r_true, t_true) = apriltag_pose_of(&numbers(&tag["cameraToTarget"]));
             let t = [best.translation.x, best.translation.y, best.translation.z];
             let dt = (0..3).map(|i| (t[i] - t_true[i]).powi(2)).sum::<f64>().sqrt();
             let range = t_true.iter().map(|v| v * v).sum::<f64>().sqrt();
-            let ang = angle_deg(&best.rotation.m, &r_true);
-            eprintln!("{frame} tag {id}: corners {corner:.3} px, pose {dt:.4} m / {ang:.3} deg");
-            if corner > CORNER_PX {
-                failures.push(format!("{frame} tag {id}: corners {corner:.2} px off"));
+            (id, Some((corner, dt, range, angle_deg(&best.rotation.m, &r_true))))
+        })
+        .collect()
+}
+
+/// compare.py's tolerances: a failure line for a tag outside them.
+fn judge(what: &str, id: i32, m: Measured) -> Option<String> {
+    let Some((corner, dt, range, ang)) = m else { return Some(format!("{what} tag {id}: not found")) };
+    if corner > CORNER_PX {
+        return Some(format!("{what} tag {id}: corners {corner:.2} px off"));
+    }
+    if dt > POSE_M + POSE_REL * range || ang > POSE_DEG {
+        return Some(format!("{what} tag {id}: pose {dt:.3} m / {ang:.1} deg off"));
+    }
+    None
+}
+
+fn truths(dir: &Path) -> Vec<Value> {
+    std::fs::read_to_string(dir.join("truth.jsonl")).unwrap().lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect()
+}
+
+#[test]
+fn adapter_matches_the_rendered_truth() {
+    let Some(dir) = std::env::var_os("PV_TRUTH_DIR") else {
+        eprintln!("PV_TRUTH_DIR unset: the truth test runs from check.sh");
+        return;
+    };
+    let dir = Path::new(&dir);
+    let s = setup(dir);
+    let mut failures = Vec::new();
+    let mut tags = 0;
+    for truth in truths(dir) {
+        let frame = truth["frame"].as_str().unwrap();
+        let (pixels, w, h) = pgm(&dir.join(format!("{frame}.pgm")));
+        for (id, m) in measure(&s, &pixels, w, h, truth["tags"].as_array().unwrap()) {
+            tags += 1;
+            if let Some((corner, dt, _, ang)) = m {
+                eprintln!("{frame} tag {id}: corners {corner:.3} px, pose {dt:.4} m / {ang:.3} deg");
             }
-            if dt > POSE_M + POSE_REL * range || ang > POSE_DEG {
-                failures.push(format!("{frame} tag {id}: pose {dt:.3} m / {ang:.1} deg off"));
-            }
+            failures.extend(judge(frame, id, m));
         }
     }
     assert!(tags >= 9, "only {tags} truth tags read from {}", dir.display());
     assert!(failures.is_empty(), "against the truth:\n{}", failures.join("\n"));
 }
+
+mod colour;

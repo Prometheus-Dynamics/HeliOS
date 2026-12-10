@@ -3,7 +3,7 @@
 //! (styx-jpeg, from I420 or grey).
 
 use styx_format::{FourCc, MediaFormat};
-use styx_frame::CpuRead;
+use crate::lazy::Planes;
 use styx_jpeg::{JpegEncoder, PlanarInput};
 use styx_simd::{ColorLayout, YuvMatrix};
 
@@ -30,7 +30,7 @@ pub fn convertible(code: FourCc) -> bool {
 /// pixel) or GRAY. `scratch` holds one RGB row between passes.
 pub fn to_packed(
     format: &MediaFormat,
-    read: &CpuRead<'_, ()>,
+    read: &dyn Planes,
     pixel_format: i32,
     dst: &mut [u8],
     stride: usize,
@@ -39,7 +39,6 @@ pub fn to_packed(
     let w = format.resolution.width.get() as usize;
     let h = format.resolution.height.get() as usize;
     let code = format.code;
-    let plane = |i: usize| read.plane(i).ok_or_else(|| format!("{code} frame without plane {i}"));
     let m = YuvMatrix::for_color(format.color);
     let gray = match pixel_format {
         BGR => false,
@@ -50,27 +49,25 @@ pub fn to_packed(
     for y in 0..h {
         let out = &mut dst[y * stride..y * stride + if gray { w } else { w * 3 }];
         if code == FourCc::NV12 {
-            let (yp, uv) = (plane(0)?, plane(1)?);
-            let yr = yp.row_bytes(y, w).ok_or("short NV12 Y plane")?;
+            let yr = read.plane_row(0, y, w).ok_or("short NV12 Y plane")?;
             if gray {
                 out.copy_from_slice(yr);
                 continue;
             }
-            let uvr = uv.row_bytes(y / 2, w.div_ceil(2) * 2).ok_or("short NV12 UV plane")?;
+            let uvr = read.plane_row(1, y / 2, w.div_ceil(2) * 2).ok_or("short NV12 UV plane")?;
             styx_simd::nv12_rgb_row(yr, uvr, scratch, w, &m);
         } else if code == FourCc::I420 || code == FourCc::YU12 {
-            let (yp, up, vp) = (plane(0)?, plane(1)?, plane(2)?);
-            let yr = yp.row_bytes(y, w).ok_or("short I420 Y plane")?;
+            let yr = read.plane_row(0, y, w).ok_or("short I420 Y plane")?;
             if gray {
                 out.copy_from_slice(yr);
                 continue;
             }
             let half = w.div_ceil(2);
-            let ur = up.row_bytes(y / 2, half).ok_or("short I420 U plane")?;
-            let vr = vp.row_bytes(y / 2, half).ok_or("short I420 V plane")?;
+            let ur = read.plane_row(1, y / 2, half).ok_or("short I420 U plane")?;
+            let vr = read.plane_row(2, y / 2, half).ok_or("short I420 V plane")?;
             styx_simd::i420_rgb_row(yr, ur, vr, scratch, w, &m);
         } else if code == FourCc::YUYV {
-            let r = plane(0)?.row_bytes(y, w.div_ceil(2) * 4).ok_or("short YUYV plane")?;
+            let r = read.plane_row(0, y, w.div_ceil(2) * 4).ok_or("short YUYV plane")?;
             if gray {
                 for (o, px) in out.iter_mut().zip(r.as_chunks::<2>().0) {
                     *o = px[0];
@@ -79,7 +76,7 @@ pub fn to_packed(
             }
             styx_simd::yuyv_rgb_row(r, scratch, w, &m);
         } else if code == FourCc::GREY || code == FourCc::R8 {
-            let r = plane(0)?.row_bytes(y, w).ok_or("short grey plane")?;
+            let r = read.plane_row(0, y, w).ok_or("short grey plane")?;
             if gray {
                 out.copy_from_slice(r);
             } else {
@@ -87,7 +84,7 @@ pub fn to_packed(
             }
             continue;
         } else if code == FourCc::RGB3 || code == FourCc::RG24 || code == FourCc::BGR3 || code == FourCc::BG24 {
-            let r = plane(0)?.row_bytes(y, w * 3).ok_or("short RGB plane")?;
+            let r = read.plane_row(0, y, w * 3).ok_or("short RGB plane")?;
             let rgb = code == FourCc::RGB3 || code == FourCc::RG24;
             if gray {
                 let layout = if rgb { ColorLayout::Rgb24 } else { ColorLayout::Bgr24 };

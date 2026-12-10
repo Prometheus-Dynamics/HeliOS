@@ -73,6 +73,8 @@ for d in /dev/video*; do
     [ -r "$d" ] && [ -w "$d" ] || continue
     case "$(readlink -f "/sys/class/video4linux/$(basename "$d")")" in */virtual/*) continue ;; esac
     device="$d"
+    # Styx's scan names a V4L2 camera by its sysfs device (naming the node itself does not open it).
+    device_id="sysfs:$(readlink -f "/sys/class/video4linux/$(basename "$d")/device")"
     break
 done
 if [ -z "$device" ]; then
@@ -97,6 +99,13 @@ done
 
 # The services' sockets in a short directory: a camera socket's path (<dir>/cameras/<id>-<hash>.sock)
 # must fit a Unix socket address (108 bytes), which a deep out dir does not.
+# Whether a probe's reading has the device camera's ranged controls, device controls and modes.
+device_answered() {
+    local section
+    section=$(sed -n "\|^camera $device_id |,/^camera /p" "$1")
+    grep -q '^  control .* range=Some' <<<"$section" && grep -q '^  device ' <<<"$section" && grep -q '^  mode ' <<<"$section"
+}
+
 sockets=$(mktemp -d "${TMPDIR:-/tmp}/styx-wire.XXXXXX")
 [ $((${#sockets} + 60)) -le 107 ] || fail "socket directory $sockets is too long for a camera socket's path"
 pid=""
@@ -108,8 +117,8 @@ for svc in "$adapter" "$image"; do
     {
         echo "socket_dir = \"$sockets/${name[$svc]}\""
         if [ -n "$device" ]; then
+            # The scan finds the device; replay0 comes from its own section.
             echo 'backends = ["v4l2"]'
-            echo "cameras = [\"replay0\", \"$device\"]"
         else
             echo 'backends = ["libcamera"]'
             echo 'cameras = ["replay0"]'
@@ -126,7 +135,13 @@ for svc in "$adapter" "$image"; do
         sleep 0.1
     done
     [ -S "$run/sockets/control.sock" ] || { tail -5 "$run/service.log" >&2; fail "styx-service ${name[$svc]} ($svc) made no control socket"; }
-    sleep 1  # a V4L2 camera opens (the probe waits for replay0 itself)
+    # A V4L2 camera answers its ranges, device controls and modes once it has opened.
+    for _ in $(seq 20); do
+        [ -z "$device" ] && break
+        "$target/$adapter/probe/release/styx-wire-probe" "$run/sockets/control.sock" "$truth" > "$run/wait.txt" 2>&1 || true
+        device_answered "$run/wait.txt" && break
+        sleep 1
+    done
     for probe in "$adapter" "$image"; do
         if ! "$target/$probe/probe/release/styx-wire-probe" "$run/sockets/control.sock" "$truth" > "$run/${name[$probe]}-probe.txt"; then
             grep '^FAIL' "$run/${name[$probe]}-probe.txt" >&2 || true
@@ -137,8 +152,8 @@ for svc in "$adapter" "$image"; do
     wait "$pid" 2>/dev/null || true
     pid=""
     grep -q '^camera replay0 ' "$run/adapter-probe.txt" || fail "no replay0 in the ${name[$svc]} service's list"
-    if [ -n "$device" ] && ! sed -n "\|^camera $device |,/^camera /p" "$run/adapter-probe.txt" | grep -q '^  control .* range=Some'; then
-        fail "the ${name[$svc]} service's device camera $device answered no control with a range (absent?)"
+    if [ -n "$device" ] && ! device_answered "$run/adapter-probe.txt"; then
+        fail "the ${name[$svc]} service's device camera $device ($device_id) did not answer ranged controls, device controls and modes"
     fi
     if ! diff -u "$run/${name[$svc]}-probe.txt" "$run/$([ "${name[$svc]}" = adapter ] && echo image || echo adapter)-probe.txt" > "$run/diff.txt"; then
         head -20 "$run/diff.txt" >&2

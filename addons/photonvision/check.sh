@@ -41,7 +41,7 @@ echo "== Styx on the wire: the adapter's rev against the image's pin (tests/styx
 STYX_WIRE_NO_DEVICE="${STYX_WIRE_NO_DEVICE:-1}" "$here/tests/styx-wire/run.sh" "$CARGO_TARGET_DIR/styx-wire-run"
 
 echo "== the add-on's icons (docs/addons.md 4.1)"
-python3 -I "$here/packaging/check_icons.py" "$here/packaging/icon.svg" "$here/packaging/icon-dark.svg"
+python3 -I "$here/packaging/check_icons.py" "$here/packaging/icon.png"
 
 target="${CARGO_TARGET_DIR:?run through run.sh}"
 # The pinned jars, fetched by hand: under this lane's target, else where run.sh's helios-addons target
