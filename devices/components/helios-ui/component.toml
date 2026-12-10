@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "47247d66380685e0408f67ffa5c2ea563c918a19"  # Atlas dev: 3D Measure tool + continuous REBUILT arena w/ permanent Hub tags + GPU-unprojected stereo depth (2026-12-09); before: 92603776
+ref = "d3a14c1c36dc2b49632f15dc34448b18b73f2a7c"  # Atlas dev: the Add-ons page; every value on screen is the board's (2026-12-10); before: 47247d66
 subdir = "apps/desktop"
 
 [sources.root]

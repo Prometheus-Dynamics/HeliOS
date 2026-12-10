@@ -133,7 +133,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-addond.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:04d5aac54b6be99a78d8f7acfb5b079de9766a9ae3d6fc542b41af925a1324ef"
+digest = "sha256:ad2f07678253a6eae2029a4dbba1aae642843edf0b97d61a1a5cce774af98d79"
 
 [source."helios-addond.toolchain.cargo"]
 kind = "download"
@@ -163,7 +163,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:04d5aac54b6be99a78d8f7acfb5b079de9766a9ae3d6fc542b41af925a1324ef"
+digest = "sha256:ad2f07678253a6eae2029a4dbba1aae642843edf0b97d61a1a5cce774af98d79"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
@@ -193,7 +193,7 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."helios-fusion-source.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:04d5aac54b6be99a78d8f7acfb5b079de9766a9ae3d6fc542b41af925a1324ef"
+digest = "sha256:ad2f07678253a6eae2029a4dbba1aae642843edf0b97d61a1a5cce774af98d79"
 
 [source."helios-fusion-source.toolchain.cargo"]
 kind = "download"
@@ -229,8 +229,8 @@ commit = "d5180309b1b66ef3b8eaccca70ad69be8e0729a1"
 [source."helios-ui.atlas"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "47247d66380685e0408f67ffa5c2ea563c918a19"
-commit = "47247d66380685e0408f67ffa5c2ea563c918a19"
+ref = "d3a14c1c36dc2b49632f15dc34448b18b73f2a7c"
+commit = "d3a14c1c36dc2b49632f15dc34448b18b73f2a7c"
 
 [source."helios-ui.make"]
 kind = "tree"
@@ -239,7 +239,7 @@ digest = "sha256:db9d4930a59703efd0e83be4333d698790ee00a2c08587e29f0ed611ccbc5da
 
 [source."helios-ui.prefetch"]
 kind = "fixed"
-inputs = "sha256:d8b72f0fd3204e0932532e158115e984398fa3f82b6b1fdfeb2c1c3636292180"
+inputs = "sha256:4f34099d6c24c56b6178f3b7b699b1197633b8b7f14816dff7146ab3346fba72"
 digest = "sha256:3ab134eab5cf4d7c4faa3e53085f5ef3b3639a89deed7ed082ff2c7906ec8af5"
 
 [source."helios-ui.root"]

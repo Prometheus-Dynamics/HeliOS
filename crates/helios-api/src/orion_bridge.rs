@@ -521,6 +521,11 @@ enum WorkerCmd {
         prefix: String,
         reply: mpsc::Sender<Result<Vec<String>, String>>,
     },
+    /// Takes an add-on's resource away once its provider is gone; `false` while it is not.
+    Forget {
+        resource: String,
+        reply: mpsc::Sender<Result<bool, String>>,
+    },
     /// Send the add-ons' NT4 fragments as helios-addond lists them, withdrawing the ones gone.
     AddonFragments {
         reply: mpsc::Sender<Result<(), String>>,
@@ -1036,6 +1041,11 @@ impl Bridge {
         }
         let sock = crate::addons::socket();
         let out = crate::addons::call(&sock, name, &args)?;
+        if name == "addon.remove"
+            && let Some(addon) = args["name"].as_str()
+        {
+            self.forget_addon(target_id, &format!("addon-{addon}"));
+        }
         if crate::addons::changes(name) || name == "addon.nt4.set" {
             let (tx, rx) = mpsc::channel();
             if self
@@ -1069,6 +1079,34 @@ impl Bridge {
             }
             _ => out,
         })
+    }
+
+    /// Takes a removed add-on's resource off the board's list, waiting up to 2 s for its session to have ended.
+    fn forget_addon(&self, target_id: Option<&str>, resource: &str) {
+        for _ in 0..10 {
+            let (tx, rx) = mpsc::channel();
+            let asked = self.sender_for(target_id).send(WorkerCmd::Forget {
+                resource: resource.to_owned(),
+                reply: tx,
+            });
+            let answer = match asked {
+                Ok(()) => rx
+                    .recv_timeout(Duration::from_secs(6))
+                    .unwrap_or_else(|_| Err("the Orion bridge did not answer".into())),
+                Err(_) => Err("the Orion bridge is not running".into()),
+            };
+            match answer {
+                Ok(true) => return,
+                Ok(false) => thread::sleep(Duration::from_millis(200)),
+                Err(err) => {
+                    self.log_line(&format!("{resource} stays on the board's list: {err}"));
+                    return;
+                }
+            }
+        }
+        self.log_line(&format!(
+            "{resource} stays on the board's list: something still offers it"
+        ));
     }
 
     /// The gateway's answer for `owner`'s fragment, or `null` when none is held.
@@ -2314,9 +2352,18 @@ fn run_orion_worker(
                     WorkerCmd::Resources { prefix, reply } => {
                         let res = orion
                             .resources(&prefix)
-                            .map(|list| list.iter().map(|r| r.name.clone()).collect())
+                            .map(|list| {
+                                // One whose provider is gone stays listed, and takes no name.
+                                list.iter()
+                                    .filter(|r| r.state != ResourceState::Lost)
+                                    .map(|r| r.name.clone())
+                                    .collect()
+                            })
                             .map_err(|e| e.to_string());
                         let _ = reply.send(res);
+                    }
+                    WorkerCmd::Forget { resource, reply } => {
+                        let _ = reply.send(crate::orion_api::forget(&orion, &resource));
                     }
                     WorkerCmd::AddonFragments { reply } => {
                         let _ = reply.send(bridge.sync_addon_fragments(&orion));
@@ -2505,6 +2552,9 @@ fn drain_cmds_disconnected(rx: &mpsc::Receiver<WorkerCmd>) {
                 let _ = reply.send(Err(msg));
             }
             WorkerCmd::Resources { reply, .. } => {
+                let _ = reply.send(Err(msg));
+            }
+            WorkerCmd::Forget { reply, .. } => {
                 let _ = reply.send(Err(msg));
             }
             WorkerCmd::AddonFragments { reply } => {

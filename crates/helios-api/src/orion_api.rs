@@ -458,6 +458,41 @@ fn write_record(
         .map_err(|err| format!("record {name}: {err}"))
 }
 
+/// Takes `resource`'s record away when this board's provider of it is gone: `false` while there still is one, `true`
+/// when nothing of it is left.
+pub fn forget(orion: &Orion, resource: &str) -> Result<bool, String> {
+    let node = orion.welcomed().node;
+    for record in orion
+        .records()
+        .get(RecordClass::Resource, resource)
+        .map_err(|err| format!("{resource}: {err}"))?
+    {
+        if record.deleted || record.key != resource {
+            continue;
+        }
+        let Ok(found) = ResourceRecord::decode(&record.value) else {
+            continue;
+        };
+        if found.node != node {
+            continue;
+        }
+        if found.state != ResourceState::Lost {
+            return Ok(false);
+        }
+        orion
+            .records()
+            .put(&[RecordEntry {
+                class: RecordClass::Resource,
+                key: &record.key,
+                stamp: HlcTimestamp::ZERO,
+                deleted: true,
+                value: Bytes(&record.value),
+            }])
+            .map_err(|err| format!("{resource}: {err}"))?;
+    }
+    Ok(true)
+}
+
 /// Removes the records of this board's old names: a `device` resource on this node under the
 /// board's family (`helios-raze-`) other than `current`, as an earlier version or boot named it,
 /// is left Lost by nothing else. Another family's names (an MCU board on this node's gateway)
@@ -772,6 +807,23 @@ mod tests {
             ],
         );
         shutdown.store(true, Ordering::Relaxed);
+    }
+
+    /// A resource is taken away once its provider is gone, and not before: a removed add-on's name is free again.
+    #[test]
+    fn a_gone_provider_s_resource_is_forgotten() {
+        let board = TestBoard::start("helios-api-forget");
+        let ours = board.connect("helios-api").unwrap();
+        let addon = board.connect("addon").unwrap();
+        let name = "helios-addon-test";
+        write_record(&addon, &name.parse().unwrap(), ResourceState::Ready, false).unwrap();
+        wait_for(&ours, &[(name, ResourceState::Ready)]);
+        assert_eq!(forget(&ours, name), Ok(false), "still offered");
+        drop(addon);
+        wait_for(&ours, &[(name, ResourceState::Lost)]);
+        assert_eq!(forget(&ours, name), Ok(true));
+        wait_for(&ours, &[]);
+        assert_eq!(forget(&ours, name), Ok(true), "nothing is left");
     }
 
     /// The board's id comes late and then changes: nothing is offered before it, and the old name is
