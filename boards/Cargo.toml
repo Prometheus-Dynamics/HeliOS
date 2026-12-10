@@ -32,14 +32,14 @@ eidos-features = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev
 eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "2135873f42c7bbbb4941c666ea7ce6c66431e898", default-features = false }
 eidos-motion = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "2135873f42c7bbbb4941c666ea7ce6c66431e898", default-features = false }
 eidos-reconstruction = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "2135873f42c7bbbb4941c666ea7ce6c66431e898", default-features = false }
-lemnos-contract-display = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479", default-features = false }
-lemnos-driver-orientation = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479", default-features = false }
-lemnos-driver-ov5647 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479", default-features = false }
-lemnos-driver-pcf85063 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479", default-features = false }
-lemnos-driver-qmi8658 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479", default-features = false }
-lemnos-driver-st7789 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479", default-features = false }
-lemnos-driver-ws2812 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479", default-features = false }
-lemnos-hal = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479", default-features = false }
+lemnos-contract-display = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "af945b372e4bc4461811509da320d2de1d45036f", default-features = false }
+lemnos-driver-orientation = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "af945b372e4bc4461811509da320d2de1d45036f", default-features = false }
+lemnos-driver-ov5647 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "af945b372e4bc4461811509da320d2de1d45036f", default-features = false }
+lemnos-driver-pcf85063 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "af945b372e4bc4461811509da320d2de1d45036f", default-features = false }
+lemnos-driver-qmi8658 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "af945b372e4bc4461811509da320d2de1d45036f", default-features = false }
+lemnos-driver-st7789 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "af945b372e4bc4461811509da320d2de1d45036f", default-features = false }
+lemnos-driver-ws2812 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "af945b372e4bc4461811509da320d2de1d45036f", default-features = false }
+lemnos-hal = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "af945b372e4bc4461811509da320d2de1d45036f", default-features = false }
 orion-device-actions = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "8b48714bad54f23275adcc2c09cd466f845b6c2e", default-features = false }
 orion-device-core = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "8b48714bad54f23275adcc2c09cd466f845b6c2e", default-features = false, features = ["stream-fast", "crc-slice4"] }
 orion-device-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "8b48714bad54f23275adcc2c09cd466f845b6c2e", default-features = false }

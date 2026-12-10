@@ -316,9 +316,12 @@ driver = "coral-edgetpu"
 match = "usb:18d1:9302"
 need = "usb"
 
+# A job buffer holds a whole compiled program, so it is sized to the largest program run: 5 MiB, for
+# mobilenet_v1_1.0_224's 4.7 MB (2 MiB refused it: "needs a buffer per slot plus one, each as large as the
+# program"). lemnosd makes the five when a classifier attaches and frees them when it leaves: 25 MiB while one runs.
 [each.streams.jobs]
 buffers = 4
-buffer_bytes = 2097152
+buffer_bytes = 5242880
 
 # The fan (coordinator's ruling 2026-11-20, D1 build 15): NO PWM fan. At Lemnos b78e5317 and still at the pinned
 # 7d91d645, lemnosd's pwm-channel-fan never binds under the real unit (the sysfs pwm export is root-only; Lemnos

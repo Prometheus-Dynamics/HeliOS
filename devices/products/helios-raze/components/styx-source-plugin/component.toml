@@ -8,7 +8,7 @@ description = "Styx native Daedalus source plugin (libstyx_daedalus_source.so, g
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "735ba0c3900dfedfa4580b9e9dbcd01027074461"  # Styx dev: ring and mode fields in styx.list, per-side jitter, reconnects and cut-offs of stereo pairs (2026-12-10); before: 8b44e97c
+ref = "afbdf6088a7946cc86f5294cfa2550a252498b84"  # Styx dev: ring and mode fields in styx.list, per-side jitter, reconnects and cut-offs of stereo pairs (2026-12-10), USB frames requeued at once; before: 735ba0c3
 
 [sources.toolchain]
 rust = "1.100.1"
