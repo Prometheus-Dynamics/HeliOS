@@ -1361,6 +1361,44 @@ mod tests {
         }
     }
 
+    /// Off means open: with the view saying off (and with no view at all), every caller on every link gets a
+    /// capture's pieces, an HTTP client (no name, no key) included; only `on` restricts.
+    #[test]
+    fn with_the_switch_off_every_caller_is_let_in_http_included() {
+        let dir = scratch("off");
+        let p = places(&dir);
+        fs::create_dir_all(&p.captures).unwrap();
+        let name = "capture-20261210T000000Z.tar";
+        fs::write(p.captures.join(name), b"archive").unwrap();
+        fs::write(p.captures.join(format!("{name}.sha256")), "ab").unwrap();
+        let callers = [
+            "",
+            "anonymous",
+            "local:1000",
+            "peer:other-board",
+            "device:cam",
+            "operator:ab12",
+        ];
+        for view in [None, Some("off\ngeneration 7\n")] {
+            if let Some(text) = view {
+                fs::write(&p.security_view, text).unwrap();
+            }
+            assert!(!security_on(&p.security_view), "{view:?}");
+            for caller in callers {
+                assert!(
+                    admit(caller, security_on(&p.security_view)).is_ok(),
+                    "{caller:?} with {view:?}"
+                );
+                let piece = fetch(&p, caller, name, 0, 100)
+                    .unwrap_or_else(|e| panic!("{caller:?} with {view:?}: {e}"));
+                assert_eq!(piece["size"], 7);
+            }
+        }
+        fs::write(&p.security_view, "on\ngeneration 8\n").unwrap();
+        assert!(fetch(&p, "", name, 0, 100).is_err());
+        assert!(fetch(&p, "operator:ab12", name, 0, 100).is_ok());
+    }
+
     #[test]
     fn the_stamp_is_utc() {
         assert_eq!(
