@@ -41,6 +41,33 @@ from = { file = "files/00-helios-api.conf" }
 to = "/usr/lib/tmpfiles.d/00-helios-api.conf"
 mode = "0644"
 
+# board.diagnostics.capture's root part (docs/diagnostics.md): helios-api (group diagcapture) writes a token to
+# /run/board-diagnostics/ask, and board-diagnostics-threads.path runs this same binary as root
+# (`helios-api diagnostics-threads`), which reads the services' threads (wchan, kernel stack) and fds, which only
+# root can, and answers in that folder. A fixed id, as every declared group's is (os/data-owners).
+[[install]]
+from = { file = "files/board-diagnostics-threads.path" }
+to = "/usr/lib/systemd/system/board-diagnostics-threads.path"
+mode = "0644"
+
+[[install]]
+from = { file = "files/board-diagnostics-threads.service" }
+to = "/usr/lib/systemd/system/board-diagnostics-threads.service"
+mode = "0644"
+
+[[install]]
+from = { file = "files/00-board-diagnostics.conf" }
+to = "/usr/lib/tmpfiles.d/00-board-diagnostics.conf"
+mode = "0644"
+
+[[groups]]
+name = "diagcapture"
+gid = 910
+
+[[services]]
+unit = "board-diagnostics-threads.path"
+enable = true
+
 [[groups]]
 name = "helios"
 gid = 907
@@ -49,7 +76,7 @@ gid = 907
 name = "helios"
 uid = 907
 group = "helios"
-groups = ["appdata", "orion", "styx", "daedalusd", "apprestart"]
+groups = ["appdata", "orion", "styx", "daedalusd", "apprestart", "diagcapture"]
 home = "/data/app"
 
 [[services]]

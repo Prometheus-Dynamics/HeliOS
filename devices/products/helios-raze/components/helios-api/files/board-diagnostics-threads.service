@@ -1,0 +1,18 @@
+# Reads each board service's threads (wchan, kernel stack) and fds, which only root can, into
+# /run/board-diagnostics/<token>.txt for board.diagnostics.capture: helios-api's own code
+# (crates/helios-api/src/diagnostics.rs, root_answer), run as root. Started by board-diagnostics-threads.path. Read
+# only: it takes nothing but the token (hex), reads /proc, and writes nothing but its answer.
+[Unit]
+Description=Board: the services' threads, for a diagnostics capture
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/helios-api diagnostics-threads
+TimeoutStartSec=8
+Group=diagcapture
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/board-diagnostics
+ProtectHome=yes
+PrivateNetwork=yes

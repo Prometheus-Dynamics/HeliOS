@@ -24,6 +24,7 @@ pub enum Module {
     Hardware,
     Imu,
     Addons,
+    Diagnostics,
 }
 
 impl Module {
@@ -41,6 +42,7 @@ impl Module {
         Module::Hardware,
         Module::Imu,
         Module::Addons,
+        Module::Diagnostics,
     ];
 
     /// The module's name, as `/v1/info` and `board.toml` spell it.
@@ -58,6 +60,7 @@ impl Module {
             Module::Hardware => "hardware",
             Module::Imu => "imu",
             Module::Addons => "addons",
+            Module::Diagnostics => "diagnostics",
         }
     }
 }
@@ -1382,6 +1385,48 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "packages",
                 ty: "[json]",
+            },
+        ],
+    },
+    Shape {
+        name: "diagnostics_capture",
+        fields: &[
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "bytes",
+                ty: "u64",
+            },
+            Field {
+                name: "sha256",
+                ty: "string",
+            },
+            Field {
+                name: "parts",
+                ty: "[json]",
+            },
+        ],
+    },
+    Shape {
+        name: "diagnostics_piece",
+        fields: &[
+            Field {
+                name: "offset",
+                ty: "u64",
+            },
+            Field {
+                name: "size",
+                ty: "u64",
+            },
+            Field {
+                name: "sha256",
+                ty: "string",
+            },
+            Field {
+                name: "data_base64",
+                ty: "string",
             },
         ],
     },

@@ -75,6 +75,12 @@ pub trait Served: Send + Sync + 'static {
     fn board_id(&self) -> Option<String>;
     /// Runs a call of the board API.
     fn call(&self, name: &str, args: Value) -> Result<Value, String>;
+    /// Runs a call of the board API for `caller`, Orion's name for who asked (`operator:<key>`, `local:<uid>`,
+    /// ...): the calls that depend on who asks (board.diagnostics.*) look at it.
+    fn call_as(&self, name: &str, args: Value, caller: &str) -> Result<Value, String> {
+        let _ = caller;
+        self.call(name, args)
+    }
     /// The newest update's number and the updates after `after`, oldest first, without waiting; after a
     /// gap, the last data of every topic.
     fn updates_since(&self, after: u64) -> (u64, Vec<Update>);
@@ -224,7 +230,11 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
         }
         // A call cannot be stopped, so a cancel is not looked at: the run ends as the call does.
         if let Some(Request::Run {
-            call, name, args, ..
+            call,
+            name,
+            args,
+            caller,
+            ..
         }) = registration
             .wait(TICK)
             .map_err(|err| format!("session: {err}"))?
@@ -237,7 +247,7 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
                     let spawned = thread::Builder::new()
                         .name("helios-orion-call".into())
                         .spawn(move || {
-                            let _ = done.send((call, calling.call(&name, args)));
+                            let _ = done.send((call, calling.call_as(&name, args, &caller)));
                         });
                     if let Err(err) = spawned {
                         finish(

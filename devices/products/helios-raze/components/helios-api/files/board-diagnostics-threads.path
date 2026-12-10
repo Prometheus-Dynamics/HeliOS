@@ -1,0 +1,11 @@
+# board.diagnostics.capture's root part: a write to /run/board-diagnostics/ask (root:diagcapture 0770,
+# 00-board-diagnostics.conf) by helios-api (group diagcapture) asks; root reads /proc and answers.
+[Unit]
+Description=Answer a diagnostics capture's ask for the services' threads
+
+[Path]
+PathModified=/run/board-diagnostics/ask
+Unit=board-diagnostics-threads.service
+
+[Install]
+WantedBy=multi-user.target

@@ -24,6 +24,7 @@ pub enum Module {
     Hardware,
     Imu,
     Addons,
+    Diagnostics,
 }
 
 impl Module {
@@ -41,6 +42,7 @@ impl Module {
         Module::Hardware,
         Module::Imu,
         Module::Addons,
+        Module::Diagnostics,
     ];
 
     /// The module's name, as `/v1/info` and `board.toml` spell it.
@@ -58,6 +60,7 @@ impl Module {
             Module::Hardware => "hardware",
             Module::Imu => "imu",
             Module::Addons => "addons",
+            Module::Diagnostics => "diagnostics",
         }
     }
 }
@@ -1403,6 +1406,40 @@ pub const CALLS: &[Call] = &[
         ok: "imu_calibration",
     },
     Call {
+        name: "board.diagnostics.capture",
+        module: Module::Diagnostics,
+        summary: "Captures the board's state now, read only (each part within its own time limit, secrets scrubbed) into one archive with a manifest and SHA-256 sums; `journal_seconds` is how far back the journal goes. Answers the archive's name, size and hash and each part's outcome; the newest few captures are kept",
+        args: &[Arg {
+            name: "journal_seconds",
+            ty: "u64",
+            default: Some("600"),
+        }],
+        ok: "diagnostics_capture",
+    },
+    Call {
+        name: "board.diagnostics.fetch",
+        module: Module::Diagnostics,
+        summary: "A piece of a capture's archive: `length` bytes (at most 196608) from `offset`, as base64, with the archive's size and SHA-256 so the client checks the whole",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "offset",
+                ty: "u64",
+                default: Some("0"),
+            },
+            Arg {
+                name: "length",
+                ty: "u64",
+                default: Some("196608"),
+            },
+        ],
+        ok: "diagnostics_piece",
+    },
+    Call {
         name: "addon.list",
         module: Module::Addons,
         summary: "Every installed add-on: name, title, version, previous, state (running, starting, stopped, failed, needs_update) and why, page (described, web, none), url, page_sha256, interfaces met, claims assigned, content, account, sizes, warnings",
@@ -2152,6 +2189,48 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "packages",
                 ty: "[json]",
+            },
+        ],
+    },
+    Shape {
+        name: "diagnostics_capture",
+        fields: &[
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "bytes",
+                ty: "u64",
+            },
+            Field {
+                name: "sha256",
+                ty: "string",
+            },
+            Field {
+                name: "parts",
+                ty: "[json]",
+            },
+        ],
+    },
+    Shape {
+        name: "diagnostics_piece",
+        fields: &[
+            Field {
+                name: "offset",
+                ty: "u64",
+            },
+            Field {
+                name: "size",
+                ty: "u64",
+            },
+            Field {
+                name: "sha256",
+                ty: "string",
+            },
+            Field {
+                name: "data_base64",
+                ty: "string",
             },
         ],
     },

@@ -14,7 +14,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:77da4fa05d1b03554b0d17a23b9104499f148bd8dfa900c4793659e13eacf5ed"
+digest = "sha256:6f9d2321ccfc6d1c4bd30ea23ab78cbb020f72ec191227dc79b0d4c8d940305f"
 
 [source."systemcore-helios-api.toolchain.cargo"]
 kind = "download"

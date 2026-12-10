@@ -863,6 +863,7 @@ dependencies = [
  "orion-wire",
  "serde",
  "serde_json",
+ "sha2",
  "styx-daedalus-source",
  "styx-format",
  "styx-frame",

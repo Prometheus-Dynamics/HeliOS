@@ -1144,11 +1144,56 @@ impl Bridge {
         }
     }
 
-    /// Runs call `name` of the board API, as `POST /call` and the Orion actions do; a failure is logged.
+    /// Runs call `name` of the board API, as `POST /call` does (an HTTP client, who names no one); a failure is
+    /// logged.
     pub fn call(&self, name: &str, args: Value) -> Result<Value, String> {
-        self.dispatch_call(name, args).inspect_err(|err| {
+        self.call_as(name, args, "")
+    }
+
+    /// Runs call `name` for `caller` (Orion's name for who asked; empty for an HTTP client), as the Orion actions
+    /// do; a failure is logged.
+    pub fn call_as(&self, name: &str, args: Value, caller: &str) -> Result<Value, String> {
+        let result = if name.starts_with("board.diagnostics.") {
+            check_call(name, &args).and_then(|_| self.diagnostics_call(name, &args, caller))
+        } else {
+            self.dispatch_call(name, args)
+        };
+        result.inspect_err(|err| {
             self.log_line(&format!("CALL_ERR {name}: {err}"));
         })
+    }
+
+    /// board.diagnostics.capture and .fetch (crate::diagnostics), which answer by who asks.
+    fn diagnostics_call(&self, name: &str, args: &Value, caller: &str) -> Result<Value, String> {
+        let places = crate::diagnostics::Places::board();
+        let u64_arg =
+            |key: &str, default: u64| args.get(key).and_then(Value::as_u64).unwrap_or(default);
+        match name {
+            "board.diagnostics.capture" => {
+                let own = |call: &str| {
+                    self.dispatch_call(call, Value::Null)
+                        .unwrap_or_else(|err| json!({ "error": err }))
+                };
+                let ask = crate::diagnostics::Ask {
+                    journal_seconds: u64_arg("journal_seconds", 600),
+                    helios: json!({
+                        "faults": crate::faults::in_force(),
+                        "snapshot": own("snapshot"),
+                        "log": own("support.logs"),
+                    }),
+                };
+                let board = self.local_board_id().unwrap_or_default();
+                crate::diagnostics::capture(&places, &board, crate::VERSION, caller, &ask)
+            }
+            "board.diagnostics.fetch" => crate::diagnostics::fetch(
+                &places,
+                caller,
+                args.get("name").and_then(Value::as_str).unwrap_or_default(),
+                u64_arg("offset", 0),
+                u64_arg("length", crate::diagnostics::PIECE_MAX),
+            ),
+            _ => Err(format!("`{name}` is not on this board")),
+        }
     }
 
     fn dispatch_call(&self, name: &str, args: Value) -> Result<Value, String> {
@@ -4481,6 +4526,10 @@ impl crate::orion_api::Served for Bridge {
 
     fn call(&self, name: &str, args: Value) -> Result<Value, String> {
         Bridge::call(self, name, args)
+    }
+
+    fn call_as(&self, name: &str, args: Value, caller: &str) -> Result<Value, String> {
+        Bridge::call_as(self, name, args, caller)
     }
 
     fn updates_since(&self, after: u64) -> (u64, Vec<Update>) {

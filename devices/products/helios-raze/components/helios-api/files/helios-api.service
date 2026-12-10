@@ -13,7 +13,7 @@ PartOf=raze-apps.target
 Type=simple
 User=helios
 Group=helios
-SupplementaryGroups=appdata orion styx daedalusd systemd-journal apprestart
+SupplementaryGroups=appdata orion styx daedalusd systemd-journal apprestart diagcapture
 Environment=HELIOS_BIND=0.0.0.0:5800
 # The UI settings are kept in /data/helios/settings.json (made by tmpfiles, 00-helios-api.conf).
 ReadWritePaths=-/data/helios
@@ -25,6 +25,9 @@ ReadWritePaths=-/data/calibrations
 ReadWritePaths=-/data/app
 # board.software.restart writes /run/raze-apps/restart (raze-apps-restart.path).
 ReadWritePaths=-/run/raze-apps
+# board.diagnostics.capture asks the root helper for the services' threads in /run/board-diagnostics
+# (raze-base-files: board-diagnostics-threads.path) and keeps its captures in /data/helios/diagnostics.
+ReadWritePaths=-/run/board-diagnostics
 ExecStart=/usr/bin/helios-api
 Restart=always
 RestartSec=1

@@ -20,6 +20,8 @@ orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", r
 orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "4a6b7051787dc0295c0eac80b73cf9d0a567cfff" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# board.diagnostics: the capture's manifest and SHA256SUMS (the same crate helios-addons hashes with).
+sha2 = "0.11"
 
 # The Orion side's test runs a whole board in the test's process (Linux).
 [dev-dependencies]

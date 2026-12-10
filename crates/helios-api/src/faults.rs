@@ -39,6 +39,18 @@ pub(crate) fn clear(name: &str) {
     }
 }
 
+/// The faults in force now, for a diagnostics capture: `{name, reason, seconds}` each, by name.
+pub(crate) fn in_force() -> Vec<serde_json::Value> {
+    faults()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|(name, (reason, since))| {
+            serde_json::json!({ "name": name, "reason": reason, "seconds": since.elapsed().as_secs() })
+        })
+        .collect()
+}
+
 fn fault_line(
     faults: &mut BTreeMap<String, (String, Instant)>,
     name: &str,

@@ -6,6 +6,7 @@ mod calibration;
 #[cfg(all(test, target_os = "linux"))]
 mod conformance;
 mod describe;
+mod diagnostics;
 mod faults;
 mod imu_fusion;
 mod journal;
@@ -47,6 +48,19 @@ const IO_TIMEOUT: Duration = Duration::from_secs(5);
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
 fn main() {
+    // `helios-api diagnostics-threads`: the root side of board.diagnostics.capture, run by
+    // board-diagnostics-threads.service (diagnostics::root_answer), not the server.
+    if env::args().nth(1).as_deref() == Some("diagnostics-threads") {
+        let dir = Path::new("/run/board-diagnostics");
+        match diagnostics::root_answer(dir, Path::new("/proc")) {
+            Ok(answer) => eprintln!(
+                "helios-api diagnostics-threads: answered in {}",
+                answer.display()
+            ),
+            Err(err) => eprintln!("helios-api diagnostics-threads: {err}"),
+        }
+        return;
+    }
     install_signal_handlers();
 
     let bind_addr = env::var("HELIOS_BIND").unwrap_or_else(|_| DEFAULT_BIND.to_owned());

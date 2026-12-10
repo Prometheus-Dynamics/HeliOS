@@ -38,7 +38,7 @@ interface = "1.0"
 
 # The modules a board can have. A board states its set (an MCU in its firmware's `Board::MODULES`, core and board
 # today; a Linux board has all of them) and reports it in /v1/info.
-modules = ["core", "board", "files", "camera", "vision", "calibration", "nt4", "hostname", "slots", "hardware", "imu", "addons"]
+modules = ["core", "board", "files", "camera", "vision", "calibration", "nt4", "hostname", "slots", "hardware", "imu", "addons", "diagnostics"]
 
 # ---------------------------------------------------------------------------------------------------------- core
 [[call]]
@@ -671,6 +671,24 @@ data = "imu_batch"
 
 # -------------------------------------------------------------------------------------------------------- shapes
 
+# ----------------------------------------------------------------------------------------------------- diagnostics
+# A support capture (docs/diagnostics.md): what the board's software is doing now, read only, into one bounded archive
+# on the board that a client fetches a piece at a time. With the board's security switch on, only an operator (an
+# enrolled key, through Orion) or root on the board may capture or fetch; with it off, anyone may.
+[[call]]
+name = "board.diagnostics.capture"
+module = "diagnostics"
+summary = "Captures the board's state now, read only (each part within its own time limit, secrets scrubbed) into one archive with a manifest and SHA-256 sums; `journal_seconds` is how far back the journal goes. Answers the archive's name, size and hash and each part's outcome; the newest few captures are kept"
+args = [{ name = "journal_seconds", type = "u64", default = "600" }]
+ok = "diagnostics_capture"
+
+[[call]]
+name = "board.diagnostics.fetch"
+module = "diagnostics"
+summary = "A piece of a capture's archive: `length` bytes (at most 196608) from `offset`, as base64, with the archive's size and SHA-256 so the client checks the whole"
+args = [{ name = "name", type = "string" }, { name = "offset", type = "u64", default = "0" }, { name = "length", type = "u64", default = "196608" }]
+ok = "diagnostics_piece"
+
 # ---------------------------------------------------------------------------------------------------------- addons
 # Add-ons (docs/addons.md): helios-api asks helios-addond, the root helper, for each of these. No call names an add-on.
 [[call]]
@@ -1179,6 +1197,14 @@ fields = [
   { name = "slots", type = "?json" },
   { name = "last_panic", type = "?string" },
 ]
+
+# A capture: the archive (`name`, to fetch), its size and SHA-256, and each part's outcome ({name, ok, seconds, bytes,
+# truncated, error?}), as its manifest.json holds them.
+[shape.diagnostics_capture]
+fields = [{ name = "name", type = "string" }, { name = "bytes", type = "u64" }, { name = "sha256", type = "string" }, { name = "parts", type = "[json]" }]
+
+[shape.diagnostics_piece]
+fields = [{ name = "offset", type = "u64" }, { name = "size", type = "u64" }, { name = "sha256", type = "string" }, { name = "data_base64", type = "string" }]
 
 [shape.addon_icon]
 fields = [{ name = "type", type = "string" }, { name = "sha256", type = "string" }, { name = "data_base64", type = "string" }]
