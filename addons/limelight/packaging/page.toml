@@ -1,0 +1,81 @@
+format = "addon-page"
+version = 1
+title = "Limelight compatibility"
+
+[[call]]
+name = "cameras.list"
+args = []
+ok = "json"
+policy = "read"
+
+[[call]]
+name = "graphs.list"
+args = [{ name = "camera", type = "string" }]
+ok = "json"
+policy = "read"
+
+[[call]]
+name = "slots.get"
+args = [{ name = "camera", type = "string" }]
+ok = "json"
+policy = "read"
+
+[[call]]
+name = "slot.set"
+args = [{ name = "camera", type = "string" }, { name = "slot", type = "u32" }, { name = "graph", type = "?string" }]
+ok = "json"
+policy = "write"
+summary = "Puts a pipeline in a slot"
+
+[[call]]
+name = "slot.mark"
+args = [{ name = "camera", type = "string" }, { name = "slot", type = "u32" }, { name = "mark", type = "string" }]
+ok = "json"
+policy = "write"
+summary = "Holds a slot empty, or lets it fill"
+
+[[call]]
+name = "slot.json"
+args = [{ name = "camera", type = "string" }, { name = "slot", type = "u32" }, { name = "on", type = "bool" }]
+ok = "json"
+policy = "write"
+summary = "Sends the json dump while this slot runs"
+
+[[call]]
+name = "slot.clear"
+args = [{ name = "camera", type = "string" }, { name = "slot", type = "u32" }]
+ok = "json"
+policy = "destructive"
+summary = "Frees a slot"
+
+[[call]]
+name = "status.get"
+args = [{ name = "camera", type = "string" }]
+ok = "json"
+policy = "read"
+
+[[section]]
+title = "Camera"
+parts = [
+  { kind = "select", label = "Camera", value = "camera", options = "cameras.list" },
+  { kind = "status", read = "status.get", every_ms = 1000 },
+  { kind = "kv", read = "status.get", items = [
+    { label = "Running slot", field = "slot" },
+    { label = "Robot network", field = "nt" },
+    { label = "Last robot command", field = "last" },
+  ] },
+]
+
+[[section]]
+title = "Pipelines"
+span = 2
+parts = [
+  { kind = "table", rows = "slots.get", key = "slot", columns = [
+    { kind = "text", label = "Slot", field = "slot" },
+    { kind = "select", label = "Pipeline", field = "graph", options = "graphs.list", empty = "Empty", call = "slot.set", arg = "graph" },
+    { kind = "choice", label = "Mark", field = "mark", options = ["auto", "manual", "kept_empty"], call = "slot.mark", arg = "mark" },
+    { kind = "toggle", label = "JSON", field = "json", call = "slot.json", arg = "on" },
+    { kind = "button", label = "Clear", call = "slot.clear", confirm = "Free this slot? The other slots keep their numbers." },
+  ] },
+  { kind = "help", text = "Robot code picks a pipeline by its slot. A slot robot code asks for that is empty changes nothing." },
+]

@@ -1,0 +1,58 @@
+[addon]
+format = "helios-addon"
+name = "limelight"
+title = "Limelight compatibility"
+version = "0.1.0"
+arch = "aarch64"
+boards = ["raze"]
+summary = "Robot code written for Limelight's library works with this board's cameras"
+icon = "icon.png"
+
+[requires]
+board-api = "^1.0"
+addon-format = "^1.0"
+addon-page = "^1.0"
+
+[account]
+groups = ["orion"]
+
+[[run]]
+instance = "main"
+exec = "bin/limelight"
+args = ["--config", "${CONFIG}", "--state", "${STATE}"]
+reload = "watch"
+memory_max = "32M"
+
+[[claim]]
+name = "table"
+kind = "nt-table"
+per = "camera"
+prefer = "limelight-${camera}"
+exact = false
+needed = true
+purpose = "the table robot code reads this camera under"
+
+[[claim]]
+name = "default-table"
+kind = "nt-table"
+prefer = "limelight"
+exact = true
+needed = false
+purpose = "the first camera's table: the one robot code reads when it names none"
+
+[[setting]]
+key = "autofill"
+type = "bool"
+default = true
+label = "Put new pipelines in the lowest free slot"
+help = "Your own pipelines go to the first camera's slots, oldest first. A slot marked kept_empty stays free."
+
+[page]
+kind = "described"
+
+[policy]
+write = ["local", "operator"]
+destructive = ["local", "operator"]
+
+[nt4]
+fragment = true

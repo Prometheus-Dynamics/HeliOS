@@ -1,0 +1,128 @@
+//! Robot code written for Limelight's library, answered with this board's own results: the same NetworkTables keys,
+//! pipeline numbers and controls. It reads HeliOS's results from the board's Orion, says them again as the library's
+//! keys, and turns what robot code asks for into the board's own calls.
+
+mod board;
+mod inputs;
+mod keys;
+mod math;
+mod session;
+mod slots;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Deserialize;
+
+/// What HeliOS tells the add-on (`config.toml`): the table each camera has, and the settings.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    claims: BTreeMap<String, toml::Value>,
+    settings: BTreeMap<String, toml::Value>,
+    board: Board,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+struct Board {
+    cameras: Vec<String>,
+}
+
+impl Config {
+    fn read(path: &Path) -> Result<Config, String> {
+        let text =
+            std::fs::read_to_string(path).map_err(|why| format!("{}: {why}", path.display()))?;
+        toml::from_str(&text).map_err(|why| format!("{}: {why}", path.display()))
+    }
+
+    /// Every camera and the table robot code reads it under; the first has the library's own default when it is ours.
+    pub fn tables(&self) -> Vec<(String, String)> {
+        let claim = |name: &str| self.claims.get(name)?.as_str().map(str::to_owned);
+        let table = |(at, camera): (usize, &String)| {
+            let first = (at == 0).then(|| claim("default-table")).flatten();
+            let table = first.or_else(|| claim(&format!("table@{camera}")))?;
+            Some((camera.clone(), table))
+        };
+        self.board
+            .cameras
+            .iter()
+            .enumerate()
+            .filter_map(table)
+            .collect()
+    }
+
+    /// Whether new pipelines take the lowest free slot by themselves.
+    pub fn autofill(&self) -> bool {
+        self.settings
+            .get("autofill")
+            .and_then(toml::Value::as_bool)
+            .unwrap_or(true)
+    }
+}
+
+fn main() {
+    let mut config = PathBuf::from("/run/helios-addons/limelight/config.toml");
+    let mut state = PathBuf::from(".");
+    let mut socket = PathBuf::from("/run/orion/orion.sock");
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        let to = match arg.as_str() {
+            "--config" => &mut config,
+            "--state" => &mut state,
+            "--socket" => &mut socket,
+            _ => {
+                eprintln!("limelight [--config FILE] [--state DIR] [--socket PATH]");
+                std::process::exit(2);
+            }
+        };
+        if let Some(value) = args.next() {
+            *to = PathBuf::from(value);
+        }
+    }
+    let address = orion::Address::Local(socket);
+    loop {
+        let ended = Config::read(&config).and_then(|now| {
+            let changed = || Config::read(&config).is_ok_and(|then| then != now);
+            session::run(&now, &state, &address, changed)
+        });
+        match ended {
+            Ok(()) => eprintln!("the configuration changed"),
+            Err(why) => {
+                eprintln!("{why}");
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_camera_has_the_default_table() {
+        let config: Config = toml::from_str(
+            r#"
+            [claims]
+            default-table = "limelight"
+            "table@cam0" = "limelight-cam0"
+            "table@cam1" = "limelight-back"
+            [settings]
+            autofill = false
+            [board]
+            id = "raze-1"
+            cameras = ["cam0", "cam1"]
+            "#,
+        )
+        .unwrap();
+        let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+        assert_eq!(
+            config.tables(),
+            [pair("cam0", "limelight"), pair("cam1", "limelight-back")]
+        );
+        assert!(!config.autofill());
+        assert!(Config::default().autofill() && Config::default().tables().is_empty());
+    }
+}

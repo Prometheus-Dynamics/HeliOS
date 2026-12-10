@@ -568,22 +568,17 @@ fn calibrate(bridge: &Bridge, showing: &AtomicUsize, sock: &Path, camera_socket:
     let mut kept = Vec::new();
     for view in 0..VIEWS.len() {
         showing.store(view, Ordering::Relaxed);
-        // Wait for the graph to judge a frame of this view acceptable, not for a fixed time: under load the newest
-        // frame can still be the last view's, which is refused as a duplicate.
+        // Captured until it is accepted, not after a fixed time: the newest frame can still be the last view's,
+        // which is refused as a duplicate.
         let deadline = Instant::now() + Duration::from_secs(20);
-        loop {
-            let now = answer(bridge, "calibration.frames", json!({ "session": session }));
-            if now["frame"]["acceptable"] == true {
-                break;
+        let captured = loop {
+            let captured = answer(bridge, "calibration.capture", json!({ "session": session }));
+            if captured["accepted"] == true {
+                break captured;
             }
-            assert!(
-                Instant::now() < deadline,
-                "view {view}: no acceptable frame of it: {now}"
-            );
+            assert!(Instant::now() < deadline, "view {view}: {captured}");
             thread::sleep(Duration::from_millis(50));
-        }
-        let captured = answer(bridge, "calibration.capture", json!({ "session": session }));
-        assert_eq!(captured["accepted"], true, "view {view}: {captured}");
+        };
         kept.push(captured["view_id"].as_i64().unwrap());
     }
     for id in [kept[1], kept[4]] {

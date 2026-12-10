@@ -67,9 +67,11 @@ const FIELDS: [Field<'static>; 1] = [Field {
     unit: "",
     type_name: "",
 }];
-/// How long the loop waits for a run before it looks at the updates again: the most an update waits to go out
-/// (a tag result comes at the camera's rate, and a viewer draws it on its frame).
+/// How long a loop waits before it looks at its session and its calls again. A result does not wait for it: the
+/// topics' loop sleeps on the updates themselves.
 const TICK: Duration = Duration::from_millis(5);
+/// How long the actions' loop waits with no call running.
+const IDLE: Duration = Duration::from_millis(100);
 
 /// What the Orion side serves: the bridge, or a test's stand-in.
 pub trait Served: Send + Sync + 'static {
@@ -86,6 +88,11 @@ pub trait Served: Send + Sync + 'static {
     /// The newest update's number and the updates after `after`, oldest first, without waiting; after a
     /// gap, the last data of every topic.
     fn updates_since(&self, after: u64) -> (u64, Vec<Update>);
+    /// As [`Served::updates_since`], waiting up to `wait` for one.
+    fn updates_wait(&self, after: u64, wait: Duration) -> (u64, Vec<Update>) {
+        thread::sleep(wait);
+        self.updates_since(after)
+    }
     /// The newest update's number and every topic's last data: what a session publishes when it starts, so
     /// each topic has a sample from the first (the settings before anyone changes them, say), and a subscriber
     /// that opens it later gets that one.
@@ -128,39 +135,54 @@ fn topic_for(topic: &str, board_id: &str) -> Option<usize> {
     TOPICS.iter().position(|(t, _, _)| *t == name)
 }
 
-/// Serves `served` over Orion at `address`, on a thread of its own, until `shutdown`; a lost session is
-/// started again.
+/// Serves `served` over Orion at `address` until `shutdown`: its calls on a thread and a session, its live data on
+/// another, so that a result goes out the moment it is there. A lost session is started again.
 pub fn spawn(served: Arc<dyn Served>, address: Address, shutdown: Arc<AtomicBool>) {
-    let _ = thread::Builder::new()
-        .name("helios-orion-api".into())
-        .spawn(move || {
+    type Session = fn(&Arc<dyn Served>, &Address, &AtomicBool) -> Result<(), String>;
+    let sessions: [(&str, Session); 2] = [
+        ("helios-orion-api", serve),
+        ("helios-orion-topics", publish),
+    ];
+    for (name, session) in sessions {
+        let (served, address, shutdown) =
+            (Arc::clone(&served), address.clone(), Arc::clone(&shutdown));
+        let _ = thread::Builder::new().name(name.into()).spawn(move || {
             while !shutdown.load(Ordering::Relaxed) {
-                if let Err(err) = serve(&served, &address, &shutdown) {
+                if let Err(err) = session(&served, &address, &shutdown) {
                     served.log_line(&format!("orion api: {err}"));
                     thread::sleep(Duration::from_secs(1));
                 }
             }
         });
+    }
 }
 
-/// One session: waits for the board id, offers the actions and topics, then answers runs and publishes
-/// updates until the session breaks (an error) or `shutdown` (`Ok`).
-fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> Result<(), String> {
-    let board_id = loop {
-        if shutdown.load(Ordering::Relaxed) {
-            return Ok(());
+/// The board's id, once it is known; `None` at `shutdown`.
+fn wait_for_id(served: &Arc<dyn Served>, shutdown: &AtomicBool) -> Option<String> {
+    while !shutdown.load(Ordering::Relaxed) {
+        if let Some(id) = served.board_id() {
+            return Some(id);
         }
-        match served.board_id() {
-            Some(id) => break id,
-            None => thread::sleep(Duration::from_millis(200)),
-        }
-    };
+        thread::sleep(Duration::from_millis(200));
+    }
+    None
+}
+
+fn connect(address: &Address, name: &str) -> Result<Orion, String> {
     let options = Options {
         patience: Patience::Within(Duration::from_secs(3)),
         ..Options::default()
     };
-    let orion = Orion::connect_with(address, "helios-api", options)
-        .map_err(|err| format!("connect ({address}): {err}"))?;
+    Orion::connect_with(address, name, options).map_err(|err| format!("connect ({address}): {err}"))
+}
+
+/// The calls' session: waits for the board id, offers the actions, then answers runs until the session breaks (an
+/// error) or `shutdown` (`Ok`).
+fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> Result<(), String> {
+    let Some(board_id) = wait_for_id(served, shutdown) else {
+        return Ok(());
+    };
+    let orion = connect(address, "helios-api")?;
     let name = resource_name(&board_id);
     let resource: ResourceName = name
         .parse()
@@ -182,6 +204,89 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
     }
     let mut registration = registration.ok_or("the board API has no calls")?;
 
+    write_record(&orion, &resource, ResourceState::Ready, false)?;
+    for old in remove_old_names(&orion, &board_id, &resource) {
+        served.log_line(&format!(
+            "orion api: {old}, an old name of this board, is removed"
+        ));
+    }
+    served.log_line(&format!(
+        "orion api: {name}, {} actions, {} topics",
+        api::CALLS.len(),
+        TOPICS.len()
+    ));
+
+    let (done_tx, done_rx) = mpsc::channel::<(u64, Result<Value, String>)>();
+    let mut running = 0_usize;
+    loop {
+        if shutdown.load(Ordering::Relaxed) {
+            let _ = write_record(&orion, &resource, ResourceState::Lost, false);
+            return Ok(());
+        }
+        if let Some(now) = served.board_id().filter(|now| *now != board_id) {
+            // The board is someone else now: its old name goes, record and all, and the next session
+            // offers the new one. Ending the session takes the old actions with it, and the topics' session ends its own.
+            served.log_line(&format!(
+                "orion api: the board id changed from {board_id} to {now}: {name} is removed"
+            ));
+            write_record(&orion, &resource, ResourceState::Lost, true)?;
+            return Ok(());
+        }
+        // A call cannot be stopped, so a cancel is not looked at: the run ends as the call does.
+        if let Some(Request::Run {
+            call,
+            name,
+            args,
+            caller,
+            ..
+        }) = registration
+            .wait(if running == 0 { IDLE } else { TICK })
+            .map_err(|err| format!("session: {err}"))?
+        {
+            match arguments(&args) {
+                Ok(args) => {
+                    let done = done_tx.clone();
+                    // A call may take a while: it runs on its own thread, and the loop goes on.
+                    let calling = Arc::clone(served);
+                    let spawned = thread::Builder::new()
+                        .name("helios-orion-call".into())
+                        .spawn(move || {
+                            let _ = done.send((call, calling.call_as(&name, args, &caller)));
+                        });
+                    if spawned.is_ok() {
+                        running += 1;
+                    }
+                    if let Err(err) = spawned {
+                        finish(
+                            &mut registration,
+                            call,
+                            Err(format!("no thread for it: {err}")),
+                            served.as_ref(),
+                        )?;
+                    }
+                }
+                Err(err) => finish(&mut registration, call, Err(err), served.as_ref())?,
+            }
+        }
+        while let Ok((call, result)) = done_rx.try_recv() {
+            running -= 1;
+            finish(&mut registration, call, result, served.as_ref())?;
+        }
+    }
+}
+
+/// The live data's session: publishes every update as it comes until the session breaks (an error), the board's id
+/// changes or `shutdown` (`Ok`).
+fn publish(
+    served: &Arc<dyn Served>,
+    address: &Address,
+    shutdown: &AtomicBool,
+) -> Result<(), String> {
+    let Some(board_id) = wait_for_id(served, shutdown) else {
+        return Ok(());
+    };
+    let orion = connect(address, "helios-api-topics")?;
+    let name = resource_name(&board_id);
     let mut publishers: Vec<Publisher> = Vec::with_capacity(TOPICS.len());
     for (topic, max_payload, history) in TOPICS {
         let full = format!("{name}.{topic}");
@@ -198,79 +303,23 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
                 .map_err(|err| format!("declare {full}: {err}"))?,
         );
     }
-    write_record(&orion, &resource, ResourceState::Ready, false)?;
-    for old in remove_old_names(&orion, &board_id, &resource) {
-        served.log_line(&format!(
-            "orion api: {old}, an old name of this board, is removed"
-        ));
-    }
-    served.log_line(&format!(
-        "orion api: {name}, {} actions, {} topics",
-        api::CALLS.len(),
-        TOPICS.len()
-    ));
-
-    let (done_tx, done_rx) = mpsc::channel::<(u64, Result<Value, String>)>();
     let mut too_large = [false; TOPICS.len()];
     let mut ordered: Vec<(usize, Update)> = Vec::with_capacity(16);
     let mut encode_buf: Vec<u8> = Vec::with_capacity(8 * 1024);
     // Every topic's data now, then what changes after it.
     let (mut seen, mut pending) = served.current();
     loop {
-        if shutdown.load(Ordering::Relaxed) {
-            let _ = write_record(&orion, &resource, ResourceState::Lost, false);
-            return Ok(());
-        }
-        if let Some(now) = served.board_id().filter(|now| *now != board_id) {
-            // The board is someone else now: its old name goes, record and all, and the next session
-            // offers the new one. Ending the session takes the old actions and topics with it.
-            served.log_line(&format!(
-                "orion api: the board id changed from {board_id} to {now}: {name} is removed"
-            ));
-            write_record(&orion, &resource, ResourceState::Lost, true)?;
-            return Ok(());
-        }
-        // A call cannot be stopped, so a cancel is not looked at: the run ends as the call does.
-        if let Some(Request::Run {
-            call,
-            name,
-            args,
-            caller,
-            ..
-        }) = registration
-            .wait(TICK)
-            .map_err(|err| format!("session: {err}"))?
+        if shutdown.load(Ordering::Relaxed) || served.board_id().is_some_and(|now| now != board_id)
         {
-            match arguments(&args) {
-                Ok(args) => {
-                    let done = done_tx.clone();
-                    // A call may take a while: it runs on its own thread, and the loop goes on.
-                    let calling = Arc::clone(served);
-                    let spawned = thread::Builder::new()
-                        .name("helios-orion-call".into())
-                        .spawn(move || {
-                            let _ = done.send((call, calling.call_as(&name, args, &caller)));
-                        });
-                    if let Err(err) = spawned {
-                        finish(
-                            &mut registration,
-                            call,
-                            Err(format!("no thread for it: {err}")),
-                            served.as_ref(),
-                        )?;
-                    }
-                }
-                Err(err) => finish(&mut registration, call, Err(err), served.as_ref())?,
-            }
+            return Ok(());
         }
-        while let Ok((call, result)) = done_rx.try_recv() {
-            finish(&mut registration, call, result, served.as_ref())?;
-        }
-
-        let (last, updates) = served.updates_since(seen);
-        seen = last;
-        if !updates.is_empty() {
-            pending.extend(updates);
+        // The session is kept, and a new subscriber let in.
+        while orion
+            .pump(Duration::ZERO)
+            .map_err(|err| format!("session: {err}"))?
+        {}
+        if pending.is_empty() {
+            (seen, pending) = served.updates_wait(seen, TICK);
         }
         if pending.is_empty() {
             continue;

@@ -106,6 +106,15 @@ impl Feed {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).last
     }
 
+    /// Waits up to `wait` for an update after `after`.
+    fn wait(&self, after: u64, wait: Duration) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        drop(
+            self.changed
+                .wait_timeout_while(state, wait, |state| state.last == after),
+        );
+    }
+
     /// The newest number and the updates after `after`, oldest first, without waiting; `None` if some of
     /// them are no longer kept.
     fn since(&self, after: u64) -> (u64, Option<Vec<Update>>) {
@@ -4595,6 +4604,11 @@ impl crate::orion_api::Served for Bridge {
     }
 
     fn updates_since(&self, after: u64) -> (u64, Vec<Update>) {
+        Bridge::updates_since(self, after)
+    }
+
+    fn updates_wait(&self, after: u64, wait: Duration) -> (u64, Vec<Update>) {
+        self.feed.wait(after, wait);
         Bridge::updates_since(self, after)
     }
 

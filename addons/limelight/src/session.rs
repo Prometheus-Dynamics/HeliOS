@@ -1,0 +1,951 @@
+//! One session with the board: its results in, the keys out, robot code's commands and the page's calls answered.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
+
+use orion::actions::{Admits, Outcome, Policy, Registration, Request};
+use orion::provider::ResourceState;
+use orion::topics::{
+    Back, Field, FieldId, FieldType, Next, OnSubscribe, Publisher, SampleTime, Subscriber,
+    TopicDecl,
+};
+use orion::{Address, Orion};
+use serde_json::{Value, json};
+
+use crate::Config;
+use crate::board::{self, Ask, Why};
+use crate::inputs::{Inputs, TAKEN};
+use crate::keys::{KEYS, Kind, Lens, Out, Setting, mount_from, values};
+use crate::slots::{self, Mark, Pipeline, SLOTS, Table};
+
+pub const RESOURCE: &str = "addon-limelight";
+/// The page's calls (`page.toml`).
+const CALLS: [&str; 8] = [
+    "cameras.list",
+    "graphs.list",
+    "slots.get",
+    "slot.set",
+    "slot.mark",
+    "slot.json",
+    "slot.clear",
+    "status.get",
+];
+/// The most a command or a call of the page waits while no result comes.
+const TICK: Duration = Duration::from_millis(20);
+/// How long after its last result a camera sees nothing.
+const QUIET: Duration = Duration::from_millis(500);
+/// How often the mount and the lens are read again, and every key is sent again.
+const AGAIN: Duration = Duration::from_secs(1);
+/// How long the lights hold what was asked, and when it is asked again.
+const LIT: Duration = Duration::from_secs(60);
+const BLINK: Duration = Duration::from_millis(250);
+
+/// One camera and the table robot code reads it under.
+struct Camera {
+    name: String,
+    table: String,
+    keys: Publisher,
+    dump: Publisher,
+    taken: Subscriber,
+    inputs: Inputs,
+    /// Its name on the board and its newest result's pipeline and size, once one came.
+    stream: String,
+    graph: String,
+    size: [u32; 2],
+    seen: Option<Instant>,
+    /// Whether robot code has been told that nothing is seen.
+    quiet: bool,
+    beat: u32,
+    setting: Setting,
+    /// What was sent last, and when all of it was.
+    sent: Vec<Out>,
+    sent_all: Option<Instant>,
+    /// What robot code asked for that is done.
+    slot_done: Option<usize>,
+    mount_done: Option<[f64; 6]>,
+    tags_done: Option<(String, Vec<u32>)>,
+    led_done: Option<u8>,
+    led_next: Option<Instant>,
+    led_on: bool,
+    note: Option<String>,
+}
+
+/// The session, until the configuration changes (`Ok`) or it breaks.
+pub fn run(
+    config: &Config,
+    state: &Path,
+    address: &Address,
+    changed: impl Fn() -> bool,
+) -> Result<(), String> {
+    let orion = board::connect(address, "limelight")?;
+    let board = find_board(&orion)?;
+    let (asks, answers) = board::start(address.clone(), board.clone());
+
+    let provider = orion.provider();
+    let mut offer = provider.resource(RESOURCE, "addon").map_err(said)?;
+    let policy = Policy::new(Admits::OPERATOR.and(Admits::LOCAL).and(Admits::PEER));
+    for call in CALLS {
+        offer.action(call, "", policy).map_err(said)?;
+    }
+    let mut cameras = Vec::new();
+    for (name, table) in config.tables() {
+        let keys = offer
+            .topic_with(&topic(&table, &fields(), 8192, 4))
+            .map_err(said)?;
+        let dump_name = format!("{table}-json");
+        let dump_field = [field("json", FieldType::Text)];
+        let dump = offer
+            .topic_with(&topic(&dump_name, &dump_field, 64 * 1024, 2))
+            .map_err(said)?;
+        let taken = format!("{RESOURCE}.{table}-in");
+        let newest = Back {
+            within: Duration::ZERO,
+            count: 1,
+            after: None,
+        };
+        let taken = orion
+            .subscribe_back(&taken, &newest)
+            .or_else(|_| orion.subscribe(&taken))
+            .map_err(said)?;
+        cameras.push(Camera::new(name, table, keys, dump, taken));
+    }
+    let mut resource = offer
+        .publish(ResourceState::Ready)
+        .map_err(|why| why.to_string())?;
+    let mut results = orion
+        .subscribe(&format!("{board}.detections"))
+        .map_err(said)?;
+    let mut listed = orion
+        .subscribe(&format!("{board}.pipelines"))
+        .map_err(said)?;
+
+    let slots_file = state.join("slots.json");
+    let mut tables = slots::load(&slots_file);
+    let mut pipelines: Option<Vec<Pipeline>> = None;
+    let mut names = json!({"state": "asked"});
+    ask(&asks, "addon.nt4.set", rules(&cameras), Why::Names)?;
+    eprintln!(
+        "{board}: {}",
+        cameras
+            .iter()
+            .map(|c| format!("{} as {}", c.name, c.table))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+
+    let mut again = Instant::now();
+    loop {
+        results.wait(TICK).map_err(said)?;
+        if let Some(sample) = listed.latest(FieldId(0)) {
+            let now = pipelines_of(sample.payload);
+            if now.is_some() && now != pipelines {
+                pipelines = now;
+                let here = pipelines.as_deref().unwrap_or_default();
+                let mut moved = false;
+                for (at, camera) in cameras.iter().enumerate() {
+                    if at == 0 && !tables.contains_key(&camera.name) {
+                        tables.insert(camera.name.clone(), Table::first(here));
+                        moved = true;
+                    }
+                    let table = tables.entry(camera.name.clone()).or_default();
+                    moved |= table.sync(here, at == 0 && config.autofill());
+                }
+                if moved {
+                    slots::save(&slots_file, &tables)?;
+                }
+            }
+        }
+        let here = pipelines.as_deref().unwrap_or_default();
+        for camera in &mut cameras {
+            camera.take();
+        }
+        loop {
+            match results.next() {
+                Next::Sample(sample) => {
+                    let Ok(result) = serde_json::from_slice::<Value>(sample.payload) else {
+                        continue;
+                    };
+                    let stream = result["camera"].as_str().unwrap_or_default();
+                    let Some(camera) = whose(&mut cameras, stream) else {
+                        continue;
+                    };
+                    let table = tables.get(&camera.name);
+                    camera.say(&result, table, here, sample.time)?;
+                }
+                Next::Skipped(_) => {}
+                Next::Empty => break,
+            }
+        }
+        let several = cameras.len() > 1;
+        for (at, camera) in cameras.iter_mut().enumerate() {
+            camera.say_nothing()?;
+            if pipelines.is_some() {
+                camera.switch(at, tables.get(&camera.name), here, several, &asks)?;
+            }
+            camera.act(&asks)?;
+        }
+        while let Ok(answer) = answers.try_recv() {
+            match (answer.why, answer.result) {
+                (Why::Mount(at), Ok(value)) => {
+                    cameras[at].setting.mount =
+                        board::mount_of(&value).unwrap_or(Setting::default().mount);
+                }
+                (Why::Lens(at), value) => {
+                    cameras[at].setting.lens = value.ok().and_then(|value| lens_of(&value));
+                }
+                (Why::Names, value) => {
+                    let now = match value {
+                        Ok(value) => value["nt4"].clone(),
+                        Err(why) => json!({"state": "refused", "reason": why}),
+                    };
+                    if now != names {
+                        eprintln!("the NetworkTables names: {now}");
+                    }
+                    names = now;
+                }
+                (Why::Switch(at, slot), Ok(_)) => {
+                    cameras[at].note = Some(format!("robot code chose slot {slot}"));
+                }
+                (Why::Switch(at, slot), Err(why)) => {
+                    eprintln!("slot {slot}: {why}");
+                    // Asked again at the next command.
+                    cameras[at].slot_done = None;
+                    cameras[at].inputs.pipeline = None;
+                    cameras[at].note = Some(format!("slot {slot} did not start: {why}"));
+                }
+                (Why::Mount(_), Err(why)) | (Why::Do, Err(why)) => eprintln!("{why}"),
+                (Why::Do, Ok(_)) => {}
+            }
+        }
+        if again.elapsed() >= AGAIN {
+            again = Instant::now();
+            if changed() {
+                return Ok(());
+            }
+            for (at, camera) in cameras.iter().enumerate() {
+                if camera.stream.is_empty() {
+                    continue;
+                }
+                let [width, height] = camera.size;
+                let args = json!({"camera": camera.stream});
+                ask(&asks, "camera.mount.get", args, Why::Mount(at))?;
+                let args = json!({"camera": camera.stream, "width": width, "height": height});
+                ask(&asks, "calibration.get", args, Why::Lens(at))?;
+            }
+            if names["state"] != "active" {
+                ask(&asks, "addon.nt4.set", rules(&cameras), Why::Names)?;
+            }
+        }
+        if let Some(requests) = resource.requests() {
+            while let Some(request) = requests.poll().map_err(said)? {
+                if let Request::Run {
+                    call, name, args, ..
+                } = request
+                {
+                    let name = name.strip_prefix(RESOURCE).unwrap_or(&name);
+                    let args = serde_json::from_slice(&args).unwrap_or(Value::Null);
+                    let done = page(
+                        name.trim_start_matches('.'),
+                        &args,
+                        &cameras,
+                        here,
+                        &mut tables,
+                        &names,
+                    );
+                    let done = done.and_then(|(value, wrote)| {
+                        if wrote {
+                            slots::save(&slots_file, &tables)?;
+                        }
+                        Ok(value)
+                    });
+                    finish(requests, call, done)?;
+                }
+            }
+        }
+    }
+}
+
+fn said(why: impl std::fmt::Display) -> String {
+    format!("the board's Orion: {why}")
+}
+
+fn ask(asks: &Sender<Ask>, call: &'static str, args: Value, why: Why) -> Result<(), String> {
+    asks.send(Ask { call, args, why })
+        .map_err(|_| "the calls' thread ended".to_owned())
+}
+
+fn finish(to: &mut Registration, call: u64, done: Result<Value, String>) -> Result<(), String> {
+    let sent = match done {
+        Ok(value) => to.finish(call, Outcome::Succeeded, value.to_string().as_bytes(), ""),
+        Err(why) => to.finish(call, Outcome::Failed, &[], &why),
+    };
+    match sent {
+        Err(why) if why.is_lost() => Err(said(why)),
+        _ => Ok(()),
+    }
+}
+
+/// The HeliOS resource of this board.
+fn find_board(orion: &Orion) -> Result<String, String> {
+    let node = orion.node().map_err(said)?.name;
+    let found = orion.resources("helios-").map_err(said)?;
+    let name = found
+        .into_iter()
+        .filter(|r| r.state == ResourceState::Ready && r.node == node)
+        .find(|r| {
+            r.actions
+                .iter()
+                .any(|a| a.ends_with(".board.pipeline.activate"))
+        })
+        .map(|r| r.name);
+    name.ok_or_else(|| "HeliOS is not on the board's Orion yet".to_owned())
+}
+
+fn field(name: &'static str, ty: FieldType) -> Field<'static> {
+    Field {
+        name,
+        ty,
+        unit: "",
+        type_name: "",
+    }
+}
+
+fn fields() -> Vec<Field<'static>> {
+    KEYS.iter()
+        .map(|(name, kind)| {
+            let ty = match kind {
+                Kind::Number => FieldType::Float,
+                Kind::Numbers => FieldType::FloatArray,
+                Kind::Text => FieldType::Text,
+            };
+            field(name, ty)
+        })
+        .collect()
+}
+
+fn topic<'a>(
+    name: &'a str,
+    fields: &'a [Field<'a>],
+    max_payload: u32,
+    history: u32,
+) -> TopicDecl<'a> {
+    TopicDecl {
+        name,
+        fields,
+        history,
+        expiry_ms: 0,
+        max_payload,
+        on_subscribe: OnSubscribe::Latest,
+    }
+}
+
+/// The NetworkTables names of every table: each key goes out as it changes, and what robot code writes comes in.
+fn rules(cameras: &[Camera]) -> Value {
+    let (mut publish, mut accept) = (Vec::new(), Vec::new());
+    for Camera { table, .. } in cameras {
+        for (key, kind) in KEYS {
+            let (topic, ty) = match kind {
+                Kind::Number => ("", "double"),
+                Kind::Numbers => ("", "double[]"),
+                Kind::Text if key == "json" => ("-json", "string"),
+                Kind::Text => ("", "string"),
+            };
+            publish.push(format!(
+                "*{RESOURCE}.{table}{topic}:{key}={ty}@/{table}/{key}"
+            ));
+        }
+        for (key, ty) in TAKEN {
+            accept.push(format!("{RESOURCE}.{table}-in:{key}={ty}@/{table}/{key}"));
+        }
+    }
+    json!({"name": "limelight", "publish": publish, "accept": accept})
+}
+
+/// The board's pipelines, as its topic lists them.
+fn pipelines_of(payload: &[u8]) -> Option<Vec<Pipeline>> {
+    let list: Value = serde_json::from_slice(payload).ok()?;
+    let one = |p: &Value| {
+        let name = p["name"].as_str()?.to_owned();
+        Some(Pipeline {
+            id: u32::try_from(p["id"].as_u64()?).ok()?,
+            own: p["preset"].as_str() != Some(&*name),
+            name,
+        })
+    };
+    Some(
+        list["pipelines"]
+            .as_array()?
+            .iter()
+            .filter_map(one)
+            .collect(),
+    )
+}
+
+/// A calibration's lens.
+fn lens_of(answer: &Value) -> Option<Lens> {
+    let is = |k: &str| answer["calibration"][k].as_f64();
+    Some(Lens {
+        f: [is("fx")?, is("fy")?],
+        c: [is("cx")?, is("cy")?],
+        size: [answer["width"].as_f64()?, answer["height"].as_f64()?],
+    })
+}
+
+/// Whether the board's stream `stream` (`lemnos_cam0-sensor-b466….isp1`) is the camera `name`'s (`cam0`).
+fn is_of(stream: &str, name: &str) -> bool {
+    let device = stream.split_once('_').map_or(stream, |(_, device)| device);
+    device
+        .strip_prefix(name)
+        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric()))
+}
+
+fn whose<'a>(cameras: &'a mut [Camera], stream: &str) -> Option<&'a mut Camera> {
+    cameras
+        .iter_mut()
+        .filter(|c| is_of(stream, &c.name))
+        .max_by_key(|c| c.name.len())
+}
+
+impl Camera {
+    fn new(
+        name: String,
+        table: String,
+        keys: Publisher,
+        dump: Publisher,
+        taken: Subscriber,
+    ) -> Self {
+        Camera {
+            name,
+            table,
+            keys,
+            dump,
+            taken,
+            inputs: Inputs::default(),
+            stream: String::new(),
+            graph: String::new(),
+            size: [0; 2],
+            seen: None,
+            quiet: false,
+            beat: 0,
+            setting: Setting::default(),
+            sent: vec![Out::None; KEYS.len()],
+            sent_all: None,
+            slot_done: None,
+            mount_done: None,
+            tags_done: None,
+            led_done: None,
+            led_next: None,
+            led_on: false,
+            note: None,
+        }
+    }
+
+    /// Takes in what robot code wrote.
+    fn take(&mut self) {
+        loop {
+            match self.taken.next() {
+                Next::Sample(s) => {
+                    self.inputs
+                        .take(usize::from(s.field.0), s.time.as_nanos(), s.payload)
+                }
+                Next::Skipped(_) => {}
+                Next::Empty => break,
+            }
+        }
+        self.setting.priority = self.inputs.priority;
+        self.setting.offset = self.inputs.offset;
+        self.setting.only = self.inputs.only.clone().unwrap_or_default();
+    }
+
+    /// Says a result of this camera's.
+    fn say(
+        &mut self,
+        result: &Value,
+        table: Option<&Table>,
+        pipelines: &[Pipeline],
+        heard: SampleTime,
+    ) -> Result<(), String> {
+        let text = |k: &str| result[k].as_str().unwrap_or_default().to_owned();
+        let size = |k: &str| result[k].as_u64().unwrap_or(0) as u32;
+        self.stream = text("camera");
+        self.graph = text("graph");
+        self.size = [size("frame_width"), size("frame_height")];
+        self.seen = Some(Instant::now());
+        self.quiet = false;
+        self.beat = (self.beat + 1) % 2_000_000_000;
+
+        let id = pipelines
+            .iter()
+            .find(|p| p.name == self.graph)
+            .map(|p| p.id);
+        let slot = id.zip(table).and_then(|(id, table)| table.slot_of(id));
+        self.setting.slot = slot.map_or(-1, |slot| slot as i32);
+        self.setting.json = slot
+            .zip(table)
+            .is_some_and(|(slot, table)| table.rows()[slot].json);
+        let taken = result["timestamp_ns"].as_u64().unwrap_or(0);
+        self.setting.robot = self.inputs.turn(taken);
+        let at = result["ready_ns"]
+            .as_u64()
+            .map_or(heard, SampleTime::from_nanos);
+        self.publish(values(result, &self.setting, self.beat), at)
+    }
+
+    /// Says once that nothing is seen, when no result comes any more (or none ever did).
+    fn say_nothing(&mut self) -> Result<(), String> {
+        if self.quiet || self.seen.is_some_and(|at| at.elapsed() < QUIET) {
+            return Ok(());
+        }
+        self.quiet = true;
+        self.setting.slot = -1;
+        self.setting.json = false;
+        self.setting.robot = None;
+        let time = SampleTime::now();
+        self.publish(values(&Value::Null, &self.setting, self.beat), time)
+    }
+
+    /// Sends what changed, and all of it now and then.
+    fn publish(&mut self, out: Vec<Out>, time: SampleTime) -> Result<(), String> {
+        let all = self.sent_all.is_none_or(|at| at.elapsed() >= AGAIN);
+        if all {
+            self.sent_all = Some(Instant::now());
+        }
+        for (at, out) in out.iter().enumerate() {
+            if !all && self.sent[at] == *out {
+                continue;
+            }
+            let field = FieldId(at as u16);
+            let sent = match out {
+                Out::Number(v) => self.keys.publish(field, time, &v.to_le_bytes()),
+                Out::Numbers(v) => {
+                    let bytes: Vec<u8> = v.iter().flat_map(|v| v.to_le_bytes()).collect();
+                    self.keys.publish(field, time, &bytes)
+                }
+                Out::Text(text) if KEYS[at].0 == "json" => {
+                    self.dump.publish(FieldId(0), time, text.as_bytes())
+                }
+                Out::Text(text) => self.keys.publish(field, time, text.as_bytes()),
+                Out::None => continue,
+            };
+            sent.map_err(|why| format!("{}: {why}", KEYS[at].0))?;
+        }
+        self.sent = out;
+        Ok(())
+    }
+
+    /// Runs the pipeline of the slot robot code chose.
+    fn switch(
+        &mut self,
+        at: usize,
+        table: Option<&Table>,
+        pipelines: &[Pipeline],
+        several: bool,
+        asks: &Sender<Ask>,
+    ) -> Result<(), String> {
+        if let Some(slot) = self.inputs.pipeline
+            && self.slot_done != Some(slot)
+        {
+            self.slot_done = Some(slot);
+            let id = table.and_then(|t| t.rows().get(slot)?.pipeline);
+            match id.and_then(|id| pipelines.iter().find(|p| p.id == id)) {
+                None => self.note = Some(format!("robot code chose slot {slot}, which is empty")),
+                Some(p) if p.name == self.graph && !self.quiet => {}
+                Some(p) => {
+                    let old = std::mem::take(&mut self.graph);
+                    let args = json!({"name": p.name, "additive": several});
+                    ask(asks, "board.pipeline.activate", args, Why::Switch(at, slot))?;
+                    // The other cameras' pipelines run on; this camera's old one ends.
+                    if several && !old.is_empty() {
+                        ask(asks, "board.pipeline.stop", json!({"name": old}), Why::Do)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Does the rest of what robot code asked for.
+    fn act(&mut self, asks: &Sender<Ask>) -> Result<(), String> {
+        self.lights(asks)?;
+        if self.stream.is_empty() {
+            return Ok(());
+        }
+        if let Some(six) = self.inputs.mount
+            && self.mount_done != Some(six)
+        {
+            self.mount_done = Some(six);
+            let mount = mount_from(six);
+            self.setting.mount = mount;
+            let args = board::mount_args(&self.stream, &mount);
+            ask(asks, "camera.mount.set", args, Why::Do)?;
+        }
+        if let Some(only) = &self.inputs.only
+            && !self.graph.is_empty()
+            && self
+                .tags_done
+                .as_ref()
+                .is_none_or(|(g, o)| (g, o) != (&self.graph, only))
+        {
+            self.tags_done = Some((self.graph.clone(), only.clone()));
+            let args = json!({"name": self.graph, "tags": only});
+            ask(asks, "board.pipeline.tags", args, Why::Do)?;
+        }
+        Ok(())
+    }
+
+    /// The lights, as `ledMode` has them: the pipeline's own, off, blinking, or on (half of them is all of them).
+    fn lights(&mut self, asks: &Sender<Ask>) -> Result<(), String> {
+        let mode = self.inputs.led.unwrap_or(0);
+        if self.led_done.unwrap_or(0) == mode && self.led_next.is_none_or(|at| Instant::now() < at)
+        {
+            return Ok(());
+        }
+        self.led_done = Some(mode);
+        let (state, next) = match mode {
+            0 => {
+                self.led_next = None;
+                return ask(asks, "led.release", json!({}), Why::Do);
+            }
+            1 => ("off", LIT / 2),
+            2 | 6..=8 => {
+                self.led_on = !self.led_on;
+                (if self.led_on { "illuminate" } else { "off" }, BLINK)
+            }
+            _ => ("illuminate", LIT / 2),
+        };
+        self.led_next = Some(Instant::now() + next);
+        let args = json!({"state": state, "hold_s": LIT.as_secs()});
+        ask(asks, "led.request", args, Why::Do)
+    }
+}
+
+/// A call of the page's: its answer, and whether the slots changed.
+fn page(
+    call: &str,
+    args: &Value,
+    cameras: &[Camera],
+    pipelines: &[Pipeline],
+    tables: &mut BTreeMap<String, Table>,
+    names: &Value,
+) -> Result<(Value, bool), String> {
+    if call == "cameras.list" {
+        let list = cameras
+            .iter()
+            .map(|c| json!({"value": c.name, "label": format!("{} ({})", c.name, c.table)}));
+        return Ok((list.collect(), false));
+    }
+    let name = args["camera"].as_str().unwrap_or_default();
+    let camera = cameras
+        .iter()
+        .find(|c| c.name == name)
+        .ok_or_else(|| format!("this board has no camera `{name}` with a table"))?;
+    let table = tables.entry(camera.name.clone()).or_default();
+    if call == "graphs.list" {
+        let one = |p: &Pipeline| json!({"value": p.id.to_string(), "label": p.name});
+        return Ok((pipelines.iter().map(one).collect(), false));
+    }
+    if call == "slots.get" {
+        return Ok((rows(table), false));
+    }
+    if call == "status.get" {
+        return Ok((status(camera, names), false));
+    }
+    let slot = args["slot"].as_u64().and_then(|n| usize::try_from(n).ok());
+    let slot = slot.filter(|n| *n < SLOTS).ok_or("a slot is 0 to 9")?;
+    match call {
+        "slot.set" => {
+            let id = match &args["graph"] {
+                Value::Null => None,
+                id => {
+                    let id = id.as_str().and_then(|id| id.parse().ok());
+                    let known = id.filter(|id| pipelines.iter().any(|p| p.id == *id));
+                    Some(known.ok_or("the board has no such pipeline")?)
+                }
+            };
+            table.set(slot, id);
+        }
+        "slot.mark" => {
+            let mark = serde_json::from_value::<Mark>(args["mark"].clone());
+            table.mark(
+                slot,
+                mark.map_err(|_| "a mark is auto, manual or kept_empty")?,
+            );
+        }
+        "slot.json" => table.json(slot, args["on"].as_bool().ok_or("`on` is true or false")?),
+        "slot.clear" => table.set(slot, None),
+        _ => return Err(format!("`{call}` is not a call of this add-on's")),
+    }
+    Ok((rows(table), true))
+}
+
+fn rows(table: &Table) -> Value {
+    let one = |(slot, row): (usize, &slots::Row)| {
+        json!({
+            "slot": slot,
+            "graph": row.pipeline.map(|id| id.to_string()),
+            "mark": row.mark,
+            "json": row.json,
+        })
+    };
+    table.rows().iter().enumerate().map(one).collect()
+}
+
+fn status(camera: &Camera, names: &Value) -> Value {
+    let state = names["state"].as_str().unwrap_or("asked");
+    let (tone, text) = match (state, camera.quiet) {
+        ("active", false) => ("ok", format!("Robot code reads it as {}", camera.table)),
+        ("active", true) => ("warn", "No pipeline runs on this camera".to_owned()),
+        _ => ("err", "Not on the robot's network tables".to_owned()),
+    };
+    let slot = match camera.setting.slot {
+        n @ 0.. => n.to_string(),
+        _ => "none".to_owned(),
+    };
+    json!({
+        "tone": tone,
+        "text": text,
+        "detail": names["reason"].as_str().or(camera.note.as_deref()),
+        "slot": slot,
+        "nt": state,
+        "last": camera.inputs.last.as_deref().unwrap_or("none"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stream_is_its_cameras() {
+        let stream = "lemnos_cam0-sensor-b46698758b984a67.isp1";
+        assert!(is_of(stream, "cam0"));
+        assert!(!is_of(stream, "cam"));
+        assert!(!is_of(stream, "cam1"));
+        assert!(!is_of("lemnos_cam01-sensor-1.isp1", "cam0"));
+        assert!(is_of("v4l2_usb-046d_0825-video0", "usb-046d_0825-video0"));
+    }
+
+    #[test]
+    fn the_users_pipelines_are_told_from_the_boards() {
+        let list = json!({"pipelines": [
+            {"id": 1, "name": "apriltag-live", "preset": "apriltag-live", "running": true},
+            {"id": 8, "name": "near", "preset": "apriltag-live", "running": false},
+            {"id": 9, "name": "mine", "preset": null, "running": false},
+        ]});
+        let list = pipelines_of(list.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            list.iter().map(|p| (p.id, p.own)).collect::<Vec<_>>(),
+            [(1, false), (8, true), (9, true)]
+        );
+        assert!(pipelines_of(b"null").is_none());
+    }
+
+    const HELIOS: &str = "helios-raze-T1";
+    const DETECTIONS: &str = r#"{"camera": "lemnos_cam0-sensor-1.isp1", "graph": "near", "frame_width": 640,
+        "frame_height": 400, "detections": [{"id": 4, "corners": [[1, 1], [9, 1], [9, 9], [1, 9]]}], "poses": []}"#;
+
+    /// A stand-in for HeliOS on the board `address`: it sends `name` every call made to it, and publishes a result
+    /// of the pipeline `near` over and over.
+    fn helios(address: Address, made: Sender<(String, Value)>) {
+        let orion = orion::Orion::connect(&address, "helios-api").unwrap();
+        let mut offer = orion.provider().resource(HELIOS, "device").unwrap();
+        let policy = Policy::new(Admits::LOCAL);
+        offer.action("board.pipeline.activate", "", policy).unwrap();
+        let text = [field("json", FieldType::Text)];
+        let mut results = offer
+            .topic_with(&topic("detections", &text, 4096, 8))
+            .unwrap();
+        let mut list = offer
+            .topic_with(&topic("pipelines", &text, 4096, 2))
+            .unwrap();
+        let mut asked = None;
+        // As helios-api has them: a call is an action of its own name, its target the board.
+        for name in [
+            "addon.nt4.set",
+            "board.pipeline.activate",
+            "camera.mount.get",
+            "camera.mount.set",
+            "calibration.get",
+            "led.request",
+            "led.release",
+            "board.pipeline.tags",
+        ] {
+            let target = orion::actions::Target::Resource(HELIOS.parse().unwrap());
+            let decl = orion::actions::ActionDecl {
+                name,
+                target,
+                description: "",
+            };
+            asked = Some(orion.register_action(&decl, policy).unwrap());
+        }
+        let _kept = offer.publish(ResourceState::Ready).unwrap();
+        let mut asked = asked.unwrap();
+        let pipelines = json!({"pipelines": [
+            {"id": 1, "name": "apriltag-live", "preset": "apriltag-live", "running": false},
+            {"id": 8, "name": "near", "preset": null, "running": true},
+            {"id": 9, "name": "far", "preset": null, "running": false},
+        ]});
+        let mut graph = "near".to_owned();
+        loop {
+            let now = SampleTime::now();
+            let result = DETECTIONS.replace("near", &graph);
+            list.publish(FieldId(0), now, pipelines.to_string().as_bytes())
+                .unwrap();
+            results.publish(FieldId(0), now, result.as_bytes()).unwrap();
+            let Some(request) = asked.wait(Duration::from_millis(10)).unwrap() else {
+                continue;
+            };
+            let Request::Run {
+                call, name, args, ..
+            } = request
+            else {
+                continue;
+            };
+            let args: Value = serde_json::from_slice(&args).unwrap();
+            if name == "board.pipeline.activate" {
+                graph = args["name"].as_str().unwrap().to_owned();
+            }
+            let answer = json!({"nt4": {"state": "active"}});
+            asked
+                .finish(call, Outcome::Succeeded, answer.to_string().as_bytes(), "")
+                .unwrap();
+            if made.send((name, args)).is_err() {
+                return;
+            }
+        }
+    }
+
+    /// On a whole board's Orion: results become keys, what robot code writes becomes the board's calls, and the
+    /// page sets the slots.
+    #[test]
+    fn a_board_answers_robot_code() {
+        let board = orion_test_board::TestBoard::start("limelight");
+        let (made, calls) = std::sync::mpsc::channel();
+        let address = board.address();
+        std::thread::spawn(move || helios(address, made));
+        let state = std::env::temp_dir().join(format!("limelight-{}", std::process::id()));
+        std::fs::create_dir_all(&state).unwrap();
+        let config: Config = toml::from_str(
+            "[claims]\ndefault-table = \"limelight\"\n[board]\ncameras = [\"cam0\"]\n",
+        )
+        .unwrap();
+        let (address, dir) = (board.address(), state.clone());
+        std::thread::spawn(move || {
+            loop {
+                let ended = run(&config, &dir, &address, || false);
+                eprintln!("{ended:?}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let next = |name: &str| loop {
+            let (call, args) = calls.recv_timeout(Duration::from_secs(20)).expect(name);
+            if call == name {
+                return args;
+            }
+        };
+        let rules = next("addon.nt4.set");
+        assert!(
+            rules["publish"]
+                .to_string()
+                .contains("*addon-limelight.limelight:tx=double@/limelight/tx")
+        );
+        assert!(
+            rules["publish"]
+                .to_string()
+                .contains("limelight-json:json=string@/limelight/json")
+        );
+        assert_eq!(rules["accept"].as_array().unwrap().len(), TAKEN.len());
+
+        // The robot's side, as the NetworkTables gateway has it.
+        let robot = orion::Orion::connect(&board.address(), "gateway").unwrap();
+        let mut keys = robot.subscribe("addon-limelight.limelight").unwrap();
+        let at = |key: &str| FieldId(KEYS.iter().position(|k| k.0 == key).unwrap() as u16);
+        let mut until = |key: &str, want: f64| {
+            let end = Instant::now() + Duration::from_secs(10);
+            loop {
+                let got = keys
+                    .latest(at(key))
+                    .and_then(|s| s.payload.try_into().ok().map(f64::from_le_bytes));
+                if got == Some(want) {
+                    return;
+                }
+                assert!(Instant::now() < end, "{key} is {got:?}, not {want}");
+                keys.wait(Duration::from_millis(20)).unwrap();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        until("tid", 4.0);
+        // The preset is slot 0; the user's two took the next ones.
+        until("getpipe", 1.0);
+
+        let taken: Vec<Field<'static>> = TAKEN
+            .iter()
+            .map(|(name, ty)| {
+                let ty = if *ty == "double" {
+                    FieldType::Float
+                } else {
+                    FieldType::FloatArray
+                };
+                field(name, ty)
+            })
+            .collect();
+        let mut write = robot
+            .declare(&topic("addon-limelight.limelight-in", &taken, 256, 8))
+            .unwrap();
+        let mut put = |key: &str, values: &[f64]| {
+            let at = TAKEN.iter().position(|t| t.0 == key).unwrap();
+            let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+            write
+                .publish(FieldId(at as u16), SampleTime::now(), &bytes)
+                .unwrap();
+        };
+        put("pipeline", &[2.0]);
+        assert_eq!(next("board.pipeline.activate")["name"], "far");
+        until("getpipe", 2.0);
+        // An empty slot: nothing switches.
+        put("pipeline", &[7.0]);
+        put("ledMode", &[3.0]);
+        assert_eq!(next("led.request")["state"], "illuminate");
+        put("camerapose_robotspace_set", &[0.5, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let mount = next("camera.mount.set");
+        assert_eq!(
+            (&mount["keep"], &mount["transform"]["translation"]["x"]),
+            (&json!(false), &json!(0.5))
+        );
+        put("fiducial_id_filters_set", &[4.0, 5.0]);
+        let tags = next("board.pipeline.tags");
+        assert_eq!(tags, json!({"name": "far", "tags": [4, 5]}));
+        until("getpipe", 2.0);
+
+        let page = |call: &str, args: Value| {
+            let run = robot.run(&orion::actions::ActionCall {
+                name: &format!("{RESOURCE}.{call}"),
+                target: orion::actions::Target::Resource(RESOURCE.parse().unwrap()),
+                args: args.to_string().as_bytes(),
+                deadline_ms: 5000,
+                detached: false,
+            });
+            let done = run.unwrap().finish(Duration::from_secs(5)).unwrap();
+            assert_eq!(done.outcome, Outcome::Succeeded, "{call}: {}", done.detail);
+            serde_json::from_slice::<Value>(&done.output).unwrap()
+        };
+        assert_eq!(page("cameras.list", json!({}))[0]["value"], "cam0");
+        let rows = page(
+            "slot.set",
+            json!({"camera": "cam0", "slot": 6, "graph": "8"}),
+        );
+        assert_eq!(
+            (&rows[6]["graph"], &rows[1]["graph"]),
+            (&json!("8"), &Value::Null)
+        );
+        assert_eq!(page("slots.get", json!({"camera": "cam0"})), rows);
+        assert_eq!(
+            slots::load(&state.join("slots.json"))["cam0"].slot_of(8),
+            Some(6)
+        );
+        assert_eq!(page("status.get", json!({"camera": "cam0"}))["tone"], "ok");
+        let _ = std::fs::remove_dir_all(&state);
+    }
+}
