@@ -11,7 +11,7 @@ description = "Styx Orion control bridge (styx-orion-bridge) exposing styx.* res
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "afbdf6088a7946cc86f5294cfa2550a252498b84"  # Styx dev: ring and mode fields in styx.list, per-side jitter, reconnects and cut-offs of stereo pairs (2026-12-10), USB frames requeued at once; before: 735ba0c3
+ref = "be1eef81ad20343c0b29cf6752da532ccbd51a30"  # Styx dev: a buffer given back wakes the V4L2 worker (eventfd), 3A `ae on`, pisp job timeout on the service clock (2026-12-10); before: afbdf608
 
 [sources.toolchain]
 rust = "1.100.1"
@@ -38,6 +38,11 @@ mode = "0755"
 [[install]]
 from = { file = "files/styx-orion-bridge.service" }
 to = "/usr/lib/systemd/system/styx-orion-bridge.service"
+mode = "0644"
+
+[[install]]
+from = { file = "files/00-styx-recordings.conf" }
+to = "/usr/lib/tmpfiles.d/00-styx-recordings.conf"
 mode = "0644"
 
 [[install]]

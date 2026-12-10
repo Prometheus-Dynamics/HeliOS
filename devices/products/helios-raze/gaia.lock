@@ -118,7 +118,7 @@ digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f9323
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:8a1fb591ef33d21bfeac0aed1dc11bc26a7d355058d1ee611f63014ac95276c8"
+digest = "sha256:8fe97723d4d646042303ae881b87d2782b2a028132c5c2375f6ef71cceb27b04"
 
 [source."helios-api.root"]
 kind = "image"
@@ -128,7 +128,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:86083040bc8e019ff37f3496ccf64db1c7dc7ca47e43483199fd6537af529432"
+digest = "sha256:87bd7d44efb58a66bf008b6d99d5338dfa9a8e32d78e79a556d692a9601ab3f6"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
@@ -158,7 +158,7 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."helios-fusion-source.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:86083040bc8e019ff37f3496ccf64db1c7dc7ca47e43483199fd6537af529432"
+digest = "sha256:87bd7d44efb58a66bf008b6d99d5338dfa9a8e32d78e79a556d692a9601ab3f6"
 
 [source."helios-fusion-source.toolchain.cargo"]
 kind = "download"
@@ -618,8 +618,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."styx-orion-bridge.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "afbdf6088a7946cc86f5294cfa2550a252498b84"
-commit = "afbdf6088a7946cc86f5294cfa2550a252498b84"
+ref = "be1eef81ad20343c0b29cf6752da532ccbd51a30"
+commit = "be1eef81ad20343c0b29cf6752da532ccbd51a30"
 
 [source."styx-orion-bridge.toolchain.cargo"]
 kind = "download"
@@ -649,8 +649,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."styx-record.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "afbdf6088a7946cc86f5294cfa2550a252498b84"
-commit = "afbdf6088a7946cc86f5294cfa2550a252498b84"
+ref = "be1eef81ad20343c0b29cf6752da532ccbd51a30"
+commit = "be1eef81ad20343c0b29cf6752da532ccbd51a30"
 
 [source."styx-record.toolchain.cargo"]
 kind = "download"
@@ -680,8 +680,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."styx-service.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "afbdf6088a7946cc86f5294cfa2550a252498b84"
-commit = "afbdf6088a7946cc86f5294cfa2550a252498b84"
+ref = "be1eef81ad20343c0b29cf6752da532ccbd51a30"
+commit = "be1eef81ad20343c0b29cf6752da532ccbd51a30"
 
 [source."styx-service.toolchain.cargo"]
 kind = "download"
@@ -711,8 +711,8 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."styx-source-plugin.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "afbdf6088a7946cc86f5294cfa2550a252498b84"
-commit = "afbdf6088a7946cc86f5294cfa2550a252498b84"
+ref = "be1eef81ad20343c0b29cf6752da532ccbd51a30"
+commit = "be1eef81ad20343c0b29cf6752da532ccbd51a30"
 
 [source."styx-source-plugin.toolchain.cargo"]
 kind = "download"

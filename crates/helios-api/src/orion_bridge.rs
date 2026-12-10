@@ -4027,6 +4027,8 @@ fn file_root_dir(root: &str) -> Option<(PathBuf, bool)> {
         ("app", "/data/app", Some(1)),
         ("config", "/etc/styx", None),
         ("logs", "/var/log", None),
+        // Styx's recordings (styx.record), made by styx-orion-bridge as `styx`: listed and read, not written.
+        ("recordings", "/data/recordings", None),
     ];
     for (name, path, offered) in candidates {
         if *name == root {
@@ -4055,7 +4057,7 @@ fn can_write_in(dir: &Path) -> bool {
 
 fn local_file_roots() -> Value {
     let mut roots = Vec::new();
-    for name in ["data", "app", "config", "logs"] {
+    for name in ["data", "app", "config", "logs", "recordings"] {
         if let Some((_, writable)) = file_root_dir(name) {
             roots.push(json!({ "name": name, "writable": writable }));
         }

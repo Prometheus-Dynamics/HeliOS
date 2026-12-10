@@ -8,7 +8,7 @@ description = "Styx native Daedalus source plugin (libstyx_daedalus_source.so, g
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "afbdf6088a7946cc86f5294cfa2550a252498b84"  # Styx dev: ring and mode fields in styx.list, per-side jitter, reconnects and cut-offs of stereo pairs (2026-12-10), USB frames requeued at once; before: 735ba0c3
+ref = "be1eef81ad20343c0b29cf6752da532ccbd51a30"  # Styx dev: a buffer given back wakes the V4L2 worker (eventfd), 3A `ae on`, pisp job timeout on the service clock (2026-12-10); before: afbdf608
 
 [sources.toolchain]
 rust = "1.100.1"

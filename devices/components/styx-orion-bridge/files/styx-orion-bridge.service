@@ -21,6 +21,9 @@ TimeoutStopSec=10
 NoNewPrivileges=yes
 PrivateDevices=yes
 ProtectSystem=strict
+# The one place it writes: recordings (styx.record.start) go to /data/recordings, made by tmpfiles
+# (00-styx-recordings.conf) and listed by helios-api's Files view as the `recordings` root.
+ReadWritePaths=-/data/recordings
 ProtectHome=yes
 PrivateTmp=yes
 RestrictAddressFamilies=AF_UNIX
