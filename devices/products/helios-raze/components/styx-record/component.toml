@@ -6,7 +6,7 @@ description = "Styx recording CLI (styx-record)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "4af4147212d541bc4d5bcdca2eaa01b8ebe338da"  # Styx dev: on Lemnos 1f895485 + Orion 6dea949b, a camera held by its consumer is health held (degraded, never a failure); a set with frame 0 is from the newest frame; a replay behind does not burst; a soft ISP frame held up by its helpers is reported (2026-12-10); before: 335219c3
+ref = "6e0719c53967b8b3d4845080a352803adc60f86a"  # Styx dev: a camera leaving a shared back end waits a bounded turn, and a frame is recorded in the status before any reader has it (2026-12-10); before: 4af41472
 
 [sources.toolchain]
 rust = "1.100.1"
