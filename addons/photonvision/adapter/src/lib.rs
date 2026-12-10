@@ -1,12 +1,14 @@
-//! The native adapter: one library standing in for the native code under an unmodified upstream
-//! PhotonVision release jar (pinned in `upstream.toml`), over Eidos and Styx. It takes the place of
-//! `opencv_java4130` (OpenCV's Java API) and `apriltagjni` (WPILib's AprilTagJNI); the overlay
-//! (`overlay/`) ships it under the first name and empty libraries under the others, so every
-//! native resolves here and nowhere else.
+//! The native adapter: one library standing in for the native libraries upstream PhotonVision's
+//! Java loads (release pinned in `upstream.toml`; its Java and UI run unmodified, its native
+//! libraries removed), over Eidos and Styx. It takes the place of `opencv_java4130` (OpenCV's Java
+//! API), `apriltagjni` (WPILib's AprilTagJNI), `cscorejni` (WPILib's CameraServerJNI) and
+//! `photontargetingJNI` (photon-targeting's JNI). The overlay jar (`packaging/payload.py overlay`)
+//! lists it to PhotonVision's own loader under a file name containing all four names, so each of
+//! them loads this library, and upstream's are not in the payload at all.
 //!
 //! - The JNI exports are generated (`build.rs`) from `natives.list`, every native the jars declare.
 //!   A native named in `natives.table` calls its implementation here; any other throws
-//!   `UnsupportedOperationException` naming the OpenCV or AprilTag function.
+//!   `UnsupportedOperationException` naming the library and function.
 //! - `tools/natives.py check` is the build check: every native PhotonVision's bytecode reaches is
 //!   implemented, or listed in `pending.list` with the step that implements it.
 //! - The image object is the adapter's own [`mat::Mat`]; OpenCV's `nativeObj` is a pointer to one.
@@ -21,6 +23,7 @@
 
 pub mod apriltag;
 pub mod calib3d;
+pub mod filelog;
 pub mod imgproc;
 pub mod linalg;
 pub mod mat;

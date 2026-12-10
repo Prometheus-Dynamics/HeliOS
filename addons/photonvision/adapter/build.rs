@@ -68,6 +68,8 @@ fn describe(class: &str, name: &str) -> (&'static str, String) {
         "OpenCV"
     } else if class.starts_with("org/photonvision/") {
         "PhotonVision"
+    } else if class.starts_with("org/wpilib/vision/camera/") {
+        "cscore"
     } else {
         "AprilTag"
     };

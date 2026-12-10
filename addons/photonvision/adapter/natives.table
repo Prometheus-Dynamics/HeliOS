@@ -110,3 +110,8 @@ org/photonvision/jni/TimeSyncClient stop (J)V timesync::client_stop
 org/photonvision/jni/TimeSyncServer create (I)J timesync::server_create
 org/photonvision/jni/TimeSyncServer start (J)V timesync::server_start
 org/photonvision/jni/TimeSyncServer stop (J)V timesync::server_stop
+
+# --- photon-targeting: the kernel-log reader (KernelLogLogger; filelog.rs)
+org/photonvision/jni/QueuedFileLogger create (Ljava/lang/String;)J filelog::create
+org/photonvision/jni/QueuedFileLogger destroy (J)V filelog::destroy
+org/photonvision/jni/QueuedFileLogger getNewLines (J)Ljava/lang/String; filelog::get_new_lines

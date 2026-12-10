@@ -2,7 +2,8 @@
 """The native adapter's table tools (route N, 9-native-line.md section 0).
 
   natives.py declare <jar>... > src/adapter/natives.list
-      Every native method the jars declare in the adapted classes (OpenCV, WPILib AprilTag), one
+      Every native method the jars declare in the adapted classes (OpenCV, WPILib AprilTag and
+      cscore, photon-targeting), one
       per line: "<class> <name> <descriptor>". build.rs generates an export for each: the
       implementation named in src/adapter/natives.table, or a stub that throws
       UnsupportedOperationException naming the function. An OpenCV bump is: rerun this, rebuild.
@@ -19,7 +20,11 @@ import struct
 import sys
 import zipfile
 
-ADAPTED = ("org/opencv/", "org/wpilib/vision/apriltag/jni/AprilTagJNI")
+# OpenCV, WPILib's AprilTag JNI and cscore JNI, and photon-targeting's own JNI classes (time sync,
+# CscoreExtras, the file logger, constrained solvePnP): every native library the add-on removes from
+# the upstream jar and the adapter stands in for.
+ADAPTED = ("org/opencv/", "org/wpilib/vision/apriltag/jni/AprilTagJNI",
+           "org/wpilib/vision/camera/CameraServerJNI", "org/photonvision/jni/")
 ACC_NATIVE = 0x0100
 
 # Bytecode operand lengths after the opcode (tableswitch, lookupswitch and wide are special).
@@ -245,7 +250,8 @@ def main(argv):
                 opts.setdefault(key, [])
             else:
                 opts[key].append(a)
-        app = {k: v for k, v in classes_in(opts["classes"]).items() if k.startswith("org/photonvision/")}
+        app = {k: v for k, v in classes_in(opts["classes"]).items()
+               if k.startswith("org/photonvision/") and not adapted(k)}
         libs = classes_in(opts.get("libs", []))
         decl = set(read_entries(opts["list"][0], 3))
         table = read_entries(opts["table"][0], 4)
