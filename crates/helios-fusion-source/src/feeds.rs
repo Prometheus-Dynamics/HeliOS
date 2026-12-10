@@ -3,9 +3,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use orion::topics::{Back, FieldId, FieldType, Subscriber};
+use orion::topics::{Back, FieldId, FieldType, SampleTime, Subscriber};
 use orion::{Address, Options, Orion, Patience};
 use orion_msg_topics::Declare;
 use orion_nt4::{
@@ -19,10 +19,9 @@ use crate::types::{
     parse_orion_detections_pose, parse_photonvision_double_pose, parse_wpilib_struct_pose3d,
 };
 
+/// Now on the clock frames and samples are stamped with (`CLOCK_MONOTONIC`).
 fn now_ns() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as u64)
+    SampleTime::now().as_nanos()
 }
 
 /// Parses an NT4 server specifier (`"10.63.90.2:5810"`, `"limelight.local"`, `"6390"`, `"127.0.0.1:5810"`).

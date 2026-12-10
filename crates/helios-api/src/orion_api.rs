@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use orion::actions::{ActionDecl, Admits, Outcome, Policy, Registration, Request, Target};
 use orion::provider::ResourceState;
@@ -311,7 +311,11 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
                 continue;
             }
             publishers[index]
-                .publish(FieldId(0), SampleTime::from_nanos(now_ns()), &encode_buf)
+                .publish(
+                    FieldId(0),
+                    SampleTime::from_nanos(crate::monotonic_ns()),
+                    &encode_buf,
+                )
                 .map_err(|err| format!("publish {name}.{}: {err}", TOPICS[index].0))?;
         }
     }
@@ -441,12 +445,6 @@ fn remove_old_names(orion: &Orion, board_id: &str, current: &ResourceName) -> Ve
         }
     }
     removed
-}
-
-fn now_ns() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
 }
 
 #[cfg(all(test, target_os = "linux"))]

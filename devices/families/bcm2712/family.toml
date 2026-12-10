@@ -22,6 +22,9 @@ source = "linux"
 defconfig = "bcm2712"
 # Built-in options the flasher needs (no modules in its image); each line says why (PR B14).
 fragments = ["assets/linux.fragment"]
+# raspberrypi/linux f02c502cf4d7 (upstream 78585f90feb3), not in b005af66: with the USB link's send queue full, a packet
+# waiting on the gadget's timer was held until more came, and the link froze for that long (Orion's push runs).
+patches = [{ file = "assets/patches/0001-usb-gadget-f_ncm-restart-the-TX-timer.patch" }]
 # The storage controller a slot boots from, built in (=y): the CM5 eMMC host (sdio1, brcm,bcm2712-sdhci).
 # assets/linux.fragment:65 sets CONFIG_MMC_SDHCI_BRCMSTB=y (the defconfig does too). Gaia reads this list only
 # under a kernel_contract, which B26 does not have yet: the list is exercised after the Lemnos move (PR B26).

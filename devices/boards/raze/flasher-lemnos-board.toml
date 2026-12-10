@@ -1,6 +1,7 @@
-# The Raze's flasher board file: Lemnos testing/boards/bcm2712-flasher.toml at da86d0b3, byte for byte except
+# The Raze's flasher board file: Lemnos testing/boards/bcm2712-flasher.toml at bfd6340a, byte for byte except
 # [board] id, which is the Raze's own ("raze"; a manifest names the board it is for, and the Raze's images name
-# raze). Do not edit it any other way: take a new copy from Lemnos when the flasher's Lemnos rev moves.
+# raze), and what proves the hardware is a Raze (`proof`): its power monitor or its IMU, as lemnos-board.toml has
+# them. Do not edit it any other way: take a new copy from Lemnos when the flasher's Lemnos rev moves.
 #
 # The reference board's flasher: the RAM-only image that writes a whole disk image to a blank board's eMMC
 # (docs/slots.md, "First flash"). Its id is the board's own, since an image's manifest names the board it is for.
@@ -9,7 +10,12 @@
 # - `flash` is the first-flash target: the one whole disk under the eMMC's controller, named by its device-tree
 #   path, not by a /dev name the kernel may number otherwise; the eMMC's hardware boot areas are never the target.
 #   `allow_first_flash` is set only here.
-# - The ring shows the write's states through `indicator`.
+# - The ring shows the write's states through `indicator`, under a brightness ceiling of 32 from the first frame,
+#   so a bench supply too weak for the ring at full does not trip during a whole-disk flash. The level comes from
+#   the ring's draw: these LEDs take about 20 mA per colour channel at full (the parts' usual rating, not measured
+#   here), so 16 LEDs at full white take about 960 mA. The ceiling holds each channel to 32/255 of full, so the
+#   worst case (every LED white) is 16 x 3 x 20 mA x 32/255, about 120 mA, plus the parts' own draw at rest. A
+#   caller may hold a lower ceiling (`indicator/1` `hold_ceiling`), down to 0 for dark; none can lift this one.
 # - The gadget carries the bridge's link; the identity gives it the board serial.
 # - The watchdog is the daemon's keep-alive, as on the board's own image.
 # - `reboot` restarts the board into its new slot once the image is written and verified.
@@ -31,6 +37,11 @@ controller = "usb"
 
 [[hardware]]
 controller = "watchdog"
+
+[[hardware]]
+name = "i2c-1"
+controller = "i2c1"
+pins = "gpio10_11"
 
 # The board's one trust root: the flasher ships the board's keys, so a signed image verifies (outcome 0).
 [security]
@@ -65,13 +76,26 @@ config = { count = 16, wire = "rgb", brightness = 255 }
 id = "indicator"
 driver = "indicator"
 uses = { pixels = "ring" }
-config = { brightness = 128 }
+config = { brightness = 128, ceiling = 32 }
+
+# What only a Raze has: the image is written once one of the two has answered with its chip's id.
+[[devices]]
+id = "imu"
+driver = "bmi088"
+bus = "pio-i2c:sda=8,scl=7,hz=400000"
+config = { accel_address = 0x18, gyro_address = 0x68, accel_rate = 200, gyro_rate = 200, fifo = false }
+
+[[devices]]
+id = "power"
+driver = "ina2xx"
+bus = "i2c-1"
+config = { chip = "ina238", address = 0x40, shunt_ohms = 0.010, max_current_a = 2.0 }
 
 [[devices]]
 id = "flash"
 driver = "system-flash"
 uses = { indicator = "indicator" }
-config = { controller = "/soc@107c000000/mmc@fff000", allow_first_flash = true }
+config = { controller = "/soc@107c000000/mmc@fff000", allow_first_flash = true, proof = ["power", "imu"] }
 
 [[devices]]
 id = "reboot"

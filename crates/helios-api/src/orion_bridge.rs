@@ -4290,10 +4290,7 @@ fn sync_camera_publisher(orion: &Orion, state: &mut SessionState, cameras: &[Sty
     if state.camera_publisher.last_snapshot.as_ref() != Some(&snapshot)
         && let Some(publisher) = state.camera_publisher.publisher.as_mut()
     {
-        let now_ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
-        let at = SampleTime::from_nanos(now_ns);
+        let at = SampleTime::from_nanos(crate::monotonic_ns());
         let connected_byte = [u8::from(snapshot.connected)];
         let published = publisher
             .publish(FieldId(0), at, snapshot.streams_json.as_bytes())
