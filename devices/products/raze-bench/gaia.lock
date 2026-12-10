@@ -10,7 +10,7 @@ commit = "e35aed18fea2e2d25d98352e5a5bd357c170bd4d"
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:7ca35f67c01e870c223f674a361bc81f8cd9348961f56861035208758f0443e9"
+digest = "sha256:de2689750509153e6c86a810861158eb013d55634b678b17f03b9ec50dacd699"
 
 [source."lemnos-ctl.root"]
 kind = "image"
@@ -388,8 +388,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."styx-orion-bridge.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "c8c029ec0f0a6c0907060a821b848d8a295da1ff"
-commit = "c8c029ec0f0a6c0907060a821b848d8a295da1ff"
+ref = "335219c373c9f466c17f1814df34623f9b009da4"
+commit = "335219c373c9f466c17f1814df34623f9b009da4"
 
 [source."styx-orion-bridge.toolchain.cargo"]
 kind = "download"

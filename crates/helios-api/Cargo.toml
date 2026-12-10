@@ -36,10 +36,10 @@ daedalus-host = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", r
 # keeping it out of public `crates/Cargo.lock` lets GitHub Actions `Next` CI run cleanly).
 daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0" }
 daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0" }
-styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "c8c029ec0f0a6c0907060a821b848d8a295da1ff", features = ["daedalus"] }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "c8c029ec0f0a6c0907060a821b848d8a295da1ff" }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "c8c029ec0f0a6c0907060a821b848d8a295da1ff" }
-styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "c8c029ec0f0a6c0907060a821b848d8a295da1ff" }
+styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "335219c373c9f466c17f1814df34623f9b009da4", features = ["daedalus"] }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "335219c373c9f466c17f1814df34623f9b009da4" }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "335219c373c9f466c17f1814df34623f9b009da4" }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "335219c373c9f466c17f1814df34623f9b009da4" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "0e39c2d55bb021a8bcf090b58269041066db9bb9" }

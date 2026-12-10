@@ -11,7 +11,7 @@ description = "Styx Orion control bridge (styx-orion-bridge) exposing styx.* res
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "c8c029ec0f0a6c0907060a821b848d8a295da1ff"  # Styx dev: recordings confined to one directory, cam0 hang fixes (exposure clamped to effective, lemnosd deadlines, health from frame age), pair rate , styx-ipc 2.0 (2026-12-09); before: be1eef81
+ref = "335219c373c9f466c17f1814df34623f9b009da4"  # Styx dev: the C2 exposure stall fixed (a manual set capped to the newest frames, one sensor command per camera-loop pass) and journal lines for state, health, errors and unanswered control writes (2026-12-10); before: c8c029ec
 
 [sources.toolchain]
 rust = "1.100.1"
