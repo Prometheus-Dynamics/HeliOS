@@ -1,6 +1,6 @@
 # Reached natives the adapter does not implement yet, each with the route N step that brings it:
 # b camera source (cscore), stream and its drawing; c reflective and coloured shape,
-# focus, 3D overlays; d calibration (chessboard, ChArUco, fisheye); e object detection, which the
+# focus; d calibration (chessboard, ChArUco, fisheye); e object detection, which the
 # add-on does not offer (the stub stays and throws); aruco the ArUco pipeline (its own group, see
 # the coordinator); robot photon-targeting's robot-side estimation (constrained solvePnP), which
 # the jar bundles but the server never calls. Checked by tools/natives.py check against the pinned
@@ -28,7 +28,6 @@ org/opencv/imgcodecs/Imgcodecs imread_1 (Ljava/lang/String;)J b
 org/opencv/imgcodecs/Imgcodecs imwrite_1 (Ljava/lang/String;J)Z b
 org/opencv/calib3d/Calib3d fisheye_distortPoints_1 (JJJJ)V c
 org/opencv/calib3d/Calib3d fisheye_projectPoints_2 (JJJJJJ)V c
-org/opencv/calib3d/Calib3d projectPoints_1 (JJJJJJJ)V c
 org/opencv/calib3d/Calib3d solvePnP_2 (JJJJJJ)Z c
 org/opencv/core/Core bitwise_or_1 (JJJ)V c
 org/opencv/core/Core inRange_0 (JDDDDDDDDJ)V c

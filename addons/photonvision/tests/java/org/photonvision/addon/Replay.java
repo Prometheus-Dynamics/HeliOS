@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.zip.GZIPOutputStream;
 import javax.imageio.ImageIO;
 import org.opencv.core.CvType;
 import org.opencv.core.Mat;
@@ -22,6 +23,8 @@ import org.photonvision.vision.frame.FrameStaticProperties;
 import org.photonvision.vision.frame.FrameThresholdType;
 import org.photonvision.vision.opencv.CVMat;
 import org.photonvision.vision.pipeline.AprilTagPipeline;
+import org.photonvision.vision.pipeline.AprilTagPipelineSettings;
+import org.photonvision.vision.pipeline.OutputStreamPipeline;
 import org.photonvision.vision.pipeline.result.CVPipelineResult;
 import org.photonvision.vision.target.TargetModel;
 import org.wpilib.math.geometry.Transform3d;
@@ -31,8 +34,8 @@ import org.wpilib.vision.apriltag.AprilTagFields;
 
 /**
  * The add-on's replay: PhotonVision's own AprilTag pipeline, from the jar it runs, on recorded
- * frames, writing what PhotonVision publishes for each (tracked targets, multi-tag result) and the
- * AprilTag detector's decision margins.
+ * frames, writing what PhotonVision publishes for each (tracked targets, multi-tag result), the
+ * AprilTag detector's decision margins, and what it draws on the streamed picture in 2D and in 3D.
  *
  * <p>Run twice on the same frames (tests/replay/run.sh): with the release jar and its own natives
  * ("stock"), and with the add-on's stripped jar and overlay ("adapter"). Nothing here is the
@@ -87,6 +90,10 @@ public final class Replay {
         settings.outputShouldDraw = false;
         // Every detection kept; the margins are recorded per detection instead.
         settings.decisionMargin = 0;
+
+        var drawn = (AprilTagPipelineSettings) settings.clone();
+        drawn.outputShouldDraw = true;
+        var stream = new OutputStreamPipeline();
 
         // A detector on its own, for the decision margins the pipeline drops.
         var detector = new AprilTagDetector();
@@ -178,6 +185,25 @@ public final class Replay {
                     String.format(
                             "{\"frame\":\"%s\",\"targets\":[%s],\"multi\":%s,\"detections\":%s}%n",
                             input.name(), String.join(",", targets), multi, margins));
+            for (boolean threeD : new boolean[] {false, true}) {
+                drawn.solvePNPEnabled = threeD;
+                var picture = greyMat.clone();
+                var f = new Frame(seq, new CVMat(new Mat()), new CVMat(picture), FrameThresholdType.GREYSCALE, 0, props);
+                stream.process(f, drawn, result.targets);
+                byte[] bgr = new byte[input.w() * input.h() * 3];
+                f.processedImage.getMat().get(0, 0, bgr);
+                // The frame is grey, so a pixel of a colour is one that was drawn: which, a bit a channel.
+                byte[] colour = new byte[input.w() * input.h()];
+                for (int i = 0; i < colour.length; i++) {
+                    byte b = bgr[3 * i], g = bgr[3 * i + 1], r = bgr[3 * i + 2];
+                    if (b != g || g != r) colour[i] = (byte) (8 | (b < 0 ? 1 : 0) | (g < 0 ? 2 : 0) | (r < 0 ? 4 : 0));
+                }
+                var file = out.resolve(label + "-" + input.name() + (threeD ? ".3d.gz" : ".2d.gz"));
+                try (var gz = new GZIPOutputStream(Files.newOutputStream(file))) {
+                    gz.write(colour);
+                }
+                f.release();
+            }
             result.release();
             greyMat.release();
         }

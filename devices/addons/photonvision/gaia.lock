@@ -1,0 +1,90 @@
+# Written by `gaia lock`. Do not edit.
+version = 1
+
+[source."photonvision.adapter"]
+kind = "tree"
+path = "../../../addons/photonvision/adapter"
+digest = "sha256:ea7ac4c4684062bea99ccbcb94d7bc5e5e58cf6a13d4038d533e4e1269a579c8"
+
+[source."photonvision.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."photonvision.eidos"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Eidos.git"
+ref = "5a8c06e2ccb981236e2a8d2cdb740954ee528593"
+commit = "5a8c06e2ccb981236e2a8d2cdb740954ee528593"
+
+[source."photonvision.jdk"]
+kind = "download"
+url = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz"
+digest = "sha256:760f91b22c3efc9bd1b64ff950598231be82928cc807e30691a0e7a2995a62c0"
+
+[source."photonvision.jre"]
+kind = "download"
+url = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5.1_2.tar.gz"
+digest = "sha256:c6161dcfb365024fbfbcda265343d562d6f821c78dd8e7aeaeaf294893f6ff8b"
+
+[source."photonvision.lemnos"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Lemnos.git"
+ref = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+commit = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+
+[source."photonvision.make"]
+kind = "tree"
+path = "components/photonvision/make"
+digest = "sha256:cf024e70f74ff2a878930cd57c8cccbfcdb4dbf2ee470854204129d33f52cc74"
+
+[source."photonvision.packaging"]
+kind = "tree"
+path = "../../../addons/photonvision/packaging"
+digest = "sha256:1b67452a7aa8f58f734183161f344880f5b67a3a5cfe7b88e10544456ec23476"
+
+[source."photonvision.prefetch"]
+kind = "fixed"
+inputs = "sha256:6be7e401ed337f74dc61e189258b3eb0f87609e88c05a93c622cae043e7a085a"
+digest = "sha256:307b87c6745bd7a0a3833ef3a4035e3eb61430cc1af97688cd1fa0c37a32c1a1"
+
+[source."photonvision.root"]
+kind = "image"
+reference = "docker.io/library/gcc:14@sha256:a6f425a380ee03e682df3b436fc9077c544fb0fea0a9cab943c3b8320db10765"
+digest = "sha256:a6f425a380ee03e682df3b436fc9077c544fb0fea0a9cab943c3b8320db10765"
+
+[source."photonvision.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."photonvision.start"]
+kind = "tree"
+path = "../../../addons/photonvision/start"
+digest = "sha256:e3ba7bdf7d95d4b99290ded49215d2832bc6d6d7bddcd358464852f70e8d0a9e"
+
+[source."photonvision.std-board"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz"
+digest = "sha256:0d3133492cb063e54073458f05dc59d7ec05a944f6942f47854b6aef74b6ec26"
+
+[source."photonvision.std-host"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."photonvision.styx"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Styx.git"
+ref = "8b44e97c399b21cfe14827a5b0fe4955c41a853f"
+commit = "8b44e97c399b21cfe14827a5b0fe4955c41a853f"
+
+[source."photonvision.zig"]
+kind = "download"
+url = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239"
+
+[source."photonvision.zigcc"]
+kind = "tree"
+path = "../../products/helios-raze/components/styx-source-plugin/docker"
+digest = "sha256:4cbefd93a55c001706fc2f7194a21d5b379e86d9b2d5859d2074f827aed1e3a5"

@@ -1,13 +1,13 @@
 //! OpenCV's drawing calls (`Imgproc.line`, `rectangle`, `circle`, `putText`, `drawContours`): recorded on the Mat
 //! ([`crate::lazy::draw`]) and rasterised when its pixels are read, so a frame nobody streams is
-//! never drawn on. Rasterising is Eidos's (eidos-draw); until the adapter pins a rev that draws
-//! into a borrowed image, [`apply`] draws nothing and says so, and `known-gaps.txt` lists it.
+//! never drawn on.
 
 use jni::JNIEnv;
 use jni::sys::{jdouble, jint, jlong, jobject};
 
 use super::Result;
-use super::mat::mat;
+use super::hershey::SIMPLEX;
+use super::mat::{CV_8U, channels_of, depth_of, mat};
 
 /// One drawing call, as PhotonVision made it.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,10 +23,8 @@ pub enum Call {
     Fill(u8),
 }
 
-/// Whether [`apply`] rasterises (false until eidos-draw does it for the adapter).
-pub const RASTERISES: bool = false;
-
-/// `call` drawn into `mem` (`rows`×`cols` of `typ`, rows `step` bytes apart).
+/// `call` drawn into `mem` (`rows`×`cols` of `typ`, rows `step` bytes apart), where and as thick as OpenCV draws it
+/// (tests/draw/draw_oracle.py holds it to within a pixel of cv2's edges).
 pub fn apply(call: &Call, mem: &mut [u8], rows: usize, cols: usize, typ: i32, step: usize) -> std::result::Result<(), String> {
     #[cfg(test)]
     if let Call::Fill(v) = call {
@@ -36,8 +34,175 @@ pub fn apply(call: &Call, mem: &mut [u8], rows: usize, cols: usize, typ: i32, st
         }
         return Ok(());
     }
-    let _ = (call, mem, rows, cols, typ, step);
-    Err("rasterising waits on Eidos (eidos-draw drawing into a borrowed image)".to_owned())
+    if depth_of(typ) != CV_8U {
+        return Err(format!("drawing on a Mat of type {typ}"));
+    }
+    let cn = channels_of(typ) as usize;
+    let (color, thickness) = match call {
+        Call::Line { color, thickness, .. }
+        | Call::Rectangle { color, thickness, .. }
+        | Call::Circle { color, thickness, .. }
+        | Call::Text { color, thickness, .. }
+        | Call::Contours { color, thickness, .. } => (color, *thickness),
+        #[cfg(test)]
+        Call::Fill(_) => return Ok(()),
+    };
+    let color = color.map(|c| c.round().clamp(0.0, 255.0) as u8);
+    let mut img = Canvas { mem, rows, cols, cn, step, color: &color[..cn.min(4)] };
+    // Half the pen's width; OpenCV's thickness 0 is 1.
+    let pen = f64::from(thickness.max(1)) / 2.0;
+    match call {
+        Call::Line { p1, p2, .. } => img.segment(whole(*p1), whole(*p2), pen),
+        Call::Rectangle { p1, p2, .. } => {
+            let ((x1, y1), (x2, y2)) = (whole(*p1), whole(*p2));
+            if thickness < 0 {
+                img.rows_of(y1.min(y2), y1.max(y2), |_| Some((x1.min(x2), x1.max(x2))));
+            } else {
+                img.path(&[(x1, y1), (x2, y1), (x2, y2), (x1, y2)], true, pen);
+            }
+        }
+        Call::Circle { center, radius, .. } => {
+            let (c, r) = (whole(*center), f64::from(*radius));
+            if thickness < 0 {
+                img.disc(c, r + 0.5);
+            } else {
+                img.ring(c, (r - pen).max(0.0), r + pen);
+            }
+        }
+        Call::Text { text, org, scale, .. } => img.text(text, whole(*org), *scale, pen),
+        Call::Contours { contours, idx, .. } => {
+            if thickness < 0 {
+                return Err("drawContours filled".to_owned());
+            }
+            for (i, c) in contours.iter().enumerate() {
+                if *idx < 0 || *idx == i as i32 {
+                    let points: Vec<_> = c.iter().map(|p| (f64::from(p.0), f64::from(p.1))).collect();
+                    img.path(&points, true, pen);
+                }
+            }
+        }
+        #[cfg(test)]
+        Call::Fill(_) => {}
+    }
+    Ok(())
+}
+
+/// A point as OpenCV's Java passes it on: its coordinates cut to whole numbers.
+fn whole(p: (f64, f64)) -> (f64, f64) {
+    (f64::from(p.0 as i32), f64::from(p.1 as i32))
+}
+
+
+/// How far past its width OpenCV's fill reaches: it takes the pixels its edges run through.
+const EDGE: f64 = 0.45;
+
+struct Canvas<'a> {
+    mem: &'a mut [u8],
+    rows: usize,
+    cols: usize,
+    cn: usize,
+    step: usize,
+    color: &'a [u8],
+}
+
+impl Canvas<'_> {
+    /// Fills, in each row from `top` to `bottom`, the pixels between the two ends `span` gives.
+    fn rows_of(&mut self, top: f64, bottom: f64, span: impl Fn(f64) -> Option<(f64, f64)>) {
+        // Also what no pixel is in: an empty Mat, or a point that is not a number.
+        let (top, bottom) = (top.ceil().max(0.0), bottom.floor().min(self.rows as f64 - 1.0));
+        if self.cols == 0 || top.is_nan() || bottom.is_nan() || top > bottom {
+            return;
+        }
+        for r in top as usize..=bottom as usize {
+            let Some((lo, hi)) = span(r as f64) else { continue };
+            let (lo, hi) = ((lo - 1e-9).ceil().max(0.0), (hi + 1e-9).floor().min(self.cols as f64 - 1.0));
+            if lo <= hi {
+                let row = &mut self.mem[r * self.step..];
+                for px in row[lo as usize * self.cn..(hi as usize + 1) * self.cn].chunks_exact_mut(self.cn) {
+                    px[..self.color.len()].copy_from_slice(self.color);
+                }
+            }
+        }
+    }
+
+    fn disc(&mut self, (x, y): (f64, f64), r: f64) {
+        self.rows_of(y - r, y + r, |row| disc_span((x, y), r, row));
+    }
+
+    /// The pixels between two circles about `c`.
+    fn ring(&mut self, c: (f64, f64), inner: f64, outer: f64) {
+        let (top, bottom) = (c.1 - outer, c.1 + outer);
+        // Left of the hole, then right of it.
+        for right in [false, true] {
+            self.rows_of(top, bottom, |row| {
+                let (lo, hi) = disc_span(c, outer, row)?;
+                Some(match disc_span(c, inner, row) {
+                    None => (lo, hi),
+                    Some((l, _)) if !right => (lo, l),
+                    Some((_, r)) => (r, hi),
+                })
+            });
+        }
+    }
+
+    /// The pixels within `pen` of the line from `a` to `b`, with round ends: a disc about the pixel nearest each end,
+    /// of `pen` rounded up, as OpenCV has them (so a 3-pixel line's ends are 5 wide).
+    fn segment(&mut self, a: (f64, f64), b: (f64, f64), pen: f64) {
+        let cap = if pen > 0.5 { (pen + 0.5).floor() + EDGE } else { pen };
+        let near = |p: (f64, f64)| if pen > 0.5 { (p.0.round(), p.1.round()) } else { p };
+        self.disc(near(a), cap);
+        self.disc(near(b), cap);
+        let len = (b.0 - a.0).hypot(b.1 - a.1);
+        if len == 0.0 {
+            return;
+        }
+        let pen = if pen > 0.5 { pen + EDGE } else { pen };
+        let (nx, ny) = (-(b.1 - a.1) / len * pen, (b.0 - a.0) / len * pen);
+        let body = [(a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny), (b.0 - nx, b.1 - ny), (a.0 - nx, a.1 - ny)];
+        self.rows_of(a.1.min(b.1) - pen, a.1.max(b.1) + pen, |row| {
+            let mut run: Option<(f64, f64)> = None;
+            for i in 0..4 {
+                let (p, q) = (body[i], body[(i + 1) % 4]);
+                if p.1 != q.1 && (p.1.min(q.1)..=p.1.max(q.1)).contains(&row) {
+                    let x = p.0 + (q.0 - p.0) * (row - p.1) / (q.1 - p.1);
+                    run = Some(run.map_or((x, x), |(l, h)| (l.min(x), h.max(x))));
+                }
+            }
+            run
+        });
+    }
+
+    fn path(&mut self, points: &[(f64, f64)], closed: bool, pen: f64) {
+        for w in points.windows(2) {
+            self.segment(w[0], w[1], pen);
+        }
+        if let (true, Some(first), Some(last)) = (closed, points.first(), points.last()) {
+            self.segment(*last, *first, pen);
+        }
+    }
+
+    /// OpenCV's putText: `org` is the first letter's bottom left. Every font is drawn as FONT_HERSHEY_SIMPLEX, the
+    /// one PhotonVision uses.
+    fn text(&mut self, text: &str, org: (f64, f64), scale: f64, pen: f64) {
+        let at = |b: u8| f64::from(b) - f64::from(b'R');
+        let mut x = org.0;
+        for c in text.bytes() {
+            let glyph = SIMPLEX[if (b' '..=b'~').contains(&c) { c - b' ' } else { b'?' - b' ' } as usize].as_bytes();
+            x -= at(glyph[0]) * scale;
+            for stroke in glyph[2..].split(|b| *b == b' ') {
+                // 9: from the middle of a letter, which its points are measured from, to the line it stands on.
+                let points: Vec<_> = stroke.as_chunks::<2>().0.iter().map(|p| (x + at(p[0]) * scale, org.1 + (at(p[1]) - 9.0) * scale)).collect();
+                self.path(&points, false, pen);
+            }
+            x += at(glyph[1]) * scale;
+        }
+    }
+}
+
+/// Where the row crosses a disc.
+fn disc_span((x, y): (f64, f64), r: f64, row: f64) -> Option<(f64, f64)> {
+    let half = (r * r - (row - y) * (row - y)).sqrt();
+    (!half.is_nan()).then_some((x - half, x + half))
 }
 
 /// `line(img, pt1, pt2, color, thickness)`.
@@ -104,11 +269,50 @@ pub fn draw_contours_4(_: &mut JNIEnv, img: jlong, contours: jlong, idx: jint, c
 
 #[cfg(test)]
 mod tests {
-    /// `known-gaps.txt` lists drawing exactly while the adapter does not rasterise: the lane fails
-    /// when eidos-draw lands and the gap is still listed.
+    use super::{Call, apply};
+    use crate::mat::{CV_8U, make_type};
+
+    /// tests/draw/draw_oracle.py: each case drawn as it says, into the file beside it.
     #[test]
-    fn drawing_gap_is_listed_while_it_is_one() {
-        let listed = include_str!("../known-gaps.txt").lines().any(|l| l.starts_with("draw "));
-        assert_eq!(listed, !super::RASTERISES, "known-gaps.txt's draw line and draw::RASTERISES disagree");
+    fn oracle_cases() {
+        let Ok(dir) = std::env::var("DRAW_ORACLE") else { return };
+        let cases = std::fs::read_to_string(format!("{dir}/cases")).unwrap();
+        for (i, line) in cases.lines().enumerate() {
+            let f: Vec<&str> = line.split(' ').collect();
+            let n = |k: usize| f[k].parse::<f64>().unwrap();
+            let (w, h, cn, thickness) = (n(1) as usize, n(2) as usize, n(3) as usize, n(4) as i32);
+            let color = [10.0, 200.0, 90.0, 255.0];
+            let call = match f[0] {
+                "line" => Call::Line { p1: (n(5), n(6)), p2: (n(7), n(8)), color, thickness },
+                "rectangle" => Call::Rectangle { p1: (n(5), n(6)), p2: (n(7), n(8)), color, thickness },
+                "circle" => Call::Circle { center: (n(5), n(6)), radius: n(7) as i32, color, thickness },
+                "text" => Call::Text { org: (n(5), n(6)), scale: n(7), text: f[8..].join(" "), font: 0, color, thickness },
+                "contour" => Call::Contours { contours: vec![f[5..].chunks(2).map(|p| (p[0].parse().unwrap(), p[1].parse().unwrap())).collect()], idx: -1, color, thickness },
+                other => panic!("{other}"),
+            };
+            let mut mem = vec![0u8; w * h * cn];
+            apply(&call, &mut mem, h, w, make_type(CV_8U, cn as i32), w * cn).unwrap();
+            std::fs::write(format!("{dir}/{i}.out"), mem).unwrap();
+        }
+    }
+
+    /// What is off the picture draws nothing, and nothing is an error.
+    #[test]
+    fn off_the_picture() {
+        let color = [255.0; 4];
+        for call in [
+            Call::Line { p1: (f64::NAN, 2.0), p2: (3.0, f64::INFINITY), color, thickness: 3 },
+            Call::Line { p1: (-1e18, -50.0), p2: (1e18, -9.0), color, thickness: 3 },
+            Call::Circle { center: (900.0, -900.0), radius: 20, color, thickness: -1 },
+            Call::Circle { center: (8.0, 8.0), radius: -4, color, thickness: 1 },
+            Call::Rectangle { p1: (90.0, 90.0), p2: (99.0, 99.0), color, thickness: -1 },
+            Call::Text { text: "7é".into(), org: (-400.0, 4.0), font: 0, scale: 1.0, color, thickness: 2 },
+            Call::Contours { contours: vec![vec![]], idx: 0, color, thickness: 2 },
+        ] {
+            let mut mem = vec![0u8; 16 * 16 * 3];
+            apply(&call, &mut mem, 16, 16, make_type(CV_8U, 3), 48).unwrap();
+            let reaches = matches!(&call, Call::Circle { radius: -4, .. }) || matches!(&call, Call::Line { p1, .. } if p1.0.is_nan());
+            assert!(reaches || mem.iter().all(|b| *b == 0), "{call:?}");
+        }
     }
 }

@@ -20,10 +20,13 @@ Gate:
   - multi-tag: the adapter's field pose against OpenCV's own SQPNP (cv2, a PC-only oracle) on the
     adapter's corners and the object points PhotonVision builds: within 1 cm and 0.1 degree, or a
     fit as good as OpenCV's to 0.01 px reprojection RMS (two close tags leave a shallow minimum
-    where solvers stop centimetres apart).
+    where solvers stop centimetres apart);
+  - the streamed picture, 2D and 3D, every frame: it draws what stock draws; on the truth frames,
+    all but 1 % of the pixels either draws are within 3 px of the same colour of the other's.
 Recorded, not gated: corner and pose differences between the adapter (Eidos) and stock (apriltag)
 on every frame, the decision margins, and which multi-tag solution each publishes.
 """
+import gzip
 import json
 import math
 import os
@@ -229,6 +232,35 @@ def row(name, values, unit, fmt="%.4f"):
     return "| %s | %s | %s | %s | %s |" % (name, fmt % pct(values, 50), fmt % pct(values, 95), fmt % max(values), unit)
 
 
+def pictures(out, truth, adapter, stock):
+    """What each leg drew on the streamed pictures: the report's lines, and what fails."""
+    import cv2
+    import numpy as np
+    report, failures = [], []
+    for kind in ("2d", "3d"):
+        worst, frames = 0.0, 0
+        for frame in sorted(adapter):
+            a, s = (np.frombuffer(gzip.open(f"{out}/{leg}-{frame}.{kind}.gz").read(), np.uint8) for leg in ("adapter", "stock"))
+            tagged = bool(adapter[frame]["targets"])
+            if tagged != bool(a.any()):
+                failures.append(f"{frame}: the {kind} picture has {'no' if tagged else 'a'} drawing on it")
+            if tagged and bool(stock[frame]["targets"]) and not s.any():
+                failures.append(f"{frame}: stock drew nothing in {kind}; this check is blind")
+            if frame not in truth:
+                continue
+            frames += 1
+            width = 1280
+            a, s = a.reshape(-1, width), s.reshape(-1, width)
+            near = np.ones((7, 7), np.uint8)
+            for x, y in ((a, s), (s, a)):
+                far = sum(int(((x == c) & (cv2.dilate((y == c).astype(np.uint8), near) == 0)).sum()) for c in np.unique(x[x > 0]))
+                worst = max(worst, far / max(1, int((x > 0).sum())))
+        report.append(f"The {kind} picture, {frames} truth frames: at most {100 * worst:.2f} % of what either drew is over 3 px from the other's.")
+        if worst > 0.01 or not frames:
+            failures.append(f"the {kind} picture's drawing differs from stock's")
+    return report, failures
+
+
 def main(out, truth_dir, release_jar):
     stock = load(f"{out}/stock.jsonl")
     adapter = load(f"{out}/adapter.jsonl")
@@ -271,6 +303,10 @@ def main(out, truth_dir, release_jar):
         report += ["", f"Decision margin, {len(margins)} detections: median |stock - adapter| {pct(diffs, 50):.2f}, "
                    f"P95 {pct(diffs, 95):.2f}; stock median {pct([s for s, _ in margins], 50):.1f}, "
                    f"adapter median {pct([a for _, a in margins], 50):.1f}."]
+
+    lines, f = pictures(out, truth, adapter, stock)
+    failures += f
+    report += ["", "### The streamed picture (gate)", ""] + lines
 
     rows, f = against_truth(truth, {"stock": stock, "adapter": adapter})
     failures += f

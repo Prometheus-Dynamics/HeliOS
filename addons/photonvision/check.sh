@@ -18,6 +18,7 @@
 #      and from the x86-64 payload on the truth frames and the 2024 field images ($PV_FIELD_DIR),
 #      each against the truth and against each other (tests/replay/compare.py's gate);
 #   6. the adapter's resize against cv2.resize, every output byte (tests/resize/resize_oracle.py);
+#      its drawing against cv2's, to within a pixel of an edge (tests/draw/draw_oracle.py);
 #      its cvtColor is held to cv2's on all 2^24 colours by a unit test;
 #   7. Styx on the wire (tests/styx-wire/run.sh): the adapter's Styx rev (Eidos's pin) and the
 #      image's pin each read the other's camera service alike (frames byte for byte, control and
@@ -27,9 +28,12 @@
 #      of its own: its page, requests and websocket on the assigned port, ready only once the page
 #      answers, refused without a port or the preloaded library; and nobody looked for over
 #      NetworkTables on a fresh install, after a factory reset or an import, but the server set.
+#   9. a camera's exposure (tests/exposure/run.sh): the default and two other values of
+#      PhotonVision's against the time Styx reports in force, on Styx's test camera.
 # Set PV_ADDON_RUST_ONLY=1 to run part 1 alone when the jars are not fetched.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+product="$here/../../devices/addons/photonvision"
 cd "$here/adapter"
 
 echo "== adapter: clippy"
@@ -41,11 +45,10 @@ echo "== adapter: unit tests and the truth test ($PV_TRUTH_DIR)"
 cargo test --offline --locked --lib
 echo "== adapter: resize against OpenCV's (tests/resize/resize_oracle.py)"
 python3 -I "$here/tests/resize/resize_oracle.py" "${CARGO_TARGET_DIR:?run through run.sh}/resize-oracle"
+echo "== adapter: drawing against OpenCV's (tests/draw/draw_oracle.py)"
+python3 -I -B "$here/tests/draw/draw_oracle.py" "$CARGO_TARGET_DIR/draw-oracle"
 echo "== Styx on the wire: the adapter's rev against the image's pin (tests/styx-wire/run.sh)"
 STYX_WIRE_NO_DEVICE="${STYX_WIRE_NO_DEVICE:-1}" "$here/tests/styx-wire/run.sh" "$CARGO_TARGET_DIR/styx-wire-run"
-
-echo "== the add-on's icons (docs/addons.md 4.1)"
-python3 -I "$here/packaging/check_icons.py" "$here/packaging/icon.png"
 
 target="${CARGO_TARGET_DIR:?run through run.sh}"
 # The pinned jars, fetched by hand: under this lane's target, else where run.sh's helios-addons target
@@ -54,7 +57,7 @@ if [ -z "${PV_UPSTREAM:-}" ]; then
     PV_UPSTREAM="$target/upstream"
     [ -d "$PV_UPSTREAM" ] || PV_UPSTREAM=/mnt/nvme-wd/agy/target/helios-addons/upstream
 fi
-mapfile -t pins < <(python3 -I - "$here/upstream.toml" <<'EOF'
+mapfile -t pins < <(python3 -I - "$here/packaging/upstream.toml" <<'EOF'
 import sys, tomllib
 pv = tomllib.load(open(sys.argv[1], "rb"))["photonvision"]
 for kind in ("linuxx86-64", "linuxarm64"):
@@ -76,25 +79,28 @@ for pin in "${pins[@]}"; do
         || { echo "check.sh: $jar does not match upstream.toml" >&2; exit 1; }
 done
 echo "== pinned jars match upstream.toml"
-version=$(python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["photonvision"]["version"])' "$here/upstream.toml")
+version=$(python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["photonvision"]["version"])' "$here/packaging/upstream.toml")
 grep -q "docs.photonvision.org/en/$version/" "$here/packaging/docs-index.html" \
     || { echo "check.sh: packaging/docs-index.html does not name the pinned version's manual ($version)" >&2; exit 1; }
-grep -q "^version = \"${version#v}\." "$here/packaging/addon.toml" \
-    || { echo "check.sh: packaging/addon.toml's version does not begin with the pinned one (${version#v})" >&2; exit 1; }
+grep -q "^version = \"${version#v}\." "$product/components/photonvision/addon.toml" \
+    || { echo "check.sh: the add-on manifest's version does not begin with the pinned one (${version#v})" >&2; exit 1; }
+
+echo "== package: the product's version and prefetch are the manifest's and the pins'"
+python3 -I -B "$here/packaging/check_product.py" "$here" "$product"
 
 x86="$PV_UPSTREAM/$(sed -n 's/^linuxx86-64 \([^ ]*\) .*/\1/p' <<<"${pins[0]}")"
 arm="$PV_UPSTREAM/$(sed -n 's/^linuxarm64 \([^ ]*\) .*/\1/p' <<<"${pins[1]}")"
 echo "== adapter: natives.list is what the pinned jars declare"
 for jar in "$x86" "$arm"; do
-    python3 -I tools/natives.py declare "$jar" | cmp -s - natives.list \
+    python3 -I -B tools/natives.py declare "$jar" | cmp -s - natives.list \
         || { echo "check.sh: natives.list differs from what $jar declares; regenerate it" >&2; exit 1; }
 done
 echo "== adapter: stub check against the pinned jar"
-python3 -I tools/natives.py check --classes "$x86" --libs "$x86" \
+python3 -I -B tools/natives.py check --classes "$x86" --libs "$x86" \
     --list natives.list --table natives.table --pending pending.list
 
 echo "== payload: checks a and b fail on tampered payloads (packaging/test_payload.py)"
-python3 -I "$here/packaging/test_payload.py" 2>&1 | tail -1
+python3 -I -B "$here/packaging/test_payload.py" 2>&1 | tail -1
 echo "== payload: strip, check b, check a"
 payload="$target/payload"
 mkdir -p "$payload"
@@ -102,19 +108,22 @@ cargo build --offline --locked --release --lib
 pl="$here/packaging/payload.py"
 for kind in linuxx86-64 linuxarm64; do
     jar="$x86"; [ "$kind" = linuxarm64 ] && jar="$arm"
-    python3 -I "$pl" strip --kind "$kind" --pinned "$jar" --out "$payload/photonvision-$kind.jar"
-    python3 -I "$pl" verify --kind "$kind" --pinned "$jar" --stripped "$payload/photonvision-$kind.jar"
+    python3 -I -B "$pl" strip --kind "$kind" --pinned "$jar" --out "$payload/photonvision-$kind.jar"
+    python3 -I -B "$pl" verify --kind "$kind" --pinned "$jar" --stripped "$payload/photonvision-$kind.jar"
 done
-python3 -I "$pl" overlay --kind linuxx86-64 --stripped "$payload/photonvision-linuxx86-64.jar" \
+python3 -I -B "$pl" overlay --kind linuxx86-64 --stripped "$payload/photonvision-linuxx86-64.jar" \
     --adapter "$target/release/libpvadapter.so" --out "$payload/overlay-linuxx86-64.jar"
-python3 -I "$pl" scan --kind linuxx86-64 "$payload/overlay-linuxx86-64.jar" "$payload/photonvision-linuxx86-64.jar"
-python3 -I "$pl" scan --kind linuxarm64 "$payload/photonvision-linuxarm64.jar"
+python3 -I -B "$pl" scan --kind linuxx86-64 "$payload/overlay-linuxx86-64.jar" "$payload/photonvision-linuxx86-64.jar"
+python3 -I -B "$pl" scan --kind linuxarm64 "$payload/photonvision-linuxarm64.jar"
 
 echo "== start: clippy, unit tests, build"
 (cd "$here/start" && cargo clippy --offline --locked --all-targets -- -D warnings && cargo test --offline --locked && cargo build --offline --locked --release)
 echo "== start: PhotonVision started by it, in a network of its own (tests/start/run.sh)"
 "$here/tests/start/run.sh" "$target/release/start" "$target/release/libpvport.so" \
     "$payload/photonvision-linuxx86-64.jar" "$payload/overlay-linuxx86-64.jar" "$target/start-test"
+
+echo "== exposure: PhotonVision's against the camera's, on Styx's test camera (tests/exposure/run.sh)"
+"$here/tests/exposure/run.sh" "$target/start-test/tree" "$CARGO_TARGET_DIR/styx-wire-run/png" "$target/exposure"
 
 echo "== replay through PhotonVision's own Java: stock and adapter"
 "$here/tests/replay/run.sh" "$x86" "$payload/photonvision-linuxx86-64.jar" "$payload/overlay-linuxx86-64.jar" "$target/replay"

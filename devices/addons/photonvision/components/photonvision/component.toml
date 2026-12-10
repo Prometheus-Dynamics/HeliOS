@@ -1,0 +1,116 @@
+# The PhotonVision add-on's package (addons/photonvision/README.md): upstream's pinned release jar stripped, our
+# adapter and start program built for the board, and the Java runtime. Built by make/Makefile from the sources here;
+# the manifest (addon.toml) and icon beside this file are carried ahead of the tree.
+version = 1
+name = "photonvision"
+description = "PhotonVision as a HeliOS add-on"
+
+[sources.make]
+path = "make"
+
+[sources.adapter]
+path = "../../../../../addons/photonvision/adapter"
+
+[sources.start]
+path = "../../../../../addons/photonvision/start"
+
+[sources.packaging]
+path = "../../../../../addons/photonvision/packaging"
+
+# zigcc-aarch64-gnu, the board's linker, as the image's own plugins are linked.
+[sources.zigcc]
+path = "../../../../products/helios-raze/components/styx-source-plugin/docker"
+
+[sources.zig]
+download = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+
+# Rust 1.100.1: a make build takes no [sources.toolchain], so its release files, laid into one sysroot by the Makefile.
+[sources.rustc]
+download = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+
+[sources.cargo]
+download = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+
+[sources.std-host]
+download = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+
+[sources.std-board]
+download = "https://static.rust-lang.org/dist/rust-std-1.100.1-aarch64-unknown-linux-gnu.tar.xz"
+
+# Eclipse Temurin: the runtime the add-on carries, and the compiler for the one class of ours.
+[sources.jre]
+download = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5.1_2.tar.gz"
+
+[sources.jdk]
+download = "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_linux_hotspot_25.0.5.1_2.tar.gz"
+
+# The repositories adapter/Cargo.lock names, at its commits: Cargo fetches from these, with no credentials.
+[sources.eidos]
+git = "https://github.com/Prometheus-Dynamics/Eidos.git"
+ref = "5a8c06e2ccb981236e2a8d2cdb740954ee528593"
+objects = true
+
+[sources.styx]
+git = "https://github.com/Prometheus-Dynamics/Styx.git"
+ref = "8b44e97c399b21cfe14827a5b0fe4955c41a853f"
+objects = true
+
+[sources.lemnos]
+git = "https://github.com/Prometheus-Dynamics/Lemnos.git"
+ref = "79ad3f3c539b2bc716cdc4b8df5d3f8b85b2a479"
+objects = true
+
+[sources.root]
+image = "docker.io/library/gcc:14@sha256:a6f425a380ee03e682df3b436fc9077c544fb0fea0a9cab943c3b8320db10765"
+platform = "host"
+
+# The release jar (packaging/upstream.toml's) and every crate the two Cargo.locks name.
+[prefetch]
+builder = "make"
+source = "make"
+network = true
+outputs = ["photonvision.jar", "vendor", "cargo.toml"]
+# What it fetches, by the files that name it: the lane writes this and gaia lock then fetches again when one changes.
+env = { FETCHES = "7fea31c918487c1deddc0979732f6d3b0054049ca72da3e7e17f5c0a29ac055b" }
+
+[prefetch.settings]
+targets = "fetch"
+
+[build]
+builder = "make"
+source = "make"
+outputs = ["tree/bin/start", "tree/shell", "tree/lib/libpvport.so", "tree/jar/overlay.jar", "tree/jre/bin/java"]
+
+[build.settings]
+targets = "build"
+
+[package]
+version = "@setting:version@"
+architecture = "aarch64"
+maintainer = "Prometheus Dynamics <noreply@prometheus-dynamics.invalid>"
+members = ["addon.toml", { file = "icon.png", icon = true }]
+
+[[install]]
+from = "tree/bin"
+to = "/bin"
+mode = "0755"
+
+[[install]]
+from = "tree/shell"
+to = "/shell"
+mode = "0755"
+
+[[install]]
+from = "tree/lib"
+to = "/lib"
+mode = "0755"
+
+[[install]]
+from = "tree/jar"
+to = "/jar"
+mode = "0755"
+
+[[install]]
+from = "tree/jre"
+to = "/jre"
+mode = "0755"

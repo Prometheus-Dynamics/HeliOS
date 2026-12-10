@@ -194,8 +194,11 @@ fn stream_steps_are_recorded_and_run_once_when_read() {
     draw(&mut small, Call::Line { p1: (0.0, 0.0), p2: (5.0, 5.0), color: [0.0, 255.0, 0.0, 0.0], thickness: 1 }).unwrap();
     assert!(pending(&input) && pending(&small));
     assert_eq!(counts.reads.load(Ordering::SeqCst), 0);
-    let expect = crate::resize::resize_u8(&eager_bgr(&held), 64, 32, 3, 64 * 3, 32, 16, 0.5, 0.5);
-    assert_eq!(pixels(&small), expect, "the deferred resize is not the resize");
+    let mut expect = crate::resize::resize_u8(&eager_bgr(&held), 64, 32, 3, 64 * 3, 32, 16, 0.5, 0.5);
+    for i in 0..6 {
+        expect[i * (32 + 1) * 3..][..3].copy_from_slice(&[0, 255, 0]);
+    }
+    assert!(pixels(&small) == expect, "the deferred resize and line are not the resize and the line");
     assert!(pending(&input), "reading the stream frame made the camera frame's BGR in place");
 }
 

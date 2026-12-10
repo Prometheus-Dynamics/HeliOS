@@ -1,8 +1,8 @@
 # The PhotonVision add-on
 
-Stock PhotonVision on HeliOS: upstream's Java and UI unmodified; native libraries, models and the offline manual removed; one page added where the manual was. Our native library stands in for theirs. The release it is made from is pinned in `upstream.toml` (version and the
-release jars' sha256); `packaging/payload.py` redoes the add-on's jar from that release, and the
-lane checks the result entry for entry against it.
+Stock PhotonVision on HeliOS: upstream's Java and UI unmodified; native libraries, models and the offline manual removed; one page added where the manual was. Our native library stands in for theirs. The release it is made from is pinned in
+`packaging/upstream.toml` (version and the release jars' sha256); `packaging/payload.py` redoes the
+add-on's jar from that release, and the lane checks the result entry for entry against it.
 
 - `adapter/`: the Rust library that stands in for the native libraries PhotonVision's Java loads
   from upstream: OpenCV's Java API, WPILib's AprilTag and cscore JNI, and photon-targeting's JNI,
@@ -11,17 +11,9 @@ lane checks the result entry for entry against it.
   check` fails the build on a native PhotonVision's bytecode can reach that is neither implemented
   nor listed, with the step that brings it, in `adapter/pending.list`.
 - `packaging/`: `payload.py` (strip, the checks, the overlay), `keep.list`, `added.list` and its
-  page, and the add-on's icon (`icon.png`: PhotonVision's own round logo, from the pinned release
-  jar's `web/docs/_static/RoundLogo.png`, 501×501, sha256 `6c3497f6…f1178750`, scaled to 256×256
-  by Pillow 12.2's `resize((256, 256), LANCZOS)` and saved with `optimize=True`: 30656 bytes,
-  sha256 `8fdc43ff…2688b881d0`. Its own blue disc reads on dark and light, so there is no dark
-  variant. `check_icons.py` holds it to docs/addons.md 4.1 in the lane until Gaia packs it, then
-  goes: the rule lives in helios-addons' icon.rs and Gaia's icon_check). `addon.toml`, beside the
-  icon, is the manifest (docs/addons.md 4); `bench.sh` makes the package a bench board takes, with
-  the Java runtime `upstream.toml` pins. The Gaia product comes with step (f): the component's
-  `[package] members` are `"addon.toml"`, then `{ file = "icon.png", icon = true }`, in that order
-  (Gaia 5f77fe0a on, which checks them at plan time).
+  page; and `build.sh`, which has Gaia build the package ("The package", below).
 - `start/`: the program the add-on's unit runs, and what it preloads ("How it is started", below).
+- `stand/`: PhotonVision's page on a PC with a recording for a camera (`stand/README.md`).
 - `tests/`: the replay: PhotonVision's own AprilTag pipeline (`java/.../Replay.java`, compiled
   against the stripped jar) run from the release jar with its natives and from the payload,
   compared against each other and the truth (`replay/compare.py`, `replay/known-gaps.txt`); the
@@ -178,10 +170,9 @@ Mat kept across frames never holds the camera's ring. Styx cuts off a reader tha
 ring can spare, and reconnecting loses frames: holding two ran vivid at 44 fps
 of 60, holding one at 60. A cut-off is logged as a warning.
 
-Drawing is recorded but not yet rasterised: that is Eidos's (eidos-draw does not yet draw into a
-borrowed image). Until it is, a watched stream shows the frame without its overlays (logged once);
-`adapter/known-gaps.txt` lists it, and a unit test fails when the adapter rasterises and the gap is
-still listed, or the reverse.
+What PhotonVision draws on a picture (tag boxes, axes, the crosshair, ids) is recorded, and drawn when
+the picture's pixels are read: only for a stream someone watches (`adapter/src/draw.rs`). It is held
+to OpenCV's own drawing, to within a pixel of an edge (`tests/draw/draw_oracle.py`).
 
 ### Grey is the frame's luma
 
@@ -203,9 +194,21 @@ colour, Styx's tag; an untagged frame (Styx converts it as BT.709 limited) is St
 
 ### Camera settings
 
-Exposure, gain and mode changes need the control socket's writes, which the add-on's `styx` group
-does not give: they are to come with a camera claim (the add-on claims a camera, and with the claim
-may set its exposure, gain and mode), which HeliOS decides.
+Exposure, gain and mode changes go to the camera through Styx's control socket. PhotonVision counts
+a USB camera's exposure in 100 µs and a ribbon camera's in µs; Styx counts both in µs.
+`tests/exposure/` holds what PhotonVision shows to what the camera has.
+
+## What a team gets
+
+PhotonVision takes the newest frame each time and skips those it has no time for. Measured on Raze #1 with the board held to two cores and
+PhotonVision to 0.8 of one:
+
+| camera | frames a second it gives | results a second |
+|---|---:|---:|
+| ribbon, 1280x800 | 120 | about 67 |
+
+The image itself sets PhotonVision no CPU limit today. A picture of half the size or a slower
+camera needs less: a 640x480 USB camera at 30 frames a second took 0.14 of a core.
 
 ## Speed against stock
 
@@ -249,8 +252,8 @@ calls, on 4 CPUs: capture 1.8 ms against 6.2, with grey 2.3 against 8.1, with th
 against 19.4.
 
 With a client the adapter took 20.1 ms a frame at full size and 10.6 at a quarter (all 32 CPUs).
-Stock's, 63.3 and 50.8, are inflated the same way and are no comparison; and stock draws its
-overlays there, the adapter does not yet.
+Stock's, 63.3 and 50.8, are inflated the same way and are no comparison; and stock drew its
+overlays there, the adapter then did not.
 
 Not a comparison either: frame rates. The adapter kept to 60; stock ran at 21 to 54 fps on the
 same settings, by how loaded the PC was. Nor can this PC show what stock's four detector threads
@@ -283,6 +286,11 @@ In the lane (`check.sh`), failing the build otherwise:
   multi-tag pose must match OpenCV's SQPNP on its own corners. It must find the tags stock finds,
   except the recall gaps listed in `known-gaps.txt` (Eidos's, which tags are found being Eidos's),
   and nothing stock doesn't. A gap that closes fails too, until it is taken off the list.
+  What it draws on the streamed picture, in 2D and in 3D, must be what stock draws.
+- `tests/draw/draw_oracle.py`: the adapter's lines, circles, outlines and text are cv2's, to within a
+  pixel of an edge.
+- `tests/exposure/`: PhotonVision's exposure, at its default and two other values, is in force on the
+  camera as that time, by Styx's own account, on Styx's test camera as a USB camera.
 - `tests/resize/resize_oracle.py`: the adapter's `resize` (INTER_LINEAR) is cv2's byte for byte, on
   PhotonVision's divisors and odd sizes, 1, 3 and 4 channels; a unit test holds `cvtColor`
   (BGR2GRAY, GRAY2BGR, BGR2HSV) to cv2's on every 8-bit colour.
@@ -313,10 +321,28 @@ On the board (the board test, run only with the user's OK): (c) the running Phot
 (every one of those names resolves to the adapter), only `keep.list`'s, the adapter, the Java
 runtime's and the system's.
 
+## The package
+
+Gaia builds it from `devices/addons/photonvision` (docs/addons.md 2 and 15): its one component's
+`make/Makefile` does what this directory's lane does, for the board, from sources `gaia.lock` pins,
+and `packaging/build.sh build <out dir>` gives the signed file. The manifest (`addon.toml`) and the
+icon are beside the component, where Gaia takes a package's members from. The icon is PhotonVision's
+own round logo, from the pinned release jar's `web/docs/_static/RoundLogo.png` (501×501, sha256
+`6c3497f6…f1178750`), scaled to 256×256 by Pillow 12.2's `resize((256, 256), LANCZOS)` and saved
+with `optimize=True` (30656 bytes, sha256 `8fdc43ff…2688b881d0`); its own blue disc reads on dark
+and light, so there is no dark variant. Gaia checks it against docs/addons.md 4.1.
+
+After a change here run `packaging/build.sh lock` and commit `gaia.lock`, which holds the digests of
+`adapter/`, `start/` and `packaging/`; the lane says so when it is out of date. A change to what is
+fetched (a `Cargo.lock`, the release's pin, the Makefile) moves the prefetch's `FETCHES` too, and
+the lane (`packaging/check_product.py`) gives its new value. Both scripts run through run.sh, with
+`ATLAS_GAIA_CACHE` naming where the pinned Gaia is when this worktree has not built it.
+
 ## Kept small
 
 No upstream source, jars, images or calibration files are committed. Everything fetched is pinned
-by hash in `upstream.toml` (and in the lab's downloads.md when fetched). The one generated file
+by hash in `packaging/upstream.toml` or the product's `gaia.lock` (and in the lab's downloads.md
+when fetched). The one generated file
 committed is `adapter/natives.list`, every native the jars declare: it is generated from the pinned
 jar (`adapter/tools/natives.py declare`), which an offline build doesn't have, and the lane checks
 it against both jars. `natives.table`, `pending.list` and `keep.list` are written by hand.

@@ -81,6 +81,7 @@ org/opencv/calib3d/Calib3d undistortImagePoints_1 (JJJJ)V calib3d::undistort_ima
 org/opencv/calib3d/Calib3d fisheye_undistortPoints_0 (JJJJJJIID)V calib3d::fisheye_undistort_points_criteria
 org/opencv/calib3d/Calib3d fisheye_undistortPoints_1 (JJJJJJ)V calib3d::fisheye_undistort_points
 org/opencv/calib3d/Calib3d solvePnPGeneric_0 (JJJJJJZIJJJ)I calib3d::solve_pnp_generic
+org/opencv/calib3d/Calib3d projectPoints_1 (JJJJJJJ)V calib3d::project_points_jacobian
 org/opencv/calib3d/Calib3d projectPoints_2 (JJJJJJ)V calib3d::project_points
 org/opencv/calib3d/Calib3d Rodrigues_1 (JJ)V calib3d::rodrigues
 

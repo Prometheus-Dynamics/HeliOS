@@ -1,0 +1,25 @@
+# The PhotonVision add-on as the one signed file a board installs (docs/addons.md 2). It names a board only for
+# the architecture, one with no kernel of its own to lock, and extends no image: an add-on is installed onto an image, never built as one. Built by
+# addons/photonvision/packaging/build.sh.
+version = 1
+name = "photonvision-addon"
+
+[components]
+photonvision = "components/photonvision/component.toml"
+
+[[images]]
+name = "photonvision"
+board = "../../boards/systemcore/board.toml"
+components = ["photonvision"]
+recipe = "signed-archive"
+
+[images.settings]
+# addon.toml's: the board refuses a package whose two versions differ, and the add-on's lane checks it.
+version = "2027.0.0-alpha-2.3"
+domain = "helios-addon"
+signature = "addon.sig"
+extension = "addon"
+# The bench key, as raze-base's slots are signed: the files its seed and public key are in, and its id.
+key_env = "ATLAS_BENCH_SEED_FILE"
+trusted_env = "ATLAS_BENCH_PUBKEY_FILE"
+key_id = "9af003d92992f9c2211a1f5b8d33a08f610c5bae45c61f9f9f6c3a10442fdd64"

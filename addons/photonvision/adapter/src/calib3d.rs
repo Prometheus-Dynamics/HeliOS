@@ -298,6 +298,12 @@ pub fn project_points(_: &mut JNIEnv, obj: jlong, rvec: jlong, tvec: jlong, k: j
     Ok(())
 }
 
+/// The same with a Jacobian, which is left empty: PhotonVision asks for it (its 3D overlay) and does not read it.
+#[allow(clippy::too_many_arguments)]
+pub fn project_points_jacobian(env: &mut JNIEnv, obj: jlong, rvec: jlong, tvec: jlong, k: jlong, d: jlong, out: jlong, _jacobian: jlong) -> Result<()> {
+    project_points(env, obj, rvec, tvec, k, d, out)
+}
+
 /// `Rodrigues(src, dst)`: a 3-vector to a 3x3 matrix or back, in the source's depth.
 pub fn rodrigues(_: &mut JNIEnv, src: jlong, dst: jlong) -> Result<()> {
     let s = m(src)?.clone();

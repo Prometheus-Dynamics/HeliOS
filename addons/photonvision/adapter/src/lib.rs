@@ -1,5 +1,5 @@
 //! The native adapter: one library standing in for the native libraries upstream PhotonVision's
-//! Java loads (release pinned in `upstream.toml`; its Java and UI run unmodified, its native
+//! Java loads (release pinned in `packaging/upstream.toml`; its Java and UI run unmodified, its native
 //! libraries removed), over Eidos and Styx. It takes the place of `opencv_java4130` (OpenCV's Java
 //! API), `apriltagjni` (WPILib's AprilTagJNI), `cscorejni` (WPILib's CameraServerJNI) and
 //! `photontargetingJNI` (photon-targeting's JNI). The overlay jar (`packaging/payload.py overlay`)
@@ -26,6 +26,7 @@ pub mod calib3d;
 pub mod color;
 pub mod cscore;
 pub mod draw;
+mod hershey;
 pub mod filelog;
 pub mod imgproc;
 pub mod linalg;
