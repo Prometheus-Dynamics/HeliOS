@@ -22,10 +22,33 @@ Its Gaia product and component are in `devices/addons/photonvision/`.
 
 `payload.py strip` copies the release jar entry for entry, in order, every entry's bytes, time and
 attributes unchanged, and leaves out every native library (any `.so`/`.dll`/`.dylib`/`.jnilib`
-name or ELF file) not in `packaging/keep.list` and every bundled model. Nothing is added to it and
-no class of theirs is replaced. Left out: OpenCV, cscore, the AprilTag library and JNI,
-photon-targeting, mrcal, TensorFlow Lite and its libraries, RKNN, RGA, libcamera, the YOLO models,
-and every other OS's and architecture's copy of anything.
+name or ELF file) not in `packaging/keep.list`, every bundled model, and PhotonVision's offline
+manual. Nothing is added to it and no class of theirs is replaced. Left out of the board's jar
+(`linuxarm64`; the PC's differs only in the architecture of the native libraries):
+
+| left out | files | size | packed |
+|---|---:|---:|---:|
+| PhotonVision's offline manual (`web/docs/`) | 314 | 57,028,433 | 47,185,145 |
+| sqlite-jdbc's copies for other OSes and architectures | 22 | 22,069,404 | 12,058,567 |
+| OpenCV | 16 | 32,972,112 | 12,049,698 |
+| YOLO models and their licence (`models/`) | 5 | 14,888,274 | 10,480,372 |
+| TensorFlow Lite and its libraries | 67 | 12,133,184 | 3,110,409 |
+| RKNN and RGA | 3 | 5,537,776 | 1,776,236 |
+| JNA's copies for other OSes and architectures | 25 | 3,979,262 | 1,411,243 |
+| photon-targeting | 2 | 2,329,208 | 1,383,984 |
+| mrcal | 1 | 2,332,120 | 1,004,765 |
+| cscore | 2 | 817,736 | 278,838 |
+| AprilTag library and JNI | 2 | 532,584 | 187,052 |
+| diozero (every architecture) | 7 | 291,336 | 90,222 |
+| libcamera JNI | 1 | 165,176 | 48,417 |
+
+The manual is upstream's, much of it for stock installs and hardware; it is at
+`https://docs.photonvision.org`. Without it, the UI's Docs page frames the server's own answer for
+`docs/index.html`, the plain text `Endpoint GET /docs/index.html not found`. The overlay cannot put
+a page there: PhotonVision's web server (Javalin, `staticFiles.add("web")`) serves `web/` from the
+one classpath entry that resolves it, so an overlay entry under `web/` is either never served or,
+given the directory entries that make it resolve, takes `web/` from the stripped jar and the whole
+UI with it (tried on the pinned jar).
 
 Kept, for the board's architecture only (`payload.py table` prints the same for linuxx86-64, the
 PC the lane runs on); sizes are bytes unpacked and as packed in the jar:
@@ -69,7 +92,7 @@ In the lane (`check.sh`), failing the build otherwise:
   holds nothing but the adapter and its list, so nothing of theirs can be shadowed.
 - (b) `payload.py verify`: the stripped jar is the release jar's entries, in order, each with the
   release's bytes (sha256), time and attributes, less exactly what `keep.list` and the model rule
-  leave out; nothing added.
+  leave out (native libraries, models, the manual); nothing added.
 - `packaging/test_payload.py`: each check is run on tampered jars (a changed class, an added or
   missing or reordered entry, a planted ELF file, a shadowing overlay) and must fail.
 - `natives.py check` against the pinned jar, and `natives.list` equal to what both jars declare.

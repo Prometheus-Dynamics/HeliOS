@@ -4,11 +4,12 @@ their place.
 
   payload.py strip   --kind K --pinned <release jar> --out <jar>
       Copies the pinned release jar entry for entry, in order, with each entry's bytes and metadata
-      unchanged, leaving out every native library not in keep.list for K and every bundled model.
+      unchanged, leaving out every native library not in keep.list for K, every bundled model, and
+      the bundled manual (web/docs/).
   payload.py verify  --kind K --pinned <release jar> --stripped <jar>
       Check (b): the stripped jar is the release jar's entries in order, each with its name, bytes
-      (sha256), time and attributes, less exactly the native libraries keep.list does not keep and
-      the models; nothing is added.
+      (sha256), time and attributes, less exactly the native libraries keep.list does not keep, the
+      models and the manual; nothing is added.
   payload.py overlay --kind K --stripped <jar> --adapter <libpvadapter.so> --out <jar>
       The overlay jar, placed before the stripped jar on the classpath. It holds no classes: only
       the adapter library and a ResourceInformation.json that lists it and the kept WPILib
@@ -19,8 +20,8 @@ their place.
       those loads the adapter instead.
   payload.py scan    --kind K <file|dir>...
       Check (a): no file in the payload, and no entry of a jar in it, is a native library (ELF
-      magic, or a .so/.dll/.dylib/.jnilib name) other than keep.list's for K and the adapter, and
-      the overlay jar holds no class.
+      magic, or a .so/.dll/.dylib/.jnilib name) other than keep.list's for K and the adapter, no
+      model and no page of the manual, and the overlay holds only the adapter and its list.
   payload.py table   --pinned-dir <dir>
       The README's table of what is kept, with sizes, per jar.
 """
@@ -41,6 +42,7 @@ KINDS = {"linuxx86-64": "linux/x86-64", "linuxarm64": "linux/arm64"}
 ADAPTER = "libpvadapter-opencv_java4130-apriltagjni-cscorejni-photontargetingJNI.so"
 NATIVE_NAME = re.compile(r"\.(so(\.\d+)*|dll|dylib|jnilib)$")
 MODEL_NAME = re.compile(r"\.(tflite|rknn|onnx)$")
+DOCS = "web/docs/"
 STAMP = (1980, 2, 1, 0, 0, 0)
 
 
@@ -66,8 +68,16 @@ def is_model(name):
     return name.startswith("models/") or bool(MODEL_NAME.search(name))
 
 
+def is_docs(name):
+    """PhotonVision's offline manual, bundled into the UI: not shipped (the coordinator's ruling,
+    2026-12-10; it is upstream's manual, much of it for stock installs and hardware)."""
+    return name.startswith(DOCS)
+
+
 def removed(kind, keep, info, data):
     """Why a release-jar entry is left out, or None if it ships."""
+    if is_docs(info.filename):
+        return "docs"
     if info.is_dir():
         return None
     if is_model(info.filename):
@@ -195,6 +205,8 @@ def cmd_scan(kind, paths):
             n = info.filename
             if is_model(n):
                 bad.append("%s: a model: %s" % (label, n))
+            if is_docs(n):
+                bad.append("%s: the bundled manual: %s" % (label, n))
             if is_native(n, head):
                 count[1] += 1
                 if n not in allowed:

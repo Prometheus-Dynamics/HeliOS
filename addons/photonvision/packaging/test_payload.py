@@ -28,6 +28,8 @@ RELEASE = [
     ("LICENSE", b"one licence"),
     ("LICENSE", b"another licence, same name"),
     ("web/index.html", b"<html></html>"),
+    ("web/docs/index.html", b"<html>the manual</html>"),
+    ("web/docs/_images/big.png", b"\x89PNG"),
     ("ResourceInformation.json", b'{"hash": "x", "platforms": {}, "versions": ["v"]}'),
     ("linux/x86-64/shared/libopencv_java4130.so", ELF),
     ("linux/x86-64/shared/libntcore.so", ELF),
@@ -96,6 +98,14 @@ class PayloadChecks(unittest.TestCase):
             e[i[0]], e[i[1]] = e[i[1]], e[i[0]]
             return e
         self.assertEqual(self.tampered(swap), 1)
+
+    def test_verify_fails_on_a_shipped_manual_page(self):
+        self.assertEqual(self.tampered(lambda e: e + [("web/docs/index.html", b"<html>the manual</html>")]), 1)
+
+    def test_scan_fails_on_a_manual_page(self):
+        jar = self.path("docs.jar")
+        make_jar(jar, [("web/docs/index.html", b"<html></html>")])
+        self.assertEqual(self.quiet(payload.cmd_scan, KIND, [jar]), 1)
 
     def test_verify_fails_on_a_shipped_native(self):
         self.assertEqual(self.tampered(lambda e: e + [("linux/x86-64/shared/libopencv_java4130.so", ELF)]), 1)
