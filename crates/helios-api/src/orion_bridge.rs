@@ -2739,6 +2739,7 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
     let mut ok_count = 0usize;
     let mut total_count = 0usize;
     let mut health_issues: Vec<Value> = Vec::new();
+    let mut held: Vec<Value> = Vec::new();
     let mut ring_json = Value::Null;
     let mut listed: BTreeSet<String> = BTreeSet::new();
     state.slots_resource = None;
@@ -2925,6 +2926,9 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         total_count += 1;
         if h.eq_ignore_ascii_case("ok") || h.eq_ignore_ascii_case("healthy") {
             ok_count += 1;
+        } else if h.eq_ignore_ascii_case("held") {
+            // Lemnos: the stream's consumer holds every buffer. The device is running and not at fault.
+            held.push(json!({ "device": short_name, "reason": device_health_reason }));
         } else {
             health_issues.push(json!({
                 "device": short_name,
@@ -3085,13 +3089,7 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         }
     }
 
-    let health_status = if total_count == 0 {
-        "unknown"
-    } else if health_issues.is_empty() {
-        "ok"
-    } else {
-        "degraded"
-    };
+    let health_status = board_health_status(total_count, health_issues.len(), held.len());
 
     let log_lines: Vec<Value> = bridge
         .orion_logs
@@ -3109,6 +3107,7 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         "ok_count": ok_count,
         "total_count": total_count,
         "issues": health_issues,
+        "held": held,
     });
     bridge.publish(
         &board_topic,
@@ -3130,10 +3129,12 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
         obj.insert("presence".into(), json!("online"));
         obj.insert(
             "health".into(),
-            json!(if health_issues.is_empty() {
-                "ok"
-            } else {
+            json!(if !health_issues.is_empty() {
                 "fault"
+            } else if !held.is_empty() {
+                "held"
+            } else {
+                "ok"
             }),
         );
     }
@@ -4050,6 +4051,18 @@ fn build_camera_publisher_snapshot(
 }
 
 /// Orion NT4 publish rules mapping `helios.camera_publisher` onto WPILib's standard
+/// The board's health in a word: degraded when a device is at fault, held when the only thing wrong is a stream
+/// whose consumer holds every buffer (Lemnos's `held` health: the device runs and is not at fault), ok, or unknown
+/// with nothing to judge by.
+fn board_health_status(total: usize, issues: usize, held: usize) -> &'static str {
+    match (total, issues, held) {
+        (0, _, _) => "unknown",
+        (_, 0, 0) => "ok",
+        (_, 0, _) => "held",
+        _ => "degraded",
+    }
+}
+
 /// The fields HeliOS publishes to NetworkTables that go on Orion's NT4 period (`nt4.period_ms`, 100 ms by
 /// default) rather than at once: `topic:field` and why. Every other field HeliOS publishes is marked `*` (sent as
 /// it changes), so a field that changes per frame or per result cannot become 10 a second unnoticed
@@ -4523,6 +4536,16 @@ fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// A held stream is not a device fault: the board reads held, not degraded, unless something is at fault too.
+    #[test]
+    fn a_held_stream_reads_held_not_degraded() {
+        assert_eq!(board_health_status(0, 0, 0), "unknown");
+        assert_eq!(board_health_status(5, 0, 0), "ok");
+        assert_eq!(board_health_status(5, 0, 1), "held");
+        assert_eq!(board_health_status(5, 1, 1), "degraded");
+        assert_eq!(board_health_status(5, 1, 0), "degraded");
+    }
 
     /// Each field of each topic HeliOS publishes to NetworkTables is marked to go at once (`*`), or named in
     /// [`NT4_ON_PERIOD`] with the reason it may wait for the period.

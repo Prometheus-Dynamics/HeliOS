@@ -1832,6 +1832,10 @@ pub const SHAPES: &[Shape] = &[
                 name: "issues",
                 ty: "[json]",
             },
+            Field {
+                name: "held",
+                ty: "?[json]",
+            },
         ],
     },
     Shape {

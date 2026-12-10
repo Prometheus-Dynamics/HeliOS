@@ -1172,9 +1172,12 @@ fields = [
   { name = "last_panic", type = "?string" },
 ]
 
-# `status` is ok, degraded or unknown (nothing to judge by); `issues` are the readings that are not ok.
+# `status` is ok, degraded, held or unknown (nothing to judge by); `issues` are the devices that are not ok. `held`
+# lists the devices whose health is `held` ({device, reason}): a stream whose consumer holds every buffer, so no frame
+# can be made until it gives one back. Not a fault of the device and not in `issues`; the status is held when it is
+# the only thing wrong.
 [shape.board_health]
-fields = [{ name = "status", type = "string" }, { name = "ok_count", type = "u64" }, { name = "total_count", type = "u64" }, { name = "issues", type = "[json]" }]
+fields = [{ name = "status", type = "string" }, { name = "ok_count", type = "u64" }, { name = "total_count", type = "u64" }, { name = "issues", type = "[json]" }, { name = "held", type = "?[json]" }]
 
 # A line of the board's Orion log, newest first: `boot_ms` since the board started, `wall_ms` when it has the time.
 [shape.board_log_line]
