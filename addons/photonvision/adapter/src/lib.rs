@@ -24,8 +24,9 @@ pub mod calib3d;
 pub mod imgproc;
 pub mod linalg;
 pub mod mat;
-pub mod tagframe;
 pub mod timesync;
+#[cfg(test)]
+mod truth_tests;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 

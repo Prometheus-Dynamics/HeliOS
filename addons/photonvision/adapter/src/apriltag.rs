@@ -1,12 +1,12 @@
 //! WPILib's `AprilTagJNI` over Eidos's tag detector and pose solver.
 //!
 //! Conversions into apriltag's conventions (9-native-line.md §0.4):
-//! - Corners: apriltag's corner `i` is Eidos's corner `tagframe::EIDOS_CORNER_OF_APRILTAG[i]`, with
-//!   apriltag's pixel-corner origin (+0.5 px). Eidos's marker order for the AprilTag families is a
-//!   half turn from apriltag's: on the 2024 field images (step a's replay) apriltag's corner 0 is
-//!   the tag's bottom-left in the image and Eidos's corner 1 is the same point.
-//! - Poses: solved by Eidos on apriltag's corners, laid onto Eidos's object points so that each
-//!   lands on apriltag's object point for it; the pose is then apriltag's, R and t unchanged.
+//! - Corners: Eidos's own conversion, `eidos_aruco::apriltag_library_order` (since Eidos 5a8c06e2
+//!   its AprilTag families are in the AprilTag library's printed orientation and its tag frame is
+//!   the library's), with apriltag's pixel-corner origin (+0.5 px).
+//! - Poses: solved by Eidos on apriltag's corners put back into Eidos's order by the same helper,
+//!   so each lands on Eidos's object point for it; Eidos's tag frame being apriltag's, the pose is
+//!   apriltag's, R and t unchanged.
 //! - Homography and centre: apriltag's, from the ideal tag (±1) to the reported corners.
 //! - Errors: apriltag's object-space error of each pose, so WPILib's own
 //!   `getAmbiguity() = min/max` comes out on its scale (evaluated directly on Eidos's two poses).
@@ -17,7 +17,7 @@
 //! The quad-threshold knobs and thread count are accepted with no effect; `quadDecimate >= 2`
 //! detects on a half-size level, as the board does with the ISP's second output.
 
-use eidos_aruco::{ArucoDictionaryKind, BitGrid, dictionary};
+use eidos_aruco::{ArucoDictionaryKind, BitGrid, apriltag_library_order, dictionary};
 use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, PixelCoordinate, PnpRefineConfig,
     Se3Transform, solve_square_pnp,
@@ -73,9 +73,34 @@ fn detector(h: jlong) -> Result<&'static mut Detector> {
     Ok(unsafe { &mut *(h as *mut Detector) })
 }
 
+impl Detector {
+    /// AprilTagDetector's defaults: `quadDecimate` 2, `decodeSharpening` 0.25, no families.
+    pub fn new() -> Detector {
+        Detector { config: Config { quad_decimate: 2.0, decode_sharpening: 0.25 }, families: Vec::new(), level: Vec::new() }
+    }
+
+    /// `addFamily(name, bitsCorrected)`: false for a family Eidos doesn't have.
+    pub fn add_family(&mut self, name: &str, bits_corrected: i32) -> bool {
+        let Some(kind) = kind(name) else { return false };
+        let mut params = TrackedDetectorParams::from_params(&[]);
+        params.dictionary = kind;
+        // A stateless detector, as apriltag's: a full search every frame.
+        params.full_search_every = 1;
+        params.max_correction_bits = bits_corrected.clamp(0, 64) as i16;
+        self.families.retain(|f| f.name != name);
+        self.families.push(Family { name: name.into(), kind, detector: params.detector(), out: TrackedTagOutput::default() });
+        true
+    }
+}
+
+impl Default for Detector {
+    fn default() -> Self {
+        Detector::new()
+    }
+}
+
 pub fn create_detector(_: &mut JNIEnv) -> Result<jlong> {
-    let d = Detector { config: Config { quad_decimate: 2.0, decode_sharpening: 0.25 }, families: Vec::new(), level: Vec::new() };
-    Ok(Box::into_raw(Box::new(d)) as jlong)
+    Ok(Box::into_raw(Box::new(Detector::new())) as jlong)
 }
 
 pub fn destroy_detector(_: &mut JNIEnv, h: jlong) -> Result<()> {
@@ -106,16 +131,7 @@ pub fn set_detector_qtp(_: &mut JNIEnv, h: jlong, _qtp: jobject) -> Result<()> {
 pub fn add_family(env: &mut JNIEnv, h: jlong, name: jobject, bits_corrected: jint) -> Result<jboolean> {
     // SAFETY: a java.lang.String.
     let name: String = env.get_string(&unsafe { JString::from_raw(name) })?.into();
-    let Some(kind) = kind(&name) else { return Ok(0) };
-    let mut params = TrackedDetectorParams::from_params(&[]);
-    params.dictionary = kind;
-    // A stateless detector, as apriltag's: a full search every frame.
-    params.full_search_every = 1;
-    params.max_correction_bits = bits_corrected.clamp(0, 64) as i16;
-    let d = detector(h)?;
-    d.families.retain(|f| f.name != name);
-    d.families.push(Family { name, kind, detector: params.detector(), out: TrackedTagOutput::default() });
-    Ok(1)
+    Ok(u8::from(detector(h)?.add_family(&name, bits_corrected)))
 }
 
 pub fn remove_family(env: &mut JNIEnv, h: jlong, name: jobject) -> Result<()> {
@@ -182,13 +198,8 @@ pub fn detect_grey(d: &mut Detector, pixels: &[u8], width: u32, height: u32, str
         let grid_dict = dictionary(fam.kind);
         for (i, det) in fam.out.validated.kept.items.iter().enumerate() {
             let Some(quad) = fam.out.refined.items.get(i).or_else(|| fam.out.corners.items.get(i)) else { continue };
-            let e: [[f64; 2]; 4] = quad.corners.map(|p| [f64::from(p.x), f64::from(p.y)]);
-            let mut corners = [0.0; 8];
-            for i in 0..4 {
-                let j = crate::tagframe::EIDOS_CORNER_OF_APRILTAG[i];
-                corners[2 * i] = e[j][0] + 0.5;
-                corners[2 * i + 1] = e[j][1] + 0.5;
-            }
+            let a = apriltag_library_order(quad.corners.map(|p| [f64::from(p.x) + 0.5, f64::from(p.y) + 0.5]));
+            let corners: [f64; 8] = std::array::from_fn(|k| a[k / 2][k % 2]);
             let at = |i: usize| [corners[2 * i], corners[2 * i + 1]];
             let ideal = [[-1.0, 1.0], [1.0, 1.0], [1.0, -1.0], [-1.0, -1.0]];
             let homography = linalg::homography_4pt(&ideal, &[at(0), at(1), at(2), at(3)]).unwrap_or([0.0; 9]);
@@ -381,10 +392,10 @@ pub fn estimate(corners: &[f64; 8], side: f64, k: [f64; 4]) -> Option<(Se3Transf
         undistort_iters: 5,
         lens_model: LensModel::Pinhole,
     };
-    // Eidos's object points are (-h,-h), (h,-h), (h,h), (-h,h); apriltag's corners 3, 2, 1, 0 sit
-    // at those points of apriltag's tag frame. Eidos's pixel convention (-0.5) for its solve.
-    let eidos: [PixelCoordinate; 4] =
-        std::array::from_fn(|j| PixelCoordinate { u: corners[2 * (3 - j)] - 0.5, v: corners[2 * (3 - j) + 1] - 0.5 });
+    // Back into Eidos's order for its object points, in Eidos's pixel convention (-0.5).
+    let apriltag: [PixelCoordinate; 4] =
+        std::array::from_fn(|i| PixelCoordinate { u: corners[2 * i] - 0.5, v: corners[2 * i + 1] - 0.5 });
+    let eidos = apriltag_library_order(apriltag);
     let solution = solve_square_pnp(&eidos, side, &calibration, PnpRefineConfig::default())?;
     let eidos_corners: [f64; 8] = std::array::from_fn(|i| corners[i] - 0.5);
     let best = solution.best.camera_from_object;
