@@ -84,6 +84,12 @@ pub fn load(path: &Path, defaults: Map<String, Value>) -> (Settings, Option<Stri
 
 /// Writes the user's choices whole, atomically (see the module docs). The directory must exist.
 pub fn store(path: &Path, settings: &Settings) -> io::Result<()> {
+    let bytes = serde_json::to_vec_pretty(&settings.chosen).map_err(io::Error::other)?;
+    write_whole(path, &bytes)
+}
+
+/// Writes `bytes` and a last line end to `path`, atomically (see the module docs). The directory must exist.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
@@ -97,10 +103,9 @@ pub fn store(path: &Path, settings: &Settings) -> io::Result<()> {
     let mut tmp_name = name.to_os_string();
     tmp_name.push(".tmp");
     let tmp = dir.join(tmp_name);
-    let bytes = serde_json::to_vec_pretty(&settings.chosen).map_err(io::Error::other)?;
     let written = (|| {
         let mut file = File::create(&tmp)?;
-        file.write_all(&bytes)?;
+        file.write_all(bytes)?;
         file.write_all(b"\n")?;
         file.sync_all()?;
         fs::rename(&tmp, path)?;

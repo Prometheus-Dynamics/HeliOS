@@ -1,0 +1,364 @@
+//! The board's pipelines, kept across a restart in one JSON file on the data partition (`pipelines.json`, beside the
+//! settings): each with a number that is never given to another, its settings or its graph document, and which of
+//! them were running. daedalusd holds graphs in memory alone, so what is here is what a board has after daedalusd,
+//! helios-api or the board itself restarts.
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::pipeline_bridge::{DEFAULT_GRAPH_NAME, PRESETS};
+
+/// What a pipeline HeliOS builds is built from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Settings {
+    pub family: String,
+    pub tracked: bool,
+    pub pyramid_level: u8,
+    pub tag_size_m: f64,
+    /// The camera's socket; empty: the first camera the board has.
+    pub socket: String,
+    pub model_path: Option<String>,
+    pub labels_path: Option<String>,
+    pub confidence: f64,
+    pub top_k: u32,
+    pub accelerator: String,
+    pub swap_eyes: Option<bool>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            family: "apriltag_36h11".to_owned(),
+            tracked: true,
+            pyramid_level: 1,
+            tag_size_m: 0.1651,
+            socket: String::new(),
+            model_path: None,
+            labels_path: None,
+            confidence: 0.25,
+            top_k: 5,
+            accelerator: "auto".to_owned(),
+            swap_eyes: None,
+        }
+    }
+}
+
+impl Settings {
+    /// Takes what a call's `args` name; what they leave out stays.
+    pub(crate) fn take(&mut self, args: &Value) {
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let number = |key: &str| args.get(key).and_then(Value::as_f64);
+        if let Some(family) = text("family") {
+            self.family = family;
+        }
+        if let Some(tracked) = args.get("tracked").and_then(Value::as_bool) {
+            self.tracked = tracked;
+        }
+        if let Some(level) = args.get("pyramid_level").and_then(Value::as_u64) {
+            self.pyramid_level = level.min(3) as u8;
+        }
+        if let Some(size) = number("tag_size_m").filter(|v| v.is_finite() && *v > 0.0) {
+            self.tag_size_m = size;
+        }
+        if let Some(socket) = text("socket") {
+            self.socket = socket;
+        }
+        if let Some(path) = text("model_path") {
+            self.model_path = Some(path);
+        }
+        if let Some(path) = text("labels_path") {
+            self.labels_path = Some(path);
+        }
+        if let Some(least) = number("confidence").filter(|v| *v > 0.0 && *v < 1.0) {
+            self.confidence = least;
+        }
+        if let Some(n) = args.get("top_k").and_then(Value::as_u64) {
+            self.top_k = n.clamp(1, 50) as u32;
+        }
+        if let Some(on) = text("accelerator").filter(|s| matches!(&**s, "auto" | "cpu" | "npu")) {
+            self.accelerator = on;
+        }
+        if let Some(swap) = args.get("swap_eyes").and_then(Value::as_bool) {
+            self.swap_eyes = Some(swap);
+        }
+    }
+}
+
+/// One pipeline.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Pipeline {
+    pub id: u32,
+    pub name: String,
+    /// The preset HeliOS builds it from; none when it is a graph of the user's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    /// The user's own graph document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<Value>,
+    #[serde(default)]
+    pub settings: Settings,
+}
+
+/// The board's pipelines.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Store {
+    #[serde(skip)]
+    path: PathBuf,
+    /// The number the next new pipeline takes.
+    next_id: u32,
+    pipelines: Vec<Pipeline>,
+    /// The pipelines that run, by name; none before one was ever started or stopped.
+    #[serde(default)]
+    running: Option<Vec<String>>,
+}
+
+impl Store {
+    /// The pipelines kept at `path`, with a preset the board has not listed before added. A file that cannot be read
+    /// as one is set aside (`.bad`) and said.
+    pub(crate) fn open(path: &Path) -> Self {
+        let read = std::fs::read(path)
+            .and_then(|bytes| serde_json::from_slice::<Store>(&bytes).map_err(io::Error::other));
+        let mut store = read.unwrap_or_else(|e| {
+            if e.kind() != io::ErrorKind::NotFound {
+                crate::faults::note(&format!(
+                    "pipelines: {}: {e}; set aside, starting with the presets",
+                    path.display()
+                ));
+                let _ = std::fs::rename(path, path.with_extension("json.bad"));
+            }
+            Store::default()
+        });
+        store.path = path.to_owned();
+        let newest = store.pipelines.iter().map(|p| p.id).max().unwrap_or(0);
+        store.next_id = store.next_id.max(newest + 1);
+        let before = store.pipelines.len();
+        for preset in PRESETS {
+            if store.get(preset).is_none() {
+                store.add(preset, Some(preset), None);
+            }
+        }
+        if store.pipelines.len() != before {
+            store.save();
+        }
+        store
+    }
+
+    fn save(&self) {
+        let bytes = serde_json::to_vec_pretty(self).unwrap_or_default();
+        match crate::settings_store::write_whole(&self.path, &bytes) {
+            Ok(()) => crate::faults::clear("pipelines file"),
+            Err(e) => crate::faults::fault(
+                "pipelines file",
+                &format!(
+                    "{}: {e}: a change is lost at a restart",
+                    self.path.display()
+                ),
+            ),
+        }
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&Pipeline> {
+        self.pipelines.iter().find(|p| p.name == name)
+    }
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.pipelines.iter().map(|p| &*p.name)
+    }
+
+    fn add(&mut self, name: &str, preset: Option<&str>, graph: Option<Value>) -> &mut Pipeline {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.pipelines.push(Pipeline {
+            id,
+            name: name.to_owned(),
+            preset: preset.map(str::to_owned),
+            graph,
+            settings: Settings::default(),
+        });
+        self.pipelines.last_mut().expect("just pushed")
+    }
+
+    /// `name`'s settings with what `args` name changed, not kept yet. A name the board has not heard of is a new
+    /// pipeline built as [`DEFAULT_GRAPH_NAME`] is.
+    pub(crate) fn settings(&self, name: &str, args: &Value) -> Settings {
+        let mut settings = self
+            .get(name)
+            .map(|p| p.settings.clone())
+            .unwrap_or_default();
+        settings.take(args);
+        settings
+    }
+
+    /// Keeps `settings` as `name`'s.
+    pub(crate) fn keep_settings(&mut self, name: &str, settings: &Settings) {
+        let known = self.pipelines.iter().position(|p| p.name == name);
+        let pipeline = match known {
+            Some(at) if self.pipelines[at].settings == *settings => return,
+            Some(at) => &mut self.pipelines[at],
+            None => self.add(name, Some(DEFAULT_GRAPH_NAME), None),
+        };
+        pipeline.settings = settings.clone();
+        self.save();
+    }
+
+    /// Keeps the user's own graph document as `name`, which keeps its number when there is one by that name.
+    pub(crate) fn keep_graph(&mut self, name: &str, graph: Value) {
+        match self.pipelines.iter_mut().find(|p| p.name == name) {
+            Some(p) => {
+                p.preset = None;
+                p.graph = Some(graph);
+            }
+            None => {
+                self.add(name, None, Some(graph));
+            }
+        }
+        self.save();
+    }
+
+    /// Gives `from` the name `to`; its number stays. A renamed preset leaves the preset itself in place, as new.
+    pub(crate) fn rename(&mut self, from: &str, to: &str) {
+        if let Some(p) = self.pipelines.iter_mut().find(|p| p.name == from) {
+            p.name = to.to_owned();
+        }
+        if PRESETS.contains(&from) {
+            self.add(from, Some(from), None);
+        }
+        self.save();
+    }
+
+    /// Removes `name`; a preset stays, as new.
+    pub(crate) fn delete(&mut self, name: &str) {
+        if PRESETS.contains(&name) {
+            if let Some(p) = self.pipelines.iter_mut().find(|p| p.name == name) {
+                p.preset = Some(name.to_owned());
+                p.graph = None;
+                p.settings = Settings::default();
+            }
+        } else {
+            self.pipelines.retain(|p| p.name != name);
+        }
+        self.save();
+    }
+
+    /// The pipelines to run: as the board was left, the default on one that never ran any.
+    pub(crate) fn to_run(&self) -> Vec<String> {
+        self.running
+            .clone()
+            .unwrap_or_else(|| vec![DEFAULT_GRAPH_NAME.to_owned()])
+    }
+
+    /// Keeps which pipelines run.
+    pub(crate) fn keep_running(&mut self, names: Vec<String>) {
+        if self.to_run() != names {
+            self.running = Some(names);
+            self.save();
+        }
+    }
+
+    /// The list as `board.pipeline.list` and the `pipelines` topic carry it; `running` says which run now.
+    pub(crate) fn listed(&self, running: &[&str]) -> Vec<Value> {
+        self.pipelines
+            .iter()
+            .map(|p| {
+                json!({
+                    "id": p.id,
+                    "name": p.name,
+                    "preset": p.preset,
+                    "running": running.contains(&&*p.name),
+                })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("helios-pipelines-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("pipelines.json")
+    }
+
+    fn id(store: &Store, name: &str) -> u32 {
+        store.get(name).unwrap().id
+    }
+
+    #[test]
+    fn a_number_stays_with_its_pipeline_and_is_never_given_again() {
+        let path = scratch("ids");
+        let mut store = Store::open(&path);
+        assert_eq!(id(&store, PRESETS[0]), 1, "the presets come first");
+        assert_eq!(store.to_run(), [DEFAULT_GRAPH_NAME]);
+        store.keep_graph("mine", json!({ "graph": 1 }));
+        let mine = id(&store, "mine");
+        store.keep_graph("mine", json!({ "graph": 2 }));
+        store.rename("mine", "ours");
+        store.keep_running(vec!["ours".into()]);
+        assert_eq!(id(&store, "ours"), mine);
+
+        let mut again = Store::open(&path);
+        assert_eq!(again, store, "a restart keeps it all");
+        assert_eq!(again.to_run(), ["ours"]);
+        again.delete("ours");
+        again.keep_graph("next", json!({}));
+        assert!(
+            id(&again, "next") > mine,
+            "a deleted one's number is not reused"
+        );
+        let third = Store::open(&path);
+        assert_eq!(id(&third, "next"), id(&again, "next"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_preset_is_always_listed() {
+        let path = scratch("presets");
+        let mut store = Store::open(&path);
+        let first = id(&store, DEFAULT_GRAPH_NAME);
+        let settings = store.settings(
+            DEFAULT_GRAPH_NAME,
+            &json!({ "tag_size_m": 0.2, "family": " " }),
+        );
+        assert_eq!(settings.tag_size_m, 0.2);
+        assert_eq!(settings.family, "apriltag_36h11", "an empty one stays");
+        store.keep_settings(DEFAULT_GRAPH_NAME, &settings);
+        store.rename(DEFAULT_GRAPH_NAME, "amp side");
+        assert_eq!(id(&store, "amp side"), first);
+        assert_eq!(store.get("amp side").unwrap().settings.tag_size_m, 0.2);
+        assert_ne!(id(&store, DEFAULT_GRAPH_NAME), first);
+        assert_eq!(
+            store.get(DEFAULT_GRAPH_NAME).unwrap().settings,
+            Settings::default()
+        );
+        // One deployed over by a user's graph is the preset again once that is deleted.
+        store.keep_graph(DEFAULT_GRAPH_NAME, json!({}));
+        assert!(store.get(DEFAULT_GRAPH_NAME).unwrap().preset.is_none());
+        store.delete(DEFAULT_GRAPH_NAME);
+        assert!(store.get(DEFAULT_GRAPH_NAME).unwrap().graph.is_none());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_file_that_is_no_list_is_set_aside() {
+        let path = scratch("bad");
+        std::fs::write(&path, b"{ half").unwrap();
+        let store = Store::open(&path);
+        assert_eq!(store.names().count(), PRESETS.len());
+        assert!(path.with_extension("json.bad").exists());
+        assert!(path.exists(), "and a good one is in its place");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+}

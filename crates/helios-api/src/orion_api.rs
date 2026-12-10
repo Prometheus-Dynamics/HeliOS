@@ -49,7 +49,7 @@ pub const NAME_MAX: usize = 48;
 /// The record's kind: the device gateway's word for an MCU board.
 const KIND: &str = "device";
 /// The topics: their names after the resource's, their largest sample, and the samples each keeps.
-const TOPICS: [(&str, u32, u32); 9] = [
+const TOPICS: [(&str, u32, u32); 10] = [
     ("board_fast", 64 * 1024, 2),
     ("board", 512 * 1024, 2),
     ("settings", 64 * 1024, 2),
@@ -59,6 +59,7 @@ const TOPICS: [(&str, u32, u32); 9] = [
     ("outputs", 64 * 1024, 16),
     ("addons", 256 * 1024, 2),
     ("led", 16 * 1024, 2),
+    ("pipelines", 64 * 1024, 2),
 ];
 const FIELDS: [Field<'static>; 1] = [Field {
     name: "json",
@@ -121,7 +122,7 @@ fn topic_for(topic: &str, board_id: &str) -> Option<usize> {
             kind
         }
         Some(_) => return None,
-        None if matches!(topic, "settings" | "jobs" | "addons" | "led") => topic,
+        None if matches!(topic, "settings" | "jobs" | "addons" | "led" | "pipelines") => topic,
         None => return None,
     };
     TOPICS.iter().position(|(t, _, _)| *t == name)

@@ -32,7 +32,8 @@ image = "Image.gz"
 # `serial-getty@.service.d/30-security-console.conf`, proven by `scripts/check-console-gate.py`) plus the
 # hash-table sizes dev measured on Raze #1 (docs/prs/B20.md, "Command line"). Gaia adds the generator's words,
 # the components', the recipe's and the per-slot os.slot / os.roothash / os.data and panic=5.
-cmdline = "console=serial0,115200 dhash_entries=16384 ihash_entries=8192 thash_entries=4096 uhash_entries=1024"
+# cgroup_enable=memory: the firmware says cgroup_disable=memory, with which an add-on's memory_max does nothing.
+cmdline = "console=serial0,115200 dhash_entries=16384 ihash_entries=8192 thash_entries=4096 uhash_entries=1024 cgroup_enable=memory"
 # Lists replace the family's, so the family fragment is named here too (the flasher's built-in options).
 # The in-tree device tree this board boots (PR B16). The kernel build makes it, from the same tree as the
 # Image (raspberrypi/linux b005af66), built with symbols (-@), so the generated overlay applies to it. The

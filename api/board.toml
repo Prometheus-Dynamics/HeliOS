@@ -258,15 +258,15 @@ ok = "calibration_saved"
 [[call]]
 name = "camera.mount.get"
 module = "calibration"
-summary = "Where `camera` (a stream or a camera; empty: the first) sits on the robot, as camera.mount.set keeps it; `transform` null before one is set"
+summary = "Where `camera` (a stream or a camera; empty: the first) sits on the robot, as camera.mount.set keeps it; `transform` null before one is set; `for_now` the one set with `keep` false, which is over it"
 args = [{ name = "camera", type = "string", default = "" }]
 ok = "camera_mount"
 
 [[call]]
 name = "camera.mount.set"
 module = "calibration"
-summary = "Keeps where `camera` sits on the robot, on /data beside its calibrations: `transform` is rig_from_camera (eidos:camera_extrinsics), the camera's optical frame (x right, y down, z forward) in the robot's frame, as {translation: {x, y, z} in metres, rotation: {w, x, y, z} a quaternion, made unit length}. The tag graph takes it as its extrinsics, running again when it reads that stream"
-args = [{ name = "camera", type = "string", default = "" }, { name = "transform", type = "json" }]
+summary = "Keeps where `camera` sits on the robot, on /data beside its calibrations: `transform` is rig_from_camera (eidos:camera_extrinsics), the camera's optical frame (x right, y down, z forward) in the robot's frame, as {translation: {x, y, z} in metres, rotation: {w, x, y, z} a quaternion, made unit length}. The tag graph that reads that stream takes it as its extrinsics at once. With `keep` false it holds until the board's software restarts and nothing is written; without a `transform` the kept one is back"
+args = [{ name = "camera", type = "string", default = "" }, { name = "transform", type = "json", default = "{}" }, { name = "keep", type = "bool", default = "true" }]
 ok = "camera_mount"
 
 [[call]]
@@ -525,7 +525,7 @@ ok = "pipeline_catalog"
 [[call]]
 name = "board.pipeline.activate"
 module = "vision"
-summary = "Runs a pipeline on the camera; set `additive = true` to run alongside other active pipelines"
+summary = "Runs a pipeline on the camera, with the settings it last ran with unless they are named; set `additive = true` to run alongside other active pipelines"
 args = [
   { name = "name", type = "string", default = "apriltag-live" },
   { name = "graph", type = "string", default = "" },
@@ -597,6 +597,13 @@ args = [
 ok = "pipeline_patched"
 
 [[call]]
+name = "board.pipeline.tags"
+module = "vision"
+summary = "Holds a pipeline's field solve to these `tags` (empty: all of the field's) until the board's software restarts; the pipeline (empty: the active one) runs on. Every tag is still detected"
+args = [{ name = "name", type = "string", default = "" }, { name = "tags", type = "[u32]" }]
+ok = "pipeline_tags"
+
+[[call]]
 name = "board.pipeline.rename"
 module = "vision"
 summary = "Renames a stored pipeline"
@@ -606,7 +613,7 @@ ok = "pipeline_renamed"
 [[call]]
 name = "board.pipeline.delete"
 module = "vision"
-summary = "Deletes a stored pipeline"
+summary = "Stops a pipeline and deletes it; a preset stays, with its first settings"
 args = [{ name = "name", type = "string" }]
 ok = "pipeline_deleted"
 
@@ -752,7 +759,7 @@ ok = "json"
 [[call]]
 name = "addon.upload"
 module = "addons"
-summary = "One chunk (at most 48 KiB decoded) of a package, at `offset` of `total` bytes, into staging under its sha256: {next, total, done}; an offset that is not `next` answers `next` without writing"
+summary = "One chunk (at most 40,000 bytes decoded) of a package, at `offset` of `total` bytes, into staging under its sha256: {next, total, done}; an offset that is not `next` answers `next` without writing"
 args = [{ name = "sha256", type = "string" }, { name = "offset", type = "u64", default = "0" }, { name = "total", type = "u64" }, { name = "data_base64", type = "string" }]
 ok = "json"
 
@@ -859,6 +866,13 @@ ok = "json"
 name = "led"
 module = "hardware"
 data = "led_status"
+
+# The board's pipelines, on each change: one added, renamed or deleted, started or stopped (Orion:
+# `<resource>.pipelines`, the last 2 kept).
+[[topic]]
+name = "pipelines"
+module = "vision"
+data = "pipelines"
 
 # The add-ons as addon.list gives them, on each change (Orion: `<resource>.addons`, the last 2 kept).
 [[topic]]
@@ -1011,7 +1025,7 @@ fields = [{ name = "camera", type = "string" }, { name = "width", type = "u32" }
 # A camera's mount: `transform` as camera.mount.set keeps it (null before one is set); `path` and `tag_graph` (what
 # became of the running tag graph) answer a set.
 [shape.camera_mount]
-fields = [{ name = "camera", type = "string" }, { name = "transform", type = "?json" }, { name = "path", type = "?string" }, { name = "tag_graph", type = "?string" }]
+fields = [{ name = "camera", type = "string" }, { name = "transform", type = "?json" }, { name = "for_now", type = "?json" }, { name = "path", type = "?string" }, { name = "tag_graph", type = "?string" }]
 
 [shape.calibration_stopped]
 fields = [{ name = "stopped", type = "string" }, { name = "camera", type = "string" }, { name = "socket", type = "string" }]
@@ -1128,12 +1142,26 @@ fields = [
   { name = "accelerator", type = "?string" },
 ]
 
-# What daedalusd holds: `graphs` its stored graphs, `runs` its runs ({run, session, graph, state}), `plugins` its
+# One of the board's pipelines. `id` stays its own through a rename and a restart, and is never another's; `preset`
+# is what HeliOS builds it from, null when it is a graph of the user's own.
+[shape.pipeline]
+fields = [
+  { name = "id", type = "u32" },
+  { name = "name", type = "string" },
+  { name = "preset", type = "?string" },
+  { name = "running", type = "bool" },
+]
+
+[shape.pipelines]
+fields = [{ name = "pipelines", type = "[pipeline]" }]
+
+# `pipelines` the board's pipelines, which it keeps. What daedalusd holds: `graphs` its stored graphs, `runs` its runs ({run, session, graph, state}), `plugins` its
 # loaded plugins; with daedalusd down, `available` is false, `reason` says why and the lists are empty.
 [shape.pipeline_list]
 fields = [
   { name = "available", type = "bool" },
   { name = "reason", type = "?string" },
+  { name = "pipelines", type = "[pipeline]" },
   { name = "plugins", type = "?[json]" },
   { name = "graphs", type = "?[json]" },
   { name = "runs", type = "?[json]" },
@@ -1186,6 +1214,9 @@ fields = [
   { name = "accelerator", type = "?string" },
 ]
 
+[shape.pipeline_tags]
+fields = [{ name = "ok", type = "bool" }, { name = "name", type = "string" }, { name = "tags", type = "[u32]" }]
+
 [shape.pipeline_renamed]
 fields = [{ name = "ok", type = "bool" }, { name = "from", type = "string" }, { name = "to", type = "string" }]
 
@@ -1211,6 +1242,8 @@ fields = [
 # publisher's counter, not the camera's: never pair by it.) Both null from an Eidos that does not stamp them.
 # `rate_hz` is the rate results come at (on the frames' times), beside the
 # camera's own in its preview. `camera` is the Styx stream it reads; `at_ms` when helios-api took it (wall clock).
+# `timestamp_ns` is when the frame was taken and `ready_ns` when its result was here, both on the board's
+# CLOCK_MONOTONIC: their difference is the pipeline's latency.
 [shape.pipeline_detections]
 fields = [
   { name = "active", type = "bool" },
@@ -1222,6 +1255,7 @@ fields = [
   { name = "tracked", type = "?bool" },
   { name = "sequence", type = "?u64" },
   { name = "timestamp_ns", type = "?u64" },
+  { name = "ready_ns", type = "?u64" },
   { name = "frame_width", type = "?u64" },
   { name = "frame_height", type = "?u64" },
   { name = "rate_hz", type = "?f64" },

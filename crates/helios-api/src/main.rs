@@ -14,6 +14,7 @@ mod models;
 mod orion_api;
 mod orion_bridge;
 mod pipeline_bridge;
+mod pipeline_store;
 mod settings_store;
 
 use std::env;
@@ -942,7 +943,7 @@ fn escape_json_str(input: &str) -> String {
 
 #[cfg(unix)]
 mod sys {
-    use core::ffi::{c_int, c_short, c_ulong};
+    use core::ffi::{c_int, c_long, c_short, c_ulong};
     use std::io;
     use std::net::TcpListener;
     use std::os::fd::AsRawFd;
@@ -967,6 +968,25 @@ mod sys {
     unsafe extern "C" {
         fn signal(sig: c_int, handler: SigHandler) -> usize;
         fn poll(fds: *mut PollFd, nfds: c_ulong, timeout: c_int) -> c_int;
+        fn clock_gettime(clock: c_int, now: *mut TimeSpec) -> c_int;
+    }
+
+    const CLOCK_MONOTONIC: c_int = 1;
+
+    #[repr(C)]
+    struct TimeSpec {
+        seconds: c_long,
+        nanos: c_long,
+    }
+
+    pub fn monotonic_ns() -> u64 {
+        let mut now = TimeSpec {
+            seconds: 0,
+            nanos: 0,
+        };
+        // SAFETY: `now` is a valid pointer to a `timespec` for the duration of the call.
+        unsafe { clock_gettime(CLOCK_MONOTONIC, &raw mut now) };
+        now.seconds as u64 * 1_000_000_000 + now.nanos as u64
     }
 
     extern "C" fn handle_signal(_sig: c_int) {
@@ -1014,6 +1034,14 @@ mod sys {
 
     pub fn install_signal_handlers() {}
 
+    pub fn monotonic_ns() -> u64 {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_nanos() as u64
+    }
+
     pub fn wait_readable(_listener: &TcpListener, timeout: Duration) -> io::Result<bool> {
         thread::sleep(timeout.min(Duration::from_millis(25)));
         Ok(true)
@@ -1021,6 +1049,11 @@ mod sys {
 }
 
 use sys::{install_signal_handlers, wait_readable};
+
+/// The board's `CLOCK_MONOTONIC` now, in nanoseconds: the clock a frame's capture time is on.
+pub(crate) fn monotonic_ns() -> u64 {
+    sys::monotonic_ns()
+}
 
 #[cfg(test)]
 mod tests {

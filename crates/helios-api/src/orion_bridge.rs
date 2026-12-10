@@ -654,6 +654,7 @@ impl Bridge {
         let pipelines = PipelineBridge::start(
             places.daedalus_sock.clone(),
             places.calibrations.clone(),
+            &settings_path.with_file_name("pipelines.json"),
             Arc::clone(&shutdown),
         );
         let leds = crate::led::Leds::new(&settings_path);
@@ -714,6 +715,16 @@ impl Bridge {
                         topic: format!("outputs:{id}"),
                         data: output.clone(),
                     });
+                }
+            }));
+        }
+
+        // The board's pipelines, on each change (`pipelines`; Orion's `<resource>.pipelines`).
+        {
+            let weak = Arc::downgrade(&bridge);
+            bridge.pipelines.set_list_sink(Box::new(move |list| {
+                if let Some(bridge) = weak.upgrade() {
+                    bridge.publish("pipelines", list);
                 }
             }));
         }
@@ -1400,12 +1411,29 @@ impl Bridge {
                     _ => self.calibration.mount_set(&args)?,
                 };
                 let mut answer = saved.answer;
-                answer["tag_graph"] = json!(self.pipelines.reload_for_stream(&saved.stream));
+                // A mount kept drops the one for now, which is over it.
+                let for_now = answer.get("for_now").cloned().filter(|t| !t.is_null());
+                answer["tag_graph"] = match name {
+                    "camera.mount.set" if args["keep"] == false => {
+                        json!(self.pipelines.set_mount(&saved.stream, for_now))
+                    }
+                    "camera.mount.set" => {
+                        match self.pipelines.set_mount(&saved.stream, None) {
+                            "as it was" => json!(self.pipelines.reload_for_stream(&saved.stream)),
+                            took => json!(took),
+                        }
+                    }
+                    _ => json!(self.pipelines.reload_for_stream(&saved.stream)),
+                };
                 Ok(answer)
             }
-            name if name.starts_with("calibration.") || name == "camera.mount.get" => {
-                self.calibration.handle_call(name, &args)
+            "camera.mount.get" => {
+                let mut answer = self.calibration.handle_call(name, &args)?;
+                let stream = answer["camera"].as_str().unwrap_or_default();
+                answer["for_now"] = json!(self.pipelines.mount(stream));
+                Ok(answer)
             }
+            name if name.starts_with("calibration.") => self.calibration.handle_call(name, &args),
             "board.camera.frame" => {
                 let topic = args
                     .get("topic")

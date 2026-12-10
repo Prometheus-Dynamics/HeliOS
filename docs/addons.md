@@ -105,7 +105,7 @@ updates.
 
 ### 3.1 The interfaces a board offers
 
-Each has a version `major.minor`. The board lists them in `/usr/share/helios/interfaces.toml`, and `addon.list` and
+Each has a version `major.minor`. The board lists them in `/usr/share/helios/addons.toml`, and `addon.list` and
 `/v1/info` give the same list.
 
 | Interface | What it covers |
@@ -135,7 +135,7 @@ Each has a version `major.minor`. The board lists them in `/usr/share/helios/int
 ```toml
 [requires]
 board-api = "^1.0"           # ranges: "=x.y", ">=x.y", ">=x.y, <z", "^x.y" (same major, at least x.y)
-styx-ipc = "^2.0"            # only if it reads camera sockets
+styx-ipc = "^5.0"            # only if it reads camera sockets
 base-libs = "^1.0"           # only if it links the root's libraries
 
 [requires.addons]
@@ -544,7 +544,7 @@ those marked change are changes under its policy.
 | `addon.list` | — | `addon_list` | every installed add-on, each with `icon` and `icon_dark` (`{type, sha256}` or null) |
 | `addon.icon` | `name`, `variant` (`light` or `dark`, default light) | `addon_icon` | `{type, sha256, data_base64}`: the installed version's icon |
 | `addon.keys` | — | `addon_keys` `{keys: [{id, public_key, owner}]}` | the keys this board trusts for add-ons |
-| `addon.upload` (change) | `sha256`, `offset: u64`, `total: u64`, `data_base64` | `{next, total, done}` | one chunk (at most 48 KiB decoded) of a package into staging; works over every link |
+| `addon.upload` (change) | `sha256`, `offset: u64`, `total: u64`, `data_base64` | `{next, total, done}` | one chunk (at most 40,000 bytes decoded) of a package into staging; works over every link |
 | `addon.install` (change) | `sha256` | `addon_installed` `{name, version, previous?, state, warnings}` | checks the staged package (section 14); unpacks it; keeps state, settings and assignments; switches `current`; starts it if enabled (a new add-on is enabled) |
 | `addon.enable` / `addon.disable` (change) | `name` | `addon_state` | starts or stops it, kept across boots |
 | `addon.remove` (change) | `name`, `keep_state: bool = true` | `addon_removed` | stops it; withdraws its fragment, names, content and drop-ins; returns its account and claims; deletes its directory (but `state/` when kept) |
@@ -760,7 +760,7 @@ icon = "icon.png"            # our own drawing, not the project's logo
 [requires]
 board-api = "^1.0"
 addon-format = "^1.0"
-styx-ipc = "^2.0"
+styx-ipc = "^5.0"
 base-libs = "^1.0"
 
 [account]

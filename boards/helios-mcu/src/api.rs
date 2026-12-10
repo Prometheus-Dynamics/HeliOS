@@ -534,7 +534,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.pipeline.activate",
         module: Module::Vision,
-        summary: "Runs a pipeline on the camera; set `additive = true` to run alongside other active pipelines",
+        summary: "Runs a pipeline on the camera, with the settings it last ran with unless they are named; set `additive = true` to run alongside other active pipelines",
         args: &[
             Arg {
                 name: "name",
@@ -774,6 +774,24 @@ pub const CALLS: &[Call] = &[
         ok: "pipeline_patched",
     },
     Call {
+        name: "board.pipeline.tags",
+        module: Module::Vision,
+        summary: "Holds a pipeline's field solve to these `tags` (empty: all of the field's) until the board's software restarts; the pipeline (empty: the active one) runs on. Every tag is still detected",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "tags",
+                ty: "[u32]",
+                default: None,
+            },
+        ],
+        ok: "pipeline_tags",
+    },
+    Call {
         name: "board.pipeline.rename",
         module: Module::Vision,
         summary: "Renames a stored pipeline",
@@ -794,7 +812,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.pipeline.delete",
         module: Module::Vision,
-        summary: "Deletes a stored pipeline",
+        summary: "Stops a pipeline and deletes it; a preset stays, with its first settings",
         args: &[Arg {
             name: "name",
             ty: "string",
@@ -941,6 +959,11 @@ pub const TOPICS: &[Topic] = &[
         name: "imu:*",
         module: Module::Imu,
         data: "imu_batch",
+    },
+    Topic {
+        name: "pipelines",
+        module: Module::Vision,
+        data: "pipelines",
     },
 ];
 
@@ -1343,6 +1366,10 @@ pub const SHAPES: &[Shape] = &[
             },
             Field {
                 name: "transform",
+                ty: "?json",
+            },
+            Field {
+                name: "for_now",
                 ty: "?json",
             },
             Field {
@@ -2093,6 +2120,27 @@ pub const SHAPES: &[Shape] = &[
         ],
     },
     Shape {
+        name: "pipeline",
+        fields: &[
+            Field {
+                name: "id",
+                ty: "u32",
+            },
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "preset",
+                ty: "?string",
+            },
+            Field {
+                name: "running",
+                ty: "bool",
+            },
+        ],
+    },
+    Shape {
         name: "pipeline_active",
         fields: &[
             Field {
@@ -2288,6 +2336,10 @@ pub const SHAPES: &[Shape] = &[
                 ty: "?u64",
             },
             Field {
+                name: "ready_ns",
+                ty: "?u64",
+            },
+            Field {
                 name: "frame_width",
                 ty: "?u64",
             },
@@ -2380,6 +2432,10 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "reason",
                 ty: "?string",
+            },
+            Field {
+                name: "pipelines",
+                ty: "[pipeline]",
             },
             Field {
                 name: "plugins",
@@ -2493,6 +2549,30 @@ pub const SHAPES: &[Shape] = &[
                 ty: "?u64",
             },
         ],
+    },
+    Shape {
+        name: "pipeline_tags",
+        fields: &[
+            Field {
+                name: "ok",
+                ty: "bool",
+            },
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "tags",
+                ty: "[u32]",
+            },
+        ],
+    },
+    Shape {
+        name: "pipelines",
+        fields: &[Field {
+            name: "pipelines",
+            ty: "[pipeline]",
+        }],
     },
     Shape {
         name: "reading",

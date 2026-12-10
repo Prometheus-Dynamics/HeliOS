@@ -254,7 +254,7 @@ commit = "d5180309b1b66ef3b8eaccca70ad69be8e0729a1"
 
 [source."raze-base.os.downloads"]
 kind = "downloads"
-inputs = "sha256:4f734331b6005758b09e49a41b52e0c6ede62f1c2906073c0e32458bf764140f"
+inputs = "sha256:e2d62c839d69c5daa96fa92d7e41957b8e0ff52e78fed8d2f186fb097f9046c7"
 files = [
   { path = "acl/acl-2.4.0.tar.xz", digest = "sha256:e661131456d2708a01c614a0f400e11d7d1bfaeb6f3e74b75bb980b72f0161a3", hashed = "hash-file", urls = ["https://download.savannah.nongnu.org/releases/acl/acl-2.4.0.tar.xz", "https://sources.buildroot.net/acl/acl-2.4.0.tar.xz", "https://sources.buildroot.net/acl-2.4.0.tar.xz"] },
   { path = "attr/attr-2.6.0.tar.xz", digest = "sha256:6c8a2148a7b85043b68492bce43316b0e2e214fc4e628c7ede078e76e216330b", hashed = "hash-file", urls = ["http://download.savannah.gnu.org/releases/attr/attr-2.6.0.tar.xz", "https://sources.buildroot.net/attr/attr-2.6.0.tar.xz", "https://sources.buildroot.net/attr-2.6.0.tar.xz"] },

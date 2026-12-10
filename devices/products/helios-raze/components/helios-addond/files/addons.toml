@@ -7,6 +7,7 @@ board-api = "1.0"
 addon-format = "1.0"
 addon-page = "1.0"
 base-libs = "1.0"
+styx-ipc = "5.0"
 
 [accounts]
 pool = [

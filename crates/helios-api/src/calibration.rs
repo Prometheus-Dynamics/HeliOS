@@ -711,9 +711,25 @@ impl CalibrationBridge {
         Ok(json!({ "camera": stream, "transform": mount(&self.root, &stream) }))
     }
 
-    /// `camera.mount.set`: keeps where a camera sits on the robot (`rig_from_camera`).
+    /// `camera.mount.set`: keeps where a camera sits on the robot (`rig_from_camera`), or with `keep` false checks
+    /// where it is to sit for now (none: as kept).
     pub fn mount_set(&self, args: &Value) -> Result<Saved, String> {
         let stream = camera_stream(&self.root, &self.styx_dir, &text(args, "camera"))?;
+        if args["keep"] == false {
+            let transform = match &args["transform"] {
+                Value::Null => Value::Null,
+                Value::Object(none) if none.is_empty() => Value::Null,
+                transform => check_transform(transform)?,
+            };
+            return Ok(Saved {
+                answer: json!({
+                    "camera": stream,
+                    "transform": mount(&self.root, &stream),
+                    "for_now": transform,
+                }),
+                stream,
+            });
+        }
         let transform = check_transform(&args["transform"])?;
         let path = write_json(&camera_dir(&self.root, &stream)?, MOUNT_FILE, &transform)?;
         Ok(Saved {

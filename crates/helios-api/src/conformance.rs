@@ -694,9 +694,30 @@ fn calibrate(bridge: &Bridge, showing: &AtomicUsize, sock: &Path, camera_socket:
         set["tag_graph"], "reloaded with it",
         "the tag graph takes the mount as its extrinsics: {set}"
     );
+    // For now alone: the graph takes it, nothing is kept, and none gives the kept one back.
+    let turned = json!({ "translation": { "x": 0.0, "y": 0.1, "z": 0.4 },
+        "rotation": { "w": 1.0, "x": 0.0, "y": 0.0, "z": 0.0 } });
+    let now = |transform: Value| {
+        let args = json!({ "camera": camera, "transform": transform, "keep": false });
+        answer(bridge, "camera.mount.set", args)["tag_graph"].clone()
+    };
+    assert_eq!(now(turned.clone()), "reloaded with it");
+    assert_eq!(now(turned.clone()), "as it was");
+    let read = answer(bridge, "camera.mount.get", json!({ "camera": camera }));
+    assert_eq!(read["transform"], set["transform"], "{read}");
+    assert_eq!(read["for_now"], turned, "{read}");
+    assert_eq!(now(json!({})), "reloaded with it");
+    // The run takes a tag filter, and the next results are the same run's.
+    let run = answer(bridge, "board.pipeline.list", json!({}))["active"]["run_id"].clone();
+    let held = answer(bridge, "board.pipeline.tags", json!({ "tags": [7, 3, 7] }));
+    assert_eq!(held["tags"], json!([3, 7]), "{held}");
+    answer(bridge, "board.pipeline.tags", json!({ "tags": [] }));
+    let after = answer(bridge, "board.pipeline.list", json!({}));
+    assert_eq!(after["active"]["run_id"], run, "{after}");
     answer(bridge, "board.pipeline.stop", json!({}));
     let read = answer(bridge, "camera.mount.get", json!({ "camera": camera }));
     assert_eq!(read["transform"], set["transform"], "{read}");
+    assert!(read["for_now"].is_null(), "{read}");
     answer(bridge, "calibration.reset", json!({ "session": session }));
     answer(bridge, "calibration.frames", json!({ "session": session }));
     answer(bridge, "calibration.stop", json!({ "session": session }));
@@ -1061,7 +1082,11 @@ fn tag_results_go_out_one_by_one(bridge: &Bridge, camera_socket: &Path) {
 fn answers_with_daedalusd_down_are_what_board_toml_says() {
     let dir = scratch("down");
     let gone = dir.join("no-daedalusd.sock");
-    let pipelines = PipelineBridge::at(gone.clone(), dir.join("calibrations"));
+    let pipelines = PipelineBridge::at(
+        gone.clone(),
+        dir.join("calibrations"),
+        &dir.join("pipelines.json"),
+    );
     let calibration = CalibrationBridge::new(gone, dir.join("styx"), dir.join("calibrations"));
     for call in api::CALLS {
         let args = json!({});
@@ -1082,6 +1107,102 @@ fn answers_with_daedalusd_down_are_what_board_toml_says() {
         .handle_call("board.pipeline.catalog", &json!({}))
         .unwrap();
     conforms(&catalog, "pipeline_catalog").unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A pipeline runs on through a daedalusd that restarts, as after a crash, and through a helios-api that does: the
+/// board's own graphs included, which daedalusd keeps in memory alone.
+#[test]
+fn pipelines_run_again_after_a_restart() {
+    let dir = scratch("restart");
+    let kept = dir.join("pipelines.json");
+    let runs = |bridge: &PipelineBridge, what: &str| -> Value {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let list = bridge.handle_call("board.pipeline.list", &json!({}));
+            if let Ok(list) = &list
+                && list["active_runs"].as_array().is_some_and(|a| a.len() == 1)
+                && list["runs"].as_array().is_some_and(|r| r.len() == 1)
+            {
+                conforms(list, "pipeline_list").unwrap();
+                return list.clone();
+            }
+            assert!(Instant::now() < deadline, "{what}: {list:#?}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    };
+    let start = |sock: &Path| {
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let bridge = PipelineBridge::start(
+            sock.to_owned(),
+            dir.join("calibrations"),
+            &kept,
+            Arc::clone(&shutdown),
+        );
+        (bridge, shutdown)
+    };
+
+    let (host, listener, sock, _) = daedalus_host(&dir);
+    let (bridge, shutdown) = start(&sock);
+    let call = |name: &str, args: Value| bridge.handle_call(name, &args).unwrap();
+    call(
+        "board.pipeline.deploy",
+        json!({ "name": "doubling", "graph_json": doubling_graph() }),
+    );
+    call(
+        "board.pipeline.rename",
+        json!({ "from": "doubling", "to": "doubled" }),
+    );
+    // Run by its name alone, it is the user's graph still, not one HeliOS builds in its place.
+    call("board.pipeline.activate", json!({ "name": "doubled" }));
+    let before = runs(&bridge, "deployed");
+    let mine = |list: &Value| {
+        list["pipelines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "doubled")
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(mine(&before)["running"], true);
+    assert!(mine(&before)["preset"].is_null());
+    assert_eq!(before["active"]["graph"], "doubled");
+
+    host.shutdown();
+    drop(listener);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let list = bridge.handle_call("board.pipeline.list", &json!({}));
+        if list.as_ref().is_ok_and(|l| l["available"] == false) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{list:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let (_host, _listener, sock, _) = daedalus_host(&dir);
+    let after = runs(&bridge, "after daedalusd restarted");
+    assert_eq!(after["active"]["graph"], "doubled");
+    assert_eq!(mine(&after), mine(&before));
+
+    // A helios-api that starts again takes over from the one before it, whose run does not stay beside its own.
+    shutdown.store(true, Ordering::Relaxed);
+    drop(bridge);
+    let (bridge, shutdown) = start(&sock);
+    let again = runs(&bridge, "after helios-api restarted");
+    assert_eq!(again["active"]["graph"], "doubled");
+    assert_eq!(mine(&again), mine(&before));
+
+    // And what was stopped stays stopped.
+    bridge
+        .handle_call("board.pipeline.stop", &json!({}))
+        .unwrap();
+    shutdown.store(true, Ordering::Relaxed);
+    let bridge = PipelineBridge::at(sock, dir.join("calibrations"), &kept);
+    let list = bridge
+        .handle_call("board.pipeline.list", &json!({}))
+        .unwrap();
+    assert_eq!(list["active_runs"], json!([]), "{list}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

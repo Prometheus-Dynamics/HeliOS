@@ -15,15 +15,15 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use daedalus_client::protocol::{
-    EventBody, EventKinds, InspectTarget, Inspection, RunId, Severity, StartConfig, StopMode,
-    TelemetryLevel, TypedValue, WatchTarget,
+    EventBody, EventKinds, InspectTarget, Inspection, RunId, RunState, Severity, StartConfig,
+    StopMode, TelemetryLevel, TypedValue, WatchTarget,
 };
 use daedalus_client::{Client, Endpoint, Options, WatchPoll, json as djson};
 use daedalus_graph::{
@@ -31,8 +31,10 @@ use daedalus_graph::{
 };
 use serde_json::{Value, json};
 
+use crate::pipeline_store::{Settings, Store};
+
 pub(crate) const STYX_CAMERA_DIR: &str = "/run/styx/cameras";
-const DEFAULT_GRAPH_NAME: &str = "apriltag-live";
+pub(crate) const DEFAULT_GRAPH_NAME: &str = "apriltag-live";
 const MAPPING_3D_GRAPH_NAME: &str = "mapping-3d-live";
 const MONO_DEPTH_GRAPH_NAME: &str = "mono-depth-live";
 /// How long a running pipeline may give no result before the journal says so.
@@ -41,9 +43,28 @@ const STEREO_DEPTH_GRAPH_NAME: &str = "stereo-depth-live";
 const STEREO_MAPPING_3D_GRAPH_NAME: &str = "stereo-mapping-3d-live";
 const ML_DETECT_GRAPH_NAME: &str = "ml-detect-live";
 const ML_CLASSIFY_GRAPH_NAME: &str = "ml-classify-live";
+/// The pipelines HeliOS builds, which every board lists.
+pub(crate) const PRESETS: [&str; 7] = [
+    DEFAULT_GRAPH_NAME,
+    MAPPING_3D_GRAPH_NAME,
+    MONO_DEPTH_GRAPH_NAME,
+    STEREO_DEPTH_GRAPH_NAME,
+    STEREO_MAPPING_3D_GRAPH_NAME,
+    ML_DETECT_GRAPH_NAME,
+    ML_CLASSIFY_GRAPH_NAME,
+];
+/// A run that ends sooner than this after it started waits [`RESTART_AFTER`] before it is started again.
+const SETTLED_AFTER: Duration = Duration::from_secs(10);
+const RESTART_AFTER: Duration = Duration::from_secs(5);
+/// How often a pipeline whose camera is not there yet looks again, and after how many looks the journal says so.
+const CAMERA_LOOK: Duration = Duration::from_secs(1);
+const CAMERA_LOOKS: u32 = 20;
 /// How long the result watcher waits for the next result before it looks again at which run is
 /// active (a deploy or a stop changes it).
 const WATCH_WAIT: Duration = Duration::from_millis(500);
+
+/// Where each new list of the board's pipelines goes (the bridge publishes it on `pipelines`).
+pub type ListSink = Box<dyn Fn(Value) + Send + Sync>;
 
 /// Where each new result goes (the bridge publishes it on `detections:<id>`).
 pub type ResultSink = Box<dyn Fn(&Value) + Send + Sync>;
@@ -78,7 +99,11 @@ impl RateMeter {
 #[derive(Clone, Debug)]
 struct ActivePipeline {
     graph: String,
+    /// The graph's name when the run started: what daedalusd calls the run's graph, whatever a rename called it
+    /// since.
+    made_as: String,
     run_id: RunId,
+    since: Instant,
     family: String,
     tracked: bool,
     pyramid_level: u8,
@@ -91,39 +116,63 @@ struct ActivePipeline {
     accelerator: String,
 }
 
-#[derive(Clone, Debug)]
-struct MlParams {
-    model_path: Option<String>,
-    labels_path: Option<String>,
-    confidence: f64,
-    top_k: u32,
-    accelerator: String,
+/// A pipeline that is to run and does not yet: one the board ran before a restart, one whose run daedalusd lost, or
+/// one whose camera is not there.
+struct Wanted {
+    name: String,
+    /// The run it had when the connection dropped: daedalusd may still have it.
+    was: Option<ActivePipeline>,
+    due: Instant,
+    tries: u32,
 }
 
-impl Default for MlParams {
-    fn default() -> Self {
+impl Wanted {
+    fn now(name: String) -> Self {
         Self {
-            model_path: None,
-            labels_path: None,
-            confidence: 0.25,
-            top_k: 5,
-            accelerator: "auto".to_owned(),
+            name,
+            was: None,
+            due: Instant::now(),
+            tries: 0,
         }
     }
 }
 
-#[derive(Default)]
+/// A pipeline's graph, as it is put into daedalusd, and what it was made with.
+struct Made {
+    json: String,
+    family: String,
+    socket: String,
+    model_path: Option<String>,
+    labels_path: Option<String>,
+}
+
 struct Inner {
     client: Option<Client>,
     last_connect_attempt: Option<Instant>,
     /// All concurrently running pipelines managed by this bridge (newest/primary last).
     active_runs: Vec<ActivePipeline>,
-    auto_booted: bool,
+    wanted: Vec<Wanted>,
+    /// The connection's number, 0 before the first, and that of the connection the runs were last matched with
+    /// daedalusd's on.
+    connection: u64,
+    matched: u64,
+    store: Store,
+    /// The tags each pipeline's field solve is held to, by the pipeline's name.
+    tags: BTreeMap<String, Vec<u32>>,
+    /// Where cameras sit for now (`camera.mount.set` with `keep` false), by stream, over where they are kept.
+    mounts: BTreeMap<String, Value>,
+    /// The list the `pipelines` topic last carried.
+    listed: Value,
 }
 
 impl Inner {
     fn primary_active(&self) -> Option<&ActivePipeline> {
         self.active_runs.last()
+    }
+
+    /// The running pipelines' names.
+    fn running(&self) -> Vec<&str> {
+        self.active_runs.iter().map(|r| &*r.graph).collect()
     }
 }
 
@@ -142,6 +191,9 @@ pub struct PipelineBridge {
     sink: Mutex<Option<ResultSink>>,
     /// Where each custom Daedalus host output port event goes (`outputs:<id>` / `<resource>.outputs`).
     output_sink: Mutex<Option<ResultSink>>,
+    list_sink: Mutex<Option<ListSink>>,
+    /// Set when a run's outputs ended: whether daedalusd still has each run is looked at again.
+    check_runs: AtomicBool,
     /// When the poller started, for results' times when their frames carry none.
     started: Instant,
     /// Whether a pipeline runs, and when a result last held a target (ms since `started`, 0 for never): what the
@@ -155,9 +207,10 @@ impl PipelineBridge {
     pub fn start(
         sock_path: PathBuf,
         calibrations: PathBuf,
+        store: &Path,
         shutdown: Arc<AtomicBool>,
     ) -> Arc<Self> {
-        let bridge = Self::at(sock_path, calibrations);
+        let bridge = Self::at(sock_path, calibrations, store);
         let poller = Arc::clone(&bridge);
         let _ = thread::Builder::new()
             .name("helios-daedalus-poller".into())
@@ -165,17 +218,32 @@ impl PipelineBridge {
         bridge
     }
 
-    /// The bridge to daedalusd at `sock_path`, without the poller.
-    pub fn at(sock_path: PathBuf, calibrations: PathBuf) -> Arc<Self> {
+    /// The bridge to daedalusd at `sock_path`, without the poller; the board's pipelines are kept at `store`.
+    pub fn at(sock_path: PathBuf, calibrations: PathBuf, store: &Path) -> Arc<Self> {
+        let store = Store::open(store);
+        let wanted = store.to_run().into_iter().map(Wanted::now).collect();
         Arc::new(Self {
             sock_path,
             calibrations,
-            inner: Mutex::new(Inner::default()),
+            inner: Mutex::new(Inner {
+                client: None,
+                last_connect_attempt: None,
+                active_runs: Vec::new(),
+                wanted,
+                connection: 0,
+                matched: 0,
+                store,
+                tags: BTreeMap::new(),
+                mounts: BTreeMap::new(),
+                listed: Value::Null,
+            }),
             runs_gen: AtomicU64::new(1),
             latest: Mutex::new(None),
             latest_summary: Mutex::new(None),
             sink: Mutex::new(None),
             output_sink: Mutex::new(None),
+            list_sink: Mutex::new(None),
+            check_runs: AtomicBool::new(false),
             started: Instant::now(),
             running: AtomicBool::new(false),
             seen_ms: AtomicU64::new(0),
@@ -190,6 +258,31 @@ impl PipelineBridge {
     /// Sends each custom host output port event, as it arrives, to `sink`.
     pub fn set_output_sink(&self, sink: ResultSink) {
         *self.output_sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+    }
+
+    /// Sends the list of the board's pipelines to `sink`, now and whenever it changes.
+    pub fn set_list_sink(&self, sink: ListSink) {
+        *self.list_sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(sink);
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.listed = Value::Null;
+        self.tell_list(&mut inner);
+    }
+
+    /// Tells the list's sink of the pipelines, if it is not what it was told last.
+    fn tell_list(&self, inner: &mut Inner) {
+        let list = json!({ "pipelines": inner.store.listed(&inner.running()) });
+        if list == inner.listed {
+            return;
+        }
+        if let Some(sink) = self
+            .list_sink
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            sink(list.clone());
+            inner.listed = list;
+        }
     }
 
     fn run_poller(&self, shutdown: Arc<AtomicBool>) {
@@ -219,6 +312,7 @@ impl PipelineBridge {
         let mut active_runs: Vec<ActivePipeline> = Vec::new();
         let mut prev_run_ids: Vec<RunId> = Vec::new();
         let mut seen_gen = 0_u64;
+        let mut seen_connection = 0_u64;
         let mut last_sync = Instant::now() - Duration::from_secs(10);
         let mut force_sync = true;
         let mut last_give_at = Instant::now() - Duration::from_secs(1);
@@ -227,6 +321,8 @@ impl PipelineBridge {
         let mut depth_dirty = false;
         let mut map_dirty = false;
         let mut last_trigger: Option<ActivePipeline> = None;
+        // When the result that is to go out next came, on the frames' clock.
+        let mut ready_ns = 0_u64;
         let mut batch: Vec<WatchMsg> = Vec::with_capacity(64);
 
         while !shutdown.load(Ordering::Relaxed) {
@@ -236,23 +332,19 @@ impl PipelineBridge {
                 || active_runs.is_empty()
                 || last_sync.elapsed() >= Duration::from_millis(500);
             if need_sync {
-                if !self.sock_path.exists() {
-                    for (_, stop) in std::mem::take(&mut watch_stops) {
-                        stop.store(true, Ordering::Relaxed);
-                    }
-                    active_runs.clear();
-                    self.running.store(false, Ordering::Relaxed);
-                    force_sync = true;
-                    thread::sleep(Duration::from_secs(2));
-                    continue;
-                }
                 seen_gen = cur_gen;
                 force_sync = false;
                 last_sync = Instant::now();
                 active_runs = {
                     let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    if !guard.auto_booted && self.ensure_default_running(&mut guard).is_ok() {
-                        guard.auto_booted = true;
+                    self.settle(&mut guard);
+                    self.tell_list(&mut guard);
+                    // Another connection's runs are other runs, though daedalusd numbers them from 1 again.
+                    if guard.connection != seen_connection {
+                        seen_connection = guard.connection;
+                        for (_, stop) in std::mem::take(&mut watch_stops) {
+                            stop.store(true, Ordering::Relaxed);
+                        }
                     }
                     let runs = guard.active_runs.clone();
                     if let Some(client) = guard.client.as_ref() {
@@ -275,7 +367,6 @@ impl PipelineBridge {
                                 let shutdown_c = Arc::clone(&shutdown);
                                 let tx_c = tx.clone();
                                 let rid = run.run_id;
-                                let started_c = self.started;
                                 let _ = thread::Builder::new()
                                     .name(format!("helios-watch-{rid}"))
                                     .spawn(move || {
@@ -289,8 +380,7 @@ impl PipelineBridge {
                                                     if let EventBody::Output(output) = event.body
                                                         && let Ok(value) = output.value
                                                     {
-                                                        let received_ns =
-                                                            started_c.elapsed().as_nanos() as u64;
+                                                        let received_ns = crate::monotonic_ns();
                                                         let _ = tx_c.try_send(WatchMsg::Output {
                                                             run_id: rid,
                                                             port: output.port,
@@ -398,7 +488,7 @@ impl PipelineBridge {
                     // Immediately publish a clean merged state whenever a run stops/replaces so stale
                     // modalities (e.g. ML or Depth from a stopped pipeline) vanish right away.
                     if pruned && let Some(primary) = active_runs.last() {
-                        let taken_ns = self.started.elapsed().as_nanos() as u64;
+                        let taken_ns = crate::monotonic_ns();
                         let base = latest_apriltag
                             .as_ref()
                             .map(|(_, v)| v.clone())
@@ -447,6 +537,7 @@ impl PipelineBridge {
                         if let Some(stop) = watch_stops.remove(&rid) {
                             stop.store(true, Ordering::Relaxed);
                         }
+                        self.check_runs.store(true, Ordering::Relaxed);
                         force_sync = true;
                     }
                     WatchMsg::Output {
@@ -463,6 +554,7 @@ impl PipelineBridge {
                             crate::faults::clear(&name);
                         }
                         let cam_stream = crate::calibration::stream_of(&run.socket);
+                        ready_ns = received_ns;
                         let meter = rates.entry(run_id).or_default();
                         match port.as_str() {
                             "apriltag_json" => {
@@ -553,7 +645,6 @@ impl PipelineBridge {
                 && last_give_at.elapsed() >= min_gap
                 && let Some(trigger) = last_trigger.take()
             {
-                let taken_ns = self.started.elapsed().as_nanos() as u64;
                 let base = latest_apriltag
                     .as_ref()
                     .map(|(_, v)| v.clone())
@@ -590,7 +681,7 @@ impl PipelineBridge {
                     },
                     latest_ml.as_ref().map(|(_, v)| v),
                     &last_rate_hz,
-                    taken_ns,
+                    ready_ns,
                 );
                 self.give(res, include_depth || include_map);
                 last_give_at = Instant::now();
@@ -690,6 +781,7 @@ impl PipelineBridge {
             "board.pipeline.stop" => self.cmd_stop(&mut guard, args),
             "board.pipeline.deploy" => self.cmd_deploy(&mut guard, args),
             "board.pipeline.patch" => self.cmd_patch(&mut guard, args),
+            "board.pipeline.tags" => self.cmd_tags(&mut guard, args),
             "board.pipeline.rename" => self.cmd_rename(&mut guard, args),
             "board.pipeline.delete" => self.cmd_delete(&mut guard, args),
             "board.pipeline.heatmap" => self.cmd_heatmap(&mut guard, args),
@@ -705,14 +797,25 @@ impl PipelineBridge {
                 | "board.pipeline.rename"
                 | "board.pipeline.delete"
         ) {
+            let running: Vec<String> = guard
+                .wanted
+                .iter()
+                .map(|w| w.name.clone())
+                .chain(guard.active_runs.iter().map(|r| r.graph.clone()))
+                .collect();
+            guard.store.keep_running(running);
+            self.tell_list(&mut guard);
             self.runs_gen.fetch_add(1, Ordering::Release);
         }
         res
     }
 
     fn ensure_client<'a>(&self, inner: &'a mut Inner) -> Result<&'a Client, String> {
-        if inner.client.is_some() {
+        if inner.client.as_ref().is_some_and(Client::is_connected) {
             return inner.client.as_ref().ok_or_else(|| "disconnected".into());
+        }
+        if inner.client.take().is_some() {
+            crate::faults::fault("daedalusd", "the connection is lost");
         }
         if !self.sock_path.exists() {
             let why = format!(
@@ -728,104 +831,198 @@ impl PipelineBridge {
             return Err("daedalusd reconnect backoff".into());
         }
         inner.last_connect_attempt = Some(Instant::now());
-        let opts = Options {
-            reconnect: true,
-            ..Options::default()
-        };
-        let client =
-            Client::connect(Endpoint::Unix(self.sock_path.clone()), opts).map_err(|e| {
-                let why = format!("cannot connect to daedalusd: {e}");
-                crate::faults::fault("daedalusd", &why);
-                why
-            })?;
+        // Not a client that connects again by itself: its calls wait until it has, with the pipelines locked.
+        let endpoint = Endpoint::Unix(self.sock_path.clone());
+        let client = Client::connect(endpoint, Options::default()).map_err(|e| {
+            let why = format!("cannot connect to daedalusd: {e}");
+            crate::faults::fault("daedalusd", &why);
+            why
+        })?;
+        inner.connection += 1;
         crate::faults::clear("daedalusd");
         inner.client = Some(client);
         inner.client.as_ref().ok_or_else(|| "disconnected".into())
     }
 
-    fn ensure_default_running(&self, inner: &mut Inner) -> Result<(), String> {
-        if !inner.active_runs.is_empty() {
-            return Ok(());
+    /// Brings what runs in line with what is to run: after the connection to daedalusd dropped, or a run ended by
+    /// itself, the pipelines daedalusd no longer runs are started again, and so is what the board ran before it
+    /// restarted. With nothing to do it costs nothing.
+    fn settle(&self, inner: &mut Inner) {
+        if inner.active_runs.is_empty() && inner.wanted.is_empty() {
+            return;
         }
-        let Some(socket) = discover_styx_socket() else {
-            return Err("no Styx camera socket found".into());
+        let client = match self.ensure_client(inner) {
+            Ok(client) => client.clone(),
+            Err(_) => {
+                // daedalusd may have the runs still, once it is back.
+                let lost = std::mem::take(&mut inner.active_runs);
+                inner.wanted.extend(lost.into_iter().map(|run| Wanted {
+                    was: Some(run.clone()),
+                    ..Wanted::now(run.graph)
+                }));
+                return;
+            }
         };
-        self.deploy_and_start_apriltag(
-            inner,
-            DEFAULT_GRAPH_NAME,
-            "apriltag_36h11",
-            true,
-            1,
-            0.1651,
-            &socket,
-            &MlParams::default(),
-            false,
-            None,
-        )?;
-        Ok(())
+        let reconnected = inner.connection != inner.matched;
+        if self.check_runs.swap(false, Ordering::Relaxed) || reconnected {
+            let Ok(Inspection::Host(host)) = client.inspect(InspectTarget::Host) else {
+                self.check_runs.store(true, Ordering::Relaxed);
+                return;
+            };
+            if inner.matched == 0 {
+                // An earlier helios-api's runs: what it ran starts anew, with this one watching it.
+                let names: Vec<&str> = inner.store.names().collect();
+                let own = |id: RunId| inner.active_runs.iter().any(|r| r.run_id == id);
+                for run in host.runs.iter().filter(|r| !own(r.run)) {
+                    if run.session == client.session() && names.contains(&&*run.graph) {
+                        let _ = client.stop(run.run, StopMode::Immediate);
+                    }
+                }
+            }
+            let has = |run: &ActivePipeline| {
+                host.runs.iter().any(|r| {
+                    r.run == run.run_id
+                        && r.state == RunState::Running
+                        && (!reconnected || r.graph == run.made_as)
+                })
+            };
+            let (kept, lost): (Vec<_>, Vec<_>) = std::mem::take(&mut inner.active_runs)
+                .into_iter()
+                .partition(&has);
+            inner.active_runs = kept;
+            for run in lost {
+                crate::faults::note(&format!(
+                    "pipeline {}: run {} ended; starting it again",
+                    run.graph, run.run_id
+                ));
+                let mut again = Wanted::now(run.graph);
+                if !reconnected && run.since.elapsed() < SETTLED_AFTER {
+                    again.due += RESTART_AFTER;
+                }
+                inner.wanted.push(again);
+            }
+            let mut wanted = std::mem::take(&mut inner.wanted);
+            wanted.retain_mut(|w| match w.was.take() {
+                Some(run) if has(&run) => {
+                    inner.active_runs.push(run);
+                    false
+                }
+                _ => true,
+            });
+            inner.wanted = wanted;
+            inner.matched = inner.connection;
+        }
+
+        let now = Instant::now();
+        for mut w in std::mem::take(&mut inner.wanted) {
+            if w.due > now {
+                inner.wanted.push(w);
+                continue;
+            }
+            w.tries = w.tries.saturating_add(1);
+            let settings = inner.store.settings(&w.name, &Value::Null);
+            let own = inner.store.get(&w.name).is_some_and(|p| p.graph.is_some());
+            let there = match &*settings.socket {
+                "" => own || discover_styx_socket().is_some(),
+                socket => Path::new(socket).exists(),
+            };
+            if !there {
+                if w.tries == CAMERA_LOOKS {
+                    let camera = match &*settings.socket {
+                        "" => "a camera".to_owned(),
+                        socket => format!("the camera {socket}"),
+                    };
+                    crate::faults::fault(
+                        &format!("pipeline {}", w.name),
+                        &format!("waiting for {camera}"),
+                    );
+                }
+                w.due = now + CAMERA_LOOK;
+                inner.wanted.push(w);
+            } else if self.run(inner, &w.name, &settings, true).is_err() {
+                w.due = now + Duration::from_secs(1 << w.tries.min(5));
+                inner.wanted.push(w);
+            }
+        }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn deploy_and_start_apriltag(
+    /// `name`'s graph with `settings`: the user's own as they stored it, on the settings' camera when they name one,
+    /// or the preset it is built from.
+    fn make(
         &self,
-        inner: &mut Inner,
-        graph_name: &str,
-        family: &str,
-        tracked: bool,
-        pyramid_level: u8,
-        tag_size_m: f64,
-        socket: &str,
-        ml: &MlParams,
-        additive: bool,
-        swap_eyes: Option<bool>,
-    ) -> Result<ActivePipeline, String> {
-        // When `additive` is true, keep other concurrent pipelines running and only replace any
-        // existing run of the same graph name. Otherwise stop all previous runs (exclusive mode).
-        if additive {
-            let mut to_stop = Vec::new();
-            inner.active_runs.retain(|r| {
-                if r.graph == graph_name {
-                    to_stop.push(r.run_id);
-                    false
-                } else {
-                    true
-                }
-            });
-            if let Some(c) = inner.client.as_ref() {
-                for rid in to_stop {
-                    let _ = c.stop(rid, StopMode::Immediate);
-                }
-            }
-        } else {
-            let prev_runs = std::mem::take(&mut inner.active_runs);
-            if let Some(c) = inner.client.as_ref() {
-                for prev in prev_runs {
-                    let _ = c.stop(prev.run_id, StopMode::Immediate);
-                }
-            }
+        client: &Client,
+        inner: &Inner,
+        name: &str,
+        settings: &Settings,
+    ) -> Result<Made, String> {
+        let mut made = self.make_whole(client, inner, name, settings)?;
+        if let Some(tags) = inner.tags.get(name) {
+            made.json = with_tags(&made.json, tags)?;
         }
+        Ok(made)
+    }
 
-        let client = self.ensure_client(inner)?;
-        let fuse_sensors = host_has_plugin(client, "lemnos-daedalus-source");
-
-        let canonical_family = normalize_family(family);
+    /// [`Self::make`] with every tag the field has.
+    fn make_whole(
+        &self,
+        client: &Client,
+        inner: &Inner,
+        name: &str,
+        settings: &Settings,
+    ) -> Result<Made, String> {
+        let known = inner.store.get(name);
+        let mut made = Made {
+            json: String::new(),
+            family: normalize_family(&settings.family),
+            socket: settings.socket.clone(),
+            model_path: settings.model_path.clone(),
+            labels_path: settings.labels_path.clone(),
+        };
+        if let Some(graph) = known.and_then(|p| p.graph.as_ref()) {
+            let mut graph = graph.clone();
+            made.socket = put_on_camera(&mut graph, &settings.socket)
+                .or_else(discover_styx_socket)
+                .unwrap_or_default();
+            made.json = graph.to_string();
+            return Ok(made);
+        }
+        let preset = match known.and_then(|p| p.preset.as_deref()) {
+            Some(preset) => preset,
+            None if PRESETS.contains(&name) => name,
+            None => DEFAULT_GRAPH_NAME,
+        };
+        if made.socket.is_empty() {
+            let stereo = matches!(
+                preset,
+                STEREO_DEPTH_GRAPH_NAME | STEREO_MAPPING_3D_GRAPH_NAME
+            );
+            made.socket = stereo
+                .then(discover_preferred_stereo_socket)
+                .flatten()
+                .or_else(discover_styx_socket)
+                .ok_or("no live Styx camera socket found under /run/styx/cameras")?;
+        }
+        let socket = &*made.socket;
         let cam_lit = camera_lit(&self.calibrations, socket);
-        let ext_lit =
-            crate::calibration::mount(&self.calibrations, &crate::calibration::stream_of(socket))
-                .and_then(|transform| crate::calibration::extrinsics_lit(&transform));
-        let mut resolved_model = ml.model_path.clone();
-        let mut resolved_labels = ml.labels_path.clone();
-        let sbs_swap = swap_eyes.unwrap_or(true);
-        let graph_json = match graph_name {
+        let stream = crate::calibration::stream_of(socket);
+        let ext_lit = inner
+            .mounts
+            .get(&stream)
+            .cloned()
+            .or_else(|| crate::calibration::mount(&self.calibrations, &stream))
+            .and_then(|transform| crate::calibration::extrinsics_lit(&transform));
+        let fuse_sensors = || host_has_plugin(client, "lemnos-daedalus-source");
+        let sbs_swap = settings.swap_eyes.unwrap_or(true);
+        made.json = match preset {
             MAPPING_3D_GRAPH_NAME => build_mapping_3d_graph_json_with_sensors(
                 socket,
-                &canonical_family,
-                tracked,
-                pyramid_level,
-                tag_size_m,
+                &made.family,
+                settings.tracked,
+                settings.pyramid_level,
+                settings.tag_size_m,
                 cam_lit,
                 ext_lit,
-                fuse_sensors,
+                fuse_sensors(),
             )?,
             MONO_DEPTH_GRAPH_NAME => build_mono_depth_graph_json(socket, cam_lit, ext_lit)?,
             STEREO_DEPTH_GRAPH_NAME => match discover_stereo_source(socket) {
@@ -846,59 +1043,90 @@ impl PipelineBridge {
                     build_stereo_mapping_3d_sbs_graph_json(&sbs, cam_lit, ext_lit, 1, sbs_swap)?
                 }
             },
-            ML_DETECT_GRAPH_NAME => {
-                let (model_path, labels_path) = resolve_ml_paths(
+            ML_DETECT_GRAPH_NAME | ML_CLASSIFY_GRAPH_NAME => {
+                let classify = preset == ML_CLASSIFY_GRAPH_NAME;
+                let (model, labels) = resolve_ml_paths(
                     &crate::models::models_dir(),
-                    ml.model_path.as_deref(),
-                    ml.labels_path.as_deref(),
-                    false,
+                    settings.model_path.as_deref(),
+                    settings.labels_path.as_deref(),
+                    classify,
                 );
-                resolved_model = (!model_path.is_empty()).then_some(model_path.clone());
-                resolved_labels = (!labels_path.is_empty()).then_some(labels_path.clone());
-                build_ml_detect_graph_json(
-                    socket,
-                    &model_path,
-                    &labels_path,
-                    ml.confidence,
-                    &ml.accelerator,
-                )?
-            }
-            ML_CLASSIFY_GRAPH_NAME => {
-                let (model_path, labels_path) = resolve_ml_paths(
-                    &crate::models::models_dir(),
-                    ml.model_path.as_deref(),
-                    ml.labels_path.as_deref(),
-                    true,
-                );
-                resolved_model = (!model_path.is_empty()).then_some(model_path.clone());
-                resolved_labels = (!labels_path.is_empty()).then_some(labels_path.clone());
-                build_ml_classify_graph_json(
-                    socket,
-                    &model_path,
-                    &labels_path,
-                    ml.top_k,
-                    &ml.accelerator,
-                )?
+                let json = if classify {
+                    build_ml_classify_graph_json(
+                        socket,
+                        &model,
+                        &labels,
+                        settings.top_k,
+                        &settings.accelerator,
+                    )?
+                } else {
+                    build_ml_detect_graph_json(
+                        socket,
+                        &model,
+                        &labels,
+                        settings.confidence,
+                        &settings.accelerator,
+                    )?
+                };
+                made.model_path = (!model.is_empty()).then_some(model);
+                made.labels_path = (!labels.is_empty()).then_some(labels);
+                json
             }
             _ => build_apriltag_graph_json_with_sensors(
                 socket,
-                &canonical_family,
-                tracked,
-                pyramid_level,
-                tag_size_m,
+                &made.family,
+                settings.tracked,
+                settings.pyramid_level,
+                settings.tag_size_m,
                 cam_lit,
                 ext_lit,
-                fuse_sensors,
+                fuse_sensors(),
             )?,
         };
+        Ok(made)
+    }
 
-        let diags = client
-            .put_graph(graph_name, &graph_json)
-            .map_err(|e| format!("daedalusd put_graph failed: {e}"))?;
-        if let Some(first_err) = diags.iter().find(|d| d.severity == Severity::Error) {
-            return Err(format!("graph diagnostic: {}", first_err.message));
+    /// Runs pipeline `name` with `settings`, in place of its own run and, unless `additive`, of every other. What
+    /// runs goes on when the graph cannot be made, and is started again when daedalusd does not start this one.
+    fn run(
+        &self,
+        inner: &mut Inner,
+        name: &str,
+        settings: &Settings,
+        additive: bool,
+    ) -> Result<ActivePipeline, String> {
+        let started = self.try_run(inner, name, settings, additive);
+        let fault = format!("pipeline {name}");
+        match &started {
+            Ok(active) => {
+                crate::faults::clear(&fault);
+                crate::faults::note(&format!(
+                    "pipeline {name}: run {} started on {}",
+                    active.run_id, active.socket
+                ));
+            }
+            Err(why) => crate::faults::fault(&fault, why),
         }
+        started
+    }
 
+    fn try_run(
+        &self,
+        inner: &mut Inner,
+        name: &str,
+        settings: &Settings,
+        additive: bool,
+    ) -> Result<ActivePipeline, String> {
+        let client = self.ensure_client(inner)?.clone();
+        let made = self.make(&client, inner, name, settings)?;
+        put_graph(&client, name, &made.json)?;
+        let replaced: Vec<ActivePipeline>;
+        (replaced, inner.active_runs) = std::mem::take(&mut inner.active_runs)
+            .into_iter()
+            .partition(|r| !additive || r.graph == name);
+        for run in &replaced {
+            let _ = client.stop(run.run_id, StopMode::Immediate);
+        }
         let cfg = StartConfig {
             telemetry: TelemetryLevel::Detailed,
             unmerged: true,
@@ -907,42 +1135,45 @@ impl PipelineBridge {
             auto_step: true,
             ..StartConfig::default()
         };
-        let run_id = client.start(graph_name, cfg).map_err(|e| {
-            let why = format!("daedalusd start failed: {e}");
-            crate::faults::fault(&format!("pipeline {graph_name}"), &why);
-            why
+        let run_id = client.start(name, cfg).map_err(|e| {
+            inner.wanted.extend(
+                replaced
+                    .into_iter()
+                    .filter(|r| r.graph != name)
+                    .map(|r| Wanted::now(r.graph)),
+            );
+            format!("daedalusd start failed: {e}")
         })?;
-        crate::faults::clear(&format!("pipeline {graph_name}"));
-        crate::faults::note(&format!(
-            "pipeline {graph_name}: run {run_id} started on {socket}"
-        ));
-
+        inner.wanted.retain(|w| additive && w.name != name);
         let active = ActivePipeline {
-            graph: graph_name.to_owned(),
+            graph: name.to_owned(),
+            made_as: name.to_owned(),
             run_id,
-            family: canonical_family,
-            tracked,
-            pyramid_level,
-            tag_size_m,
-            socket: socket.to_owned(),
-            model_path: resolved_model,
-            labels_path: resolved_labels,
-            confidence: ml.confidence,
-            top_k: ml.top_k,
-            accelerator: ml.accelerator.clone(),
+            since: Instant::now(),
+            family: made.family,
+            tracked: settings.tracked,
+            pyramid_level: settings.pyramid_level,
+            tag_size_m: settings.tag_size_m,
+            socket: made.socket,
+            model_path: made.model_path,
+            labels_path: made.labels_path,
+            confidence: settings.confidence,
+            top_k: settings.top_k,
+            accelerator: settings.accelerator.clone(),
         };
         inner.active_runs.push(active.clone());
         Ok(active)
     }
 
-    /// After a calibration or the mount of `stream` is stored: runs the matching graph(s) again
-    /// when they read that stream, so they pick up the new camera/extrinsics. Says which it did.
+    /// After a calibration or the mount of `stream` is stored: the running pipelines HeliOS built that read that
+    /// stream take it, with no restart. Says whether they did.
     pub fn reload_for_stream(&self, stream: &str) -> &'static str {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.active_runs.is_empty() {
+        let inner = &mut *guard;
+        if inner.active_runs.is_empty() {
             return "not running";
         }
-        let matching: Vec<ActivePipeline> = guard
+        let matching: Vec<ActivePipeline> = inner
             .active_runs
             .iter()
             .filter(|a| crate::calibration::stream_of(&a.socket) == stream)
@@ -951,34 +1182,28 @@ impl PipelineBridge {
         if matching.is_empty() {
             return "running on another camera";
         }
-        let mut ok_any = false;
-        for active in matching {
-            let ml = MlParams {
-                model_path: active.model_path.clone(),
-                labels_path: active.labels_path.clone(),
-                confidence: active.confidence,
-                top_k: active.top_k,
-                accelerator: active.accelerator.clone(),
-            };
-            if self
-                .deploy_and_start_apriltag(
-                    &mut guard,
-                    &active.graph,
-                    &active.family,
-                    active.tracked,
-                    active.pyramid_level,
-                    active.tag_size_m,
-                    &active.socket,
-                    &ml,
-                    true,
-                    None,
-                )
-                .is_ok()
+        let mut reloaded = false;
+        for run in matching {
+            if inner
+                .store
+                .get(&run.graph)
+                .is_some_and(|p| p.graph.is_some())
             {
-                ok_any = true;
+                continue;
+            }
+            let settings = inner.store.settings(&run.graph, &Value::Null);
+            match self.remake(inner, &run, &settings) {
+                Ok(()) => reloaded = true,
+                Err(why) => {
+                    crate::faults::note(&format!(
+                        "pipeline {}: not reloaded ({why}); started again",
+                        run.graph
+                    ));
+                    reloaded |= self.run(inner, &run.graph, &settings, true).is_ok();
+                }
             }
         }
-        if ok_any {
+        if reloaded {
             self.runs_gen.fetch_add(1, Ordering::Release);
             "reloaded with it"
         } else {
@@ -986,16 +1211,110 @@ impl PipelineBridge {
         }
     }
 
-    fn cmd_list(&self, inner: &mut Inner) -> Result<Value, String> {
-        if !inner.auto_booted && self.ensure_default_running(inner).is_ok() {
-            inner.auto_booted = true;
+    /// Where the camera of `stream` sits for now, over where it is kept; none: as kept. Says what the running
+    /// pipelines did with it.
+    pub fn set_mount(&self, stream: &str, transform: Option<Value>) -> &'static str {
+        {
+            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let was = match transform {
+                Some(transform) => {
+                    let same = inner.mounts.get(stream) == Some(&transform);
+                    inner.mounts.insert(stream.to_owned(), transform);
+                    same
+                }
+                None => inner.mounts.remove(stream).is_none(),
+            };
+            if was {
+                return "as it was";
+            }
         }
+        self.reload_for_stream(stream)
+    }
+
+    /// Where the camera of `stream` sits for now, if that is not where it is kept.
+    pub fn mount(&self, stream: &str) -> Option<Value> {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.mounts.get(stream).cloned()
+    }
+
+    /// `board.pipeline.tags`: the tags a pipeline's field solve is held to, from now until helios-api restarts.
+    fn cmd_tags(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| inner.primary_active().map(|a| &*a.graph))
+            .ok_or("no pipeline runs: name one")?
+            .to_owned();
+        let mut tags = args
+            .get("tags")
+            .and_then(Value::as_array)
+            .ok_or("board.pipeline.tags requires `tags`")?
+            .iter()
+            .map(|id| id.as_u64().and_then(|id| u32::try_from(id).ok()))
+            .collect::<Option<Vec<u32>>>()
+            .ok_or("`tags` are tag numbers")?;
+        tags.sort_unstable();
+        tags.dedup();
+        let before = if tags.is_empty() {
+            inner.tags.remove(&name)
+        } else {
+            inner.tags.insert(name.clone(), tags.clone())
+        };
+        if before.as_deref().unwrap_or_default() != tags
+            && let Some(run) = inner.active_runs.iter().find(|r| r.graph == name).cloned()
+        {
+            let settings = inner.store.settings(&name, &Value::Null);
+            if let Err(why) = self.remake(inner, &run, &settings) {
+                match before {
+                    Some(before) => inner.tags.insert(name, before),
+                    None => inner.tags.remove(&name),
+                };
+                return Err(why);
+            }
+        }
+        Ok(json!({ "ok": true, "name": name, "tags": tags }))
+    }
+
+    /// Makes `run`'s graph again with `settings` and takes it into the run as it goes.
+    fn remake(
+        &self,
+        inner: &mut Inner,
+        run: &ActivePipeline,
+        settings: &Settings,
+    ) -> Result<(), String> {
+        let client = self.ensure_client(inner)?.clone();
+        let mut settings = settings.clone();
+        // The camera it runs on stays; a graph of the user's own names its cameras itself.
+        if inner
+            .store
+            .get(&run.graph)
+            .is_none_or(|p| p.graph.is_none())
+        {
+            settings.socket = run.socket.clone();
+        }
+        let made = self.make(&client, inner, &run.graph, &settings)?;
+        put_graph(&client, &run.graph, &made.json)?;
+        client
+            .reload(run.run_id, &run.graph)
+            .map_err(|e| format!("reload failed: {e}"))?;
+        for active in &mut inner.active_runs {
+            if active.run_id == run.run_id {
+                active.made_as = run.graph.clone();
+            }
+        }
+        Ok(())
+    }
+
+    fn cmd_list(&self, inner: &mut Inner) -> Result<Value, String> {
+        self.settle(inner);
         let client = match self.ensure_client(inner) {
             Ok(c) => c,
             Err(reason) => {
                 return Ok(json!({
                     "available": false,
                     "reason": reason,
+                    "pipelines": inner.store.listed(&[]),
                     "plugins": [],
                     "graphs": [],
                     "runs": [],
@@ -1027,24 +1346,18 @@ impl PipelineBridge {
         };
         let active_val = inner.primary_active().map(to_active_val);
         let active_runs_val: Vec<Value> = inner.active_runs.iter().map(to_active_val).collect();
-        // The host's stored graphs (plus built-in live 3D mapping, stereo depth, and AI/ML presets), runs, and plugins.
+        // The host's stored graphs and the board's other pipelines, the host's runs, and its plugins.
         let part = |key: &str| host_json.get(key).cloned().unwrap_or_else(|| json!([]));
         let mut graphs = part("graphs").as_array().cloned().unwrap_or_default();
-        for preset in [
-            DEFAULT_GRAPH_NAME,
-            MAPPING_3D_GRAPH_NAME,
-            MONO_DEPTH_GRAPH_NAME,
-            STEREO_DEPTH_GRAPH_NAME,
-            STEREO_MAPPING_3D_GRAPH_NAME,
-            ML_DETECT_GRAPH_NAME,
-            ML_CLASSIFY_GRAPH_NAME,
-        ] {
-            if !graphs.iter().any(|g| g.as_str() == Some(preset)) {
-                graphs.push(Value::String(preset.to_owned()));
+        for name in inner.store.names() {
+            if !graphs.iter().any(|g| g.as_str() == Some(name)) {
+                graphs.push(Value::String(name.to_owned()));
             }
         }
+        let pipelines = inner.store.listed(&inner.running());
         Ok(json!({
             "available": true,
+            "pipelines": pipelines,
             "graphs": graphs,
             "runs": part("runs"),
             "plugins": part("plugins"),
@@ -1055,288 +1368,156 @@ impl PipelineBridge {
     }
 
     fn cmd_activate(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
-        let name = args
-            .get("name")
-            .or_else(|| args.get("graph"))
-            .and_then(Value::as_str)
+        let name = ["name", "graph"]
+            .iter()
+            .find_map(|key| args.get(key)?.as_str().filter(|s| !s.is_empty()))
             .unwrap_or(DEFAULT_GRAPH_NAME);
-        let family = args
-            .get("family")
-            .and_then(Value::as_str)
-            .unwrap_or("apriltag_36h11");
-        let tracked = args.get("tracked").and_then(Value::as_bool).unwrap_or(true);
-        let pyramid_level = args
-            .get("pyramid_level")
-            .and_then(Value::as_u64)
-            .map_or(1, |n| n.min(3) as u8);
-        let tag_size_m = args
-            .get("tag_size_m")
-            .and_then(Value::as_f64)
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .unwrap_or(0.1651);
         let additive = args
             .get("additive")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let swap_eyes = args.get("swap_eyes").and_then(Value::as_bool);
-        let ml = ml_params_from_args(args, None);
-        let is_stereo_preset =
-            matches!(name, STEREO_DEPTH_GRAPH_NAME | STEREO_MAPPING_3D_GRAPH_NAME);
-        let socket = args
-            .get("socket")
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .or_else(|| {
-                if is_stereo_preset {
-                    discover_preferred_stereo_socket().or_else(discover_styx_socket)
-                } else {
-                    discover_styx_socket()
-                }
-            })
-            .ok_or_else(|| "no live Styx camera socket found under /run/styx/cameras".to_owned())?;
-
-        let active = self.deploy_and_start_apriltag(
-            inner,
-            name,
-            family,
-            tracked,
-            pyramid_level,
-            tag_size_m,
-            &socket,
-            &ml,
-            additive,
-            swap_eyes,
-        )?;
-        Ok(json!({
-            "ok": true,
-            "graph": active.graph,
-            "run_id": active.run_id,
-            "family": active.family,
-            "tracked": active.tracked,
-            "pyramid_level": active.pyramid_level,
-            "tag_size_m": active.tag_size_m,
-            "socket": active.socket,
-            "model_path": active.model_path,
-            "labels_path": active.labels_path,
-            "confidence": active.confidence,
-            "top_k": active.top_k,
-            "accelerator": active.accelerator,
-        }))
+        let settings = inner.store.settings(name, args);
+        let active = self.run(inner, name, &settings, additive)?;
+        inner.store.keep_settings(name, &settings);
+        Ok(started_json(&active))
     }
 
     fn cmd_stop(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
-        let target_name = args
-            .get("name")
-            .or_else(|| args.get("graph"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let name = ["name", "graph"].iter().find_map(|key| {
+            args.get(key)?
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+        let stopped = self.stop(inner, name);
+        Ok(match stopped.last() {
+            Some(last) => json!({ "ok": true, "stopped": last.graph, "run_id": last.run_id }),
+            None => json!({ "ok": true, "stopped": Value::Null }),
+        })
+    }
 
-        if let Some(name) = target_name {
-            if let Some(idx) = inner.active_runs.iter().position(|r| r.graph == name) {
-                let prev = inner.active_runs.remove(idx);
-                if let Some(client) = inner.client.as_ref() {
-                    let _ = client.stop(prev.run_id, StopMode::Immediate);
-                }
-                crate::faults::note(&format!(
-                    "pipeline {}: run {} stopped",
-                    prev.graph, prev.run_id
-                ));
-                return Ok(json!({ "ok": true, "stopped": prev.graph, "run_id": prev.run_id }));
+    /// Stops pipeline `name`, or every one without a name, running or to run; answers the runs stopped.
+    fn stop(&self, inner: &mut Inner, name: Option<&str>) -> Vec<ActivePipeline> {
+        inner.wanted.retain(|w| name.is_some_and(|n| w.name != n));
+        let stopped: Vec<ActivePipeline>;
+        (stopped, inner.active_runs) = std::mem::take(&mut inner.active_runs)
+            .into_iter()
+            .partition(|r| name.is_none_or(|n| r.graph == n));
+        for run in &stopped {
+            if let Some(client) = inner.client.as_ref() {
+                let _ = client.stop(run.run_id, StopMode::Immediate);
             }
-            return Ok(json!({ "ok": true, "stopped": Value::Null }));
-        }
-
-        let prev_runs = std::mem::take(&mut inner.active_runs);
-        if let Some(client) = inner.client.as_ref() {
-            for prev in &prev_runs {
-                let _ = client.stop(prev.run_id, StopMode::Immediate);
-            }
-        }
-        for prev in &prev_runs {
             crate::faults::note(&format!(
                 "pipeline {}: run {} stopped",
-                prev.graph, prev.run_id
+                run.graph, run.run_id
             ));
         }
-        if let Some(last) = prev_runs.last() {
-            return Ok(json!({ "ok": true, "stopped": last.graph, "run_id": last.run_id }));
-        }
-        Ok(json!({ "ok": true, "stopped": Value::Null }))
+        stopped
     }
 
     fn cmd_deploy(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
-        if let Some(raw_json) = args.get("graph_json").and_then(Value::as_str) {
-            let name = args
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or(DEFAULT_GRAPH_NAME);
-            let activate = args
-                .get("activate")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            let additive = args
-                .get("additive")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let prev_runs = if activate {
-                if additive {
-                    let mut removed = Vec::new();
-                    inner.active_runs.retain(|r| {
-                        if r.graph == name {
-                            removed.push(r.clone());
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                    removed
-                } else {
-                    std::mem::take(&mut inner.active_runs)
-                }
-            } else {
-                Vec::new()
-            };
-            let client = self.ensure_client(inner)?;
-            let diags = client
-                .put_graph(name, raw_json)
-                .map_err(|e| format!("put_graph failed: {e}"))?;
-            let diag_json = djson::diagnostics(&diags);
-            if diags.iter().any(|d| d.severity == Severity::Error) {
-                inner.active_runs.extend(prev_runs);
-                return Ok(json!({ "ok": false, "diagnostics": diag_json }));
-            }
-            if activate {
-                for prev in prev_runs {
-                    let _ = client.stop(prev.run_id, StopMode::Immediate);
-                }
-                let cfg = StartConfig {
-                    telemetry: TelemetryLevel::Detailed,
-                    unmerged: true,
-                    node_metrics: true,
-                    overhead_window: 256,
-                    auto_step: true,
-                    ..StartConfig::default()
-                };
-                let run_id = client.start(name, cfg).map_err(|e| {
-                    let why = format!("start failed: {e}");
-                    crate::faults::fault(&format!("pipeline {name}"), &why);
-                    why
-                })?;
-                crate::faults::clear(&format!("pipeline {name}"));
-                crate::faults::note(&format!("pipeline {name}: run {run_id} started"));
-                inner.active_runs.push(ActivePipeline {
-                    graph: name.to_owned(),
-                    run_id,
-                    family: "apriltag_36h11".to_owned(),
-                    tracked: true,
-                    pyramid_level: 1,
-                    tag_size_m: 0.1651,
-                    socket: discover_styx_socket().unwrap_or_default(),
-                    model_path: None,
-                    labels_path: None,
-                    confidence: 0.25,
-                    top_k: 5,
-                    accelerator: "auto".to_owned(),
-                });
-                return Ok(json!({ "ok": true, "graph": name, "run_id": run_id }));
-            }
+        let Some(text) = args
+            .get("graph_json")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        else {
+            return self.cmd_activate(inner, args);
+        };
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_GRAPH_NAME);
+        let flag = |key: &str, default| args.get(key).and_then(Value::as_bool).unwrap_or(default);
+        let graph: Value =
+            serde_json::from_str(text).map_err(|e| format!("`graph_json` is not JSON: {e}"))?;
+        let client = self.ensure_client(inner)?;
+        let diags = client
+            .put_graph(name, text)
+            .map_err(|e| format!("put_graph failed: {e}"))?;
+        if diags.iter().any(|d| d.severity == Severity::Error) {
+            return Ok(json!({ "ok": false, "diagnostics": djson::diagnostics(&diags) }));
+        }
+        inner.store.keep_graph(name, graph);
+        // The document names its own camera, unless this call names another.
+        let mut settings = inner.store.settings(name, &Value::Null);
+        settings.socket.clear();
+        settings.take(args);
+        inner.store.keep_settings(name, &settings);
+        if !flag("activate", true) {
             return Ok(json!({ "ok": true, "graph": name }));
         }
-        self.cmd_activate(inner, args)
+        let active = self.run(inner, name, &settings, flag("additive", false))?;
+        Ok(json!({ "ok": true, "graph": name, "run_id": active.run_id }))
     }
 
     fn cmd_patch(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
-        let req_name = args
+        let named = args
             .get("name")
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty());
-        let cur = req_name
-            .and_then(|n| inner.active_runs.iter().find(|r| r.graph == n).cloned())
-            .or_else(|| inner.primary_active().cloned());
-        let name = req_name
-            .or_else(|| cur.as_ref().map(|a| a.graph.as_str()))
+        let name = named
+            .or_else(|| inner.primary_active().map(|a| &*a.graph))
             .unwrap_or(DEFAULT_GRAPH_NAME)
             .to_owned();
-        let family = args
-            .get("family")
-            .and_then(Value::as_str)
-            .or_else(|| cur.as_ref().map(|a| a.family.as_str()))
-            .unwrap_or("apriltag_36h11")
-            .to_owned();
-        let tracked = args
-            .get("tracked")
-            .and_then(Value::as_bool)
-            .or_else(|| cur.as_ref().map(|a| a.tracked))
-            .unwrap_or(true);
-        let pyramid_level = args
-            .get("pyramid_level")
-            .and_then(Value::as_u64)
-            .map(|n| n.min(3) as u8)
-            .or_else(|| cur.as_ref().map(|a| a.pyramid_level))
-            .unwrap_or(1);
-        let tag_size_m = args
-            .get("tag_size_m")
-            .and_then(Value::as_f64)
-            .filter(|v| v.is_finite() && *v > 0.0)
-            .or_else(|| cur.as_ref().map(|a| a.tag_size_m))
-            .unwrap_or(0.1651);
-        let swap_eyes = args.get("swap_eyes").and_then(Value::as_bool);
-        let ml = ml_params_from_args(args, cur.as_ref());
-        let socket = cur
-            .as_ref()
-            .map(|a| a.socket.clone())
-            .filter(|s| !s.is_empty())
-            .or_else(discover_styx_socket)
-            .ok_or_else(|| "no Styx camera socket found".to_owned())?;
-
-        // Patching preserves other concurrent runs when more than one pipeline is active.
-        let keep_others = inner.active_runs.len() > 1;
-        let active = self.deploy_and_start_apriltag(
-            inner,
-            &name,
-            &family,
-            tracked,
-            pyramid_level,
-            tag_size_m,
-            &socket,
-            &ml,
-            keep_others,
-            swap_eyes,
-        )?;
-        Ok(json!({
-            "ok": true,
-            "graph": active.graph,
-            "run_id": active.run_id,
-            "family": active.family,
-            "tracked": active.tracked,
-            "pyramid_level": active.pyramid_level,
-            "tag_size_m": active.tag_size_m,
-            "model_path": active.model_path,
-            "labels_path": active.labels_path,
-            "confidence": active.confidence,
-            "top_k": active.top_k,
-            "accelerator": active.accelerator,
-        }))
+        if inner.store.get(&name).is_some_and(|p| p.graph.is_some()) {
+            return Err(format!(
+                "`{name}` is a graph of your own: its settings are in its document (board.pipeline.deploy)"
+            ));
+        }
+        let mut settings = inner.store.settings(&name, args);
+        let active = {
+            let camera = settings.socket.clone();
+            // The camera it runs on stays.
+            if let Some(run) = inner.active_runs.iter().find(|r| r.graph == name) {
+                settings.socket = run.socket.clone();
+            }
+            // Patching preserves other concurrent runs when more than one pipeline is active.
+            let keep_others = inner.active_runs.len() > 1;
+            let active = self.run(inner, &name, &settings, keep_others)?;
+            settings.socket = camera;
+            active
+        };
+        inner.store.keep_settings(&name, &settings);
+        let mut answer = started_json(&active);
+        answer.as_object_mut().expect("an object").remove("socket");
+        Ok(answer)
     }
 
     fn cmd_rename(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
-        let from = args
-            .get("from")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "board.pipeline.rename requires `from`".to_owned())?;
-        let to = args
-            .get("to")
-            .and_then(Value::as_str)
-            .ok_or_else(|| "board.pipeline.rename requires `to`".to_owned())?;
-        let client = self.ensure_client(inner)?;
-        client
-            .rename_graph(from, to)
-            .map_err(|e| format!("rename_graph failed: {e}"))?;
+        let name = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("board.pipeline.rename requires `{key}`"))
+        };
+        let (from, to) = (name("from")?, name("to")?);
+        let kept = inner.store.get(from).is_some();
+        if from != to && inner.store.get(to).is_some() {
+            return Err(format!("there is already a pipeline `{to}`"));
+        }
+        let renamed = self
+            .ensure_client(inner)
+            .and_then(|c| c.rename_graph(from, to).map_err(|e| e.to_string()));
+        // One the board keeps is put into daedalusd when it next starts; another is daedalusd's alone.
+        if let (Err(why), false) = (renamed, kept) {
+            return Err(format!("rename_graph failed: {why}"));
+        }
+        if from != to && kept {
+            inner.store.rename(from, to);
+            if let Some(tags) = inner.tags.remove(from) {
+                inner.tags.insert(to.to_owned(), tags);
+            }
+        }
         for active in &mut inner.active_runs {
             if active.graph == from {
                 active.graph = to.to_owned();
+            }
+        }
+        for wanted in &mut inner.wanted {
+            if wanted.name == from {
+                wanted.name = to.to_owned();
             }
         }
         Ok(json!({ "ok": true, "from": from, "to": to }))
@@ -1347,17 +1528,23 @@ impl PipelineBridge {
             .get("name")
             .and_then(Value::as_str)
             .ok_or_else(|| "board.pipeline.delete requires `name`".to_owned())?;
-        let client = self.ensure_client(inner)?;
-        client
-            .delete_graph(name)
-            .map_err(|e| format!("delete_graph failed: {e}"))?;
+        self.stop(inner, Some(name));
+        let kept = inner.store.get(name).is_some();
+        let deleted = self
+            .ensure_client(inner)
+            .and_then(|c| c.delete_graph(name).map_err(|e| e.to_string()));
+        if let (Err(why), false) = (deleted, kept) {
+            return Err(format!("delete_graph failed: {why}"));
+        }
+        if kept {
+            inner.store.delete(name);
+            inner.tags.remove(name);
+        }
         Ok(json!({ "ok": true, "deleted": name }))
     }
 
     fn cmd_heatmap(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
-        if !inner.auto_booted && self.ensure_default_running(inner).is_ok() {
-            inner.auto_booted = true;
-        }
+        self.settle(inner);
         let target_name = args
             .get("name")
             .or_else(|| args.get("graph"))
@@ -1442,9 +1629,7 @@ impl PipelineBridge {
     /// The newest merged result across all running pipelines, as the `detections` topic carried it;
     /// before its first, the primary graph with no detections.
     fn cmd_detections(&self, inner: &mut Inner) -> Result<Value, String> {
-        if !inner.auto_booted && self.ensure_default_running(inner).is_ok() {
-            inner.auto_booted = true;
-        }
+        self.settle(inner);
         let Some(active) = inner.primary_active().cloned() else {
             return Ok(json!({
                 "active": false,
@@ -1485,6 +1670,94 @@ impl PipelineBridge {
                 none
             }))
     }
+}
+
+/// What a call that started `active` answers.
+fn started_json(active: &ActivePipeline) -> Value {
+    json!({
+        "ok": true,
+        "graph": active.graph,
+        "run_id": active.run_id,
+        "family": active.family,
+        "tracked": active.tracked,
+        "pyramid_level": active.pyramid_level,
+        "tag_size_m": active.tag_size_m,
+        "socket": active.socket,
+        "model_path": active.model_path,
+        "labels_path": active.labels_path,
+        "confidence": active.confidence,
+        "top_k": active.top_k,
+        "accelerator": active.accelerator,
+    })
+}
+
+/// Puts a graph into daedalusd; its first error, if daedalusd finds one.
+fn put_graph(client: &Client, name: &str, json: &str) -> Result<(), String> {
+    let diags = client
+        .put_graph(name, json)
+        .map_err(|e| format!("daedalusd put_graph failed: {e}"))?;
+    match diags.iter().find(|d| d.severity == Severity::Error) {
+        Some(error) => Err(format!("graph diagnostic: {}", error.message)),
+        None => Ok(()),
+    }
+}
+
+/// The graph document `json` with its field solves' known tags held to `tags`. A document with no field solve is
+/// refused.
+fn with_tags(json: &str, tags: &[u32]) -> Result<String, String> {
+    let mut graph: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    let mut solves = 0;
+    for node in graph
+        .pointer_mut("/graph/nodes")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        let Some(known) = node
+            .pointer_mut("/consts/known_tags/value")
+            .and_then(Value::as_array_mut)
+        else {
+            continue;
+        };
+        solves += 1;
+        known.retain(|tag| {
+            tag["value"].as_array().is_some_and(|fields| {
+                fields.iter().any(|field| {
+                    field["name"] == "id"
+                        && field
+                            .pointer("/value/value")
+                            .and_then(Value::as_u64)
+                            .is_some_and(|id| tags.iter().any(|t| u64::from(*t) == id))
+                })
+            })
+        });
+    }
+    if solves == 0 {
+        return Err("the pipeline has no field solve to hold to some tags".to_owned());
+    }
+    Ok(graph.to_string())
+}
+
+/// Puts every camera source of a graph document on `socket`, unless that is empty; the socket its first source
+/// reads, if it has one.
+fn put_on_camera(graph: &mut Value, socket: &str) -> Option<String> {
+    let mut first = None;
+    for node in graph.pointer_mut("/graph/nodes")?.as_array_mut()? {
+        if node["id"] != "styx.source" {
+            continue;
+        }
+        if !socket.is_empty() {
+            node["consts"]["socket"] = json!({ "type": "str", "value": socket });
+        }
+        if first.is_none() {
+            first = node
+                .pointer("/consts/socket/value")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+        }
+    }
+    first
 }
 
 /// The most node JSON one catalog page holds: well inside a frame of an Orion session (64 KiB), which
@@ -1691,6 +1964,7 @@ fn merged_result_json(
         "tracked": trigger.tracked,
         "sequence": field("sequence"),
         "timestamp_ns": timestamp_ns,
+        "ready_ns": (taken_ns > 0).then_some(taken_ns),
         "frame_width": field("frame_width"),
         "frame_height": field("frame_height"),
         "rate_hz": rate_hz,
@@ -2969,50 +3243,6 @@ pub fn build_stereo_mapping_3d_dual_graph_json(
         .map_err(|e| format!("failed to serialize stereo-mapping-3d-dual graph: {e}"))
 }
 
-fn ml_params_from_args(args: &Value, cur: Option<&ActivePipeline>) -> MlParams {
-    let model_path = args
-        .get("model_path")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| cur.and_then(|a| a.model_path.clone()));
-    let labels_path = args
-        .get("labels_path")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .or_else(|| cur.and_then(|a| a.labels_path.clone()));
-    let confidence = args
-        .get("confidence")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite() && *v > 0.0 && *v < 1.0)
-        .or_else(|| cur.map(|a| a.confidence))
-        .unwrap_or(0.25);
-    let top_k = args
-        .get("top_k")
-        .and_then(Value::as_u64)
-        .map(|n| n.clamp(1, 50) as u32)
-        .or_else(|| cur.map(|a| a.top_k))
-        .unwrap_or(5);
-    let accelerator = args
-        .get("accelerator")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| matches!(*s, "auto" | "cpu" | "npu"))
-        .map(str::to_owned)
-        .or_else(|| cur.map(|a| a.accelerator.clone()))
-        .unwrap_or_else(|| "auto".to_owned());
-    MlParams {
-        model_path,
-        labels_path,
-        confidence,
-        top_k,
-        accelerator,
-    }
-}
-
 /// Resolves `(model_path, labels_path)` for `ml-detect-live` / `ml-classify-live`: accepts either
 /// explicit full paths or filenames relative to `models_dir`, and auto-discovers the best matching
 /// `.tflite` + labels file in `models_dir` when omitted.
@@ -3521,6 +3751,33 @@ mod tests {
     }
 
     #[test]
+    fn a_field_solve_is_held_to_the_tags_it_is_given() {
+        let camera = default_camera_lit("cam0.isp1");
+        let whole =
+            build_apriltag_graph_json("cam0", "apriltag_36h11", true, 1, 0.1651, camera, None)
+                .unwrap();
+        let ids = |json: &str| -> Vec<u64> {
+            let doc: Value = serde_json::from_str(json).unwrap();
+            doc["graph"]["nodes"][3]["consts"]["known_tags"]["value"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tag| tag["value"][0]["value"]["value"].as_u64().unwrap())
+                .collect()
+        };
+        assert!(ids(&whole).len() > 10);
+        let some = with_tags(&whole, &[3, 7, 999]).unwrap();
+        assert_eq!(ids(&some), [3, 7]);
+        GraphDoc::parse(&some).expect("a graph document still");
+        let none = GraphDoc::new(GraphBody {
+            nodes: Vec::new(),
+            edges: Vec::new(),
+            groups: Vec::new(),
+        });
+        assert!(with_tags(&none.to_json().unwrap(), &[3]).is_err());
+    }
+
+    #[test]
     fn custom_output_decodes_primitives_json_and_tracks_ports_snapshot() {
         let (ty_num, val_num) = custom_output_from_typed_json(&json!({
             "value": { "type": "f64", "value": 0.42 }
@@ -3545,7 +3802,9 @@ mod tests {
 
         let active = ActivePipeline {
             graph: "algae-tracker".into(),
+            made_as: "algae-tracker".into(),
             run_id: 7,
+            since: Instant::now(),
             family: "apriltag_36h11".into(),
             tracked: true,
             pyramid_level: 1,

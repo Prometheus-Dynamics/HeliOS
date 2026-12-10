@@ -530,7 +530,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "camera.mount.get",
         module: Module::Calibration,
-        summary: "Where `camera` (a stream or a camera; empty: the first) sits on the robot, as camera.mount.set keeps it; `transform` null before one is set",
+        summary: "Where `camera` (a stream or a camera; empty: the first) sits on the robot, as camera.mount.set keeps it; `transform` null before one is set; `for_now` the one set with `keep` false, which is over it",
         args: &[Arg {
             name: "camera",
             ty: "string",
@@ -541,7 +541,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "camera.mount.set",
         module: Module::Calibration,
-        summary: "Keeps where `camera` sits on the robot, on /data beside its calibrations: `transform` is rig_from_camera (eidos:camera_extrinsics), the camera's optical frame (x right, y down, z forward) in the robot's frame, as {translation: {x, y, z} in metres, rotation: {w, x, y, z} a quaternion, made unit length}. The tag graph takes it as its extrinsics, running again when it reads that stream",
+        summary: "Keeps where `camera` sits on the robot, on /data beside its calibrations: `transform` is rig_from_camera (eidos:camera_extrinsics), the camera's optical frame (x right, y down, z forward) in the robot's frame, as {translation: {x, y, z} in metres, rotation: {w, x, y, z} a quaternion, made unit length}. The tag graph that reads that stream takes it as its extrinsics at once. With `keep` false it holds until the board's software restarts and nothing is written; without a `transform` the kept one is back",
         args: &[
             Arg {
                 name: "camera",
@@ -551,7 +551,12 @@ pub const CALLS: &[Call] = &[
             Arg {
                 name: "transform",
                 ty: "json",
-                default: None,
+                default: Some("{}"),
+            },
+            Arg {
+                name: "keep",
+                ty: "bool",
+                default: Some("true"),
             },
         ],
         ok: "camera_mount",
@@ -1109,7 +1114,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.pipeline.activate",
         module: Module::Vision,
-        summary: "Runs a pipeline on the camera; set `additive = true` to run alongside other active pipelines",
+        summary: "Runs a pipeline on the camera, with the settings it last ran with unless they are named; set `additive = true` to run alongside other active pipelines",
         args: &[
             Arg {
                 name: "name",
@@ -1349,6 +1354,24 @@ pub const CALLS: &[Call] = &[
         ok: "pipeline_patched",
     },
     Call {
+        name: "board.pipeline.tags",
+        module: Module::Vision,
+        summary: "Holds a pipeline's field solve to these `tags` (empty: all of the field's) until the board's software restarts; the pipeline (empty: the active one) runs on. Every tag is still detected",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: Some(""),
+            },
+            Arg {
+                name: "tags",
+                ty: "[u32]",
+                default: None,
+            },
+        ],
+        ok: "pipeline_tags",
+    },
+    Call {
         name: "board.pipeline.rename",
         module: Module::Vision,
         summary: "Renames a stored pipeline",
@@ -1369,7 +1392,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.pipeline.delete",
         module: Module::Vision,
-        summary: "Deletes a stored pipeline",
+        summary: "Stops a pipeline and deletes it; a preset stays, with its first settings",
         args: &[Arg {
             name: "name",
             ty: "string",
@@ -1534,7 +1557,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "addon.upload",
         module: Module::Addons,
-        summary: "One chunk (at most 48 KiB decoded) of a package, at `offset` of `total` bytes, into staging under its sha256: {next, total, done}; an offset that is not `next` answers `next` without writing",
+        summary: "One chunk (at most 40,000 bytes decoded) of a package, at `offset` of `total` bytes, into staging under its sha256: {next, total, done}; an offset that is not `next` answers `next` without writing",
         args: &[
             Arg {
                 name: "sha256",
@@ -1823,6 +1846,11 @@ pub const TOPICS: &[Topic] = &[
         name: "led",
         module: Module::Hardware,
         data: "led_status",
+    },
+    Topic {
+        name: "pipelines",
+        module: Module::Vision,
+        data: "pipelines",
     },
     Topic {
         name: "addons",
@@ -2230,6 +2258,10 @@ pub const SHAPES: &[Shape] = &[
             },
             Field {
                 name: "transform",
+                ty: "?json",
+            },
+            Field {
+                name: "for_now",
                 ty: "?json",
             },
             Field {
@@ -2980,6 +3012,27 @@ pub const SHAPES: &[Shape] = &[
         ],
     },
     Shape {
+        name: "pipeline",
+        fields: &[
+            Field {
+                name: "id",
+                ty: "u32",
+            },
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "preset",
+                ty: "?string",
+            },
+            Field {
+                name: "running",
+                ty: "bool",
+            },
+        ],
+    },
+    Shape {
         name: "pipeline_active",
         fields: &[
             Field {
@@ -3175,6 +3228,10 @@ pub const SHAPES: &[Shape] = &[
                 ty: "?u64",
             },
             Field {
+                name: "ready_ns",
+                ty: "?u64",
+            },
+            Field {
                 name: "frame_width",
                 ty: "?u64",
             },
@@ -3267,6 +3324,10 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "reason",
                 ty: "?string",
+            },
+            Field {
+                name: "pipelines",
+                ty: "[pipeline]",
             },
             Field {
                 name: "plugins",
@@ -3380,6 +3441,30 @@ pub const SHAPES: &[Shape] = &[
                 ty: "?u64",
             },
         ],
+    },
+    Shape {
+        name: "pipeline_tags",
+        fields: &[
+            Field {
+                name: "ok",
+                ty: "bool",
+            },
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "tags",
+                ty: "[u32]",
+            },
+        ],
+    },
+    Shape {
+        name: "pipelines",
+        fields: &[Field {
+            name: "pipelines",
+            ty: "[pipeline]",
+        }],
     },
     Shape {
         name: "reading",
