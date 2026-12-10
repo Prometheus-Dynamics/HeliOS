@@ -1690,6 +1690,29 @@ pub const CALLS: &[Call] = &[
         ok: "json",
     },
     Call {
+        name: "addon.call",
+        module: Module::Addons,
+        summary: "Runs one of an add-on's own calls (`call`, as its page declares it, with `args` of its arguments by name) and answers its JSON, null for none: for a client that cannot reach the add-on's own Orion resource",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "call",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "args",
+                ty: "json",
+                default: Some("{}"),
+            },
+        ],
+        ok: "json",
+    },
+    Call {
         name: "addon.icon",
         module: Module::Addons,
         summary: "The installed version's icon (`variant` light, or dark for `icon-dark`): `{type, sha256, data_base64}`, type svg or png; addon.list gives each add-on's `icon` and `icon_dark` as `{type, sha256}` or null, so a client fetches only when the hash changes",

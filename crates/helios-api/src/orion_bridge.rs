@@ -1017,6 +1017,19 @@ impl Bridge {
         }
     }
 
+    /// `addon.call`: one of an add-on's own calls, for who cannot reach its Orion resource (the board's web page).
+    fn addon_s_call(&self, args: &Value, caller: &str) -> Result<Value, String> {
+        let text = |key: &str| args[key].as_str().unwrap_or_default();
+        let (name, call) = (text("name"), text("call"));
+        let described = crate::addons::call(
+            &crate::addons::socket(),
+            "addon.describe",
+            &json!({ "name": name }),
+        )?;
+        let sent = crate::addons::arguments(&described, name, call, &args["args"], caller)?;
+        crate::addons::run(&self.local_addr, name, call, &sent)
+    }
+
     /// An `addon.*` call, through helios-addond. An install is told which `addon-*` resources are already live,
     /// so a new add-on cannot take a name a program on the board offers; a change republishes `addons`.
     fn addon_call(
@@ -1244,6 +1257,9 @@ impl Bridge {
     pub fn call_as(&self, name: &str, args: Value, caller: &str) -> Result<Value, String> {
         let result = if name.starts_with("board.diagnostics.") {
             check_call(name, &args).and_then(|_| self.diagnostics_call(name, &args, caller))
+        } else if name == "addon.call" {
+            // Not logged: a page that is shown asks again and again, and shows the add-on's words itself.
+            return check_call(name, &args).and_then(|_| self.addon_s_call(&args, caller));
         } else {
             self.dispatch_call(name, args)
         };
@@ -5161,7 +5177,7 @@ mod tests {
         let addons = include_str!("../../helios-addons/src/store.rs");
         for call in api::CALLS {
             let quoted = format!("\"{}\"", call.name);
-            if call.name.starts_with("addon.") {
+            if call.name.starts_with("addon.") && call.name != "addon.call" {
                 // Forwarded whole to helios-addond, whose store answers each by name.
                 assert!(
                     addons.contains(&quoted),

@@ -498,6 +498,9 @@ refusal shows the board's words (section 14).
   `addon-<name>.<call>` as its `page.toml` declares them. Each action carries the policy of its kind (section 4.9).
 - The resource exists only while the add-on runs. `addon.describe` still gives the page and calls from the installed
   tree, so Atlas can draw a stopped add-on with its controls off.
+- A client with only the board's HTTP (the board's own web page) makes the same calls through `addon.call {name, call,
+  args}`. helios-api sends only what the installed page declares, and holds the caller to the add-on's `[policy]` (an
+  HTTP client counts as a peer).
 - Orion does not reserve the `addon-` prefix; the installer owns the name, refusing one whose resource is live.
 
 ### 10.2 The NT4 mapping fragment
@@ -542,6 +545,7 @@ those marked change are changes under its policy.
 | Call | Args | Answer | Does |
 |---|---|---|---|
 | `addon.list` | — | `addon_list` | every installed add-on, each with `icon` and `icon_dark` (`{type, sha256}` or null) |
+| `addon.call` | `name, call, args?` | `json` | one of the add-on's own calls, as its page declares it (section 10.1); null for no answer |
 | `addon.icon` | `name`, `variant` (`light` or `dark`, default light) | `addon_icon` | `{type, sha256, data_base64}`: the installed version's icon |
 | `addon.keys` | — | `addon_keys` `{keys: [{id, public_key, owner}]}` | the keys this board trusts for add-ons |
 | `addon.upload` (change) | `sha256`, `offset: u64`, `total: u64`, `data_base64` | `{next, total, done}` | one chunk (at most 40,000 bytes decoded) of a package into staging; works over every link |
