@@ -1622,7 +1622,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "addon.nt4.set",
         module: Module::Addons,
-        summary: "An add-on's NetworkTables rules (`publish`, `accept`, as nt4.publish and nt4.accept write them), each under a table it holds by claim",
+        summary: "An add-on's NetworkTables rules (`publish`, `accept`, as nt4.publish and nt4.accept write them), each under a table it holds by claim; a publish rule not marked `*` (sent as it changes) waits for the gateway's period, so `on_period` names its `topic:field` with the reason",
         args: &[
             Arg {
                 name: "name",
@@ -1638,6 +1638,11 @@ pub const CALLS: &[Call] = &[
                 name: "accept",
                 ty: "[string]",
                 default: Some("[]"),
+            },
+            Arg {
+                name: "on_period",
+                ty: "json",
+                default: Some("{}"),
             },
         ],
         ok: "json",

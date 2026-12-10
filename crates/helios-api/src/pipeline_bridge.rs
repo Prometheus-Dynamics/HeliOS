@@ -35,6 +35,8 @@ pub(crate) const STYX_CAMERA_DIR: &str = "/run/styx/cameras";
 const DEFAULT_GRAPH_NAME: &str = "apriltag-live";
 const MAPPING_3D_GRAPH_NAME: &str = "mapping-3d-live";
 const MONO_DEPTH_GRAPH_NAME: &str = "mono-depth-live";
+/// How long a running pipeline may give no result before the journal says so.
+const SILENT_AFTER: Duration = Duration::from_secs(3);
 const STEREO_DEPTH_GRAPH_NAME: &str = "stereo-depth-live";
 const STEREO_MAPPING_3D_GRAPH_NAME: &str = "stereo-mapping-3d-live";
 const ML_DETECT_GRAPH_NAME: &str = "ml-detect-live";
@@ -198,6 +200,10 @@ impl PipelineBridge {
         let (tx, rx) = mpsc::sync_channel::<WatchMsg>(256);
         let mut rates: BTreeMap<RunId, RateMeter> = BTreeMap::new();
         let mut last_rate_hz: BTreeMap<RunId, f64> = BTreeMap::new();
+        // When each run last gave a result, and the runs said to give none: a run silent past SILENT_AFTER is a
+        // fault for the journal (once), and its next result ends it.
+        let mut last_output: BTreeMap<RunId, Instant> = BTreeMap::new();
+        let mut silent: BTreeMap<RunId, String> = BTreeMap::new();
         let mut watch_stops: BTreeMap<RunId, Arc<AtomicBool>> = BTreeMap::new();
         let mut latest_apriltag: Option<(RunId, Value)> = None;
         let mut latest_map: Option<(RunId, Value)> = None;
@@ -305,6 +311,32 @@ impl PipelineBridge {
                     }
                     runs
                 };
+
+                let now = Instant::now();
+                last_output.retain(|id, _| active_runs.iter().any(|r| r.run_id == *id));
+                for (id, name) in std::mem::take(&mut silent) {
+                    if active_runs.iter().any(|r| r.run_id == id) {
+                        silent.insert(id, name);
+                    } else {
+                        crate::faults::clear(&name);
+                    }
+                }
+                for run in &active_runs {
+                    let last = *last_output.entry(run.run_id).or_insert(now);
+                    if now.duration_since(last) >= SILENT_AFTER && !silent.contains_key(&run.run_id)
+                    {
+                        let name = format!("pipeline {} run {}", run.graph, run.run_id);
+                        crate::faults::fault(
+                            &name,
+                            &format!(
+                                "no result for over {} s from {}",
+                                SILENT_AFTER.as_secs(),
+                                run.socket
+                            ),
+                        );
+                        silent.insert(run.run_id, name);
+                    }
+                }
 
                 if active_runs.is_empty() {
                     *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -417,6 +449,10 @@ impl PipelineBridge {
                         let Some(run) = active_runs.iter().find(|r| r.run_id == run_id) else {
                             continue;
                         };
+                        last_output.insert(run_id, Instant::now());
+                        if let Some(name) = silent.remove(&run_id) {
+                            crate::faults::clear(&name);
+                        }
                         let cam_stream = crate::calibration::stream_of(&run.socket);
                         let meter = rates.entry(run_id).or_default();
                         match port.as_str() {
@@ -657,10 +693,12 @@ impl PipelineBridge {
             return inner.client.as_ref().ok_or_else(|| "disconnected".into());
         }
         if !self.sock_path.exists() {
-            return Err(format!(
+            let why = format!(
                 "daedalusd socket {} is not present on this device",
                 self.sock_path.display()
-            ));
+            );
+            crate::faults::fault("daedalusd", &why);
+            return Err(why);
         }
         if let Some(prev) = inner.last_connect_attempt
             && prev.elapsed() < Duration::from_secs(2)
@@ -672,8 +710,13 @@ impl PipelineBridge {
             reconnect: true,
             ..Options::default()
         };
-        let client = Client::connect(Endpoint::Unix(self.sock_path.clone()), opts)
-            .map_err(|e| format!("cannot connect to daedalusd: {e}"))?;
+        let client =
+            Client::connect(Endpoint::Unix(self.sock_path.clone()), opts).map_err(|e| {
+                let why = format!("cannot connect to daedalusd: {e}");
+                crate::faults::fault("daedalusd", &why);
+                why
+            })?;
+        crate::faults::clear("daedalusd");
         inner.client = Some(client);
         inner.client.as_ref().ok_or_else(|| "disconnected".into())
     }
@@ -842,9 +885,15 @@ impl PipelineBridge {
             auto_step: true,
             ..StartConfig::default()
         };
-        let run_id = client
-            .start(graph_name, cfg)
-            .map_err(|e| format!("daedalusd start failed: {e}"))?;
+        let run_id = client.start(graph_name, cfg).map_err(|e| {
+            let why = format!("daedalusd start failed: {e}");
+            crate::faults::fault(&format!("pipeline {graph_name}"), &why);
+            why
+        })?;
+        crate::faults::clear(&format!("pipeline {graph_name}"));
+        crate::faults::note(&format!(
+            "pipeline {graph_name}: run {run_id} started on {socket}"
+        ));
 
         let active = ActivePipeline {
             graph: graph_name.to_owned(),
@@ -1068,6 +1117,10 @@ impl PipelineBridge {
                 if let Some(client) = inner.client.as_ref() {
                     let _ = client.stop(prev.run_id, StopMode::Immediate);
                 }
+                crate::faults::note(&format!(
+                    "pipeline {}: run {} stopped",
+                    prev.graph, prev.run_id
+                ));
                 return Ok(json!({ "ok": true, "stopped": prev.graph, "run_id": prev.run_id }));
             }
             return Ok(json!({ "ok": true, "stopped": Value::Null }));
@@ -1078,6 +1131,12 @@ impl PipelineBridge {
             for prev in &prev_runs {
                 let _ = client.stop(prev.run_id, StopMode::Immediate);
             }
+        }
+        for prev in &prev_runs {
+            crate::faults::note(&format!(
+                "pipeline {}: run {} stopped",
+                prev.graph, prev.run_id
+            ));
         }
         if let Some(last) = prev_runs.last() {
             return Ok(json!({ "ok": true, "stopped": last.graph, "run_id": last.run_id }));
@@ -1138,9 +1197,13 @@ impl PipelineBridge {
                     auto_step: true,
                     ..StartConfig::default()
                 };
-                let run_id = client
-                    .start(name, cfg)
-                    .map_err(|e| format!("start failed: {e}"))?;
+                let run_id = client.start(name, cfg).map_err(|e| {
+                    let why = format!("start failed: {e}");
+                    crate::faults::fault(&format!("pipeline {name}"), &why);
+                    why
+                })?;
+                crate::faults::clear(&format!("pipeline {name}"));
+                crate::faults::note(&format!("pipeline {name}: run {run_id} started"));
                 inner.active_runs.push(ActivePipeline {
                     graph: name.to_owned(),
                     run_id,

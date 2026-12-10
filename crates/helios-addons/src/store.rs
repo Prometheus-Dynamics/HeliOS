@@ -1364,7 +1364,28 @@ impl<S: System> Store<S> {
             }
             Ok(list)
         };
-        let frag = json!({"owner": format!("addon-{n}"), "publish": rules("publish")?, "accept": rules("accept")?});
+        let publish = rules("publish")?;
+        // A field that changes per frame or per result is marked `*` and goes at once; an unmarked one waits for
+        // the gateway's period (100 ms by default), so the add-on names it in `on_period` with the reason.
+        let on_period = args.get("on_period").and_then(Value::as_object);
+        for r in &publish {
+            if r.starts_with('*') {
+                continue;
+            }
+            let field = r.split('=').next().unwrap_or_default();
+            let reason = on_period
+                .and_then(|o| o.get(field))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if reason.trim().is_empty() {
+                return Err(format!(
+                    "{r}: not marked `*` (sent as it changes) and not named in `on_period` with the reason it may \
+                     wait for the gateway's period"
+                ));
+            }
+        }
+        let frag =
+            json!({"owner": format!("addon-{n}"), "publish": publish, "accept": rules("accept")?});
         write_atomic(&self.dir(&n).join("nt4.json"), frag.to_string().as_bytes())?;
         Ok(frag)
     }

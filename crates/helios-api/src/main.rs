@@ -6,6 +6,7 @@ mod calibration;
 #[cfg(all(test, target_os = "linux"))]
 mod conformance;
 mod describe;
+mod faults;
 mod imu_fusion;
 mod journal;
 mod models;

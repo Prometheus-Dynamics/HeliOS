@@ -991,9 +991,18 @@ impl Bridge {
                 .local_tx
                 .send(WorkerCmd::AddonFragments { reply: tx })
                 .is_ok()
-                && let Ok(Err(err)) = rx.recv_timeout(Duration::from_secs(6))
             {
-                self.log_line(&format!("add-on NT4 fragments not sent: {err}"));
+                match rx.recv_timeout(Duration::from_secs(6)) {
+                    Ok(Err(err)) => {
+                        self.log_line(&format!("add-on NT4 fragments not sent: {err}"));
+                        crate::faults::fault("add-on NT4 fragments", &format!("not sent: {err}"));
+                    }
+                    Ok(Ok(())) => crate::faults::clear("add-on NT4 fragments"),
+                    Err(_) => crate::faults::fault(
+                        "add-on NT4 fragments",
+                        "not sent: the Orion bridge did not answer within 6 s",
+                    ),
+                }
             }
             if let Ok(list) = crate::addons::call(&sock, "addon.list", &json!({})) {
                 self.publish("addons", self.with_nt4(list));
@@ -2019,6 +2028,7 @@ fn run_orion_worker(
             Err(err) => {
                 if is_primary {
                     bridge.log_line(&format!("orion connect retry ({addr}): {err}"));
+                    crate::faults::fault("orion", &format!("cannot connect to {addr}: {err}"));
                 } else if let Some(bid) = last_board_id.as_deref() {
                     bridge.mark_peer_offline(bid);
                 }
@@ -2057,6 +2067,7 @@ fn run_orion_worker(
         }
         last_board_id = Some(state.board_id.clone());
         if is_primary {
+            crate::faults::clear("orion");
             // A fragment lives as long as the session that sent it: a new session sends them all again.
             bridge
                 .addon_nt4
@@ -2199,6 +2210,9 @@ fn run_orion_worker(
 
             if let Err(err) = drain_orion(&orion, 64) {
                 bridge.log_line(&format!("orion connection lost ({addr}): {err}"));
+                if is_primary {
+                    crate::faults::fault("orion", &format!("connection to {addr} lost: {err}"));
+                }
                 if !is_primary {
                     bridge.mark_peer_offline(&state.board_id);
                 }
@@ -4036,6 +4050,35 @@ fn build_camera_publisher_snapshot(
 }
 
 /// Orion NT4 publish rules mapping `helios.camera_publisher` onto WPILib's standard
+/// The fields HeliOS publishes to NetworkTables that go on Orion's NT4 period (`nt4.period_ms`, 100 ms by
+/// default) rather than at once: `topic:field` and why. Every other field HeliOS publishes is marked `*` (sent as
+/// it changes), so a field that changes per frame or per result cannot become 10 a second unnoticed
+/// (`every_published_nt4_field_is_marked_or_named_on_the_period`).
+#[cfg(test)]
+const NT4_ON_PERIOD: &[(&str, &str)] = &[
+    (
+        "helios.camera_publisher:streams",
+        "state: the stream URLs change when the board's addresses do",
+    ),
+    (
+        "helios.camera_publisher:source",
+        "state: names the camera, set once",
+    ),
+    ("helios.camera_publisher:description", "state: set once"),
+    (
+        "helios.camera_publisher:connected",
+        "state: changes when the camera comes or goes",
+    ),
+    (
+        "helios.camera_publisher:mode",
+        "configuration: changes when the mode is switched",
+    ),
+    (
+        "helios.camera_publisher:modes",
+        "configuration: the camera's modes",
+    ),
+];
+
 /// `/CameraPublisher/<camera_name>/*` hierarchy (Elastic / Shuffleboard / Glass).
 fn camera_publisher_nt4_rules(camera_name: &str) -> Vec<String> {
     let base = format!("/CameraPublisher/{camera_name}");
@@ -4480,6 +4523,33 @@ fn check_call(name: &str, args: &Value) -> Result<&'static api::Call, String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Each field of each topic HeliOS publishes to NetworkTables is marked to go at once (`*`), or named in
+    /// [`NT4_ON_PERIOD`] with the reason it may wait for the period.
+    #[test]
+    fn every_published_nt4_field_is_marked_or_named_on_the_period() {
+        let mut faults = Vec::new();
+        for rule in camera_publisher_nt4_rules("raze-front") {
+            if rule.starts_with('*') {
+                continue;
+            }
+            let field = rule.split('=').next().unwrap_or_default();
+            if !NT4_ON_PERIOD.iter().any(|(named, _)| *named == field) {
+                faults.push(format!(
+                    "{rule}: neither marked `*` nor named in NT4_ON_PERIOD with a reason"
+                ));
+            }
+        }
+        for (named, _) in NT4_ON_PERIOD {
+            assert!(
+                camera_publisher_nt4_rules("raze-front")
+                    .iter()
+                    .any(|r| r.starts_with(&format!("{named}="))),
+                "NT4_ON_PERIOD names {named}, which HeliOS no longer publishes"
+            );
+        }
+        assert!(faults.is_empty(), "\n{}", faults.join("\n"));
+    }
     use super::*;
 
     /// A root is writable when a file can be made in it, and the probe leaves nothing behind.

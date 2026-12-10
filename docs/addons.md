@@ -491,6 +491,11 @@ refusal shows the board's words (section 14).
   only rules whose NT names lie under a table the add-on holds by claim, and sends them to the gateway as
   `Nt4Fragment { owner: "addon-<name>", publish, accept }`, answered by `Nt4FragmentState { owner, state: active |
   refused | set aside, reason }` (Orion).
+- A publish rule marked `*` goes as it changes; one not marked waits for the gateway's period (`nt4.period_ms`, 100 ms
+  by default, so 10 a second). Every field that changes per frame or per result (detections, poses, targets, latency,
+  timestamps, frame counters, heartbeats) is marked. An unmarked rule is named in `on_period: {"topic:field": reason}`
+  with why it may wait (state, configuration), or `addon.nt4.set` refuses the fragment, so a per-frame field cannot
+  become 10 a second unnoticed.
 - Only an add-on whose `addon.toml` says `[nt4] fragment = true` may set one; without it `addon.nt4.set` is refused.
   Add-ons never talk to the gateway's NT4 themselves: helios-api sends the fragment from its own Orion session, as
   the board's `helios` user, the one account the image's `nt4.uids` lists. The pool accounts get no NT4 grant, so the
@@ -533,7 +538,7 @@ those marked change are changes under its policy.
 | `addon.settings.set` (change) | `name`, `values: json` | `addon_settings` | section 6 |
 | `addon.claims.get` | `name: ?string` | `addon_claims` | every claim: add-on, name, kind, prefer, exact, needed, assigned value or unmet, holder |
 | `addon.claims.set` (change) | `name`, `claim`, `value: ?json`, `take: bool = false` | `addon_claims` | the user's choice: a new value, or `take` an exact value from its holder (the holder's claim becomes unmet) |
-| `addon.nt4.set` (change) | `name`, `publish: [string]`, `accept: [string]` | `{state, reason?}` | section 10.2 |
+| `addon.nt4.set` (change) | `name`, `publish: [string]`, `accept: [string]`, `on_period: {field: reason}` | `{state, reason?}` | section 10.2 |
 
 `addon_list` items: `{name, title, version, previous?, state: running | starting | stopped | failed | needs_update,
 why?, page: described | web | none, url?, page_sha256?, interfaces: [{name, range, offered?, met}], claims: [{name,

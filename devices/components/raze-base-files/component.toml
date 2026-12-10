@@ -83,6 +83,12 @@ from = { file = "files/30-raze-file-roots.conf" }
 to = "/etc/systemd/system/orion-node.service.d/30-raze-file-roots.conf"
 mode = "0644"
 
+# lemnosd's stall records in /data/diagnostics/lemnos (files/50-lemnosd-diagnostics.conf says why).
+[[install]]
+from = { file = "files/50-lemnosd-diagnostics.conf" }
+to = "/etc/systemd/system/lemnosd.service.d/50-diagnostics.conf"
+mode = "0644"
+
 # The health marks the slot trial reads (files/40-health-mark.conf says why): one drop-in, on both Orion units.
 [[install]]
 from = { file = "files/40-health-mark.conf" }

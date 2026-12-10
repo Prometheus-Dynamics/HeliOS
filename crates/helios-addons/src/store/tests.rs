@@ -468,6 +468,23 @@ fn nt4_fragment_needs_the_manifest_and_a_claimed_table() {
         )
         .unwrap_err();
     assert!(err.contains("not under a table robot-keys holds"), "{err}");
+    // A field not marked `*` waits for the gateway's period, so it is named with the reason or refused.
+    let slow = "helios-raze-x.status:json=string@/limelight/status";
+    let err = s
+        .call(
+            "addon.nt4.set",
+            &json!({"name": "robot-keys", "publish": [rule, slow]}),
+        )
+        .unwrap_err();
+    assert!(err.contains("not marked `*`"), "{err}");
+    let named = s
+        .call(
+            "addon.nt4.set",
+            &json!({"name": "robot-keys", "publish": [rule, slow],
+                    "on_period": {"helios-raze-x.status:json": "state: changes when the pipeline does"}}),
+        )
+        .unwrap();
+    assert_eq!(named["publish"], json!([rule, slow]), "{named}");
     let set = s
         .call(
             "addon.nt4.set",
