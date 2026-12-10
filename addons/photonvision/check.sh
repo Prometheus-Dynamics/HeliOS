@@ -23,6 +23,10 @@
 #      image's pin each read the other's camera service alike (frames byte for byte, control and
 #      mode answers line for line), else "move Eidos's Styx pin". Without a real V4L2 node it says
 #      what it did not check (a device camera's answers).
+#   8. the start program (tests/start/run.sh): PhotonVision from the x86-64 payload, in a network
+#      of its own: its page, requests and websocket on the assigned port, ready only once the page
+#      answers, refused without a port or the preloaded library; and nobody looked for over
+#      NetworkTables on a fresh install, after a factory reset or an import, but the server set.
 # Set PV_ADDON_RUST_ONLY=1 to run part 1 alone when the jars are not fetched.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -103,6 +107,12 @@ python3 -I "$pl" overlay --kind linuxx86-64 --stripped "$payload/photonvision-li
     --adapter "$target/release/libpvadapter.so" --out "$payload/overlay-linuxx86-64.jar"
 python3 -I "$pl" scan --kind linuxx86-64 "$payload/overlay-linuxx86-64.jar" "$payload/photonvision-linuxx86-64.jar"
 python3 -I "$pl" scan --kind linuxarm64 "$payload/photonvision-linuxarm64.jar"
+
+echo "== start: clippy, unit tests, build"
+(cd "$here/start" && cargo clippy --offline --locked --all-targets -- -D warnings && cargo test --offline --locked && cargo build --offline --locked --release)
+echo "== start: PhotonVision started by it, in a network of its own (tests/start/run.sh)"
+"$here/tests/start/run.sh" "$target/release/start" "$target/release/libpvport.so" \
+    "$payload/photonvision-linuxx86-64.jar" "$payload/overlay-linuxx86-64.jar" "$target/start-test"
 
 echo "== replay through PhotonVision's own Java: stock and adapter"
 "$here/tests/replay/run.sh" "$x86" "$payload/photonvision-linuxx86-64.jar" "$payload/overlay-linuxx86-64.jar" "$target/replay"

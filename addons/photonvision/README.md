@@ -21,10 +21,12 @@ lane checks the result entry for entry against it.
   the icon, with `icon = "icon.png"` under `[addon]` (member names at the package root); the
   component's `[package] members` are `"addon.toml"`, then `{ file = "icon.png", icon = true }`,
   in that order (Gaia 5f77fe0a on, which checks them at plan time).
+- `start/`: the program the add-on's unit runs, and what it preloads ("How it is started", below).
 - `tests/`: the replay: PhotonVision's own AprilTag pipeline (`java/.../Replay.java`, compiled
   against the stripped jar) run from the release jar with its natives and from the payload,
   compared against each other and the truth (`replay/compare.py`, `replay/known-gaps.txt`); the
-  resize oracle (`resize/`); the Styx wire check (`styx-wire/`: `run.sh` and its probe).
+  resize oracle (`resize/`); the Styx wire check (`styx-wire/`: `run.sh` and its probe); the start
+  program's test on the real jar (`start/`).
 
 Its Gaia product and component are in `devices/addons/photonvision/`.
 
@@ -95,6 +97,33 @@ and theirs otherwise, and loads the adapter for each of the four names in its fi
 leave out is never listed, so never extracted: asked for it (mrcal, TensorFlow Lite, RKNN,
 libcamera), their loader reports "Could not find library", and PhotonVision carries on as on a
 board without it.
+
+## How it is started
+
+`start/` is the program the add-on's unit runs; it runs PhotonVision's Java and stays while it does.
+
+- **The page's port.** PhotonVision's `Main` has 5800 compiled in, which is HeliOS's on a board.
+  `libpvport.so`, preloaded into its Java, turns the bind of a TCP socket to 5800 into one to the
+  port HeliOS assigned (`HELIOS_CLAIM_WEB`, from the claim named `web`); every other bind, the
+  camera streams' (1181 on) among them, is the kernel's untouched. Without the library the dynamic
+  linker only warns, and PhotonVision, its port taken, runs on without a page: so `start` refuses
+  to start without the library or the port, and checks that the library is loaded.
+- **Ready means the page answers.** `start` asks for the page on the assigned port, then tells
+  systemd (`READY=1`, for a unit of `Type=notify`). A page that does not come, or stops answering,
+  ends the add-on; its unit starts it again.
+- **No robot is looked for unless somebody sets one.** A fresh PhotonVision has team 0 and tries
+  every address a robot may have. `Start.java`, before PhotonVision's own `Main`, gives such a
+  PhotonVision the server `255.255.255.255`, which the kernel refuses to connect to without sending
+  a packet (127.0.0.1 may be the board's own server); at every start, since a factory reset or an
+  import brings team 0 back. A server or team number set in PhotonVision's settings is kept.
+  PhotonVision's clock-sync client also sends a datagram a second to 127.0.0.1:5810, which nothing
+  but its own code sets; it stays on the board.
+- **"Run NetworkTables Server"** is put off at every start. Until the next one it does run if 5810
+  is free; beside a server of the board's it fails to start and changes nothing.
+- **The host's commands.** PhotonVision runs them as `bash -c`; `start` is the `bash` it finds. A
+  restart of its service ends its Java, and the unit starts it again; Download Logs gets the
+  add-on's own log; everything else (reboot, nmcli, ...) is refused. Offline Update fails by itself:
+  the add-on's tree is read-only.
 
 ## Cameras and streams
 
