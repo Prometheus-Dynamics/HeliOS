@@ -4,7 +4,7 @@
 //!   `/run/styx/control.sock`), each camera with a frame socket. PhotonVision sees each as a USB
 //!   camera: `path` is the camera's frame socket, `otherPaths` its Styx id (`styx:<id>`), the
 //!   name its id. (PhotonVision passes over a USB camera with no other paths on Linux.)
-//! - **Frames:** read from the camera's processed socket (ISP output 1, then 0) when it has one,
+//! - **Frames:** read from the camera's processed socket (ISP output 0, then 1) when it has one,
 //!   else its own socket, through styx-socket, and converted into the BGR or grey frame
 //!   PhotonVision asks for (`convert`). The frame's time is its Styx timestamp
 //!   (`CLOCK_MONOTONIC`) on `wpi::util::Now()`'s base, so PhotonVision's latency is from capture.
@@ -90,6 +90,39 @@ fn runs_already(current: VideoMode, mode: VideoMode, milli: &[Option<u32>]) -> b
         && runs_at(mode.fps, milli)
 }
 
+/// How long after a switch a frame of the size before it is only passed over.
+const SETTLE: Duration = Duration::from_secs(2);
+
+/// What to do with a frame of size `got`.
+#[derive(Debug, PartialEq, Eq)]
+enum Fit {
+    Take,
+    /// A frame from before a switch: take the next.
+    Pass,
+    /// Something else changed the camera's size.
+    Refuse,
+}
+
+/// PhotonVision reads the camera's size and picks its calibration when it sets a mode, and not
+/// again: frames of another size than it was `told` then would give it wrong positions, so they do
+/// not reach it. `since` is how long ago that was.
+fn fits(told: Option<(i32, i32)>, since: Option<Duration>, got: (i32, i32)) -> Fit {
+    match told {
+        Some(t) if t != got && since.is_some_and(|s| s < SETTLE) => Fit::Pass,
+        Some(t) if t != got => Fit::Refuse,
+        _ => Fit::Take,
+    }
+}
+
+/// Why a change was refused, with what to do where the board gives cameras out.
+fn refusal(why: &str) -> String {
+    if why.contains("claimed by") || why.contains("control_users") {
+        format!("{why} (PhotonVision can change this camera once it is given to it in Atlas)")
+    } else {
+        why.to_owned()
+    }
+}
+
 struct Live {
     reader: Reader,
     socket: PathBuf,
@@ -102,6 +135,29 @@ struct Info {
     last_frame: Option<Instant>,
     last_try: Option<Instant>,
     error: String,
+    /// `mode`'s size is a frame's, not only the one a listing gave.
+    sized: bool,
+    /// The size PhotonVision was told when it last set a mode, and when that was ([`fits`]).
+    told: Option<(i32, i32)>,
+    set_at: Option<Instant>,
+}
+
+impl Info {
+    /// A frame's size: the camera's, unless it is left over from before a switch.
+    fn sees(&mut self, got: (i32, i32)) -> Fit {
+        let fit = fits(self.told, self.set_at.map(|t| t.elapsed()), got);
+        if fit != Fit::Pass {
+            (self.mode.width, self.mode.height) = got;
+            self.sized = true;
+        }
+        fit
+    }
+
+    /// PhotonVision set a mode, which did or did not take: it reads `mode`'s size next.
+    fn tell(&mut self) {
+        self.told = self.sized.then_some((self.mode.width, self.mode.height));
+        self.set_at = Some(Instant::now());
+    }
 }
 
 /// A `UsbCamera` over a Styx camera.
@@ -127,6 +183,9 @@ impl Camera {
                 last_frame: None,
                 last_try: None,
                 error: String::new(),
+                sized: false,
+                told: None,
+                set_at: None,
             }),
             holds: Holds::default(),
         }
@@ -173,13 +232,15 @@ impl Camera {
         live.is_some() || self.connect(&mut live)
     }
 
-    /// The sockets to read, best first: the processed outputs, then the camera's own.
+    /// The sockets to read, best first: the processed outputs, then the camera's own. Output 0 is
+    /// the picture at the mode's size; output 1 is a second, smaller one (a Raze's is 640 wide),
+    /// which is not the size PhotonVision was told.
     fn sockets(&self, id: &str) -> Vec<PathBuf> {
         let Some(line) = list().into_iter().find(|c| c.id == id) else { return Vec::new() };
         let Some(raw) = line.socket else { return Vec::new() };
         let mut out = Vec::new();
         if let Some(dir) = raw.parent().and_then(Path::parent) {
-            for k in [1, 0] {
+            for k in [0, 1] {
                 let p = styx_service::isp_socket(dir, id, k);
                 if p.exists() {
                     out.push(p);
@@ -209,8 +270,7 @@ impl Camera {
                 Ok((reader, format)) if convert::convertible(format.code) => {
                     log(LOG_INFO, &format!("{}: reading {} ({} {}x{})", self.name, socket.display(), format.code, format.resolution.width, format.resolution.height));
                     let mut info = self.info.lock().unwrap();
-                    info.mode.width = format.resolution.width.get() as i32;
-                    info.mode.height = format.resolution.height.get() as i32;
+                    info.sees((format.resolution.width.get() as i32, format.resolution.height.get() as i32));
                     match mode_format(Some(&format.code.to_string())) {
                         BGR => {}
                         known => info.mode.pixel_format = known,
@@ -285,6 +345,23 @@ impl Camera {
             let pf = if frame.pixel_format == super::rawframe::GRAY { super::rawframe::GRAY } else { BGR };
             let w = format.resolution.width.get() as usize;
             let h = format.resolution.height.get() as usize;
+            let (fit, told) = {
+                let mut info = self.info.lock().unwrap();
+                (info.sees((w as i32, h as i32)), info.told.unwrap_or_default())
+            };
+            if fit != Fit::Take {
+                if left.is_zero() {
+                    if fit == Fit::Refuse {
+                        self.set_error(format!(
+                            "the camera now sends {w}x{h} and PhotonVision was set for {}x{}: something else changed it, and these frames would give wrong positions. Choose the camera's resolution again",
+                            told.0, told.1
+                        ));
+                    }
+                    return 0;
+                }
+                let _ = l.reader.wait(Some(left));
+                continue;
+            }
             let stride = if pf == BGR { w * 3 } else { w };
             if !frame.reserve(stride * h) {
                 self.set_error("out of memory".to_owned());
@@ -305,8 +382,6 @@ impl Camera {
             self.holds.push(held);
             let mut info = self.info.lock().unwrap();
             info.last_frame = Some(Instant::now());
-            info.mode.width = frame.width;
-            info.mode.height = frame.height;
             info.error.clear();
             return time;
         }
@@ -361,13 +436,24 @@ impl Camera {
         self.info.lock().unwrap().mode
     }
 
+    /// The size of the frames the camera gives, read from the socket a grab reads.
+    fn frames_size(&self, id: &str) -> Option<(i32, i32)> {
+        self.sockets(id).iter().filter_map(|s| open(s).ok()).find(|(_, f)| convert::convertible(f.code)).map(
+            |(_, f)| (f.resolution.width.get() as i32, f.resolution.height.get() as i32),
+        )
+    }
+
     /// A mode switch through the camera service; the socket is read again in the new mode.
+    /// PhotonVision reads the mode's size straight after, for its calibration, whether the switch
+    /// was done or not: it is the size of the frames it will get.
     pub fn set_mode(&self, mode: VideoMode) -> bool {
         let Some(id) = self.id() else { return false };
         let current = self.mode();
         let line = list().into_iter().find(|c| c.id == id);
         if line.as_ref().is_some_and(|c| runs_already(current, mode, &[c.requested_milli, c.achieved_milli])) {
-            self.info.lock().unwrap().mode = mode;
+            let mut info = self.info.lock().unwrap();
+            info.mode = mode;
+            info.tell();
             return true;
         }
         let v4l2 = line.is_some_and(|c| c.owner.as_deref() == Some("v4l2"));
@@ -375,13 +461,21 @@ impl Camera {
         let listed = client.modes(&id).unwrap_or_default();
         let format = format_named(&listed, v4l2, mode);
         match client.switch_mode(&id, mode.width as u32, mode.height as u32, mode.fps.max(0) as u32 * 1000, format) {
-            Ok(_) => {
+            Ok(answer) => {
+                // A sensor's mode and the picture its ISP makes of it may differ in size.
+                let size = if answer.pending { None } else { self.frames_size(&id) };
                 let mut info = self.info.lock().unwrap();
                 info.mode = mode;
+                info.sized = size.is_some();
+                if let Some(size) = size {
+                    (info.mode.width, info.mode.height) = size;
+                }
+                info.tell();
                 true
             }
             Err(e) => {
-                self.set_error(format!("mode {}x{}@{}: {e}", mode.width, mode.height, mode.fps));
+                self.set_error(refusal(&format!("mode {}x{}@{}: {e}", mode.width, mode.height, mode.fps)));
+                self.info.lock().unwrap().tell();
                 false
             }
         }
@@ -414,7 +508,7 @@ impl Camera {
             Target::ExposureMode(_) => return Ok(()),
             Target::Device(dev) => c.set_device(&id, *dev, i64::from(value)),
         };
-        r.map_err(|e| format!("{} = {value}: {e}", p.name))
+        r.map_err(|e| refusal(&format!("{} = {value}: {e}", p.name)))
     }
 }
 
@@ -634,6 +728,36 @@ mod tests {
         assert!(!runs_already(mode(YUYV), VideoMode { width: 320, ..mode(YUYV) }, &rates));
         assert!(runs_already(mode(BGR), mode(YUYV), &rates), "not known");
         assert!(runs_already(mode(BGR), mode(BGR), &rates));
+    }
+
+    /// A frame of another size than PhotonVision was told does not reach it.
+    #[test]
+    fn a_frame_of_another_size() {
+        let (told, long) = (Some((640, 480)), Some(Duration::from_secs(60)));
+        assert_eq!(fits(None, None, (1280, 720)), Fit::Take, "no mode set yet");
+        assert_eq!(fits(told, long, (640, 480)), Fit::Take);
+        assert_eq!(fits(told, long, (1280, 720)), Fit::Refuse);
+        assert_eq!(fits(told, long, (640, 400)), Fit::Refuse);
+        assert_eq!(fits(told, Some(Duration::from_millis(100)), (1280, 720)), Fit::Pass, "from before the switch");
+
+        let mode = VideoMode { pixel_format: BGR, width: 0, height: 0, fps: 0 };
+        let mut info = Info { id: None, mode, modes: Vec::new(), last_frame: None, last_try: None, error: String::new(), sized: false, told: None, set_at: None };
+        info.tell();
+        assert_eq!(info.sees((640, 480)), Fit::Take, "set before any frame: its size is not known");
+        info.tell();
+        assert_eq!(info.sees((1280, 720)), Fit::Pass);
+        assert_eq!((info.mode.width, info.mode.height), (640, 480), "PhotonVision reads what it set");
+        info.set_at = Instant::now().checked_sub(SETTLE);
+        assert_eq!(info.sees((1280, 720)), Fit::Refuse);
+        info.tell();
+        assert_eq!(info.sees((1280, 720)), Fit::Take, "its resolution chosen again, taken or refused");
+    }
+
+    #[test]
+    fn a_refusal_says_what_to_do() {
+        assert!(refusal("err camera cam0 is claimed by photonvision2").ends_with("in Atlas)"));
+        assert!(refusal("err uid 960 may not change cameras (control_users)").ends_with("in Atlas)"));
+        assert_eq!(refusal("no size 1x1 in YUYV"), "no size 1x1 in YUYV");
     }
 
     /// A USB camera on automatic: its exposure and white balance read inactive, and are offered.

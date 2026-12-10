@@ -132,7 +132,7 @@ board without it.
 PhotonVision's cameras are Styx's: the adapter's cscore (`adapter/src/cscore/`) offers each camera
 of Styx's camera service that has a frame socket (its control socket is `PV_STYX_CONTROL`, else
 `/run/styx/control.sock`) as a USB camera: path its frame socket, other path `styx:<id>`, name its
-id. Frames are read from the camera's processed output (ISP output 1, then 0) or its own socket
+id. Frames are read from the camera's processed output (ISP output 0, then 1) or its own socket
 and timed by their Styx capture time on WPILib's clock; their pixels are made only when read
 (below). Modes are the service's (a camera with none, such as a
 replay, offers its frames' size), and a switch names the mode's format where the size alone does not
@@ -142,6 +142,17 @@ inactive (a USB camera's exposure or white balance while it is automatic) is off
 setting it makes it manual. `CvSource` and `MjpegServer` are the adapter's
 own, encoded by styx-jpeg only while someone watches. CameraServer's event listener is taken and
 sends no events (PhotonVision listens to none).
+
+### The size PhotonVision was told
+
+PhotonVision reads the camera's size, and picks its calibration by it, when it sets a mode and not
+again. So `adapter/src/cscore/camera.rs` answers a set with the size of the frames that then come
+(output 0 is the mode's own size; a Raze's output 1 is 640 wide, and read as 1280x800 would give
+wrong positions), whether the set was taken or refused. Frames of another size after that, because
+something else changed the camera, do not reach PhotonVision: its log says why, and choosing the
+resolution again reads the new size. A camera may be another's to change (docs/addons.md,
+`addon.cameras.set`): then every set is refused, the log says it has to be given to PhotonVision in
+Atlas, and its picture is still shown.
 
 ### Frames are made when read
 
