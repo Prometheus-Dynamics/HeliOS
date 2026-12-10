@@ -16,7 +16,7 @@ description = "Lemnos packaging for systemd: the lemnosd and lemnos-orion units,
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "af945b372e4bc4461811509da320d2de1d45036f"  # Lemnos dev, the Coral driver and unit settings (cascade, 2026-12-09); before: 6716ee04
+ref = "6facce68ab07414485afa8a44a97d16e67afb145"  # Lemnos dev, the Coral driver and unit settings (cascade, 2026-12-09); before: 6716ee04
 
 [[install]]
 from = { source = "src", path = "packaging/systemd/lemnosd.service" }
