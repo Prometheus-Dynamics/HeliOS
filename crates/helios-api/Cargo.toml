@@ -14,10 +14,10 @@ path = "src/main.rs"
 daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0", features = ["json"] }
 daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0", default-features = false, features = ["alloc"] }
 daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0" }
-orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "ca22c03caa68f22227637c553c7e7a4a881c4c17", features = ["provider", "topics", "records", "actions", "files", "board-config"] }
-orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "ca22c03caa68f22227637c553c7e7a4a881c4c17" }
-orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "ca22c03caa68f22227637c553c7e7a4a881c4c17" }
-orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "ca22c03caa68f22227637c553c7e7a4a881c4c17" }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "3d0c3d2692b363543fbfb8e67eb7d0eab766c870", features = ["provider", "topics", "records", "actions", "files", "board-config"] }
+orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "3d0c3d2692b363543fbfb8e67eb7d0eab766c870" }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "3d0c3d2692b363543fbfb8e67eb7d0eab766c870" }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "3d0c3d2692b363543fbfb8e67eb7d0eab766c870" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # board.diagnostics.capture and .fetch (docs/diagnostics.md); Atlas's simulated board links the same crate.
@@ -38,10 +38,10 @@ daedalus-host = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", r
 # keeping it out of public `crates/Cargo.lock` lets GitHub Actions `Next` CI run cleanly).
 daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0" }
 daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0" }
-styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "6e0719c53967b8b3d4845080a352803adc60f86a", features = ["daedalus"] }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "6e0719c53967b8b3d4845080a352803adc60f86a" }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "6e0719c53967b8b3d4845080a352803adc60f86a" }
-styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "6e0719c53967b8b3d4845080a352803adc60f86a" }
+styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "6500ddf2d1b1719bc7c961526e6e36ce2cddf9b0", features = ["daedalus"] }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "6500ddf2d1b1719bc7c961526e6e36ce2cddf9b0" }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "6500ddf2d1b1719bc7c961526e6e36ce2cddf9b0" }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "6500ddf2d1b1719bc7c961526e6e36ce2cddf9b0" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "ca22c03caa68f22227637c553c7e7a4a881c4c17" }
+orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "3d0c3d2692b363543fbfb8e67eb7d0eab766c870" }

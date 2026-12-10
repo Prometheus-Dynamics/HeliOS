@@ -9,6 +9,8 @@ backends = ["native", "v4l2"]
 scan_ms = 2000
 cameras = []
 tuning_dirs = ["/etc/styx/tuning"]
+# A record of each camera that went silent, kept before it is opened again; board.diagnostics.capture collects it.
+diagnostics_dir = "/data/diagnostics/styx"
 
 [default_preview]
 fps_milli = 15000

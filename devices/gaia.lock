@@ -1,6 +1,7 @@
 # The Gaia `dev` commit the descriptions in devices/ are checked with, read by
 # scripts/check-devices.sh. This is HeliOS's pin, written by hand. It is not Gaia's
 # lock: each product's own gaia.lock is written by `gaia lock`.
+# Moved to 3004162b (2026-12-10): each build empties the store's trash; no step keys change. Before: 84974e69.
 # Moved to 84974e69 (2026-12-10): a file already in the store is neither copied nor left in its trash; no step keys
 # change. Before: 85f84269.
 # Moved to 85f84269 (2026-12-10, add-on icons): Gaia dev that packs an add-on's icons as members carried byte for byte
@@ -166,4 +167,4 @@
 # disk), config-dir #151, slot-disk-blobs #152 (the first flash carries the bootloader areas).
 version = 1
 url = "https://github.com/Prometheus-Dynamics/Gaia-Image-Builder.git"
-commit = "84974e698c57d8fdd133acd8c74162a7bfae864c"
+commit = "3004162b1e3ed71598b79c766caaa10d80614ce7"

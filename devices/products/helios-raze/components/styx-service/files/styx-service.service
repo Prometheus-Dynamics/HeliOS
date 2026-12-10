@@ -26,6 +26,8 @@ PrivateDevices=no
 DevicePolicy=closed
 DeviceAllow=char-video4linux rw
 ProtectSystem=strict
+# The `-`: a missing folder (50-styx-diagnostics.conf makes it) never keeps the cameras down.
+ReadWritePaths=-/data/diagnostics/styx
 ProtectHome=yes
 PrivateTmp=yes
 RestrictAddressFamilies=AF_UNIX AF_NETLINK

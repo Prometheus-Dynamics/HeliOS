@@ -6,7 +6,7 @@ description = "Styx camera service (styx-service with preview feature), tuning t
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "6e0719c53967b8b3d4845080a352803adc60f86a"  # Styx dev: a camera leaving a shared back end waits a bounded turn, and a frame is recorded in the status before any reader has it (2026-12-10); before: 4af41472
+ref = "6500ddf2d1b1719bc7c961526e6e36ce2cddf9b0"  # Styx dev: a camera silent for 3 s is recorded and opened again; V4L2 bounds; eight V4L2 buffers (2026-12-10); before: 6e0719c5
 
 [sources.toolchain]
 rust = "1.100.1"
@@ -48,6 +48,11 @@ mode = "0644"
 [[install]]
 from = { file = "files/styx-service.service" }
 to = "/usr/lib/systemd/system/styx-service.service"
+mode = "0644"
+
+[[install]]
+from = { file = "files/50-styx-diagnostics.conf" }
+to = "/usr/lib/tmpfiles.d/50-styx-diagnostics.conf"
 mode = "0644"
 
 [[install]]
