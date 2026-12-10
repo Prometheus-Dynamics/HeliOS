@@ -90,6 +90,8 @@ lane_api() {
   run cargo clippy --workspace --all-targets --locked -- -D warnings
   # Atlas builds helios-addons' package check (verify, manifest, page) into its Windows release: it stays portable.
   run cargo clippy --locked -p helios-addons --lib --target x86_64-pc-windows-gnu -- -D warnings
+  # And helios-diagnostics, which its simulated board links for board.diagnostics.capture and .fetch.
+  run cargo clippy --locked -p helios-diagnostics --lib --target x86_64-pc-windows-gnu -- -D warnings
   run cargo test --workspace --locked -- --test-threads="$CARGO_BUILD_JOBS"
   cd "$repo"
 }

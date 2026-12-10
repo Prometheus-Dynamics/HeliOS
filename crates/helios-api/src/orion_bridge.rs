@@ -1165,7 +1165,7 @@ impl Bridge {
 
     /// board.diagnostics.capture and .fetch (crate::diagnostics), which answer by who asks.
     fn diagnostics_call(&self, name: &str, args: &Value, caller: &str) -> Result<Value, String> {
-        let places = crate::diagnostics::Places::board();
+        let places = helios_diagnostics::Places::board();
         let u64_arg =
             |key: &str, default: u64| args.get(key).and_then(Value::as_u64).unwrap_or(default);
         match name {
@@ -1174,7 +1174,7 @@ impl Bridge {
                     self.dispatch_call(call, Value::Null)
                         .unwrap_or_else(|err| json!({ "error": err }))
                 };
-                let ask = crate::diagnostics::Ask {
+                let ask = helios_diagnostics::Ask {
                     journal_seconds: u64_arg("journal_seconds", 600),
                     helios: json!({
                         "faults": crate::faults::in_force(),
@@ -1183,14 +1183,26 @@ impl Bridge {
                     }),
                 };
                 let board = self.local_board_id().unwrap_or_default();
-                crate::diagnostics::capture(&places, &board, crate::VERSION, caller, &ask)
+                let answer =
+                    helios_diagnostics::capture(&places, &board, crate::VERSION, caller, &ask)?;
+                crate::faults::note(&format!(
+                    "diagnostics: {} captured for {} ({} bytes)",
+                    answer["name"].as_str().unwrap_or_default(),
+                    if caller.is_empty() {
+                        "an HTTP client"
+                    } else {
+                        caller
+                    },
+                    answer["bytes"]
+                ));
+                Ok(answer)
             }
-            "board.diagnostics.fetch" => crate::diagnostics::fetch(
+            "board.diagnostics.fetch" => helios_diagnostics::fetch(
                 &places,
                 caller,
                 args.get("name").and_then(Value::as_str).unwrap_or_default(),
                 u64_arg("offset", 0),
-                u64_arg("length", crate::diagnostics::PIECE_MAX),
+                u64_arg("length", helios_diagnostics::PIECE_MAX),
             ),
             _ => Err(format!("`{name}` is not on this board")),
         }

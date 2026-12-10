@@ -7,10 +7,18 @@
 //! archive is a plain tar: the parts' files, `manifest.json` (each part's outcome and each file's size and SHA-256)
 //! and `SHA256SUMS` last. With the board's security switch on, only an operator (an enrolled key, through Orion) or
 //! root on the board may capture or fetch.
+//!
+//! helios-api serves it on the board ([`Places::board`]); Atlas's simulated board links it with a [`Places`] of its
+//! own folders, the programs' outputs read from files ([`Places::programs`]), so a simulated capture is this code.
+//! The library builds on Windows (Atlas's release); there a part that needs a Unix socket says so, and the root side
+//! ([`root_answer`]) is not there.
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
+#[cfg(unix)]
+use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -73,6 +81,11 @@ pub struct Places {
     pub root_helper: PathBuf,
     pub styx_control: PathBuf,
     pub proc: PathBuf,
+    /// The OS release file.
+    pub os_release: PathBuf,
+    /// `None` on a board: the parts run journalctl, systemctl and df. `Some(dir)`: each program's output is read from
+    /// `<dir>/<program>.txt` instead (a simulated board's), and a missing file says the program is not there.
+    pub programs: Option<PathBuf>,
 }
 
 impl Places {
@@ -85,6 +98,8 @@ impl Places {
             root_helper: ROOT_HELPER.into(),
             styx_control: STYX_CONTROL.into(),
             proc: "/proc".into(),
+            os_release: "/etc/os-release".into(),
+            programs: None,
         }
     }
 }
@@ -112,15 +127,20 @@ pub fn admit(caller: &str, security_on: bool) -> Result<(), String> {
     if !security_on || caller.starts_with("operator:") || caller == "local:0" {
         return Ok(());
     }
+    Err(refusal(caller))
+}
+
+/// The words a caller is refused with while the switch is on (`caller` as [`admit`] takes it).
+pub fn refusal(caller: &str) -> String {
     let who = if caller.is_empty() {
-        "an HTTP client".to_owned()
+        "an HTTP client"
     } else {
-        caller.to_owned()
+        caller
     };
-    Err(format!(
+    format!(
         "the board's security switch is on: a diagnostics capture is for an operator (an enrolled key, through \
          Orion) or root on the board, not {who}"
-    ))
+    )
 }
 
 /// What a part made: files (a path inside the capture, its bytes), and whether a cap cut any of them.
@@ -377,15 +397,6 @@ fn capture_parts(
         .and_then(|()| fs::rename(&part_path, &path))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     prune(&places.captures, KEEP);
-    crate::faults::note(&format!(
-        "diagnostics: {name} captured for {} ({} bytes)",
-        if caller.is_empty() {
-            "an HTTP client"
-        } else {
-            caller
-        },
-        archive.len()
-    ));
     Ok(json!({ "name": name, "bytes": archive.len(), "sha256": sha, "parts": manifest["parts"] }))
 }
 
@@ -422,7 +433,7 @@ pub fn fetch(
         "offset": offset,
         "size": size,
         "sha256": sha.trim(),
-        "data_base64": crate::describe::base64_encode(&data),
+        "data_base64": base64(&data),
     }))
 }
 
@@ -473,8 +484,8 @@ fn part_system(places: &Places, _: &Ask) -> Result<Made, String> {
         out.push_str(&format!("== /proc/{file}\n{text}\n"));
     }
     let release =
-        fs::read_to_string("/etc/os-release").unwrap_or_else(|e| format!("(not read: {e})\n"));
-    out.push_str(&format!("== /etc/os-release\n{release}\n"));
+        fs::read_to_string(&places.os_release).unwrap_or_else(|e| format!("(not read: {e})\n"));
+    out.push_str(&format!("== {}\n{release}\n", places.os_release.display()));
     out.push_str(&format!(
         "== security switch ({})\n{}\n\n",
         places.security_view.display(),
@@ -486,7 +497,7 @@ fn part_system(places: &Places, _: &Ask) -> Result<Made, String> {
     ));
     out.push_str(&format!(
         "== df -h\n{}\n",
-        command("df", &["-h"], Duration::from_secs(3))
+        command(places, "df", &["-h"], Duration::from_secs(3))
     ));
     Ok(Made {
         files: vec![("system.txt".into(), out.into_bytes())],
@@ -495,17 +506,17 @@ fn part_system(places: &Places, _: &Ask) -> Result<Made, String> {
 }
 
 /// Failed units and each board service's status.
-fn part_units(_: &Places, _: &Ask) -> Result<Made, String> {
+fn part_units(places: &Places, _: &Ask) -> Result<Made, String> {
     let limit = Duration::from_secs(4);
     let mut out = format!(
         "== systemctl --failed\n{}\n",
-        command("systemctl", &["--no-pager", "--failed"], limit)
+        command(places, "systemctl", &["--no-pager", "--failed"], limit)
     );
     let mut args = vec!["--no-pager", "status", "-n", "0"];
     args.extend(UNITS);
     out.push_str(&format!(
         "== systemctl status\n{}\n",
-        command("systemctl", &args, limit)
+        command(places, "systemctl", &args, limit)
     ));
     Ok(Made {
         files: vec![("units.txt".into(), out.into_bytes())],
@@ -514,9 +525,10 @@ fn part_units(_: &Places, _: &Ask) -> Result<Made, String> {
 }
 
 /// The journal of the last `journal_seconds`, every unit, oldest first (the newest kept when it is cut).
-fn part_journal(_: &Places, ask: &Ask) -> Result<Made, String> {
+fn part_journal(places: &Places, ask: &Ask) -> Result<Made, String> {
     let since = format!("--since=-{}s", ask.journal_seconds.clamp(10, 86_400));
     let out = command(
+        places,
         "journalctl",
         &["--no-pager", "-o", "short-iso-precise", &since],
         Duration::from_secs(18),
@@ -604,6 +616,7 @@ fn threads_text(proc_dir: &Path, stacks: bool) -> (String, bool) {
 /// to `<dir>/ask`: the watched threads with their kernel stacks, into `<dir>/<token>.txt` (0640, the unit's group
 /// diagcapture), the one answer kept. It takes nothing but the token (hex, 1 to 32 characters), reads `/proc`, and
 /// writes only a file it makes itself (create_new: never one another user put there, a link above all).
+#[cfg(unix)]
 pub fn root_answer(dir: &Path, proc_dir: &Path) -> Result<PathBuf, String> {
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let ask = fs::read_to_string(dir.join("ask"))
@@ -795,6 +808,16 @@ fn fd_class(target: &str) -> &'static str {
 }
 
 /// A control socket's `list` answer: the lines before `ok`, or the service's `err`.
+#[cfg(not(unix))]
+fn control_list(socket: &Path, _: Duration) -> Result<Vec<String>, String> {
+    Err(format!(
+        "{} is a Unix socket, and this system has none",
+        socket.display()
+    ))
+}
+
+/// A control socket's `list` answer: the lines before `ok`, or the service's `err`.
+#[cfg(unix)]
 fn control_list(socket: &Path, limit: Duration) -> Result<Vec<String>, String> {
     let deadline = Instant::now() + limit;
     let mut stream = UnixStream::connect(socket)
@@ -847,13 +870,31 @@ fn control_list(socket: &Path, limit: Duration) -> Result<Vec<String>, String> {
                 return Err("a line of the answer is too long".into());
             }
             Ok(_) => buf.push(byte[0]),
+            // A read that waited out its time is the deadline, said as such (the kernel says EAGAIN).
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return Err(format!(
+                    "{} did not answer within {} ms",
+                    socket.display(),
+                    limit.as_millis()
+                ));
+            }
             Err(e) => return Err(format!("{} did not answer: {e}", socket.display())),
         }
     }
 }
 
-/// A command's stdout and stderr, or why there is none; killed at `limit`.
-fn command(program: &str, args: &[&str], limit: Duration) -> String {
+/// A command's stdout and stderr, or why there is none; killed at `limit`. With [`Places::programs`], the output is
+/// read from `<dir>/<program>.txt` instead.
+fn command(places: &Places, program: &str, args: &[&str], limit: Duration) -> String {
+    if let Some(dir) = &places.programs {
+        return fs::read_to_string(dir.join(format!("{program}.txt")))
+            .unwrap_or_else(|_| format!("({program} is not on this board)\n"));
+    }
     let mut child = match Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -1007,6 +1048,28 @@ fn tar(files: &[(String, Vec<u8>)], mtime: u64) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Standard Base64 (RFC 4648), padded.
+pub fn base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = u32::from(b[0]) << 16 | u32::from(b[1]) << 8 | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(TABLE[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -1033,7 +1096,7 @@ fn utc_stamp(time: SystemTime) -> String {
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -1052,6 +1115,8 @@ mod tests {
             root_helper: dir.join("helper"),
             styx_control: dir.join("control.sock"),
             proc: dir.join("proc"),
+            os_release: dir.join("os-release"),
+            programs: Some(dir.join("programs")),
         }
     }
 
@@ -1261,10 +1326,7 @@ mod tests {
         let piece = fetch(&p, "", "capture-20261204T000000Z.tar", 990, 100).unwrap();
         assert_eq!(piece["size"], 1000);
         assert_eq!(piece["sha256"], "ab");
-        assert_eq!(
-            piece["data_base64"],
-            crate::describe::base64_encode(&data[990..])
-        );
+        assert_eq!(piece["data_base64"], base64(&data[990..]));
         assert!(
             fetch(&p, "", "../etc/passwd", 0, 10)
                 .unwrap_err()
@@ -1397,6 +1459,52 @@ mod tests {
         fs::write(&p.security_view, "on\ngeneration 8\n").unwrap();
         assert!(fetch(&p, "", name, 0, 100).is_err());
         assert!(fetch(&p, "operator:ab12", name, 0, 100).is_ok());
+    }
+
+    #[test]
+    fn base64_is_rfc_4648() {
+        for (raw, b64) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(raw.as_bytes()), b64);
+        }
+    }
+
+    /// A simulated board: the programs' outputs come from its folder, a missing one says so, and a control socket
+    /// that never answers makes the Styx part fail within its limit with the words a board would give.
+    #[test]
+    fn a_simulated_board_reads_its_programs_from_files_and_a_silent_socket_fails_its_part() {
+        let dir = scratch("sim");
+        let p = places(&dir);
+        fs::create_dir_all(p.programs.as_ref().unwrap()).unwrap();
+        fs::write(
+            p.programs.as_ref().unwrap().join("journalctl.txt"),
+            "Dec 10 sim: a line\n",
+        )
+        .unwrap();
+        let journal = part_journal(&p, &ask()).unwrap();
+        assert_eq!(journal.files[0].1, b"Dec 10 sim: a line\n");
+        let units = part_units(&p, &ask()).unwrap();
+        assert!(
+            String::from_utf8_lossy(&units.files[0].1).contains("(systemctl is not on this board)")
+        );
+
+        let listener = std::os::unix::net::UnixListener::bind(&p.styx_control).unwrap();
+        let keep = thread::spawn(move || {
+            let conn = listener.accept();
+            thread::sleep(Duration::from_secs(4));
+            drop(conn);
+        });
+        let t0 = Instant::now();
+        let err = part_styx(&p, &ask()).err().unwrap();
+        assert!(t0.elapsed() < Duration::from_secs(3), "{:?}", t0.elapsed());
+        assert!(err.contains("did not answer within 2500 ms"), "{err}");
+        keep.join().unwrap();
+        assert!(refusal("").ends_with("not an HTTP client"));
     }
 
     #[test]

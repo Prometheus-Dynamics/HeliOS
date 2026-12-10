@@ -54,6 +54,14 @@ diagnostics-threads` as root, and that answers with `/run/board-diagnostics/<tok
 token (hex only), reads only `/proc`, writes only its answer (to a file it makes itself, never one already there),
 and keeps one answer. A board without it says so in the manifest, and the threads part has the rest.
 
+## The code
+
+`crates/helios-diagnostics` holds it all (the parts, the archive, the switch rule and its words, the root side);
+helios-api serves it. Atlas's simulated board links the same crate with a `Places` of its own folders: a fake
+`/proc`, its own captures and diagnostics folders, and `programs`, a folder of `journalctl.txt`, `systemctl.txt` and
+`df.txt` read in place of running them. A control socket that accepts and never answers makes the `styx` part fail
+within its limit, as a board's would.
+
 ## The calls
 
 | Call | Arguments | Answer |

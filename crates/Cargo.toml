@@ -3,7 +3,7 @@
 # lock and nothing else. Keep build output out of it (scripts/check.sh builds under $CARGO_TARGET_DIR or target/ of
 # the repository): the products that build from it lock its tree.
 [workspace]
-members = ["helios-addons", "helios-api", "helios-fusion-source", "testing/orion-settings"]
+members = ["helios-addons", "helios-api", "helios-diagnostics", "helios-fusion-source", "testing/orion-settings"]
 resolver = "3"
 
 [workspace.package]

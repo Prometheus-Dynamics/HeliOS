@@ -856,6 +856,7 @@ dependencies = [
  "daedalus-loader",
  "daedalus-registry",
  "daedalus-types",
+ "helios-diagnostics",
  "orion",
  "orion-msg-records",
  "orion-msg-topics",
@@ -863,11 +864,18 @@ dependencies = [
  "orion-wire",
  "serde",
  "serde_json",
- "sha2",
  "styx-daedalus-source",
  "styx-format",
  "styx-frame",
  "styx-socket",
+]
+
+[[package]]
+name = "helios-diagnostics"
+version = "0.1.0-next"
+dependencies = [
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

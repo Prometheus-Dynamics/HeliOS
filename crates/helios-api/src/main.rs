@@ -6,7 +6,6 @@ mod calibration;
 #[cfg(all(test, target_os = "linux"))]
 mod conformance;
 mod describe;
-mod diagnostics;
 mod faults;
 mod imu_fusion;
 mod journal;
@@ -52,7 +51,7 @@ fn main() {
     // board-diagnostics-threads.service (diagnostics::root_answer), not the server.
     if env::args().nth(1).as_deref() == Some("diagnostics-threads") {
         let dir = Path::new("/run/board-diagnostics");
-        match diagnostics::root_answer(dir, Path::new("/proc")) {
+        match helios_diagnostics::root_answer(dir, Path::new("/proc")) {
             Ok(answer) => eprintln!(
                 "helios-api diagnostics-threads: answered in {}",
                 answer.display()
