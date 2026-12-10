@@ -1,0 +1,230 @@
+package org.photonvision.addon;
+
+import io.avaje.jsonb.Jsonb;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import javax.imageio.ImageIO;
+import org.opencv.core.CvType;
+import org.opencv.core.Mat;
+import org.photonvision.common.LoadJNI;
+import org.photonvision.common.configuration.ConfigManager;
+import org.photonvision.vision.apriltag.AprilTagFamily;
+import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
+import org.photonvision.vision.camera.QuirkyCamera;
+import org.photonvision.vision.frame.Frame;
+import org.photonvision.vision.frame.FrameStaticProperties;
+import org.photonvision.vision.frame.FrameThresholdType;
+import org.photonvision.vision.opencv.CVMat;
+import org.photonvision.vision.pipeline.AprilTagPipeline;
+import org.photonvision.vision.pipeline.result.CVPipelineResult;
+import org.photonvision.vision.target.TargetModel;
+import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.vision.apriltag.AprilTagDetector;
+import org.wpilib.vision.apriltag.AprilTagFieldLayout;
+import org.wpilib.vision.apriltag.AprilTagFields;
+
+/**
+ * The add-on's replay: PhotonVision's own AprilTag pipeline, from the jar it runs, on recorded
+ * frames, writing what PhotonVision publishes for each (tracked targets, multi-tag result) and the
+ * AprilTag detector's decision margins.
+ *
+ * <p>Run twice on the same frames (tests/replay/run.sh): with the release jar and its own natives
+ * ("stock"), and with the add-on's stripped jar and overlay ("adapter"). Nothing here is the
+ * add-on's: every class it calls is PhotonVision's or WPILib's, as their server calls them.
+ *
+ * <pre>java -cp &lt;classes&gt;:&lt;jars&gt; org.photonvision.addon.Replay &lt;label&gt; &lt;out&gt; &lt;truth dir&gt; &lt;field dir&gt;</pre>
+ *
+ * The working directory is where PhotonVision writes its settings (photonvision_config/).
+ */
+public final class Replay {
+    private Replay() {}
+
+    record Input(String name, int w, int h, byte[] grey) {}
+
+    public static void main(String[] args) throws IOException {
+        if (args.length != 4) {
+            System.err.println("usage: Replay <label> <out dir> <truth dir> <field image dir>");
+            System.exit(2);
+        }
+        String label = args[0];
+        Path out = Path.of(args[1]);
+        Path truthDir = Path.of(args[2]);
+        Path fieldDir = Path.of(args[3]);
+        Files.createDirectories(out);
+
+        if (!LoadJNI.loadLibraries()) throw new IllegalStateException("PhotonVision's loader failed");
+        // Which native library answered OpenCV's calls: the adapter's stub names itself.
+        String opencv;
+        try {
+            opencv =
+                    org.opencv.core.Core.getBuildInformation().lines().map(String::strip).filter(l -> !l.isEmpty()).findFirst().orElse("OpenCV");
+        } catch (UnsupportedOperationException e) {
+            opencv = e.getMessage();
+        }
+
+        ConfigManager.getInstance().load();
+        AprilTagFieldLayout field = AprilTagFieldLayout.loadField(AprilTagFields.k2024Crescendo);
+        ConfigManager.getInstance().getConfig().setApriltagFieldLayout(field);
+
+        CameraCalibrationCoefficients coeffs;
+        try (var in = new FileInputStream(truthDir.resolve("lifecam_1280.json").toFile())) {
+            coeffs = Jsonb.instance().type(CameraCalibrationCoefficients.class).fromJson(in);
+        }
+
+        var pipeline = new AprilTagPipeline();
+        var settings = pipeline.getSettings();
+        settings.tagFamily = AprilTagFamily.kTag36h11;
+        settings.targetModel = TargetModel.kAprilTag6p5in_36h11;
+        settings.solvePNPEnabled = true;
+        settings.doMultiTarget = true;
+        settings.doSingleTargetAlways = true;
+        settings.outputShouldDraw = false;
+        // Every detection kept; the margins are recorded per detection instead.
+        settings.decisionMargin = 0;
+
+        // A detector on its own, for the decision margins the pipeline drops.
+        var detector = new AprilTagDetector();
+        detector.addFamily("tag36h11");
+
+        var inputs = new ArrayList<Input>();
+        List<Path> images;
+        try (var list = Files.list(fieldDir)) {
+            images = list.filter(p -> p.toString().endsWith(".jpg")).sorted().toList();
+        }
+        for (Path image : images) {
+            var rgb = ImageIO.read(image.toFile());
+            int w = rgb.getWidth();
+            int h = rgb.getHeight();
+            // OpenCV's BGR2GRAY, fixed point (the stock frame provider's conversion).
+            byte[] grey = new byte[w * h];
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int p = rgb.getRGB(x, y);
+                    int r = (p >> 16) & 0xFF, g = (p >> 8) & 0xFF, b = p & 0xFF;
+                    grey[y * w + x] = (byte) ((r * 4899 + g * 9617 + b * 1868 + (1 << 13)) >> 14);
+                }
+            }
+            inputs.add(new Input(image.getFileName().toString().replace(".jpg", ""), w, h, grey));
+        }
+        for (String line : Files.readAllLines(truthDir.resolve("truth.jsonl"))) {
+            if (line.isBlank()) continue;
+            String name = line.substring(line.indexOf("\"frame\":\"") + 9, line.indexOf("\",\"camera\""));
+            inputs.add(pgm(name, truthDir.resolve(name + ".pgm")));
+        }
+
+        var lines = new StringBuilder();
+        long seq = 0;
+        for (Input input : inputs) {
+            var props = new FrameStaticProperties(input.w(), input.h(), 68.5, coeffs);
+            Mat greyMat = new Mat(input.h(), input.w(), CvType.CV_8UC1);
+            greyMat.put(0, 0, input.grey());
+
+            var margins = new StringBuilder("[");
+            for (var d : detector.detect(greyMat)) {
+                if (margins.length() > 1) margins.append(',');
+                margins.append(
+                        String.format(
+                                Locale.ROOT,
+                                "{\"id\":%d,\"hamming\":%d,\"margin\":%.4f,\"center\":[%.6f,%.6f]}",
+                                d.getId(),
+                                d.getHamming(),
+                                d.getDecisionMargin(),
+                                d.getCenterX(),
+                                d.getCenterY()));
+            }
+            margins.append(']');
+
+            var frame =
+                    new Frame(
+                            seq++, new CVMat(new Mat()), new CVMat(greyMat), FrameThresholdType.GREYSCALE, 0, props);
+            CVPipelineResult result = pipeline.run(frame, QuirkyCamera.DefaultCamera);
+            var targets = new ArrayList<String>();
+            for (var t : result.targets) {
+                var c = t.getTargetCorners();
+                targets.add(
+                        String.format(
+                                Locale.ROOT,
+                                "{\"id\":%d,\"corners\":[%s],\"best\":%s,\"alt\":%s,\"ambiguity\":%.9f,\"yaw\":%.6f,\"pitch\":%.6f,\"area\":%.6f}",
+                                t.getFiducialId(),
+                                String.join(
+                                        ",",
+                                        c.stream().map(p -> String.format(Locale.ROOT, "%.6f,%.6f", p.x, p.y)).toList()),
+                                pose(t.getBestCameraToTarget3d()),
+                                pose(t.getAltCameraToTarget3d()),
+                                t.getPoseAmbiguity(),
+                                t.getYaw(),
+                                t.getPitch(),
+                                t.getArea()));
+            }
+            String multi = "null";
+            if (result.multiTagResult.isPresent()) {
+                var m = result.multiTagResult.get();
+                multi =
+                        String.format(
+                                Locale.ROOT,
+                                "{\"pose\":%s,\"ids\":%s,\"reprojErr\":%.6f}",
+                                pose(m.estimatedPose.best),
+                                m.fiducialIDsUsed,
+                                m.estimatedPose.bestReprojErr);
+            }
+            lines.append(
+                    String.format(
+                            "{\"frame\":\"%s\",\"targets\":[%s],\"multi\":%s,\"detections\":%s}%n",
+                            input.name(), String.join(",", targets), multi, margins));
+            result.release();
+            greyMat.release();
+        }
+        Files.writeString(out.resolve(label + ".jsonl"), lines.toString());
+        Files.writeString(out.resolve(label + ".opencv.txt"), opencv + "\n");
+        detector.close();
+        pipeline.release();
+        System.out.printf("replay %s: %d frames (%s)%n", label, inputs.size(), opencv);
+        // ConfigManager's save thread is not a daemon.
+        System.exit(0);
+    }
+
+    /** A binary greymap (P5, 8-bit), as the truth frames are written. */
+    static Input pgm(String name, Path path) throws IOException {
+        byte[] b = Files.readAllBytes(path);
+        int[] pos = {0};
+        String magic = token(b, pos);
+        int w = Integer.parseInt(token(b, pos));
+        int h = Integer.parseInt(token(b, pos));
+        int max = Integer.parseInt(token(b, pos));
+        if (!magic.equals("P5") || max != 255) throw new IOException(path + ": not an 8-bit P5 greymap");
+        pos[0]++; // the one whitespace byte after the header
+        byte[] grey = new byte[w * h];
+        System.arraycopy(b, pos[0], grey, 0, grey.length);
+        return new Input(name, w, h, grey);
+    }
+
+    private static String token(byte[] b, int[] pos) {
+        while (Character.isWhitespace(b[pos[0]]) || b[pos[0]] == '#') {
+            if (b[pos[0]] == '#') while (b[pos[0]] != '\n') pos[0]++;
+            pos[0]++;
+        }
+        int start = pos[0];
+        while (!Character.isWhitespace(b[pos[0]])) pos[0]++;
+        return new String(b, start, pos[0] - start, StandardCharsets.US_ASCII);
+    }
+
+    private static String pose(Transform3d t) {
+        var q = t.getRotation().getQuaternion();
+        return String.format(
+                Locale.ROOT,
+                "[%.9f,%.9f,%.9f,%.9f,%.9f,%.9f,%.9f]",
+                t.getX(),
+                t.getY(),
+                t.getZ(),
+                q.getW(),
+                q.getX(),
+                q.getY(),
+                q.getZ());
+    }
+}

@@ -1,6 +1,6 @@
 //! The adapter's AprilTag stand-in against the reference rendering: tags drawn by the AprilTag
 //! library (WPILib's `generate36h11AprilTagImage`) at their 2024 field poses through a LifeCam
-//! calibration (`TagTruthRenderer.java`), with each tag's true corners and camera-to-tag pose.
+//! calibration (`TagTruthRenderer.java`, kept with the frames), with each tag's true corners and camera-to-tag pose.
 //! Stock PhotonVision is within 0.41 px, 1.0 cm and 1.5° of this truth, which is what validates
 //! the rendering. Here the adapter's own detection and pose, on the path PhotonVision drives them
 //! (detect, undistort the corners as `AprilTagPoseEstimatorPipe` does, estimate), must be too, to

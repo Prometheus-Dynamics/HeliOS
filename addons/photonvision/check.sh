@@ -13,7 +13,10 @@
 #      exactly the native libraries keep.list does not keep and the models (check b); and no file
 #      of the payload is a native library other than keep.list's and the adapter (check a). The
 #      x86-64 overlay is built from this lane's adapter; the arm64 overlay needs the adapter built
-#      for the board, which packaging does.
+#      for the board, which packaging does;
+#   5. the replay (tests/replay/run.sh): PhotonVision's own AprilTag pipeline from the release jar
+#      and from the x86-64 payload on the truth frames and the 2024 field images ($PV_FIELD_DIR),
+#      each against the truth and against each other (tests/replay/compare.py's gate).
 # Set PV_ADDON_RUST_ONLY=1 to run part 1 alone when the jars are not fetched.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,4 +94,5 @@ python3 -I "$pl" overlay --kind linuxx86-64 --stripped "$payload/photonvision-li
 python3 -I "$pl" scan --kind linuxx86-64 "$payload/overlay-linuxx86-64.jar" "$payload/photonvision-linuxx86-64.jar"
 python3 -I "$pl" scan --kind linuxarm64 "$payload/photonvision-linuxarm64.jar"
 
-echo "== replay through PhotonVision's own Java: NOT WIRED YET (the harness is being rewritten for the unmodified jar)"
+echo "== replay through PhotonVision's own Java: stock and adapter"
+"$here/tests/replay/run.sh" "$x86" "$payload/photonvision-linuxx86-64.jar" "$payload/overlay-linuxx86-64.jar" "$target/replay"

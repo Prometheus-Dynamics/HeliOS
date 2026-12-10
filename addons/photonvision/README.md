@@ -19,8 +19,9 @@ lane checks the result entry for entry against it.
   `[addon]` (member names at the package root); the component's `[package] members` are
   `"addon.toml"`, then `{ file = "icon.svg", icon = true }`, then `{ file = "icon-dark.svg", icon =
   true }`, in that order (Gaia 5f77fe0a on, which checks them at plan time).
-- `tests/`: the replay against the pinned jar: stock natives, the adapter, and the truth (tags
-  rendered by the AprilTag library at known poses).
+- `tests/`: the replay: PhotonVision's own AprilTag pipeline (`java/.../Replay.java`, compiled
+  against the stripped jar) run from the release jar with its natives and from the payload,
+  compared against each other and the truth (`replay/compare.py`, `replay/known-gaps.txt`).
 
 Its Gaia product and component are in `devices/addons/photonvision/`.
 
@@ -108,6 +109,14 @@ In the lane (`check.sh`), failing the build otherwise:
   longer has the listed hash, a planted ELF file, a page of the manual, a shadowing overlay) and
   must fail.
 - `natives.py check` against the pinned jar, and `natives.list` equal to what both jars declare.
+- The replay (`tests/replay/run.sh`): PhotonVision's own AprilTag pipeline, called as its server
+  calls it, run once from the release jar with its own natives and once from the x86-64 payload
+  (overlay first), on the lab's truth frames (tags rendered by the AprilTag library at known
+  poses) and two 2024 field images. Both must meet the truth: every tag found, corners within
+  0.5 px, poses within 2 cm + 1 % of range and 2°, multi-tag within 3 cm and 1°. The adapter's
+  multi-tag pose must match OpenCV's SQPNP on its own corners. It must find the tags stock finds,
+  except the recall gaps listed in `known-gaps.txt` (Eidos's, which tags are found being Eidos's),
+  and nothing stock doesn't. A gap that closes fails too, until it is taken off the list.
 
 On the board (the board test, run only with the user's OK): (c) the running PhotonVision's
 `/proc/<pid>/maps` holds none of upstream's OpenCV, cscore, AprilTag or photon-targeting libraries

@@ -1,39 +1,43 @@
 #!/usr/bin/env python3
-"""Compare step (a)'s replay (tools/replay.sh): the native adapter against today's fork (the gate),
-and against stock OpenCV + apriltag (for the record).
+"""The add-on's replay, compared: PhotonVision's own AprilTag pipeline (tests/java Replay.java) run
+from the release jar with its own natives ("stock") and from the add-on's payload ("adapter"), on
+the same frames, against each other and against the truth.
 
-All three are PhotonVision's own published values: stock and adapter from the stock AprilTag
-pipeline's TrackedTargets and multi-tag result, the fork through the fork's own StyxTargetMath.
+  compare.py <out dir> <truth dir> <release jar>
 
-Truth: the replay also runs the reference rendering (TagTruthRenderer in photon-core's tests: tags
-as the AprilTag library draws them, at their 2024 field poses, through the LifeCam calibration) and
-checks stock PhotonVision, the adapter and the fork against the known poses. Stock meeting the
-truth is what shows the rendering's orientation is the AprilTag library's.
+Truth: tags rendered by the AprilTag library at their 2024 field poses through the LifeCam
+calibration (the lab's apriltag-truth set). Stock meeting the truth is what shows the rendering's
+conventions are the AprilTag library's; the adapter must meet it too.
 
 Gate:
-  - truth frames: stock, adapter and fork each find every rendered tag, corners within 0.5 px of
-    the truth (apriltag's +0.5 px origin removed for stock and adapter), best pose within 2 cm + 1 %
-    of range and 2 degrees, multi-tag field pose within 3 cm and 1 degree;
-  - adapter vs fork: the same tag ids on every frame; corners within 0.01 px
-    after the fork's -0.5 px origin; best pose within 1 cm + 0.5 % of range and 0.5 degrees;
-  - multi-tag: present on the same frames as stock where the tags are the same; the adapter's field
-    pose against OpenCV's own SQPNP (cv2, a PC-only oracle) on the adapter's corners and the object
-    points PhotonVision builds: within 1 cm and 0.1 degree, or a fit as good as OpenCV's own pose
-    to 0.01 px reprojection RMS (OpenCV's projectPoints). Both are SQPNP on the same object-space
-    error; with two close tags the minimum is shallow and the two stop centimetres apart with fits
-    0.002 px apart, far below the corners' own noise. Against stock the multi-tag pose also
-    carries the corner differences between Eidos and apriltag (recorded, not gated: two close tags
-    turn a sub-pixel corner difference into decimetres, GeneralField3).
+  - the legs are what they say: the adapter leg's OpenCV is the adapter, the stock leg's is not;
+  - truth: stock and adapter each find every rendered tag, corners within 0.5 px (apriltag's
+    +0.5 px origin removed), best pose within 2 cm + 1 % of range and 2 degrees, multi-tag field
+    pose within 3 cm and 1 degree;
+  - adapter against stock, every frame: the same tag ids but for the gaps in known-gaps.txt (a
+    gap not listed, a tag only the adapter finds, or a listed gap that is gone fails), and a
+    multi-tag result on the same frames where the ids are the same;
+  - multi-tag: the adapter's field pose against OpenCV's own SQPNP (cv2, a PC-only oracle) on the
+    adapter's corners and the object points PhotonVision builds: within 1 cm and 0.1 degree, or a
+    fit as good as OpenCV's to 0.01 px reprojection RMS (two close tags leave a shallow minimum
+    where solvers stop centimetres apart).
+Recorded, not gated: corner and pose differences between the adapter (Eidos) and stock (apriltag)
+on every frame, the decision margins, and which multi-tag solution each publishes.
 """
-import os
 import json
 import math
+import os
 import sys
+import zipfile
 
-TOL_CORNER = 0.01
-TOL_ANGLE = 0.5
-TOL_MULTI_M = 0.05
-TOL_MULTI_DEG = 1.0
+TRUTH_CORNER_PX = 0.5
+TRUTH_POSE_M = 0.02
+TRUTH_POSE_REL = 0.01
+TRUTH_POSE_DEG = 2.0
+TRUTH_MULTI_M = 0.03
+TRUTH_MULTI_DEG = 1.0
+FIELD = "org/wpilib/vision/apriltag/2024-crescendo.json"
+TAG_SIZE = 0.1651
 
 
 def load(path):
@@ -55,15 +59,18 @@ def qmul(a, b):
 
 def angle_deg(qa, qb):
     """Rotation angle between two orientations [w,x,y,z]."""
-    inv = (qa[0], -qa[1], -qa[2], -qa[3])
-    d = qmul(inv, qb)
+    d = qmul((qa[0], -qa[1], -qa[2], -qa[3]), qb)
     n = math.sqrt(sum(c * c for c in d)) or 1.0
     return math.degrees(2 * math.acos(min(1.0, abs(d[0]) / n)))
 
 
 def pose_diff(a, b):
-    dt = math.dist(a[:3], b[:3])
-    return dt, angle_deg(a[3:], b[3:]), math.sqrt(sum(c * c for c in b[:3]))
+    """(translation m, rotation deg, range of b m) between two [x,y,z,w,qx,qy,qz] poses."""
+    return math.dist(a[:3], b[:3]), angle_deg(a[3:], b[3:]), math.sqrt(sum(c * c for c in b[:3]))
+
+
+def corner_diff(a, b):
+    return max(math.dist(a[2 * k:2 * k + 2], b[2 * k:2 * k + 2]) for k in range(4))
 
 
 def pct(values, p):
@@ -73,57 +80,10 @@ def pct(values, p):
     return v[min(len(v) - 1, int(round(p / 100 * (len(v) - 1))))]
 
 
-def compare(a, b, shift):
-    """Per-target and multi-tag differences of b against a (same frames). shift: added to b's
-    corners first."""
-    ids_differ = []
-    corner, dt, dang, rel, amb = [], [], [], [], []
-    multi_dt, multi_ang, multi_missing = [], [], []
-    for frame in sorted(a):
-        if frame not in b:
-            ids_differ.append((frame, "missing frame"))
-            continue
-        ta = {t["id"]: t for t in a[frame]["targets"]}
-        tb = {t["id"]: t for t in b[frame]["targets"]}
-        if set(ta) != set(tb):
-            ids_differ.append((frame, sorted(ta), sorted(tb)))
-        for i in set(ta) & set(tb):
-            ca, cb = ta[i]["corners"], [c + shift for c in tb[i]["corners"]]
-            corner.append(max(math.dist(ca[2 * k:2 * k + 2], cb[2 * k:2 * k + 2]) for k in range(4)))
-            d, ang, rng = pose_diff(ta[i]["best"], tb[i]["best"])
-            dt.append(d)
-            dang.append(ang)
-            rel.append(d / rng if rng else 0.0)
-            if "ambiguity" in tb[i]:
-                amb.append(abs(ta[i]["ambiguity"] - tb[i]["ambiguity"]))
-        ma, mb = a[frame].get("multi"), b[frame].get("multi")
-        if (ma is None) != (mb is None):
-            multi_missing.append(frame)
-        elif ma and mb:
-            d, ang, _ = pose_diff(ma["pose"], mb["pose"])
-            multi_dt.append(d)
-            multi_ang.append(ang)
-    return dict(ids_differ=ids_differ, corner=corner, dt=dt, dang=dang, rel=rel, amb=amb,
-                multi_dt=multi_dt, multi_ang=multi_ang, multi_missing=multi_missing)
-
-
-TRUTH_CORNER_PX = 0.5
-TRUTH_POSE_M = 0.02
-TRUTH_POSE_REL = 0.01
-TRUTH_POSE_DEG = 2.0
-TRUTH_MULTI_M = 0.03
-TRUTH_MULTI_DEG = 1.0
-
-
-def against_truth(out, sources):
-    """Rows (source, frame, tag, corner px, pose m, pose deg) and the failures, for every truth frame.
-    sources: {name: (records, corner shift to OpenCV's pixel-centre convention)}."""
-    path = f"{out}/truth.jsonl"
-    if not os.path.exists(path):
-        return None, ["no truth.jsonl"]
-    truth = load(path)
+def against_truth(truth, sources):
+    """Rows (source, frame, tag, corner px, pose m, pose deg) and the failures."""
     rows, failures = [], []
-    for name, (recs, shift) in sources.items():
+    for name, recs in sources.items():
         for frame, t in sorted(truth.items()):
             got = {x["id"]: x for x in recs.get(frame, {}).get("targets", [])}
             for tag in t["tags"]:
@@ -131,16 +91,15 @@ def against_truth(out, sources):
                 if g is None:
                     failures.append(f"{name} misses tag {tag['id']} on {frame}")
                     continue
-                c = [v + shift for v in g["corners"]]
-                corner = max(math.dist(c[2 * k:2 * k + 2], tag["corners"][2 * k:2 * k + 2]) for k in range(4))
+                corner = corner_diff([v - 0.5 for v in g["corners"]], tag["corners"])
                 dt, ang, rng = pose_diff(tag["cameraToTarget"], g["best"])
                 rows.append((name, frame, tag["id"], corner, dt, ang))
                 if corner > TRUTH_CORNER_PX:
                     failures.append(f"{name} {frame} tag {tag['id']} corners {corner:.2f} px off")
                 if dt > TRUTH_POSE_M + TRUTH_POSE_REL * rng or ang > TRUTH_POSE_DEG:
                     failures.append(f"{name} {frame} tag {tag['id']} pose {dt:.3f} m / {ang:.1f} deg off")
-            m = recs.get(frame, {}).get("multi")
             if len(t["tags"]) > 1:
+                m = recs.get(frame, {}).get("multi")
                 if not m:
                     failures.append(f"{name} {frame}: no multi-tag pose")
                     continue
@@ -151,23 +110,66 @@ def against_truth(out, sources):
     return rows, failures
 
 
-def cv2_multi(out, adapter):
-    """Per frame with a multi-tag result: (translation m, rotation deg) between the adapter's field
-    pose and OpenCV's SQPNP on the adapter's own corners. None without cv2 or the inputs."""
+def known_gaps(path):
+    gaps = set()
+    with open(path) as fh:
+        for line in fh:
+            if line.strip() and not line.startswith("#"):
+                frame, tag = line.split()[:2]
+                gaps.add((frame, int(tag)))
+    return gaps
+
+
+def against_stock(stock, adapter, gaps):
+    """Per-frame differences of the adapter against stock, the recall gaps seen, and the failures."""
+    out = dict(corner=[], dt=[], rel=[], dang=[], multi_dt=[], multi_ang=[])
+    failures, seen = [], set()
+    for frame in sorted(set(stock) | set(adapter)):
+        s, a = stock.get(frame), adapter.get(frame)
+        if s is None or a is None:
+            failures.append(f"{frame} replayed by one leg only")
+            continue
+        ts = {t["id"]: t for t in s["targets"]}
+        ta = {t["id"]: t for t in a["targets"]}
+        for i in sorted(set(ts) - set(ta)):
+            seen.add((frame, i))
+            if (frame, i) not in gaps:
+                failures.append(f"{frame}: tag {i} found by stock only (not in known-gaps.txt)")
+        for i in sorted(set(ta) - set(ts)):
+            failures.append(f"{frame}: tag {i} found by the adapter only")
+        for i in set(ts) & set(ta):
+            out["corner"].append(corner_diff(ts[i]["corners"], ta[i]["corners"]))
+            dt, ang, rng = pose_diff(ts[i]["best"], ta[i]["best"])
+            out["dt"].append(dt)
+            out["rel"].append(100 * dt / rng if rng else 0.0)
+            out["dang"].append(ang)
+        ms, ma = s.get("multi"), a.get("multi")
+        if set(ts) != set(ta):
+            continue  # the gap is reported above; the multi-tag inputs differ
+        if (ms is None) != (ma is None):
+            failures.append(f"{frame}: multi-tag result from {'stock' if ms else 'the adapter'} only")
+        elif ms and ma:
+            dt, ang, _ = pose_diff(ms["pose"], ma["pose"])
+            out["multi_dt"].append(dt)
+            out["multi_ang"].append(ang)
+    for frame, i in sorted(gaps - seen):
+        failures.append(f"known gap {frame} tag {i} is gone: drop it from known-gaps.txt")
+    return out, sorted(seen), failures
+
+
+def cv2_multi(adapter, field, calibration):
+    """Per frame with a multi-tag result: (translation m, rotation deg, adapter RMS px, OpenCV RMS
+    px) between the adapter's field pose and OpenCV's SQPNP on the adapter's own corners. None
+    without cv2."""
     try:
-        import numpy as np
         import cv2
+        import numpy as np
     except ImportError:
         return None
-    index = json.load(open(f"{out}/index.json"))
-    paths = index.get("oracle", {})
-    if not all(os.path.exists(paths.get(k, "")) for k in ("field", "calibration")):
-        return None
-    field = {t["ID"]: t["pose"] for t in json.load(open(paths["field"]))["field-tags"]}
-    cal = json.load(open(paths["calibration"]))
-    K = np.array(cal["cameraIntrinsics"]["data"]).reshape(3, 3)
-    D = np.array(cal["distCoeffs"]["data"])
-    h = paths.get("tagSize", 0.1651) / 2
+    tags = {t["ID"]: t["pose"] for t in field["tags"]}
+    K = np.array(calibration["cameraIntrinsics"]["data"]).reshape(3, 3)
+    D = np.array(calibration["distCoeffs"]["data"])
+    h = TAG_SIZE / 2
     verts = [(0, -h, -h), (0, h, -h), (0, h, h), (0, -h, h)]  # TargetModel's AprilTag order
 
     def rot(q):
@@ -175,6 +177,7 @@ def cv2_multi(out, adapter):
         return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
                          [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                          [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
     result = {}
     for frame, rec in adapter.items():
         m = rec.get("multi")
@@ -183,9 +186,10 @@ def cv2_multi(out, adapter):
         corners = {t["id"]: t["corners"] for t in rec["targets"]}
         obj, img = [], []
         for i in m["ids"]:
-            fp = field[i]
+            fp = tags[i]
             q = fp["rotation"]["quaternion"]
-            r, t = rot((q["W"], q["X"], q["Y"], q["Z"])), np.array([fp["translation"][k] for k in "xyz"])
+            r = rot((q["W"], q["X"], q["Y"], q["Z"]))
+            t = np.array([fp["translation"][k] for k in "xyz"])
             for k, v in enumerate(verts):
                 p = r @ np.array(v) + t
                 obj.append((-p[1], -p[2], p[0]))  # NWU -> EDN, as OpenCVHelp.translationToTvec
@@ -193,29 +197,29 @@ def cv2_multi(out, adapter):
         obj, img = np.array(obj, float), np.array(img, float)
         ok, rvecs, tvecs, _ = cv2.solvePnPGeneric(obj, img, K, D, flags=cv2.SOLVEPNP_SQPNP)
         if not ok:
-            result[frame] = (float("inf"), float("inf"), float("inf"), float("inf"))
+            result[frame] = (float("inf"),) * 4
             continue
         R, _ = cv2.Rodrigues(rvecs[0])
-        c = -R.T @ tvecs[0].reshape(3)  # camera centre, EDN field coordinates
+        c = -R.T @ tvecs[0].reshape(3)
         centre = np.array([c[2], -c[0], -c[1]])
-        fwd = R.T @ np.array([0, 0, 1.0])  # optical axis, EDN field coordinates
+        fwd = R.T @ np.array([0, 0, 1.0])
         fwd = np.array([fwd[2], -fwd[0], -fwd[1]])
         down = R.T @ np.array([0, 1.0, 0])
         down = np.array([down[2], -down[0], -down[1]])
         ra = rot(m["pose"][3:])
         ang = max(math.degrees(math.acos(max(-1.0, min(1.0, float(a @ b)))))
                   for a, b in ((fwd, ra @ np.array([1.0, 0, 0])), (down, ra @ np.array([0, 0, -1.0]))))
-        # Both poses' reprojection RMS (OpenCV's projectPoints): the adapter's as camera-from-field.
+
         def reproj(rvec, tvec):
             proj, _ = cv2.projectPoints(obj, rvec, tvec, K, D)
             return math.sqrt(float(((proj.reshape(-1, 2) - img) ** 2).sum()) / (2 * len(img)))
+
         ta = np.array(m["pose"][:3])
-        edn = np.array([[0, -1.0, 0], [0, 0, -1.0], [1.0, 0, 0]])  # NWU -> EDN
-        r_cam = edn @ ra.T @ edn.T  # camera(EDN) from field(EDN)
+        edn = np.array([[0, -1.0, 0], [0, 0, -1.0], [1.0, 0, 0]])
+        r_cam = edn @ ra.T @ edn.T
         t_cam = -r_cam @ (edn @ ta)
-        ours = reproj(cv2.Rodrigues(r_cam)[0], t_cam)
-        theirs = reproj(rvecs[0], tvecs[0])
-        result[frame] = (float(np.linalg.norm(centre - ta)), ang, ours, theirs)
+        result[frame] = (float(np.linalg.norm(centre - ta)), ang,
+                         reproj(cv2.Rodrigues(r_cam)[0], t_cam), reproj(rvecs[0], tvecs[0]))
     return result
 
 
@@ -225,103 +229,70 @@ def row(name, values, unit, fmt="%.4f"):
     return "| %s | %s | %s | %s | %s |" % (name, fmt % pct(values, 50), fmt % pct(values, 95), fmt % max(values), unit)
 
 
-def table(title, c):
-    lines = [f"### {title}", "", "| Quantity | Median | P95 | Max | Unit |", "|---|---|---|---|---|"]
-    lines.append(row("corner offset (worst of 4)", c["corner"], "px"))
-    lines.append(row("best pose translation", c["dt"], "m"))
-    lines.append(row("best pose translation / range", [r * 100 for r in c["rel"]], "%", "%.3f"))
-    lines.append(row("best pose rotation", c["dang"], "deg"))
-    lines.append(row("ambiguity", c["amb"], "-"))
-    lines.append(row("multi-tag translation", c["multi_dt"], "m"))
-    lines.append(row("multi-tag rotation", c["multi_ang"], "deg"))
-    lines.append("")
-    lines.append(f"Tag ids differ on {len(c['ids_differ'])} frames; multi-tag present on one side only on "
-                 f"{len(c['multi_missing'])} frames.")
-    for d in c["ids_differ"]:
-        lines.append(f"- ids differ: {d}")
-    for f in c["multi_missing"]:
-        lines.append(f"- multi-tag on one side only: {f}")
-    return "\n".join(lines)
-
-
-def main(out):
-    adapter = load(f"{out}/adapter.jsonl")
-    fork = load(f"{out}/fork-photon.jsonl")
+def main(out, truth_dir, release_jar):
     stock = load(f"{out}/stock.jsonl")
-    for frame in adapter:
-        fork.setdefault(frame, {"frame": frame, "targets": [], "multi": None})
+    adapter = load(f"{out}/adapter.jsonl")
+    truth = load(f"{truth_dir}/truth.jsonl")
+    calibration = json.load(open(f"{truth_dir}/lifecam_1280.json"))
+    with zipfile.ZipFile(release_jar) as z:
+        field = json.loads(z.read(FIELD))
+    failures = []
+
+    legs = {leg: open(f"{out}/{leg}.opencv.txt").read().strip() for leg in ("stock", "adapter")}
+    if not legs["adapter"].startswith("HeliOS adapter"):
+        failures.append("the adapter leg did not run on the adapter: " + legs["adapter"])
+    if legs["stock"].startswith("HeliOS adapter"):
+        failures.append("the stock leg ran on the adapter")
 
     n_targets = sum(len(r["targets"]) for r in adapter.values())
     n_multi = sum(1 for r in adapter.values() if r.get("multi"))
-    report = [f"# Step (a) replay: {len(adapter)} frames, {n_targets} tags, {n_multi} multi-tag results (adapter)", ""]
-    vs_fork = compare(adapter, fork, 0.5)
-    # Ambiguity is on different scales by design (WPILib's error ratio vs Eidos's reprojection ratio).
-    vs_fork["amb"] = []
-    report.append(table("Adapter against the fork (gate: per tag)", vs_fork))
-    report.append("")
-    vs_stock = compare(stock, adapter, 0.0)
-    report.append(table("Adapter against stock OpenCV + apriltag (gate: multi-tag; the rest for the record)", vs_stock))
+    report = [f"# Replay through PhotonVision's own Java: {len(adapter)} frames, {n_targets} tags, "
+              f"{n_multi} multi-tag results (adapter)", ""]
+
+    vs, seen, f = against_stock(stock, adapter, known_gaps(os.path.join(os.path.dirname(__file__), "known-gaps.txt")))
+    failures += f
+    report += ["### Adapter against stock (gate: tag ids and multi-tag presence; the rest recorded)", "",
+               "| Quantity | Median | P95 | Max | Unit |", "|---|---|---|---|---|",
+               row("corner offset (worst of 4)", vs["corner"], "px"),
+               row("best pose translation", vs["dt"], "m"),
+               row("best pose translation / range", vs["rel"], "%", "%.3f"),
+               row("best pose rotation", vs["dang"], "deg"),
+               row("multi-tag translation", vs["multi_dt"], "m"),
+               row("multi-tag rotation", vs["multi_ang"], "deg"), ""]
+    report += [f"- {x}" for x in f]
+    report += [f"- recall gap (known-gaps.txt): {fr} tag {i}, found by stock only" for fr, i in seen]
+
     margins = []
     for frame, rec in adapter.items():
         sm = {d["id"]: d["margin"] for d in stock.get(frame, {}).get("detections", [])}
-        for d in rec.get("detections", []):
-            if d["id"] in sm:
-                margins.append((sm[d["id"]], d["margin"]))
+        margins += [(sm[d["id"]], d["margin"]) for d in rec.get("detections", []) if d["id"] in sm]
     if margins:
         diffs = [abs(s - a) for s, a in margins]
-        report.append("")
-        report.append(f"Decision margin, stock vs adapter, {len(margins)} detections: median |diff| "
-                      f"{pct(diffs, 50):.2f}, P95 {pct(diffs, 95):.2f}; stock median {pct([s for s, _ in margins], 50):.1f}, "
-                      f"adapter median {pct([a for _, a in margins], 50):.1f}.")
-    rows, truth_failures = against_truth(out, {"stock": (stock, -0.5), "adapter": (adapter, -0.5), "fork": (fork, 0.0)})
-    report.append("")
-    report.append("### Against the truth (reference rendering)")
-    report.append("")
-    if rows is not None:
-        report.append("| Source | Frame | Tag | Corners (px) | Pose (m) | Pose (deg) |")
-        report.append("|---|---|---|---|---|---|")
-        for r in rows:
-            report.append("| %s | %s | %s | %.3f | %.4f | %.3f |" % r)
-    stock_truth = [f for f in truth_failures if f.startswith("stock")]
-    if stock_truth:
-        report.append("")
-        report.append("Stock PhotonVision does not meet the truth: the rendering, not the code under test, is wrong.")
-    oracle = cv2_multi(out, adapter)
-    if oracle is None:
-        report.append("")
-        report.append("Multi-tag against OpenCV's SQPNP: not run (no cv2 or no oracle inputs).")
-    else:
-        report.append("")
-        report.append("### Adapter multi-tag against OpenCV's SQPNP on the adapter's corners (gate)")
-        report.append("")
-        report.append("| Frame | Translation (m) | Rotation (deg) | Reprojection RMS, adapter (px) | Reprojection RMS, OpenCV (px) |")
-        report.append("|---|---|---|---|---|")
-        for frame in sorted(oracle):
-            report.append("| %s | %.6f | %.4f | %.4f | %.4f |" % (frame, *oracle[frame]))
-    failures = list(truth_failures)
+        report += ["", f"Decision margin, {len(margins)} detections: median |stock - adapter| {pct(diffs, 50):.2f}, "
+                   f"P95 {pct(diffs, 95):.2f}; stock median {pct([s for s, _ in margins], 50):.1f}, "
+                   f"adapter median {pct([a for _, a in margins], 50):.1f}."]
+
+    rows, f = against_truth(truth, {"stock": stock, "adapter": adapter})
+    failures += f
+    report += ["", "### Against the truth", "", "| Source | Frame | Tag | Corners (px) | Pose (m) | Pose (deg) |",
+               "|---|---|---|---|---|---|"]
+    report += ["| %s | %s | %s | %.3f | %.4f | %.3f |" % r for r in rows]
+    if any(x.startswith("stock") for x in f):
+        report += ["", "Stock PhotonVision does not meet the truth: the rendering, not the code under test, is wrong."]
+
+    oracle = cv2_multi(adapter, field, calibration)
     if oracle is None:
         failures.append("multi-tag oracle (cv2) did not run")
     else:
-        # Within 1 cm and 0.1 degree of OpenCV's pose, or a fit as good (0.01 px) by OpenCV's own
-        # measure (two close tags leave a shallow minimum where solvers stop centimetres apart).
-        bad = [f for f, (d, a, ours, theirs) in oracle.items() if (d > 0.01 or a > 0.1) and ours > theirs + 0.01]
+        report += ["", "### Adapter multi-tag against OpenCV's SQPNP on the adapter's corners (gate)", "",
+                   "| Frame | Translation (m) | Rotation (deg) | RMS adapter (px) | RMS OpenCV (px) |",
+                   "|---|---|---|---|---|"]
+        report += ["| %s | %.6f | %.4f | %.4f | %.4f |" % (fr, *oracle[fr]) for fr in sorted(oracle)]
+        bad = [fr for fr, (d, a, ours, theirs) in oracle.items() if (d > 0.01 or a > 0.1) and ours > theirs + 0.01]
         if bad:
             failures.append("multi-tag differs from OpenCV's SQPNP on " + ", ".join(sorted(bad)))
-    if vs_fork["ids_differ"]:
-        failures.append("tag ids differ from the fork")
-    if vs_fork["corner"] and max(vs_fork["corner"]) > TOL_CORNER:
-        failures.append(f"corner offset {max(vs_fork['corner']):.4f} px > {TOL_CORNER}")
-    for d, r in zip(vs_fork["dt"], vs_fork["rel"]):
-        if d > 0.01 + 0.005 * (d / r if r else 0):
-            failures.append(f"single-tag translation {d:.4f} m")
-            break
-    if vs_fork["dang"] and max(vs_fork["dang"]) > TOL_ANGLE:
-        failures.append(f"single-tag rotation {max(vs_fork['dang']):.3f} deg > {TOL_ANGLE}")
-    differ = {d[0] for d in vs_stock["ids_differ"]}
-    if [f for f in vs_stock["multi_missing"] if f not in differ]:
-        failures.append("multi-tag present on one side only (same tags as stock)")
-    report.append("")
-    report.append("GATE " + ("PASS" if not failures else "FAIL: " + "; ".join(failures)))
+
+    report += ["", "REPLAY " + ("PASS" if not failures else "FAIL: " + "; ".join(failures))]
     text = "\n".join(report)
     with open(f"{out}/report.md", "w") as fh:
         fh.write(text + "\n")
@@ -330,4 +301,6 @@ def main(out):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    if len(sys.argv) != 4 or not os.path.isdir(sys.argv[1]):
+        sys.exit(__doc__)
+    sys.exit(main(*sys.argv[1:]))
