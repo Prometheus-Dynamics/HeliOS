@@ -25,6 +25,7 @@ use styx_format::{FourCc, MediaFormat};
 use styx_simd::YuvMatrix;
 
 use crate::color::{self, COLOR_BGR2GRAY};
+use crate::unjpeg;
 use crate::mat::{Mat, Storage, channels_of, make_type, CV_8U};
 
 /// Camera frames the adapter holds at once, per camera: the last grab's, until the next grab. Styx
@@ -42,11 +43,16 @@ pub static COPIES: AtomicU64 = AtomicU64::new(0);
 pub trait Planes {
     /// `n` bytes of row `y` of plane `plane`.
     fn plane_row(&self, plane: usize, y: usize, n: usize) -> Option<&[u8]>;
+    /// All of plane `plane`'s bytes: a JPEG frame has one plane, the JPEG, and no rows.
+    fn whole(&self, plane: usize) -> Option<&[u8]>;
 }
 
 impl Planes for styx_frame::CpuRead<'_, ()> {
     fn plane_row(&self, plane: usize, y: usize, n: usize) -> Option<&[u8]> {
         self.plane(plane)?.row_bytes(y, n)
+    }
+    fn whole(&self, plane: usize) -> Option<&[u8]> {
+        Some(self.plane(plane)?.data)
     }
 }
 
@@ -77,6 +83,9 @@ impl Planes for Copied {
     fn plane_row(&self, plane: usize, y: usize, n: usize) -> Option<&[u8]> {
         let (bytes, len) = self.planes.get(plane)?;
         bytes.get(y * len..y * len + n.min(*len)).filter(|r| r.len() == n)
+    }
+    fn whole(&self, plane: usize) -> Option<&[u8]> {
+        Some(&self.planes.get(plane)?.0)
     }
 }
 
@@ -154,6 +163,12 @@ impl Held {
         let mut planes = Vec::with_capacity(dims.len());
         let read = lease.with(&mut |p| {
             planes.clear();
+            if unjpeg::is(self.format.code) {
+                let jpeg = p.whole(0).unwrap_or_default().to_vec();
+                let len = jpeg.len();
+                planes.push((jpeg, len));
+                return;
+            }
             for (i, &(len, rows)) in dims.iter().enumerate() {
                 let mut bytes = Vec::with_capacity(len * rows);
                 for y in 0..rows {
@@ -220,10 +235,13 @@ impl Holds {
 
 /// The frame's luma into `dst` (rows of `stride` bytes): GREY as it is, YUV's Y range-expanded by
 /// the frame's matrix (`((Y - offset)·scale + 128) >> 8`, a neutral pixel's BGR value), RGB through
-/// OpenCV's BGR2GRAY.
+/// OpenCV's BGR2GRAY, a JPEG its own luma.
 pub fn luma(format: &MediaFormat, p: &dyn Planes, dst: &mut [u8], stride: usize) -> Result<(), String> {
     let (w, h) = (format.resolution.width.get() as usize, format.resolution.height.get() as usize);
     let code = format.code;
+    if unjpeg::is(code) {
+        return unjpeg::decode(p.whole(0).ok_or("no JPEG plane")?, (w, h), true, dst, stride);
+    }
     let m = YuvMatrix::for_color(format.color);
     let expand = m.y_offset != 0 || m.y_scale != 256;
     let mut lut = [0u8; 256];

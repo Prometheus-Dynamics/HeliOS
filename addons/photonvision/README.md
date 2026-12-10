@@ -135,8 +135,11 @@ of Styx's camera service that has a frame socket (its control socket is `PV_STYX
 id. Frames are read from the camera's processed output (ISP output 1, then 0) or its own socket
 and timed by their Styx capture time on WPILib's clock; their pixels are made only when read
 (below). Modes are the service's (a camera with none, such as a
-replay, offers its frames' size); controls are its controls under the V4L2 names PhotonVision's
-settings look for, set through the control socket. `CvSource` and `MjpegServer` are the adapter's
+replay, offers its frames' size), and a switch names the mode's format where the size alone does not
+say it (a USB camera has most sizes both as YUYV and as MJPG). Controls are its controls under the
+V4L2 names PhotonVision's settings look for, set through the control socket; one Styx reports
+inactive (a USB camera's exposure or white balance while it is automatic) is offered too, since
+setting it makes it manual. `CvSource` and `MjpegServer` are the adapter's
 own, encoded by styx-jpeg only while someone watches. CameraServer's event listener is taken and
 sends no events (PhotonVision listens to none).
 
@@ -151,6 +154,10 @@ address to a native that reads them (`AprilTagDetector.detect`, and `CvSource.pu
 a stream client watches); `Mat.dataAddr()` itself makes nothing. A write runs first any recipe
 that reads the pixels it overwrites; replacing every pixel drops the storage's own recipe unrun.
 So a frame nobody streams costs no BGR and no drawing.
+
+A USB camera's JPEG frames are held as the JPEG and decoded when read (`adapter/src/unjpeg.rs`, by
+zune-jpeg): as grey for the detector, which is the JPEG's own luma and makes no colour, and again as
+BGR only for a stream someone watches. A JPEG that does not decode is logged and its pixels not made.
 
 Frames are held, not copied: the camera holds at most one, the last grab's, and lets it go before it
 takes the next. If some Mat still needs it then, it is copied out of its lease, and only then, so a

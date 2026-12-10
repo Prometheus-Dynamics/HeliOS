@@ -30,6 +30,9 @@ impl Planes for Frame {
         let (b, len) = self.0.get(plane)?;
         b.get(y * len..y * len + n)
     }
+    fn whole(&self, plane: usize) -> Option<&[u8]> {
+        Some(&self.0.get(plane)?.0)
+    }
 }
 
 impl Leased for Frame {

@@ -314,3 +314,38 @@ fn a_kept_mat_never_holds_the_ring() {
     assert_eq!(holds.leased(), HOLD);
     assert_eq!(pixels(&kept), expect, "the kept Mat lost its frame");
 }
+
+/// A JPEG frame is held as the JPEG: its grey and its BGR are the same read in the lease and after
+/// the JPEG was copied out of it, and one that does not decode is an error.
+#[test]
+fn a_jpeg_frame_is_decoded_when_read() {
+    use styx_jpeg::{JpegEncoder, PlanarInput};
+    let (w, h) = (48, 32);
+    let y: Vec<u8> = (0..w * h).map(|i| (30 + i % w * 3) as u8).collect();
+    let mut jpeg = Vec::new();
+    JpegEncoder::new(90).encode(&PlanarInput::Gray { y: &y, width: w, height: h, stride: w }, &mut jpeg).unwrap();
+    let held = |jpeg: Vec<u8>| {
+        let len = jpeg.len();
+        let counts = Counts::default();
+        counts.alive.fetch_add(1, Ordering::SeqCst);
+        let fake = Fake { planes: Copied { planes: vec![(jpeg, len)] }, alive: counts.alive.clone(), reads: counts.reads.clone() };
+        (Held::new(format(FourCc::MJPG, w as u32, h as u32, ColorSpace::Unknown), Box::new(fake)), counts)
+    };
+    let (frame, counts) = held(jpeg.clone());
+    let read = || {
+        let (mut grey, mut bgr) = (vec![0; w * h], vec![0; w * h * 3]);
+        frame.with(|p| luma(&frame.format, p, &mut grey, w)).unwrap().unwrap();
+        frame.with(|p| crate::cscore::convert::to_packed(&frame.format, p, crate::cscore::rawframe::BGR, &mut bgr, w * 3, &mut Vec::new())).unwrap().unwrap();
+        (grey, bgr)
+    };
+    let leased = read();
+    assert!(leased.0.iter().zip(&y).all(|(a, b)| a.abs_diff(*b) <= 3));
+    assert!(leased.1.as_chunks::<3>().0.iter().zip(&leased.0).all(|(px, l)| px == &[*l; 3]));
+    frame.detach();
+    assert_eq!(counts.alive.load(Ordering::SeqCst), 0, "given back");
+    assert_eq!(read(), leased);
+
+    let (broken, _) = held(jpeg[..20].to_vec());
+    let mut grey = vec![0; w * h];
+    assert!(broken.with(|p| luma(&broken.format, p, &mut grey, w)).unwrap().is_err());
+}

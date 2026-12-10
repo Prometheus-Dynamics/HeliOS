@@ -21,8 +21,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use styx_control_client::{ControlClient, Options};
-use styx_format::{FourCc, MediaFormat};
-use styx_service::control::{CameraLine, ControlLine, DeviceLine, Shown};
+use styx_format::MediaFormat;
+use styx_service::control::{CameraLine, ControlLine, DeviceLine, ModeEntry, Shown};
 use styx_socket::{ReadError, Reader, StreamEnd};
 
 use crate::lazy::{Base, Held, Holds, Layout, Recipe, SocketFrame};
@@ -64,6 +64,30 @@ fn mode_format(format: Option<&str>) -> i32 {
         Some("YUYV") => YUYV,
         _ => BGR,
     }
+}
+
+/// The format to name in a switch to `mode`: the one the service lists it with. It is named where
+/// the size alone does not say it: PhotonVision chose MJPEG or YUYV, or the camera is a V4L2 one,
+/// whose service refuses a switch that leaves it out until one has named it. A sensor's other
+/// modes are left to the service, which has several bit depths of a size to choose from.
+fn format_named(listed: &[ModeEntry], v4l2: bool, mode: VideoMode) -> Option<&str> {
+    if !v4l2 && mode.pixel_format == BGR {
+        return None;
+    }
+    listed
+        .iter()
+        .filter(|m| (m.width as i32, m.height as i32) == (mode.width, mode.height))
+        .filter_map(|m| m.format.as_deref())
+        .find(|f| mode_format(Some(f)) == mode.pixel_format)
+}
+
+/// Whether the camera, at `current`, runs `mode` already: its size, its format where it is known
+/// (BGR says nothing: an ISP's frames, or none yet), and the service's rates (`current.fps` is the
+/// mode's top rate, not the one it runs at).
+fn runs_already(current: VideoMode, mode: VideoMode, milli: &[Option<u32>]) -> bool {
+    (current.width, current.height) == (mode.width, mode.height)
+        && (current.pixel_format == mode.pixel_format || current.pixel_format == BGR || mode.pixel_format == BGR)
+        && runs_at(mode.fps, milli)
 }
 
 struct Live {
@@ -182,11 +206,15 @@ impl Camera {
         let mut why = format!("Styx camera {id} has no socket");
         for socket in self.sockets(&id) {
             match open(&socket) {
-                Ok((reader, format)) if convertible(&format) => {
+                Ok((reader, format)) if convert::convertible(format.code) => {
                     log(LOG_INFO, &format!("{}: reading {} ({} {}x{})", self.name, socket.display(), format.code, format.resolution.width, format.resolution.height));
                     let mut info = self.info.lock().unwrap();
                     info.mode.width = format.resolution.width.get() as i32;
                     info.mode.height = format.resolution.height.get() as i32;
+                    match mode_format(Some(&format.code.to_string())) {
+                        BGR => {}
+                        known => info.mode.pixel_format = known,
+                    }
                     info.error.clear();
                     *live = Some(Live { reader, socket });
                     return true;
@@ -337,16 +365,16 @@ impl Camera {
     pub fn set_mode(&self, mode: VideoMode) -> bool {
         let Some(id) = self.id() else { return false };
         let current = self.mode();
-        if current.width == mode.width && current.height == mode.height {
-            // At this size already; at this rate only if the service says so (`current.fps` is the
-            // mode's top rate, not the one it runs at).
-            let line = list().into_iter().find(|c| c.id == id);
-            if line.is_some_and(|c| runs_at(mode.fps, &[c.requested_milli, c.achieved_milli])) {
-                self.info.lock().unwrap().mode = mode;
-                return true;
-            }
+        let line = list().into_iter().find(|c| c.id == id);
+        if line.as_ref().is_some_and(|c| runs_already(current, mode, &[c.requested_milli, c.achieved_milli])) {
+            self.info.lock().unwrap().mode = mode;
+            return true;
         }
-        match client().switch_mode(&id, mode.width as u32, mode.height as u32, mode.fps.max(0) as u32 * 1000, None) {
+        let v4l2 = line.is_some_and(|c| c.owner.as_deref() == Some("v4l2"));
+        let mut client = client();
+        let listed = client.modes(&id).unwrap_or_default();
+        let format = format_named(&listed, v4l2, mode);
+        match client.switch_mode(&id, mode.width as u32, mode.height as u32, mode.fps.max(0) as u32 * 1000, format) {
             Ok(_) => {
                 let mut info = self.info.lock().unwrap();
                 info.mode = mode;
@@ -410,10 +438,6 @@ fn open(socket: &Path) -> Result<(Reader, MediaFormat), String> {
     }
 }
 
-fn convertible(format: &MediaFormat) -> bool {
-    convert::convertible(format.code) && format.code != FourCc::new(*b"MJPG")
-}
-
 /// Where a property's value goes.
 #[derive(Clone, Debug)]
 pub enum Target {
@@ -464,12 +488,18 @@ pub fn cscore_name(name: &str) -> String {
     out.trim_matches('_').to_owned()
 }
 
+/// Whether a control takes a value. One that is inactive does: a V4L2 camera's exposure or white
+/// balance is, for as long as it is automatic, and setting it makes it manual.
+fn settable(access: styx_select::Access) -> bool {
+    matches!(access, styx_select::Access::ReadWrite | styx_select::Access::Inactive)
+}
+
 fn properties(standard: &[ControlLine], device: &[DeviceLine]) -> Vec<Property> {
-    use styx_select::{Access, Span};
+    use styx_select::Span;
     let mut out = Vec::new();
     for line in standard {
         let Some((_, name, auto)) = NAMES.iter().find(|(s, _, _)| *s == line.name) else { continue };
-        if !matches!(line.access, Access::ReadWrite) {
+        if !settable(line.access) {
             continue;
         }
         if let Some(Span::Manual { min, max }) = line.range {
@@ -513,7 +543,7 @@ fn properties(standard: &[ControlLine], device: &[DeviceLine]) -> Vec<Property> 
         }
     }
     for d in device {
-        if d.standard.is_some() || !matches!(d.access, Access::ReadWrite) {
+        if d.standard.is_some() || !settable(d.access) {
             continue;
         }
         let name = cscore_name(&d.name);
@@ -570,6 +600,55 @@ mod tests {
         assert!(runs_at(60, &[Some(60_000), Some(50_000)]), "asked for already, the driver grants less");
         assert!(runs_at(119, &[None, Some(119_990)]), "cscore's whole rate");
         assert!(!runs_at(60, &[None, None]), "unknown: ask");
+    }
+
+    /// Raze #1's USB camera (Styx 1277): a switch that named no format was refused.
+    #[test]
+    fn the_format_a_switch_names() {
+        let listed: Vec<ModeEntry> = [
+            "mode 0 640x480 max_fps=20.000 bits=8 format=YUYV",
+            "mode 1 1280x720 max_fps=10.000 bits=8 format=YUYV",
+            "mode 2 640x480 max_fps=30.000 bits=- format=MJPG",
+            "mode 3 1280x720 max_fps=30.000 bits=- format=MJPG",
+            "mode 4 1456x1088 max_fps=60.000 bits=10 format=RG10",
+        ]
+        .iter()
+        .map(|l| styx_service::control::parse_mode_line(l).expect(l))
+        .collect();
+        let mode = |pixel_format, width, height| VideoMode { pixel_format, width, height, fps: 30 };
+        assert_eq!(format_named(&listed, true, mode(MJPEG, 1280, 720)), Some("MJPG"));
+        assert_eq!(format_named(&listed, true, mode(YUYV, 1280, 720)), Some("YUYV"));
+        assert_eq!(format_named(&listed, true, mode(MJPEG, 1920, 1080)), None, "not listed");
+        assert_eq!(format_named(&listed, true, mode(BGR, 1456, 1088)), Some("RG10"));
+        assert_eq!(format_named(&listed, false, mode(BGR, 1456, 1088)), None, "a sensor's is the service's to choose");
+    }
+
+    /// 640x480 MJPEG at 30 is not 640x480 YUYV at 30.
+    #[test]
+    fn the_mode_it_runs() {
+        let mode = |pixel_format| VideoMode { pixel_format, width: 640, height: 480, fps: 30 };
+        let rates = [Some(30_000), None];
+        assert!(runs_already(mode(YUYV), mode(YUYV), &rates));
+        assert!(!runs_already(mode(YUYV), mode(MJPEG), &rates));
+        assert!(!runs_already(mode(YUYV), VideoMode { fps: 60, ..mode(YUYV) }, &rates));
+        assert!(!runs_already(mode(YUYV), VideoMode { width: 320, ..mode(YUYV) }, &rates));
+        assert!(runs_already(mode(BGR), mode(YUYV), &rates), "not known");
+        assert!(runs_already(mode(BGR), mode(BGR), &rates));
+    }
+
+    /// A USB camera on automatic: its exposure and white balance read inactive, and are offered.
+    #[test]
+    fn controls_on_automatic_are_offered() {
+        let lines = [
+            "control exposure unit=us range=100..500000 step=100 default=15600 effective=unknown auto=true access=inactive value=15600",
+            "control white_balance unit=K range=2800..6500 step=1 default=4600 effective=unknown auto=true access=inactive value=4600",
+            "control gain unit=- range=0..100 step=1 default=0 effective=unknown auto=unknown access=read_only value=0",
+        ];
+        let standard = styx_service::control::parse_controls(&lines);
+        assert_eq!(standard.len(), 3, "{standard:?}");
+        assert!(!settable(standard[2].access), "{:?}", standard[2].access);
+        let names: Vec<String> = properties(&standard, &[]).into_iter().map(|p| p.name).collect();
+        assert_eq!(names, ["raw_exposure_absolute", "exposure_auto", "white_balance_temperature", "white_balance_automatic"]);
     }
 
     #[test]

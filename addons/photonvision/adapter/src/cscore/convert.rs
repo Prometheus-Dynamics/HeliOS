@@ -22,6 +22,8 @@ pub fn convertible(code: FourCc) -> bool {
         FourCc::RG24,
         FourCc::BGR3,
         FourCc::BG24,
+        FourCc::MJPG,
+        FourCc::JPEG,
     ]
     .contains(&code)
 }
@@ -45,6 +47,9 @@ pub fn to_packed(
         GRAY => true,
         other => return Err(format!("pixel format {other} is not offered (BGR and GRAY are)")),
     };
+    if crate::unjpeg::is(code) {
+        return crate::unjpeg::decode(read.whole(0).ok_or("no JPEG plane")?, (w, h), gray, dst, stride);
+    }
     scratch.resize(w * 3, 0);
     for y in 0..h {
         let out = &mut dst[y * stride..y * stride + if gray { w } else { w * 3 }];
@@ -96,7 +101,7 @@ pub fn to_packed(
             }
             continue;
         } else {
-            return Err(format!("{code} frames are not converted (NV12, I420, YUYV, GREY and RGB are)"));
+            return Err(format!("{code} frames are not converted (NV12, I420, YUYV, GREY, RGB and JPEG are)"));
         }
         // The YUV rows give R, G, B; PhotonVision's BGR is the other way round.
         styx_simd::swap_rb24_row(scratch, out, w);

@@ -34,6 +34,7 @@ pub mod mat;
 pub mod par;
 pub mod resize;
 pub mod timesync;
+pub mod unjpeg;
 #[cfg(test)]
 mod truth_tests;
 
