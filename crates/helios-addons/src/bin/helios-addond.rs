@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -146,10 +146,14 @@ impl System for Real {
                 std::iter::once(format!("# The add-on {addon}'s names (helios-addond).\n"))
                     .chain(aliases.iter().map(|a| format!("alias {a}\n")))
                     .collect();
-            if fs::read_to_string(&f).ok().as_deref() == Some(text.as_str()) {
+            let kept = fs::symlink_metadata(&f).is_ok_and(|m| m.is_file() && m.uid() == 0)
+                && fs::read_to_string(&f).ok().as_deref() == Some(text.as_str());
+            if kept {
                 false
             } else {
                 fs::create_dir_all(MDNS_DIR).map_err(|e| format!("{MDNS_DIR}: {e}"))?;
+                // Made new, never written through what is there: Orion reads only a file root made.
+                let _ = fs::remove_file(&f);
                 fs::write(&f, text).map_err(|e| format!("{}: {e}", f.display()))?;
                 // Orion reads only a root-owned file no one else may write.
                 fs::set_permissions(&f, fs::Permissions::from_mode(0o644))

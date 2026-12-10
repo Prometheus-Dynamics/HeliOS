@@ -3,7 +3,9 @@
 # every enabled add-on (helios-addons.target holds them). No add-on installed: it starts, finds none, and waits.
 [Unit]
 Description=HeliOS add-on helper
-After=local-fs.target
+# After Orion: it owns /run/orion, and its start gives everything already there to orion-comm, which would make an
+# add-on's mDNS record a file Orion does not read (it reads root's only).
+After=local-fs.target orion-comm.service
 RequiresMountsFor=/data
 Before=helios-api.service
 StartLimitIntervalSec=0
