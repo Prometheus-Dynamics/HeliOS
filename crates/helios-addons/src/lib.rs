@@ -9,6 +9,9 @@ pub mod b64;
 pub mod manifest;
 pub mod package;
 pub mod page;
+// The store installs on a board (permissions, links, a unix socket): unix only. Verifying a package, its
+// manifest and its page builds everywhere, so a desktop tool checks a package with the board's own words.
+#[cfg(unix)]
 pub mod store;
 pub mod ustar;
 pub mod version;

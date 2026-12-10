@@ -7,10 +7,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, Read, Write};
+#[cfg(unix)]
+use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+#[cfg(unix)]
+use ed25519_dalek::Signer;
+use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
 use sha2::{Digest, Sha256};
 
 use crate::ustar::{self, Kind};
@@ -91,7 +95,10 @@ pub struct Verified {
     pub key_owner: String,
     pub signed_name: String,
     pub signed_version: String,
+    // Where the payload is, for `unpack` (unix only).
+    #[cfg_attr(not(unix), allow(dead_code))]
     payload_offset: u64,
+    #[cfg_attr(not(unix), allow(dead_code))]
     payload_size: u64,
 }
 
@@ -296,6 +303,7 @@ impl Write for HashWriter<'_> {
 }
 
 /// What an unpack wrote.
+#[cfg(unix)]
 #[derive(Debug, Default)]
 pub struct Unpacked {
     pub files: usize,
@@ -303,6 +311,7 @@ pub struct Unpacked {
 }
 
 /// Normalizes a link target relative to the entry's directory; `None` when it leaves the tree.
+#[cfg(unix)]
 fn link_inside(entry: &str, target: &str) -> bool {
     if target.is_empty() || target.starts_with('/') {
         return false;
@@ -325,6 +334,7 @@ fn link_inside(entry: &str, target: &str) -> bool {
 
 /// Unpacks the payload into `dest` (which must not exist), checking every entry and every file against
 /// `files.sha256`. On any refusal `dest` is removed.
+#[cfg(unix)]
 pub fn unpack(v: &Verified, dest: &Path) -> Result<Unpacked, String> {
     if dest.exists() {
         return Err(format!("{} exists", dest.display()));
@@ -336,6 +346,7 @@ pub fn unpack(v: &Verified, dest: &Path) -> Result<Unpacked, String> {
     res
 }
 
+#[cfg(unix)]
 fn unpack_inner(v: &Verified, dest: &Path) -> Result<Unpacked, String> {
     let io_err = |e: io::Error| {
         if e.kind() == io::ErrorKind::StorageFull {
@@ -452,6 +463,7 @@ fn unpack_inner(v: &Verified, dest: &Path) -> Result<Unpacked, String> {
     Ok(out)
 }
 
+#[cfg(unix)]
 fn set_mode(p: &Path, mode: u32) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(p, fs::Permissions::from_mode(mode)).map_err(|e| format!("unpacking: {e}"))
@@ -510,6 +522,7 @@ pub fn hash_file(p: &Path) -> io::Result<[u8; 32]> {
 
 /// Builds a package from a tree, as Gaia's node does: `members` are the files before the payload
 /// (addon.toml, then page.toml if any), `tree` the payload's root. Signs with `seed` (32 bytes).
+#[cfg(unix)]
 pub fn build(
     name: &str,
     version: &str,
@@ -547,6 +560,7 @@ pub fn public_hex(seed: &[u8; 32]) -> String {
     hex(&SigningKey::from_bytes(seed).verifying_key().to_bytes())
 }
 
+#[cfg(unix)]
 fn build_payload(tree: &Path) -> io::Result<Vec<u8>> {
     use std::os::unix::fs::PermissionsExt;
     let mut entries = Vec::new();
@@ -583,6 +597,7 @@ fn build_payload(tree: &Path) -> io::Result<Vec<u8>> {
     ))
 }
 
+#[cfg(unix)]
 fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> io::Result<()> {
     for e in fs::read_dir(dir)? {
         let e = e?;
@@ -601,7 +616,7 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) -> io::Res
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) mod tests {
     use super::*;
 
