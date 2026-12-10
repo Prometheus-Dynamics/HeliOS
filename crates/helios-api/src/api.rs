@@ -1419,7 +1419,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.diagnostics.fetch",
         module: Module::Diagnostics,
-        summary: "A piece of a capture's archive: `length` bytes (at most 196608) from `offset`, as base64, with the archive's size and SHA-256 so the client checks the whole",
+        summary: "A piece of a capture's archive: `length` bytes (at most 48000) from `offset`, as base64, with the archive's size and SHA-256 so the client checks the whole",
         args: &[
             Arg {
                 name: "name",
@@ -1434,7 +1434,7 @@ pub const CALLS: &[Call] = &[
             Arg {
                 name: "length",
                 ty: "u64",
-                default: Some("196608"),
+                default: Some("48000"),
             },
         ],
         ok: "diagnostics_piece",

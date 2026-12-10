@@ -64,8 +64,9 @@ const UNITS: [&str; 8] = [
 
 /// Captures kept; older ones are removed when a new one is made.
 pub const KEEP: usize = 3;
-/// The most bytes one `fetch` gives.
-pub const PIECE_MAX: u64 = 196_608;
+/// The most bytes one `fetch` gives. Its answer is an Orion action's output, which holds under 64 KiB (65,394 bytes
+/// for this action): the piece as base64, a third larger, with its offset, size and hash beside it.
+pub const PIECE_MAX: u64 = 48_000;
 /// The most bytes of all the parts' files together (each part's cap below adds up to it): the archive is this, its
 /// headers, the manifest and the sums.
 pub const PARTS_MAX: usize = 8 * 1024 * 1024;
@@ -1346,6 +1347,18 @@ mod tests {
         assert_eq!(piece["size"], 1000);
         assert_eq!(piece["sha256"], "ab");
         assert_eq!(piece["data_base64"], base64(&data[990..]));
+
+        // The largest piece is an Orion action's output: that run fails over 65,393 bytes.
+        let big = "capture-20261205T000000Z.tar";
+        fs::write(p.captures.join(big), vec![0xff; 2 * PIECE_MAX as usize]).unwrap();
+        fs::write(p.captures.join(format!("{big}.sha256")), "f".repeat(64)).unwrap();
+        let piece = fetch(&p, "", big, PIECE_MAX, u64::MAX).unwrap();
+        assert_eq!(
+            piece["data_base64"].as_str().unwrap().len() as u64,
+            PIECE_MAX.div_ceil(3) * 4
+        );
+        assert!(piece.to_string().len() <= 65_393);
+
         assert!(
             fetch(&p, "", "../etc/passwd", 0, 10)
                 .unwrap_err()

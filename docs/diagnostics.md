@@ -68,6 +68,6 @@ within its limit, as a board's would.
 | Call | Arguments | Answer |
 |---|---|---|
 | `board.diagnostics.capture` | `journal_seconds` (600) | `{name, bytes, sha256, parts}` |
-| `board.diagnostics.fetch` | `name`, `offset` (0), `length` (at most 196608) | `{offset, size, sha256, data_base64}` |
+| `board.diagnostics.fetch` | `name`, `offset` (0), `length` (at most 48000) | `{offset, size, sha256, data_base64}` |
 
 A client fetches from offset 0 until it has `bytes`, and checks the whole against `sha256`.
