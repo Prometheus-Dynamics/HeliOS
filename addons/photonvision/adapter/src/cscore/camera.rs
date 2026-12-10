@@ -51,6 +51,12 @@ pub fn list() -> Vec<CameraLine> {
     }
 }
 
+/// Whether one of the rates the service reports (asked for, achieved; milli-fps) is `fps`, the
+/// whole rate cscore names it by.
+fn runs_at(fps: i32, milli: &[Option<u32>]) -> bool {
+    milli.iter().flatten().any(|&m| (m / 1000) as i32 == fps)
+}
+
 /// `PixelFormat` for a Styx mode's format name, as offered to PhotonVision.
 fn mode_format(format: Option<&str>) -> i32 {
     match format.map(str::trim) {
@@ -331,8 +337,14 @@ impl Camera {
     pub fn set_mode(&self, mode: VideoMode) -> bool {
         let Some(id) = self.id() else { return false };
         let current = self.mode();
-        if current.width == mode.width && current.height == mode.height && current.fps == mode.fps {
-            return true;
+        if current.width == mode.width && current.height == mode.height {
+            // At this size already; at this rate only if the service says so (`current.fps` is the
+            // mode's top rate, not the one it runs at).
+            let line = list().into_iter().find(|c| c.id == id);
+            if line.is_some_and(|c| runs_at(mode.fps, &[c.requested_milli, c.achieved_milli])) {
+                self.info.lock().unwrap().mode = mode;
+                return true;
+            }
         }
         match client().switch_mode(&id, mode.width as u32, mode.height as u32, mode.fps.max(0) as u32 * 1000, None) {
             Ok(_) => {
@@ -547,6 +559,17 @@ mod tests {
         assert_eq!(cscore_name("Exposure Time, Absolute"), "exposure_time_absolute");
         assert_eq!(cscore_name("White Balance Temperature"), "white_balance_temperature");
         assert_eq!(cscore_name("Power Line Frequency"), "power_line_frequency");
+    }
+
+    /// A camera at 30 in a mode whose top rate is 60 is not at 60 (it was taken to be, and the
+    /// switch to 60 never sent).
+    #[test]
+    fn the_rate_it_runs_at() {
+        assert!(!runs_at(60, &[Some(30_000), Some(30_000)]));
+        assert!(runs_at(30, &[Some(30_000), None]));
+        assert!(runs_at(60, &[Some(60_000), Some(50_000)]), "asked for already, the driver grants less");
+        assert!(runs_at(119, &[None, Some(119_990)]), "cscore's whole rate");
+        assert!(!runs_at(60, &[None, None]), "unknown: ask");
     }
 
     #[test]

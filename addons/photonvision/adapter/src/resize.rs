@@ -1,8 +1,9 @@
 //! OpenCV's `Imgproc.resize` with `INTER_LINEAR` (the only interpolation PhotonVision asks for) on
 //! 8-bit images of 1 to 4 channels, in OpenCV's own arithmetic, so the pixels are OpenCV's:
 //! - **Same size:** a copy.
-//! - **Exactly half in both directions:** OpenCV takes this as `INTER_AREA`, each pixel the mean of
-//!   its 2×2 block, `(a + b + c + d + 2) >> 2`.
+//! - **An even whole scale in both directions** (1/2, 1/4, 1/6...): each pixel is the mean of the
+//!   middle 2×2 of its block, `(a + b + c + d + 2) >> 2`. For 1/2 OpenCV takes it as `INTER_AREA`;
+//!   for the others its bilinear's weights are all one half, which comes to the same.
 //! - **Otherwise** OpenCV's fixed-point bilinear (`resizeGeneric_`): the source position
 //!   `(d + 0.5)·scale − 0.5` in `float`, weights rounded to 11 bits; horizontally clamped at the
 //!   edges (weight moved onto the edge pixel), vertically by clamping the rows. The vertical blend
@@ -43,27 +44,37 @@ pub fn resize_u8(src: &[u8], w: usize, h: usize, cn: usize, stride: usize, dw: u
     }
     let (scale_x, scale_y) = (1.0 / inv_x, 1.0 / inv_y);
     let iscale = |s: f64| s.round_ties_even() as i64;
-    let area_fast = (scale_x - iscale(scale_x) as f64).abs() < f64::EPSILON && (scale_y - iscale(scale_y) as f64).abs() < f64::EPSILON;
-    if area_fast && iscale(scale_x) == 2 && iscale(scale_y) == 2 && dw * 2 <= w && dh * 2 <= h {
+    // An even whole scale k: each pixel is the mean of the 2x2 at the centre of its k x k block (for
+    // 2, OpenCV's INTER_AREA; above, its bilinear, whose weights are then all one half).
+    let whole = |s: f64| (s - iscale(s) as f64).abs() < f64::EPSILON && iscale(s) >= 2 && iscale(s) % 2 == 0;
+    let (kx, ky) = (iscale(scale_x) as usize, iscale(scale_y) as usize);
+    if whole(scale_x) && whole(scale_y) && (kx == 2) == (ky == 2) && dw * kx <= w && dh * ky <= h {
         super::par::stripes(&mut out, dw * cn, |first, stripe| {
-            let mut sum = vec![0u16; dw * 2 * cn];
+            let mut sum = vec![0u16; if kx == 2 { dw * 2 * cn } else { 0 }];
             for (i, o) in stripe.chunks_exact_mut(dw * cn).enumerate() {
-                let dy = first + i;
-                let (a, b) = (&row(dy * 2)[..dw * 2 * cn], &row(dy * 2 + 1)[..dw * 2 * cn]);
-                for ((s, &x), &y) in sum.iter_mut().zip(a).zip(b) {
-                    *s = u16::from(x) + u16::from(y);
-                }
-                match cn {
-                    1 => pairs::<1>(&sum, o),
-                    2 => pairs::<2>(&sum, o),
-                    3 => pairs::<3>(&sum, o),
-                    _ => pairs::<4>(&sum, o),
+                let y = (first + i) * ky + ky / 2 - 1;
+                let (a, b) = (&row(y)[..dw * kx * cn], &row(y + 1)[..dw * kx * cn]);
+                match (kx, cn) {
+                    (2, _) => halve(a, b, cn, &mut sum, o),
+                    (_, 1) => centres::<1>(a, b, kx, o),
+                    (_, 2) => centres::<2>(a, b, kx, o),
+                    (_, 3) => centres::<3>(a, b, kx, o),
+                    _ => centres::<4>(a, b, kx, o),
                 }
             }
         });
         return out;
     }
 
+    bilinear(src, w, h, cn, stride, dw, dh, inv_x, inv_y)
+}
+
+/// [`resize_u8`] by OpenCV's fixed-point bilinear, at any scale.
+#[allow(clippy::too_many_arguments)]
+fn bilinear(src: &[u8], w: usize, h: usize, cn: usize, stride: usize, dw: usize, dh: usize, inv_x: f64, inv_y: f64) -> Vec<u8> {
+    let mut out = vec![0u8; dw * dh * cn];
+    let row = |y: usize| &src[y * stride..y * stride + w * cn];
+    let (scale_x, scale_y) = (1.0 / inv_x, 1.0 / inv_y);
     // Horizontal: source pixel and weights per destination pixel.
     let mut xofs = Vec::with_capacity(dw);
     let mut alpha = Vec::with_capacity(dw);
@@ -141,11 +152,72 @@ pub fn resize_u8(src: &[u8], w: usize, h: usize, cn: usize, stride: usize, dw: u
     out
 }
 
+/// The mean of four, as OpenCV rounds it.
+fn mean(a: u8, b: u8, c: u8, d: u8) -> u8 {
+    ((u16::from(a) + u16::from(b) + u16::from(c) + u16::from(d) + 2) >> 2) as u8
+}
+
+/// One row at half size from rows `a` and `b`, `cn` bytes a pixel; `sum` is room for a row of sums.
+fn halve(a: &[u8], b: &[u8], cn: usize, sum: &mut [u16], out: &mut [u8]) {
+    let done = if cn == 3 { halve3_blocks(a, b, out) } else { 0 };
+    let (a, b, out) = (&a[48 * done..], &b[48 * done..], &mut out[24 * done..]);
+    let sum = &mut sum[..a.len()];
+    for ((s, &x), &y) in sum.iter_mut().zip(a).zip(b) {
+        *s = u16::from(x) + u16::from(y);
+    }
+    match cn {
+        1 => pairs::<1>(sum, out),
+        2 => pairs::<2>(sum, out),
+        3 => pairs::<3>(sum, out),
+        _ => pairs::<4>(sum, out),
+    }
+}
+
 /// One row of the 2×2 means: `sum` is the row pair's sums, `N` bytes a pixel.
 fn pairs<const N: usize>(sum: &[u16], out: &mut [u8]) {
     for (o, p) in out.as_chunks_mut::<N>().0.iter_mut().zip(sum.chunks_exact(2 * N)) {
         for k in 0..N {
             o[k] = ((p[k] + p[N + k] + 2) >> 2) as u8;
+        }
+    }
+}
+
+/// The half-size row of three bytes a pixel, which compilers do not vectorise, in NEON: as many
+/// blocks of eight output pixels as fit, and how many that was (none off the boards).
+#[cfg(target_arch = "aarch64")]
+fn halve3_blocks(a: &[u8], b: &[u8], out: &mut [u8]) -> usize {
+    use std::arch::aarch64::{uint8x8x3_t, vld3q_u8, vpadalq_u8, vpaddlq_u8, vrshrn_n_u16, vst3_u8};
+    let blocks = (out.len() / 24).min(a.len() / 48).min(b.len() / 48);
+    for i in 0..blocks {
+        // SAFETY: NEON is part of aarch64; block i is bytes 48i..48i+48 of `a` and `b` and
+        // 24i..24i+24 of `out`, inside them by `blocks`.
+        unsafe {
+            let p = vld3q_u8(a.as_ptr().add(48 * i));
+            let q = vld3q_u8(b.as_ptr().add(48 * i));
+            let m = uint8x8x3_t(
+                vrshrn_n_u16::<2>(vpadalq_u8(vpaddlq_u8(p.0), q.0)),
+                vrshrn_n_u16::<2>(vpadalq_u8(vpaddlq_u8(p.1), q.1)),
+                vrshrn_n_u16::<2>(vpadalq_u8(vpaddlq_u8(p.2), q.2)),
+            );
+            vst3_u8(out.as_mut_ptr().add(24 * i), m);
+        }
+    }
+    blocks
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+fn halve3_blocks(_: &[u8], _: &[u8], _: &mut [u8]) -> usize {
+    0
+}
+
+/// One row at `1/k` size (`k` even, above 2) from rows `a` and `b`, the two middle ones of the
+/// block: each pixel the mean of the block's middle four.
+fn centres<const N: usize>(a: &[u8], b: &[u8], k: usize, out: &mut [u8]) {
+    for ((o, a), b) in out.as_chunks_mut::<N>().0.iter_mut().zip(a.chunks_exact(k * N)).zip(b.chunks_exact(k * N)) {
+        let at = (k / 2 - 1) * N;
+        let (Some(a), Some(b)) = (a[at..].get(..2 * N), b[at..].get(..2 * N)) else { return };
+        for c in 0..N {
+            o[c] = mean(a[c], a[N + c], b[c], b[N + c]);
         }
     }
 }
@@ -226,6 +298,23 @@ mod tests {
             std::fs::write(p.with_extension("out"), out).unwrap();
         }
     }
+
+    /// The even whole scales' fast path is the bilinear, byte for byte, at widths around its blocks,
+    /// on rows with padding.
+    #[test]
+    fn even_scales_are_the_bilinear() {
+        for cn in 1..=4usize {
+            for k in [2usize, 4, 6, 8] {
+                for dw in [1usize, 7, 8, 9, 15, 16, 17, 33, 160] {
+                    let (dh, w) = (5usize, dw * k);
+                    let (h, stride) = (dh * k, w * cn + 5);
+                    let src: Vec<u8> = (0..stride * h).map(|i| ((i * 2654435761usize) >> 13) as u8).collect();
+                    let inv = 1.0 / k as f64;
+                    assert_eq!(resize_u8(&src, w, h, cn, stride, dw, dh, inv, inv), bilinear(&src, w, h, cn, stride, dw, dh, inv, inv), "{w}x{h} of {cn} by 1/{k}");
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -258,6 +347,11 @@ mod timing {
         time("bgr2gray", &|| {
             let mut out = vec![0u8; w * h];
             crate::color::convert(crate::color::COLOR_BGR2GRAY, row, w, &mut out);
+            std::hint::black_box(out);
+        });
+        time("gray2bgr", &|| {
+            let mut out = vec![0u8; w * h * 3];
+            crate::color::convert(crate::color::COLOR_GRAY2BGR, |r| &src[r * w..(r + 1) * w], w, &mut out);
             std::hint::black_box(out);
         });
         time("bgr2hsv", &|| {

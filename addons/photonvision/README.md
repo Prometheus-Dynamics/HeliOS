@@ -175,20 +175,35 @@ These are each kernel's cost when it runs. Since frames are made when read, the 
 AprilTag path runs none of them (grey is the frame's luma; BGR, resizes and drawing are made only
 for a watched stream).
 
+On the board (Raze #1, Compute Module 5, one thread, the fastest of 200 calls, three runs of each,
+the stock tag pipeline and a camera running beside it): resize to ½ went from 1044-1055 µs to
+578-597 with NEON, and to ¼ from 918-919 µs to 323-325 as the mean of each block's middle four
+pixels. A staged BGR2HSV was slower there (6.2 ms to 6.8) and was left out. Not taken on more than
+one thread: the board lost power as that run began.
+
 The whole per-frame path, each side through its own camera path (stock's cscore, the adapter's
 Styx at `4af41472`) on vivid, 1280×720 YUYV at 60 fps, the same AprilTag pipeline (36h11, decimate
 1, 4 threads). CPU is the time of all threads, the Styx service's included, per processed frame.
-Medians of three alternating rounds on a loaded PC (load average 60 to 165 on 32 threads); a bare
-V4L2 reader got 60 fps in every round.
+Medians (and range) of three alternating rounds, no stream client, on a loaded PC (load average 76
+to 149 on 32 threads):
 
-| case | adapter, fps | stock, fps | adapter, CPU a frame | stock, CPU a frame |
-|---|---:|---:|---:|---:|
-| no stream client | 61 | 30 (26-44) | 9.9 ms | 58.0 ms |
-| one client, full size | 61 | 32 (30-43) | 20.1 ms | 63.3 ms |
-| one client, quarter size | 60 | 30 (27-32) | 10.6 ms | 50.8 ms |
+| PhotonVision may use | adapter, CPU a frame | stock, CPU a frame |
+|---|---:|---:|
+| 4 CPUs | 9.0 ms (8.5-9.4) | 23.0 ms (21.1-24.8) |
+| all 32 | 9.8 ms (8.8-10.0) | 47.5 ms (46.1-60.1) |
 
-What these leave out: vivid's picture has no tags; stock draws its overlays, the adapter does not
-yet; stock's rate depends on how loaded the PC is; and it is not the board.
+Most of stock's time on all 32 is OpenCV spreading its conversions over them, which a board's four
+cores cannot do: the 4-CPU row is the one to read. Split by a small program making PhotonVision's
+calls, on 4 CPUs: capture 1.8 ms against 6.2, with grey 2.3 against 8.1, with the detector 6.4
+against 19.4.
+
+With a client the adapter took 20.1 ms a frame at full size and 10.6 at a quarter (all 32 CPUs).
+Stock's, 63.3 and 50.8, are inflated the same way and are no comparison; and stock draws its
+overlays there, the adapter does not yet.
+
+Not a comparison either: frame rates. The adapter kept to 60; stock ran at 21 to 54 fps on the
+same settings, by how loaded the PC was. Nor can this PC show what stock's four detector threads
+are worth: a plain four-thread program gained little on it too. And vivid's picture has no tags.
 
 Holding the camera's frame (and so reading its luma from the lease) against copying it at the grab
 costs nothing: 60-61 fps both ways at 1280×720, 121-123 at 320×180 and 120 fps.
