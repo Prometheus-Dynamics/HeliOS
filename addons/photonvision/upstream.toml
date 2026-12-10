@@ -11,6 +11,11 @@ release = "https://github.com/PhotonVision/photonvision/releases/tag/v2027.0.0-a
 linuxarm64 = { file = "photonvision-v2027.0.0-alpha-2-linuxarm64.jar", size = 119808473, sha256 = "15bcc1dd2de63af38d8171121fb4124b773931ec09a14e1c404d6654d5ec6075" }
 linuxx86-64 = { file = "photonvision-v2027.0.0-alpha-2-linuxx86-64.jar", size = 118733368, sha256 = "e83969e850374bd901bdc8645d1e9250c48b4ca3a2acedaa7c622e09a8966837" }
 
+# The Java runtime the add-on carries (Eclipse Temurin), for packaging/bench.sh: fetched by hand too.
+[jre]
+file = "OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5.1_2.tar.gz"
+sha256 = "c6161dcfb365024fbfbcda265343d562d6f821c78dd8e7aeaeaf294893f6ff8b"
+
 # The adapter's export table (adapter/natives.list) is generated from the Java classes inside the
 # pinned jars themselves (adapter/tools/natives.py declare), so a pin move is a regenerate; the lane
 # fails if it differs from what either jar declares. packaging/docs-index.html names the pinned

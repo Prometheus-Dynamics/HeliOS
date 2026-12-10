@@ -79,6 +79,8 @@ echo "== pinned jars match upstream.toml"
 version=$(python3 -I -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["photonvision"]["version"])' "$here/upstream.toml")
 grep -q "docs.photonvision.org/en/$version/" "$here/packaging/docs-index.html" \
     || { echo "check.sh: packaging/docs-index.html does not name the pinned version's manual ($version)" >&2; exit 1; }
+grep -q "^version = \"${version#v}\." "$here/packaging/addon.toml" \
+    || { echo "check.sh: packaging/addon.toml's version does not begin with the pinned one (${version#v})" >&2; exit 1; }
 
 x86="$PV_UPSTREAM/$(sed -n 's/^linuxx86-64 \([^ ]*\) .*/\1/p' <<<"${pins[0]}")"
 arm="$PV_UPSTREAM/$(sed -n 's/^linuxarm64 \([^ ]*\) .*/\1/p' <<<"${pins[1]}")"

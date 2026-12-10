@@ -16,11 +16,11 @@ lane checks the result entry for entry against it.
   by Pillow 12.2's `resize((256, 256), LANCZOS)` and saved with `optimize=True`: 30656 bytes,
   sha256 `8fdc43ff…2688b881d0`. Its own blue disc reads on dark and light, so there is no dark
   variant. `check_icons.py` holds it to docs/addons.md 4.1 in the lane until Gaia packs it, then
-  goes: the rule lives in helios-addons' icon.rs and Gaia's icon_check). The HeliOS add-on
-  manifest, the launch line and the runtime recipe come with step (f): `addon.toml` here beside
-  the icon, with `icon = "icon.png"` under `[addon]` (member names at the package root); the
-  component's `[package] members` are `"addon.toml"`, then `{ file = "icon.png", icon = true }`,
-  in that order (Gaia 5f77fe0a on, which checks them at plan time).
+  goes: the rule lives in helios-addons' icon.rs and Gaia's icon_check). `addon.toml`, beside the
+  icon, is the manifest (docs/addons.md 4); `bench.sh` makes the package a bench board takes, with
+  the Java runtime `upstream.toml` pins. The Gaia product comes with step (f): the component's
+  `[package] members` are `"addon.toml"`, then `{ file = "icon.png", icon = true }`, in that order
+  (Gaia 5f77fe0a on, which checks them at plan time).
 - `start/`: the program the add-on's unit runs, and what it preloads ("How it is started", below).
 - `tests/`: the replay: PhotonVision's own AprilTag pipeline (`java/.../Replay.java`, compiled
   against the stripped jar) run from the release jar with its natives and from the payload,
@@ -105,12 +105,13 @@ board without it.
 - **The page's port.** PhotonVision's `Main` has 5800 compiled in, which is HeliOS's on a board.
   `libpvport.so`, preloaded into its Java, turns the bind of a TCP socket to 5800 into one to the
   port HeliOS assigned (`HELIOS_CLAIM_WEB`, from the claim named `web`); every other bind, the
-  camera streams' (1181 on) among them, is the kernel's untouched. Without the library the dynamic
-  linker only warns, and PhotonVision, its port taken, runs on without a page: so `start` refuses
+  camera streams' (1181 on) among them, is the kernel's untouched, but the one to 5810, below.
+  Without the library the dynamic linker only warns, and PhotonVision, its port taken, runs on without a page: so `start` refuses
   to start without the library or the port, and checks that the library is loaded.
 - **Ready means the page answers.** `start` asks for the page on the assigned port, then tells
   systemd (`READY=1`, for a unit of `Type=notify`). A page that does not come, or stops answering,
-  ends the add-on; its unit starts it again.
+  ends the add-on; its unit starts it again. **Known gap:** an image up to dev.1277 does
+  not read the manifest's `ready = "notify"`: its `running` comes early, when the process starts.
 - **No robot is looked for unless somebody sets one.** A fresh PhotonVision has team 0 and tries
   every address a robot may have. `Start.java`, before PhotonVision's own `Main`, gives such a
   PhotonVision the server `255.255.255.255`, which the kernel refuses to connect to without sending
@@ -118,8 +119,9 @@ board without it.
   import brings team 0 back. A server or team number set in PhotonVision's settings is kept.
   PhotonVision's clock-sync client also sends a datagram a second to 127.0.0.1:5810, which nothing
   but its own code sets; it stays on the board.
-- **"Run NetworkTables Server"** is put off at every start. Until the next one it does run if 5810
-  is free; beside a server of the board's it fails to start and changes nothing.
+- **"Run NetworkTables Server"** does nothing: `libpvport.so` answers a TCP bind to 5810 that the
+  port is in use, whether or not it is, so PhotonVision's server never takes it from the board's
+  own. The setting is also put off at every start.
 - **The host's commands.** PhotonVision runs them as `bash -c`; `start` is the `bash` it finds. A
   restart of its service ends its Java, and the unit starts it again; Download Logs gets the
   add-on's own log; everything else (reboot, nmcli, ...) is refused. Offline Update fails by itself:

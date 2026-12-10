@@ -1,0 +1,91 @@
+# The add-on's manifest (docs/addons.md 4). Its version is upstream's (upstream.toml), then ours.
+[addon]
+format = "helios-addon"
+name = "photonvision"
+title = "PhotonVision"
+version = "2027.0.0-alpha-2.1"
+arch = "aarch64"
+boards = ["raze"]
+summary = "PhotonVision on this board's cameras. With no team number set, the server address shows 255.255.255.255, meaning none. Run NetworkTables Server does nothing here: HeliOS runs the board's own."
+icon = "icon.png"
+
+# It reads Styx's camera sockets too, but no board declares styx-ipc yet
+# (devices/.../helios-addond/files/addons.toml), and an interface named and not declared would keep
+# it from starting.
+[requires]
+addon-format = "^1.0"
+base-libs = "^1.0"
+
+[account]
+groups = ["styx"]
+
+[[run]]
+instance = "main"
+exec = "bin/start"
+restart = "always"
+memory_max = "768M"
+# Its page has to answer before it is ready (start/src/main.rs, which waits at most 180 s for it).
+ready = "notify"
+start_seconds = 200
+
+# The name is libpvport.so's and bin/start's: HELIOS_CLAIM_WEB. 5800 to 5810 are the ports a field's
+# network lets through to a robot's devices.
+[[claim]]
+name = "web"
+kind = "port"
+prefer = 5801
+purpose = "PhotonVision's page"
+
+# PhotonVision's streams are where it puts them: from 1181, two to a camera.
+[[claim]]
+name = "stream-1"
+kind = "port"
+prefer = 1181
+exact = true
+needed = false
+purpose = "the first camera's stream"
+
+[[claim]]
+name = "stream-1-processed"
+kind = "port"
+prefer = 1182
+exact = true
+needed = false
+purpose = "the first camera's processed stream"
+
+[[claim]]
+name = "stream-2"
+kind = "port"
+prefer = 1183
+exact = true
+needed = false
+purpose = "the second camera's stream"
+
+[[claim]]
+name = "stream-2-processed"
+kind = "port"
+prefer = 1184
+exact = true
+needed = false
+purpose = "the second camera's processed stream"
+
+[[claim]]
+name = "host"
+kind = "mdns"
+prefer = "photonvision"
+needed = false
+purpose = "photonvision.local"
+
+# PhotonLib on the robot reads this table and no other.
+[[claim]]
+name = "table"
+kind = "nt-table"
+prefer = "photonvision"
+exact = true
+needed = false
+purpose = "where PhotonLib reads its results"
+
+[page]
+kind = "web"
+claim = "web"
+path = "/"

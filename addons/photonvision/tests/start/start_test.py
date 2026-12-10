@@ -37,7 +37,7 @@ class Wire(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True)
         self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(3))
-        self.syn, self.udp = [], []
+        self.syn, self.udp, self.none = [], [], []
 
     def run(self):
         while True:
@@ -50,6 +50,8 @@ class Wire(threading.Thread):
                 proto, at, addr = data[6], 40, socket.inet_ntop(socket.AF_INET6, data[24:40])
             else:
                 continue
+            if addr == "255.255.255.255":
+                self.none.append((time.time(), addr, proto))
             if proto == 6 and len(data) >= at + 14 and data[at + 13] & 0x12 == 0x02:
                 self.syn.append((time.time(), addr, struct.unpack("!H", data[at + 2:at + 4])[0]))
             elif proto == 17 and len(data) >= at + 4 and struct.unpack("!H", data[at + 2:at + 4])[0] == NT:
@@ -203,12 +205,12 @@ def network(state):
     return json.loads(row[0]) if row else None
 
 
-def save(server, run_server=False):
+def save(server, run_server=False, port=PORT):
     """The settings page's Save. PhotonVision restarts its web server on it, often before it has
     answered, so whether it took is read from what it keeps."""
     net = {"ntServerAddress": server, "connectionType": 0, "staticIp": "", "hostname": "photonvision", "runNTServer": run_server,
            "shouldManage": False, "shouldPublishProto": False, "networkManagerIface": "", "setStaticCommand": "", "setDHCPcommand": ""}
-    get("/api/settings/general", method="POST", body=json.dumps(net), headers={"Content-Type": "application/json"})
+    get("/api/settings/general", port, method="POST", body=json.dumps(net), headers={"Content-Type": "application/json"})
 
 
 def until(what, wait):
@@ -233,6 +235,9 @@ def main():
                              cwd=OUT + "/control", stdout=log, stderr=log, env={"PATH": TREE + "/shell"})
         found = until(lambda: any(a.endswith(":%d" % NT) for a in wire.asked(began)), 60)
         check(found, "control: a fresh PhotonVision without the add-on's start looks for a robot: %s" % wire.asked(began))
+        check(until(lambda: get("/", 5800)[0] == 200, 60), "control: its page is on 5800")
+        save("127.0.0.1", True, port=5800)
+        check(until(lambda: NT in listening(), 20), "control: Run NetworkTables Server takes 5810")
         p.terminate()
         p.wait()
 
@@ -273,6 +278,7 @@ def main():
     began = r.begun
     time.sleep(QUIET)
     check(not wire.asked(began), "in %d s it looks for nobody %s" % (time.time() - began, wire.asked(began)))
+    check(not wire.none, "and not a packet goes to 255.255.255.255, its server")
     print("      its clock-sync datagrams: %s" % (sorted({"%s:%d" % (a, p) for t, a, p in wire.udp if t >= began}) or "none"))
     check(network("fresh")["ntServerAddress"] == "255.255.255.255", "the settings hold the server nobody can be")
 
@@ -309,6 +315,19 @@ def main():
     net = network("fresh")
     check(net["ntServerAddress"] == "10.9.9.50" and not net["runNTServer"], "its server kept, its NetworkTables server off")
     check(set(wire.asked(r.begun)) == {"10.9.9.50:5810"}, "and it looks for its server alone: %s" % wire.asked(r.begun))
+
+    # The same switch with 5810 free: PhotonVision's server does not take it.
+    board.shutdown(socket.SHUT_RDWR)
+    board.close()
+    check(until(lambda: NT not in listening(), 10), "the board's own NetworkTables server is gone, 5810 free")
+    refusals = r.text().count("NT4 server socket error: address already in use")
+    save("10.9.9.50", True)
+    check(until(lambda: network("fresh")["runNTServer"], 15), "Run NetworkTables Server, with 5810 free: saved")
+    check(until(lambda: r.text().count("NT4 server socket error: address already in use") > refusals, 10), "PhotonVision's is told it is in use")
+    taken = until(lambda: NT in listening(), 10)
+    check(not taken and get("/")[0] == 200 and get("/api/status")[0] == 200, "5810 stays free, and PhotonVision carries on")
+    board = listener(NT)
+    check(get("/", NT)[1] == HELIOS, "and the board's own can take it")
 
     # Factory Reset.
     check(get("/api/utils/nukeConfigDirectory", method="POST")[0] == 200, "Factory Reset")
