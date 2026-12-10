@@ -96,12 +96,14 @@ Classes, lowest to highest, a fixed order:
 2. `graph`: a graph's request through the LED node (section 4).
 3. `addon`: an add-on with a `led-ring` claim, through `addon.led.request`.
 4. `alert`: `fault` raised by the board (helios-api itself: camera gone, a pipeline that cannot start).
-5. `api`: the board API (`led.request`, `board.ring.set`), so a person at Atlas sees what they asked for.
+5. `illuminate`: a request for the `illuminate` state, from a graph or an add-on.
+6. `api`: the board API (`led.request`, `board.ring.set`), so a person at Atlas sees what they asked for.
 
 Within a class the newest request wins and the one it covers is told (`showing: false, because: ...`) and gets
-the ring back when the newer one ends. `illuminate` is the exception the coordinator set: a pipeline's result
-depends on it, so an `illuminate` request ranks above every other request of the `graph` and `addon` classes
-(it is still under `alert` and `api`). Strobing or syncing light with exposure is a later step (Styx or Lemnos,
+the ring back when the newer one ends. `illuminate` has its own class because a pipeline's result depends on it: it
+outranks every other graph and add-on request and the `alert` class too (coordinator 2026-12-10), so on a board
+with two cameras a fault on one never puts out the light the other's pipeline detects by. The fault still shows
+in the status, in Atlas and in the board's health, and on the ring when illuminate ends. Strobing or syncing light with exposure is a later step (Styx or Lemnos,
 if the ring supports it) and is not built here.
 
 A request ends when its source ends: a graph's when its run stops or dies (helios-api sees the run end), an
@@ -140,7 +142,7 @@ CPU while animating `looking` (expected well under 1 % of a core).
 | Call | Arguments | Answer |
 |---|---|---|
 | `led.states` | | every state: name, its look (pattern, colours, period_ms, brightness), `default: bool` |
-| `led.state.set` | `name`, `look` | the state as kept (an edit, on /data) |
+| `led.state.set` | `name`, `look` | the state as kept (an edit, on /data); any look is taken, even a dark one |
 | `led.state.restore` | `name` | the state as shipped |
 | `led.request` | `state`, `level?`, `frame?` | `{showing, because?}`; held until `led.release` or the caller goes |
 | `led.release` | | `{released: bool}` |
@@ -157,6 +159,8 @@ Studio already has; `led.state.set` takes that editor's pattern and colours as t
   when it is released.
 - `locate` over every state, and the state back after it.
 - Every default state drawn on the sim ring and compared against its description, frame by frame.
-- An edited state restored to its default.
+- A fault raised while `illuminate` shows: the light stays, and the status names both.
+- An edited state restored to its default. An edit that would make a default unreadable (brightness 0 on
+  `fault`) is allowed, never refused, and restorable.
 - helios-api killed: the ring falls to the board's idle pattern (Lemnos ends the layer), and the manager takes it
   back on restart.
