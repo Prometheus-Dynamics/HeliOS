@@ -142,6 +142,8 @@ inactive (a USB camera's exposure or white balance while it is automatic) is off
 setting it makes it manual. `CvSource` and `MjpegServer` are the adapter's
 own, encoded by styx-jpeg only while someone watches. CameraServer's event listener is taken and
 sends no events (PhotonVision listens to none).
+A USB camera's exposure is given in 100 µs, as V4L2 and so PhotonVision's settings have it (its
+default, 20, is 2 ms); a sensor's in Styx's µs, as upstream takes a ribbon camera's.
 
 ### The size PhotonVision was told
 

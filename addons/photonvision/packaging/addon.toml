@@ -3,7 +3,7 @@
 format = "helios-addon"
 name = "photonvision"
 title = "PhotonVision"
-version = "2027.0.0-alpha-2.2"
+version = "2027.0.0-alpha-2.3"
 arch = "aarch64"
 boards = ["raze"]
 summary = "PhotonVision on this board's cameras. With no team number set, the server address shows 255.255.255.255, meaning none. Run NetworkTables Server does nothing here: HeliOS runs the board's own."

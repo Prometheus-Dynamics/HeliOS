@@ -499,7 +499,7 @@ impl Camera {
         let mut c = client();
         let r = match &p.target {
             Target::None => return Err(format!("{} is not a control of this camera", p.name)),
-            Target::Standard(name) => c.set_named(&id, name, &value.max(0).to_string(), 0),
+            Target::Standard(name, units) => c.set_named(&id, name, &(i64::from(value.max(0)) * i64::from(*units)).to_string(), 0),
             // Auto on hands the control to the camera; auto off is the manual value set next.
             Target::Auto(name) if value != 0 => c.set_named(&id, name, "auto", 0),
             Target::Auto(_) => return Ok(()),
@@ -536,8 +536,8 @@ fn open(socket: &Path) -> Result<(Reader, MediaFormat), String> {
 #[derive(Clone, Debug)]
 pub enum Target {
     None,
-    /// A standard control, set by its Styx name.
-    Standard(String),
+    /// A standard control, set by its Styx name, and how many of its units one of the property's is.
+    Standard(String, u32),
     /// The automatic switch of a standard control (a cscore boolean).
     Auto(String),
     /// V4L2's `exposure_auto` menu over Styx's exposure.
@@ -588,6 +588,15 @@ fn settable(access: styx_select::Access) -> bool {
     matches!(access, styx_select::Access::ReadWrite | styx_select::Access::Inactive)
 }
 
+/// V4L2's `V4L2_CID_EXPOSURE_ABSOLUTE`.
+const V4L2_EXPOSURE: u32 = 0x009a_0902;
+
+/// How many of Styx's units one of PhotonVision's is. Styx gives every exposure in µs; a V4L2
+/// camera's is in 100 µs to cscore, and so in PhotonVision's settings (its default, 20, is 2 ms).
+fn units(name: &str, device: &[DeviceLine]) -> u32 {
+    if name == "exposure" && device.iter().any(|d| d.id == V4L2_EXPOSURE) { 100 } else { 1 }
+}
+
 fn properties(standard: &[ControlLine], device: &[DeviceLine]) -> Vec<Property> {
     use styx_select::Span;
     let mut out = Vec::new();
@@ -597,15 +606,16 @@ fn properties(standard: &[ControlLine], device: &[DeviceLine]) -> Vec<Property> 
             continue;
         }
         if let Some(Span::Manual { min, max }) = line.range {
+            let units = units(&line.name, device);
             out.push(Property {
                 name: (*name).to_owned(),
                 kind: super::KIND_INTEGER,
-                min: min as i32,
-                max: max.min(i32::MAX as u32) as i32,
-                step: line.step.unwrap_or(1) as i32,
-                default: shown(&line.default),
+                min: min.div_ceil(units) as i32,
+                max: (max / units).min(i32::MAX as u32) as i32,
+                step: (line.step.unwrap_or(1) / units).max(1) as i32,
+                default: shown(&line.default) / units as i32,
                 choices: Vec::new(),
-                target: Target::Standard(line.name.clone()),
+                target: Target::Standard(line.name.clone(), units),
             });
         }
         if line.auto.is_some() {
@@ -773,6 +783,21 @@ mod tests {
         assert!(!settable(standard[2].access), "{:?}", standard[2].access);
         let names: Vec<String> = properties(&standard, &[]).into_iter().map(|p| p.name).collect();
         assert_eq!(names, ["raw_exposure_absolute", "exposure_auto", "white_balance_temperature", "white_balance_automatic"]);
+    }
+
+    /// PhotonVision's exposure is cscore's: a USB camera's in 100 µs, a sensor's in Styx's µs.
+    #[test]
+    fn a_usb_cameras_exposure_is_in_hundreds_of_microseconds() {
+        let exposure = "control exposure unit=us range=100..500000 step=100 default=15600 effective=unknown auto=true access=inactive value=15600";
+        let usb = "device 10094850 kind=integer access=inactive min=1 max=5000 step=1 default=156 value=156 standard=exposure name=Exposure Time, Absolute";
+        let of = |lines: &[&str]| {
+            let answer = styx_service::control::parse_controls_answer(lines);
+            let p = properties(&answer.standard, &answer.device).into_iter().find(|p| p.name == "raw_exposure_absolute").unwrap();
+            let Target::Standard(name, units) = p.target else { panic!("{:?}", p.target) };
+            (name, units, p.min, p.max, p.step, p.default)
+        };
+        assert_eq!(of(&[exposure, usb]), ("exposure".into(), 100, 1, 5000, 1, 156));
+        assert_eq!(of(&[exposure]), ("exposure".into(), 1, 100, 500_000, 100, 15_600));
     }
 
     #[test]
