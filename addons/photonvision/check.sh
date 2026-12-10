@@ -28,7 +28,12 @@ echo "== adapter: unit tests and the truth test ($PV_TRUTH_DIR)"
 cargo test --offline --locked --lib
 
 target="${CARGO_TARGET_DIR:?run through run.sh}"
-PV_UPSTREAM="${PV_UPSTREAM:-$target/upstream}"
+# The pinned jars, fetched by hand: under this lane's target, else where run.sh's helios-addons target
+# keeps them (scripts/check.sh addon gives each add-on its own target directory).
+if [ -z "${PV_UPSTREAM:-}" ]; then
+    PV_UPSTREAM="$target/upstream"
+    [ -d "$PV_UPSTREAM" ] || PV_UPSTREAM=/mnt/nvme-wd/agy/target/helios-addons/upstream
+fi
 mapfile -t pins < <(python3 -I - "$here/upstream.toml" <<'EOF'
 import sys, tomllib
 pv = tomllib.load(open(sys.argv[1], "rb"))["photonvision"]
