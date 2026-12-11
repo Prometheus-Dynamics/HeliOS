@@ -163,6 +163,8 @@ struct ActivePipeline {
     confidence: f64,
     top_k: u32,
     accelerator: String,
+    /// Where the lens its depth export reads comes from ([`depth_intrinsics`]); none: it exports no depth.
+    intrinsics: Option<&'static str>,
 }
 
 /// A pipeline that is to run and does not yet: one the board ran before a restart, one whose run daedalusd lost, or
@@ -197,6 +199,8 @@ struct Made {
     cameras: Vec<RunCamera>,
     model_path: Option<String>,
     labels_path: Option<String>,
+    /// [`depth_intrinsics`] of `json`.
+    intrinsics: Option<&'static str>,
 }
 
 struct Inner {
@@ -696,6 +700,7 @@ impl PipelineBridge {
                                 if let Some(mut payload) = apriltag_payload(value) {
                                     if let Some(obj) = payload.as_object_mut() {
                                         obj.insert("camera".to_owned(), json!(cam_stream));
+                                        obj.insert("intrinsics".to_owned(), json!(run.intrinsics));
                                     }
                                     if let Some(hz) = meter.sample(run_id, received_ns) {
                                         last_rate_hz.insert(run_id, hz);
@@ -1124,6 +1129,7 @@ impl PipelineBridge {
         if let Some(tags) = inner.tags.get(name) {
             made.json = with_tags(&made.json, tags)?;
         }
+        made.intrinsics = depth_intrinsics(&made.json, &self.calibrations, &made.socket);
         Ok(made)
     }
 
@@ -1196,6 +1202,7 @@ impl PipelineBridge {
             cameras: Vec::new(),
             model_path: settings.model_path.clone(),
             labels_path: settings.labels_path.clone(),
+            intrinsics: None,
         };
         if let Some(graph) = known.and_then(|p| p.graph.as_ref()) {
             let mut graph = graph.clone();
@@ -1385,6 +1392,7 @@ impl PipelineBridge {
             confidence: settings.confidence,
             top_k: settings.top_k,
             accelerator: settings.accelerator.clone(),
+            intrinsics: made.intrinsics,
         };
         inner.active_runs.push(active.clone());
         Ok(active)
@@ -1534,6 +1542,7 @@ impl PipelineBridge {
             if active.run_id == run.run_id {
                 active.made_as = run.graph.clone();
                 active.cameras = made.cameras.clone();
+                active.intrinsics = made.intrinsics;
             }
         }
         Ok(())
@@ -2021,6 +2030,32 @@ fn with_requires(mut sent: Value, stored: &Value) -> Value {
 /// refused.
 /// The graph with no known tags: every solver's `known_tags` and every mapper's `layout` emptied, so a map starts in
 /// the frame of the first tags it sees and no pose is placed on the field (a pipeline's `layout = "none"`).
+/// Where the camera a graph's depth export (`eidos:export.depth_json`) reads comes from: `"calibration"`, the
+/// calibration saved for `socket`'s stream; `"default"`, the nominal lens of an uncalibrated camera (or none given);
+/// `"graph"`, numbers the graph sets itself. None when the graph exports no depth.
+fn depth_intrinsics(json: &str, calibrations: &Path, socket: &str) -> Option<&'static str> {
+    let graph: Value = serde_json::from_str(json).ok()?;
+    let export = graph
+        .pointer("/graph/nodes")?
+        .as_array()?
+        .iter()
+        .find(|node| node["id"] == "eidos:export.depth_json")?;
+    let Some(camera) = export.pointer("/consts/camera") else {
+        return Some("default");
+    };
+    let as_json = |lit: Lit| serde_json::to_value(lit).ok();
+    let saved = crate::calibration::newest(calibrations, &crate::calibration::stream_of(socket))
+        .and_then(|saved| crate::calibration::calibration_lit(&saved))
+        .and_then(as_json);
+    Some(if saved.as_ref() == Some(camera) {
+        "calibration"
+    } else if as_json(default_camera_lit(socket)).as_ref() == Some(camera) {
+        "default"
+    } else {
+        "graph"
+    })
+}
+
 fn without_layout(json: &str) -> Result<String, String> {
     let mut graph: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     for node in graph
@@ -3952,6 +3987,48 @@ mod tests {
         assert_eq!(merge_map(None, delta.clone()), delta);
     }
 
+    /// A depth sample says where its lens came from: the nominal one until a calibration is saved for the
+    /// stream, then that calibration; a graph's own numbers are its own; a graph with no depth export says nothing.
+    #[test]
+    fn depth_intrinsics_name_where_the_lens_came_from() {
+        let socket = "/run/styx/cameras/cam0.isp1.sock";
+        let root =
+            std::env::temp_dir().join(format!("helios-depth-intrinsics-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mono = |camera: Lit| build_mono_depth_graph_json(socket, camera, None).unwrap();
+        let nominal = mono(default_camera_lit(socket));
+        assert_eq!(depth_intrinsics(&nominal, &root, socket), Some("default"));
+
+        let saved = json!({ "fx": 512.5, "fy": 511.0, "cx": 318.0, "cy": 202.5, "width": 640, "height": 400 });
+        let dir = root.join(crate::calibration::stream_of(socket));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("640x400.json"), saved.to_string()).unwrap();
+        let calibrated = mono(crate::calibration::calibration_lit(&saved).unwrap());
+        assert_eq!(
+            depth_intrinsics(&calibrated, &root, socket),
+            Some("calibration")
+        );
+        // Saved, but the running graph still reads the nominal lens until it is made again.
+        assert_eq!(depth_intrinsics(&nominal, &root, socket), Some("default"));
+
+        let own =
+            mono(crate::calibration::calibration_lit(&json!({ "fx": 1.0, "fy": 1.0 })).unwrap());
+        assert_eq!(depth_intrinsics(&own, &root, socket), Some("graph"));
+
+        let tags = build_apriltag_graph_json(
+            socket,
+            "apriltag_36h11",
+            true,
+            1,
+            0.1651,
+            default_camera_lit(socket),
+            None,
+        )
+        .unwrap();
+        assert_eq!(depth_intrinsics(&tags, &root, socket), None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_detections_answer_carries_only_the_parts_asked_for() {
         let answer = json!({"active": true, "sequence": 7, "detections": [{"id": 1}], "poses": [{"id": 1}],
@@ -4346,6 +4423,7 @@ mod tests {
             confidence: 0.25,
             top_k: 5,
             accelerator: "auto".into(),
+            intrinsics: None,
         };
         let mut latest = BTreeMap::new();
         let first = custom_output_json(&active, "algae_x", &ty_num, val_num, 123, &mut latest);
