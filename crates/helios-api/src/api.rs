@@ -1114,7 +1114,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.pipeline.activate",
         module: Module::Vision,
-        summary: "Runs a pipeline on the camera, with the settings it last ran with unless they are named; set `additive = true` to run alongside other active pipelines. Two to four sockets in `cameras` make one pose of several cameras, the first setting the pace (a tag pipeline; each camera needs its mount)",
+        summary: "Runs a pipeline on the camera, with the settings it last ran with unless they are named; set `additive = true` to run alongside other active pipelines. Two to four sockets in `cameras` make one pose of several cameras, the first setting the pace (a tag pipeline; each camera needs its mount). `layout` is where the tags are: `field` (the competition field, the default) or `none` (no known tags: a map starts in the frame of the first tags it sees, and nothing is placed on a field)",
         args: &[
             Arg {
                 name: "name",
@@ -1190,6 +1190,11 @@ pub const CALLS: &[Call] = &[
                 name: "swap_eyes",
                 ty: "bool",
                 default: Some("true"),
+            },
+            Arg {
+                name: "layout",
+                ty: "string",
+                default: Some(""),
             },
         ],
         ok: "pipeline_active",

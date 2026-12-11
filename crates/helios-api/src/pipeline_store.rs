@@ -30,6 +30,9 @@ pub(crate) struct Settings {
     pub top_k: u32,
     pub accelerator: String,
     pub swap_eyes: Option<bool>,
+    /// Where the tags are: `field` (the competition field's layout: poses are on the field) or `none` (no known
+    /// tags: a map starts in the frame of the first tags it sees, and no pose is placed on a field).
+    pub layout: String,
 }
 
 impl Default for Settings {
@@ -47,6 +50,7 @@ impl Default for Settings {
             top_k: 5,
             accelerator: "auto".to_owned(),
             swap_eyes: None,
+            layout: "field".to_owned(),
         }
     }
 }
@@ -106,6 +110,9 @@ impl Settings {
         }
         if let Some(n) = args.get("top_k").and_then(Value::as_u64) {
             self.top_k = n.clamp(1, 50) as u32;
+        }
+        if let Some(layout) = text("layout").filter(|s| matches!(&**s, "field" | "none")) {
+            self.layout = layout;
         }
         if let Some(on) = text("accelerator").filter(|s| matches!(&**s, "auto" | "cpu" | "npu")) {
             self.accelerator = on;

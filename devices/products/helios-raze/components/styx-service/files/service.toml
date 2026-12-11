@@ -39,3 +39,18 @@ fps_milli = 120000
 max_width = 640
 quality = 65
 output = 1
+
+# Recordings served as cameras, each a folder of images (or a .styxrec) under /data, played in a loop. Each pass is
+# numbered (`replay_frames` in the list), so a map can start over at each. A missing folder fails only its camera,
+# which tries again. The label says what each one is wherever a camera is named.
+[camera.replay-field]
+replay = "/data/replay-field"
+replay_repeat = true
+fps_milli = 60000
+label = "replay: simulated field drive"
+
+[camera.replay-room]
+replay = "/data/replay-room"
+replay_repeat = true
+fps_milli = 30000
+label = "replay: rendered test room"

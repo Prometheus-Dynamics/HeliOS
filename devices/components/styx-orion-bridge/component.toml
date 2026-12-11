@@ -11,7 +11,7 @@ description = "Styx Orion control bridge (styx-orion-bridge) exposing styx.* res
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "a25b083e676113e287b2a6bd107359bcd6eabb25"  # Styx dev: a graph tries a lost camera every 250 ms; a camera given back goes back to its config
+ref = "6800e96b35464f75d3bcd80f97a8362a66b4cc61"  # Styx dev: a graph tries a lost camera every 250 ms; a camera given back goes back to its config
 
 [sources.toolchain]
 rust = "1.100.1"

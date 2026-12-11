@@ -1063,6 +1063,9 @@ impl PipelineBridge {
                 socket: made.socket.clone(),
             });
         }
+        if settings.layout == "none" {
+            made.json = without_layout(&made.json)?;
+        }
         if let Some(tags) = inner.tags.get(name) {
             made.json = with_tags(&made.json, tags)?;
         }
@@ -1892,6 +1895,28 @@ fn put_graph(client: &Client, name: &str, json: &str) -> Result<(), String> {
 
 /// The graph document `json` with its field solves' known tags held to `tags`. A document with no field solve is
 /// refused.
+/// The graph with no known tags: every solver's `known_tags` and every mapper's `layout` emptied, so a map starts in
+/// the frame of the first tags it sees and no pose is placed on the field (a pipeline's `layout = "none"`).
+fn without_layout(json: &str) -> Result<String, String> {
+    let mut graph: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+    for node in graph
+        .pointer_mut("/graph/nodes")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        for name in ["known_tags", "layout"] {
+            if let Some(list) = node
+                .pointer_mut(&format!("/consts/{name}/value"))
+                .and_then(Value::as_array_mut)
+            {
+                list.clear();
+            }
+        }
+    }
+    serde_json::to_string(&graph).map_err(|e| e.to_string())
+}
+
 fn with_tags(json: &str, tags: &[u32]) -> Result<String, String> {
     let mut graph: Value = serde_json::from_str(json).map_err(|e| e.to_string())?;
     let mut solves = 0;
@@ -3964,6 +3989,30 @@ mod tests {
         assert_eq!(normalize_family("tag36h11"), "apriltag_36h11");
         assert_eq!(normalize_family("16h5"), "apriltag_16h5");
         assert_eq!(normalize_family("aruco4x4"), "aruco_4x4_50");
+    }
+
+    #[test]
+    fn layout_none_empties_every_known_tag_list() {
+        let camera = default_camera_lit("cam0.isp1");
+        let whole =
+            build_mapping_3d_graph_json("cam0", "apriltag_36h11", true, 1, 0.1651, camera, None)
+                .unwrap();
+        let lists = |json: &str| -> Vec<usize> {
+            let doc: Value = serde_json::from_str(json).unwrap();
+            doc["graph"]["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|n| ["known_tags", "layout"].map(|k| n["consts"][k]["value"].clone()))
+                .filter_map(|v| v.as_array().map(Vec::len))
+                .collect()
+        };
+        let before = lists(&whole);
+        assert!(before.len() >= 2 && before.iter().all(|n| *n > 0));
+        let none = without_layout(&whole).unwrap();
+        let after = lists(&none);
+        assert_eq!(after.len(), before.len());
+        assert!(after.iter().all(|n| *n == 0));
     }
 
     #[test]

@@ -1,12 +1,13 @@
-# Styx camera service for helios-raze: static aarch64 musl binary built with the `preview` feature,
+# Styx camera service for helios-raze: static aarch64 musl binary built with the `preview` feature, and `replay` and
+# `replay-png` for a recording or a folder of images served as a camera,
 # OV9782 and generic tuning tables from Styx, default native-camera config, and hardened systemd unit.
 version = 1
 name = "styx-service"
-description = "Styx camera service (styx-service with preview feature), tuning tables, config and unit (it runs as the styx user of raze-base's styx-orion-bridge)"
+description = "Styx camera service (styx-service with its preview and replay features), tuning tables, config and unit (it runs as the styx user of raze-base's styx-orion-bridge)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "a25b083e676113e287b2a6bd107359bcd6eabb25"  # Styx dev: a graph tries a lost camera every 250 ms; a camera given back goes back to its config
+ref = "6800e96b35464f75d3bcd80f97a8362a66b4cc61"  # Styx dev: camera labels, replay passes numbered, recording by a call, exposure in the list
 
 [sources.toolchain]
 rust = "1.100.1"
@@ -22,7 +23,7 @@ source = "src"
 
 [build.settings]
 package = "styx-service"
-features = "preview"
+features = "preview,replay,replay-png"
 profile = "release"
 
 [[install]]
