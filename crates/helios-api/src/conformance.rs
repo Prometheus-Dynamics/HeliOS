@@ -965,6 +965,30 @@ fn every_answer_is_what_board_toml_says() {
         out["min"].is_null() && out["max"].is_null(),
         "no range declared: {out}"
     );
+    // A constant past its port's declared range is refused at deploy, in words that name the node, the port and the
+    // limit; nothing is stored. A graph kept from before a limit was declared meets the same words as its fault.
+    let mut over: Value = serde_json::from_str(&doubling_graph()).unwrap();
+    over["graph"]["edges"].as_array_mut().unwrap().remove(0);
+    over["graph"]["nodes"][1]["consts"] = json!({ "n": { "type": "int", "value": 5000 } });
+    let refused = answer(
+        &bridge,
+        "board.pipeline.deploy",
+        json!({ "name": "doubling (over its range)", "graph_json": over.to_string() }),
+    );
+    assert_eq!(refused["ok"], false, "{refused}");
+    let why = refused["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        why.contains("test.conformance.double") && why.contains("`n`") && why.contains("max 1000"),
+        "{refused}"
+    );
+    let list = answer(&bridge, "board.pipeline.list", json!({}));
+    assert!(
+        !list["pipelines"].to_string().contains("over its range"),
+        "the board keeps no refused graph: {list}"
+    );
+    eprintln!("a constant past its range, as deploy gives it: {why}");
     if has_eidos {
         assert!(
             listed.iter().any(|n| n == "eidos:calibration.camera"),

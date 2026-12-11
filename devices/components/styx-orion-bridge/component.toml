@@ -11,7 +11,7 @@ description = "Styx Orion control bridge (styx-orion-bridge) exposing styx.* res
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "7ec7f21dac71fc729b027c2320f19b0768f4a2dc"  # Styx dev: a camera nobody reads closes; a reader wakes it at once
+ref = "fa0845072848dea5645a71112ea7ef8ee2d7c4d9"  # Styx dev: the Daedalus nodes' titles and slider steps (2026-12-11); before: 7ec7f21d
 
 [sources.toolchain]
 rust = "1.100.1"
