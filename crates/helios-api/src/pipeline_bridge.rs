@@ -96,6 +96,44 @@ impl RateMeter {
     }
 }
 
+/// Which run's result goes out next. Each run has its own pace, so one camera's results never keep another's from
+/// going out.
+#[derive(Default)]
+struct Turns {
+    /// The runs with a result to give, and when it came, on the frames' clock.
+    waiting: BTreeMap<RunId, u64>,
+    given: BTreeMap<RunId, Instant>,
+}
+
+impl Turns {
+    /// `run` has a newer result, which came at `ready_ns`.
+    fn came(&mut self, run: RunId, ready_ns: u64) {
+        self.waiting.insert(run, ready_ns);
+    }
+
+    /// The run to give a result of now, at most one in `gap` each, the one given longest ago first.
+    fn next(&mut self, now: Instant, gap: Duration) -> Option<(RunId, u64)> {
+        let (run, ready_ns) = self
+            .waiting
+            .iter()
+            .map(|(run, ready)| (*run, *ready))
+            .filter(|(run, _)| {
+                self.given
+                    .get(run)
+                    .is_none_or(|at| now.duration_since(*at) >= gap)
+            })
+            .min_by_key(|(run, _)| self.given.get(run).copied())?;
+        self.waiting.remove(&run);
+        self.given.insert(run, now);
+        Some((run, ready_ns))
+    }
+
+    fn keep(&mut self, alive: impl Fn(RunId) -> bool) {
+        self.waiting.retain(|run, _| alive(*run));
+        self.given.retain(|run, _| alive(*run));
+    }
+}
+
 #[derive(Clone, Debug)]
 struct ActivePipeline {
     graph: String,
@@ -308,6 +346,9 @@ impl PipelineBridge {
         let mut latest_map: Option<(RunId, Value)> = None;
         let mut latest_depth: Option<(RunId, Value)> = None;
         let mut latest_ml: Option<(RunId, Value)> = None;
+        // Every run's own newest tags and ML results: a result that goes out is its run's, not another's.
+        let mut apriltag_of: BTreeMap<RunId, Value> = BTreeMap::new();
+        let mut ml_of: BTreeMap<RunId, Value> = BTreeMap::new();
         let mut latest_custom_ports: BTreeMap<String, Value> = BTreeMap::new();
         let mut active_runs: Vec<ActivePipeline> = Vec::new();
         let mut prev_run_ids: Vec<RunId> = Vec::new();
@@ -315,14 +356,10 @@ impl PipelineBridge {
         let mut seen_connection = 0_u64;
         let mut last_sync = Instant::now() - Duration::from_secs(10);
         let mut force_sync = true;
-        let mut last_give_at = Instant::now() - Duration::from_secs(1);
         let mut last_heavy_emit = Instant::now() - Duration::from_secs(10);
-        let mut dirty_modal = false;
+        let mut turns = Turns::default();
         let mut depth_dirty = false;
         let mut map_dirty = false;
-        let mut last_trigger: Option<ActivePipeline> = None;
-        // When the result that is to go out next came, on the frames' clock.
-        let mut ready_ns = 0_u64;
         let mut batch: Vec<WatchMsg> = Vec::with_capacity(64);
 
         while !shutdown.load(Ordering::Relaxed) {
@@ -450,11 +487,12 @@ impl PipelineBridge {
                     latest_depth = None;
                     latest_ml = None;
                     latest_custom_ports.clear();
+                    apriltag_of.clear();
+                    ml_of.clear();
                     prev_run_ids.clear();
-                    dirty_modal = false;
+                    turns = Turns::default();
                     depth_dirty = false;
                     map_dirty = false;
-                    last_trigger = None;
                     thread::sleep(Duration::from_secs(2));
                     continue;
                 }
@@ -479,6 +517,9 @@ impl PipelineBridge {
                         latest_ml = None;
                         pruned = true;
                     }
+                    apriltag_of.retain(|id, _| alive(*id));
+                    ml_of.retain(|id, _| alive(*id));
+                    turns.keep(alive);
                     rates.retain(|id, _| alive(*id));
                     last_rate_hz.retain(|id, _| alive(*id));
                     if cur_ids.iter().all(|id| !prev_run_ids.contains(id)) {
@@ -507,7 +548,6 @@ impl PipelineBridge {
                             taken_ns,
                         );
                         self.give(res, true);
-                        last_give_at = Instant::now();
                         last_heavy_emit = Instant::now();
                         depth_dirty = false;
                         map_dirty = false;
@@ -515,10 +555,10 @@ impl PipelineBridge {
                 }
             }
 
-            let wait = if dirty_modal {
-                Duration::from_millis(15)
-            } else {
+            let wait = if turns.waiting.is_empty() {
                 WATCH_WAIT
+            } else {
+                Duration::from_millis(15)
             };
             batch.clear();
             if let Ok(first) = rx.recv_timeout(wait) {
@@ -554,7 +594,6 @@ impl PipelineBridge {
                             crate::faults::clear(&name);
                         }
                         let cam_stream = crate::calibration::stream_of(&run.socket);
-                        ready_ns = received_ns;
                         let meter = rates.entry(run_id).or_default();
                         match port.as_str() {
                             "apriltag_json" => {
@@ -566,9 +605,9 @@ impl PipelineBridge {
                                     if let Some(hz) = meter.sample(run_id, ts) {
                                         last_rate_hz.insert(run_id, hz);
                                     }
+                                    apriltag_of.insert(run_id, payload.clone());
                                     latest_apriltag = Some((run_id, payload));
-                                    last_trigger = Some(run.clone());
-                                    dirty_modal = true;
+                                    turns.came(run_id, received_ns);
                                 }
                             }
                             "map_json" => {
@@ -580,8 +619,7 @@ impl PipelineBridge {
                                         last_rate_hz.insert(run_id, hz);
                                     }
                                     latest_map = Some((run_id, payload));
-                                    last_trigger = Some(run.clone());
-                                    dirty_modal = true;
+                                    turns.came(run_id, received_ns);
                                     map_dirty = true;
                                 }
                             }
@@ -594,8 +632,7 @@ impl PipelineBridge {
                                         last_rate_hz.insert(run_id, hz);
                                     }
                                     latest_depth = Some((run_id, payload));
-                                    last_trigger = Some(run.clone());
-                                    dirty_modal = true;
+                                    turns.came(run_id, received_ns);
                                     depth_dirty = true;
                                 }
                             }
@@ -611,9 +648,9 @@ impl PipelineBridge {
                                     if let Some(hz) = meter.sample(run_id, ts) {
                                         last_rate_hz.insert(run_id, hz);
                                     }
+                                    ml_of.insert(run_id, payload.clone());
                                     latest_ml = Some((run_id, payload));
-                                    last_trigger = Some(run.clone());
-                                    dirty_modal = true;
+                                    turns.came(run_id, received_ns);
                                 }
                             }
                             port => {
@@ -634,22 +671,26 @@ impl PipelineBridge {
                 }
             }
 
-            // Publish merged results at up to ~30 Hz when multiple high-rate pipelines run
+            // Publish each run's results at up to ~30 Hz when multiple high-rate pipelines run
             // concurrently (preventing Orion wire flooding while keeping per-run `rate_hz` exact).
             let min_gap = if active_runs.len() > 1 {
                 Duration::from_millis(30)
             } else {
                 Duration::ZERO
             };
-            if dirty_modal
-                && last_give_at.elapsed() >= min_gap
-                && let Some(trigger) = last_trigger.take()
-            {
-                let base = latest_apriltag
-                    .as_ref()
+            while let Some((run_id, ready_ns)) = turns.next(Instant::now(), min_gap) {
+                let Some(trigger) = active_runs.iter().find(|r| r.run_id == run_id) else {
+                    continue;
+                };
+                let apriltag = apriltag_of
+                    .get(&run_id)
+                    .map(|v| (run_id, v))
+                    .or(latest_apriltag.as_ref().map(|(id, v)| (*id, v)));
+                let ml = ml_of.get(&run_id).or(latest_ml.as_ref().map(|(_, v)| v));
+                let base = apriltag
                     .map(|(_, v)| v.clone())
                     .or_else(|| {
-                        latest_ml.as_ref().map(|(_, p)| {
+                        ml.map(|p| {
                             json!({
                                 "sequence": p.get("sequence").cloned().unwrap_or(Value::Null),
                                 "timestamp_ns": p.get("timestamp_ns").cloned().unwrap_or(Value::Null),
@@ -663,12 +704,10 @@ impl PipelineBridge {
                 let include_depth = depth_dirty || refresh_heavy;
                 let include_map = map_dirty || refresh_heavy;
                 let res = merged_result_json(
-                    &trigger,
+                    trigger,
                     &active_runs,
                     &base,
-                    latest_apriltag
-                        .as_ref()
-                        .and_then(|(id, _)| active_runs.iter().find(|r| r.run_id == *id)),
+                    apriltag.and_then(|(id, _)| active_runs.iter().find(|r| r.run_id == id)),
                     if include_map {
                         latest_map.as_ref().map(|(_, v)| v)
                     } else {
@@ -679,16 +718,14 @@ impl PipelineBridge {
                     } else {
                         None
                     },
-                    latest_ml.as_ref().map(|(_, v)| v),
+                    ml,
                     &last_rate_hz,
                     ready_ns,
                 );
                 self.give(res, include_depth || include_map);
-                last_give_at = Instant::now();
                 if include_depth || include_map {
                     last_heavy_emit = Instant::now();
                 }
-                dirty_modal = false;
                 depth_dirty = false;
                 map_dirty = false;
             }
@@ -3493,6 +3530,28 @@ pub fn build_ml_classify_graph_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two cameras at one rate, the second's result always in hand last: both go out, each at its own pace.
+    #[test]
+    fn every_run_gives_its_results() {
+        let (mut turns, start, gap) = (Turns::default(), Instant::now(), Duration::from_millis(30));
+        let mut gave = BTreeMap::new();
+        for tick in 0..120_u64 {
+            turns.came(1, tick);
+            turns.came(2, tick);
+            let now = start + Duration::from_micros(tick * 8333);
+            while let Some((run, ready)) = turns.next(now, gap) {
+                assert_eq!(ready, tick, "the newest");
+                *gave.entry(run).or_insert(0) += 1;
+            }
+        }
+        assert_eq!(gave, BTreeMap::from([(1, 30), (2, 30)]));
+        turns.came(1, 0);
+        turns.keep(|run| run == 2);
+        let later = start + Duration::from_secs(9);
+        assert_eq!(turns.next(later, gap).map(|(run, _)| run), Some(2));
+        assert!(turns.next(later, gap).is_none(), "run 1 ended");
+    }
 
     /// Pages hold whole nodes up to the byte budget, and `next` is the last node's id, the cursor the
     /// next page starts after; together the pages are every node once.
