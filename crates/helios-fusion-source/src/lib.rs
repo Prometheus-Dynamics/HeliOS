@@ -64,7 +64,7 @@ impl std::fmt::Debug for Nt4PoseState {
 
 #[node(
     id = "helios.nt4_limelight_source",
-    summary = "Subscribe to a Limelight NT4 botpose topic as an eidos:multi_tag_pose for multi-camera/IMU fusion",
+    summary = "Reads the robot pose a Limelight publishes over NetworkTables, for fusion with this board's tags and IMU",
     inputs(config = Nt4LimelightConfig),
     outputs(camera_pose, connected, tag_count),
     state(Nt4PoseState)
@@ -139,7 +139,7 @@ impl Default for Nt4PhotonVisionConfig {
 
 #[node(
     id = "helios.nt4_photonvision_source",
-    summary = "Subscribe to a PhotonVision NT4 pose topic as an eidos:multi_tag_pose for multi-camera/IMU fusion",
+    summary = "Reads the robot pose a PhotonVision camera publishes over NetworkTables, for fusion with this board's tags and IMU",
     inputs(config = Nt4PhotonVisionConfig),
     outputs(camera_pose, connected, tag_count),
     state(Nt4PoseState)
@@ -221,7 +221,7 @@ impl std::fmt::Debug for OrionPoseState {
 
 #[node(
     id = "helios.orion_pose_source",
-    summary = "Subscribe to a peer HeliOS/Raze/SystemCore Orion detections topic as an eidos:multi_tag_pose",
+    summary = "Reads the tag poses another board publishes over Orion, for fusion across boards",
     inputs(config = OrionPoseConfig),
     outputs(camera_pose, connected, tag_count),
     state(OrionPoseState)
@@ -303,7 +303,7 @@ impl std::fmt::Debug for OrionImuState {
 
 #[node(
     id = "helios.orion_imu_source",
-    summary = "Subscribe to remote or local Orion IMU & orientation topics for cross-device sensor fusion",
+    summary = "Reads IMU and orientation from this board or another over Orion, for sensor fusion across boards",
     inputs(config = OrionImuConfig),
     outputs(imu, orientation, connected),
     state(OrionImuState)
