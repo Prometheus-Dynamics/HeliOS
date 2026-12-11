@@ -10,6 +10,9 @@ control_users = ["helios", "styx"]
 lemnos_socket = "/run/lemnos/lemnosd.sock"
 backends = ["native", "v4l2"]
 scan_ms = 2000
+# A camera nobody reads (no socket or ISP reader, no preview viewer, no recording) closes after 5 s: sensor, ISP and
+# replay decode stop, and it lists `idle`, still available. One reader opens it again (Styx f5c02a74).
+close_unread_after_ms = 5000
 cameras = []
 tuning_dirs = ["/etc/styx/tuning"]
 # A record of each camera that went silent, kept before it is opened again; board.diagnostics.capture collects it.
