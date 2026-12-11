@@ -1795,6 +1795,7 @@ fn tag_poses_match_truth() {
         .unwrap();
     }
     showing.store(0, Ordering::Relaxed);
+    let edited = an_edited_graph_runs_as_the_board_reports_it(&bridge, &camera_socket, &posed);
     let together = two_cameras_place_the_robot(
         &bridge,
         [&camera_socket, &second_socket],
@@ -1815,6 +1816,14 @@ fn tag_poses_match_truth() {
     );
     let within = |e: (f64, f64, f64, f64)| e.0 <= 0.02 && e.1 <= 1.0 && e.2 <= 0.02 && e.3 <= 1.0;
     assert!(
+        within(edited),
+        "with a filter before the detector, the tags are not posed as without it (per-tag {:.4} m {:.3} deg, field {:.4} m {:.3} deg)",
+        edited.0,
+        edited.1,
+        edited.2,
+        edited.3
+    );
+    assert!(
         within(upright),
         "the tags as printed are not posed as WPILib places them (per-tag {:.4} m {:.3} deg, field {:.4} m {:.3} deg)",
         upright.0,
@@ -1826,6 +1835,112 @@ fn tag_poses_match_truth() {
         !within(turned),
         "tags drawn turned 180 degrees are posed as truth: the test cannot see a turned tag frame"
     );
+}
+
+/// What Atlas's Graph view sends when a user adds a node to a running pipeline: the board's own tag graph with a
+/// filter (`eidos:filter.contrast_stretch`, linear, so the tag corners stay where they are) between the camera and
+/// the detector, as a graph document through `board.pipeline.deploy`. It must run, and `run.plan_explain` must show
+/// the filter with nothing converted or moved between memory spaces on any edge. Gives the truth errors of its
+/// result, and prints the filter's time per frame from the run's heatmap (a figure of the machine the test runs on).
+/// A filter that remaps levels unevenly moves the corners: `eidos:filter.equalize_histogram` here gave 1.1 degrees
+/// per tag and 1.8 cm on the field.
+fn an_edited_graph_runs_as_the_board_reports_it(
+    bridge: &Bridge,
+    socket: &Path,
+    posed: &dyn Fn(Instant, bool) -> Value,
+) -> (f64, f64, f64, f64) {
+    const FILTER: &str = "eidos:filter.contrast_stretch";
+    const LABEL: &str = "Contrast Stretch";
+    const NAME: &str = "apriltag-live (edited)";
+    let socket = socket.to_string_lossy().into_owned();
+    let text = crate::pipeline_bridge::build_apriltag_graph_json(
+        &socket,
+        "apriltag_36h11",
+        true,
+        1,
+        TAG_SIDE_M,
+        crate::pipeline_bridge::default_camera_lit(&socket),
+        None,
+    )
+    .unwrap();
+    let mut doc: Value = serde_json::from_str(&text).unwrap();
+    let graph = &mut doc["graph"];
+    let nodes = graph["nodes"].as_array_mut().unwrap();
+    let detector = nodes
+        .iter()
+        .position(|n| n["id"] == "eidos:detectors.apriltag_pose")
+        .unwrap();
+    nodes.push(json!({ "id": FILTER, "label": LABEL, "consts": {
+        "low": { "type": "int", "value": 32 },
+        "high": { "type": "int", "value": 223 },
+    } }));
+    let filter = nodes.len() - 1;
+    let edges = graph["edges"].as_array_mut().unwrap();
+    let into = edges
+        .iter_mut()
+        .find(|e| e["to"]["node"] == detector && e["to"]["port"] == "frame")
+        .unwrap();
+    into["to"]["node"] = json!(filter);
+    let policy = into["policy"].clone();
+    edges.push(json!({
+        "from": { "node": filter, "port": "frame" },
+        "to": { "node": detector, "port": "frame" },
+        "policy": policy,
+    }));
+    let since = Instant::now();
+    let deployed = answer(
+        bridge,
+        "board.pipeline.deploy",
+        json!({ "graph_json": doc.to_string(), "name": NAME }),
+    );
+    assert_eq!(deployed["ok"], true, "{deployed}");
+    let result = posed(since, true);
+    // Frames enough for the timing.
+    thread::sleep(Duration::from_secs(3));
+    let heat = answer(bridge, "board.pipeline.heatmap", json!({ "name": NAME }));
+    assert_eq!(heat["graph"], NAME, "{heat}");
+    let explain = &heat["run"]["plan_explain"];
+    let at = explain["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == FILTER)
+        .unwrap_or_else(|| panic!("the run's plan has no {FILTER}: {explain}"))["node"]
+        .clone();
+    let edges = explain["edges"].as_array().unwrap();
+    assert_eq!(
+        edges
+            .iter()
+            .filter(|e| e["from_node"] == at || e["to_node"] == at)
+            .count(),
+        2,
+        "{explain}"
+    );
+    for edge in edges {
+        assert!(
+            edge["conversion"] == json!([]) && edge["transfer"] == json!([]),
+            "the edited graph's plan converts or moves a value: {edge}"
+        );
+    }
+    let row = heat["heatmap"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["node_id"] == LABEL)
+        .unwrap_or_else(|| panic!("no heatmap row for {LABEL}: {heat}"));
+    let errors = tag_truth_errors(&result);
+    eprintln!(
+        "edited graph ({FILTER}), 640x400 GREY on this machine: {:.0} us a frame on average, p50 {:.0} us, p90 {:.0} us, over {} frames; per-tag {:.4} m {:.3} deg, field {:.4} m {:.3} deg",
+        row["avg_us"].as_f64().unwrap(),
+        row["p50_us"].as_f64().unwrap(),
+        row["p90_us"].as_f64().unwrap(),
+        row["calls"],
+        errors.0,
+        errors.1,
+        errors.2,
+        errors.3
+    );
+    errors
 }
 
 /// The pipeline that makes one pose of two cameras, at `sockets`, over the truth scene: refused until both have a
