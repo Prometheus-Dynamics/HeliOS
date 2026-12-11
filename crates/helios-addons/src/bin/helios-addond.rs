@@ -32,6 +32,22 @@ const STYX_CONTROL: &str = "/run/styx/control.sock";
 const SECURITY: &str = "/etc/board/security";
 /// Where lemnosd says a boot was a good one: `boot <the kernel's id of it>` on a line.
 const BOOT_GOOD: &str = "/run/lemnos/boot-good";
+/// Lemnos's `system.start/1` fact for this boot: `held` or `go` on its first line, then why when held.
+const START: &str = "/run/lemnos/start";
+
+/// Why `/run/lemnos/start`'s text holds the board's saved work, `None` when it does not.
+fn start_held_in(text: &str) -> Option<String> {
+    let mut lines = text.lines().map(str::trim);
+    if lines.next()? != "held" {
+        return None;
+    }
+    Some(
+        lines
+            .find_map(|l| l.strip_prefix("reason "))
+            .unwrap_or("restarted several times in a row without shutting down")
+            .to_owned(),
+    )
+}
 /// How often the board's cameras, those held for add-ons (Styx drops a claim when it restarts) and the add-ons' starts
 /// are looked at.
 const LOOK: Duration = Duration::from_secs(2);
@@ -248,6 +264,9 @@ impl System for Real {
     fn security_on(&self) -> bool {
         helios_diagnostics::security_on(Path::new(SECURITY))
     }
+    fn start_held(&self) -> Option<String> {
+        start_held_in(&fs::read_to_string(START).ok()?)
+    }
     fn boot_good(&self) -> bool {
         // lemnosd leaves its mark for this boot once it has taken the boot off the firmware's count.
         let this = format!("boot {}", self.boot_id());
@@ -417,6 +436,20 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_start_fact_holds_only_when_it_says_held() {
+        assert_eq!(
+            super::start_held_in(
+                "held\nunclean 3\nspread_ms 500\nreason restarted 3 times: power?\n"
+            )
+            .as_deref(),
+            Some("restarted 3 times: power?")
+        );
+        assert_eq!(super::start_held_in("go\nunclean 0\nspread_ms 0\n"), None);
+        assert_eq!(super::start_held_in(""), None);
+    }
+
     use super::camera_name;
 
     #[test]

@@ -173,6 +173,8 @@ struct Wanted {
     was: Option<ActivePipeline>,
     due: Instant,
     tries: u32,
+    /// What the board ran before it restarted: it waits for the board's start ([`crate::start_gate`]).
+    restored: bool,
 }
 
 impl Wanted {
@@ -182,6 +184,7 @@ impl Wanted {
             was: None,
             due: Instant::now(),
             tries: 0,
+            restored: false,
         }
     }
 }
@@ -244,6 +247,8 @@ pub struct PipelineBridge {
     list_sink: Mutex<Option<ListSink>>,
     /// The live map's mesh, as its pieces came (`board.pipeline.mesh`).
     mesh: Mutex<crate::mesh::MeshStore>,
+    /// Whether what the board ran before it restarted starts again, and when (the board's `system.start/1`).
+    pub(crate) start: crate::start_gate::StartGate,
     /// Set when a run's outputs ended: whether daedalusd still has each run is looked at again.
     check_runs: AtomicBool,
     /// When the poller started, for results' times when their frames carry none.
@@ -273,7 +278,14 @@ impl PipelineBridge {
     /// The bridge to daedalusd at `sock_path`, without the poller; the board's pipelines are kept at `store`.
     pub fn at(sock_path: PathBuf, calibrations: PathBuf, store: &Path) -> Arc<Self> {
         let store = Store::open(store);
-        let wanted = store.to_run().into_iter().map(Wanted::now).collect();
+        let wanted = store
+            .to_run()
+            .into_iter()
+            .map(|name| Wanted {
+                restored: true,
+                ..Wanted::now(name)
+            })
+            .collect();
         Arc::new(Self {
             sock_path,
             calibrations,
@@ -296,6 +308,7 @@ impl PipelineBridge {
             output_sink: Mutex::new(None),
             list_sink: Mutex::new(None),
             mesh: Mutex::new(crate::mesh::MeshStore::default()),
+            start: crate::start_gate::StartGate::of_this_boot(),
             check_runs: AtomicBool::new(false),
             started: Instant::now(),
             running: AtomicBool::new(false),
@@ -1013,10 +1026,35 @@ impl PipelineBridge {
         }
 
         let now = Instant::now();
+        let restore = self.start.restore(now);
+        let mut restored_one = false;
         for mut w in std::mem::take(&mut inner.wanted) {
             if w.due > now {
                 inner.wanted.push(w);
                 continue;
+            }
+            if w.restored {
+                match &restore {
+                    crate::start_gate::Restore::Wait => {
+                        w.due = now + Duration::from_secs(1);
+                        inner.wanted.push(w);
+                        continue;
+                    }
+                    crate::start_gate::Restore::Drop(why) => {
+                        crate::faults::note(&format!("pipeline {}: {why}", w.name));
+                        continue;
+                    }
+                    // One at a time: the board's heavy starts do not all come at once.
+                    crate::start_gate::Restore::Go if restored_one => {
+                        w.due = now + crate::start_gate::APART;
+                        inner.wanted.push(w);
+                        continue;
+                    }
+                    crate::start_gate::Restore::Go => {
+                        restored_one = true;
+                        w.restored = false;
+                    }
+                }
             }
             w.tries = w.tries.saturating_add(1);
             let settings = inner.store.settings(&w.name, &Value::Null);

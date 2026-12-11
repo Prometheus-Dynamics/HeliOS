@@ -1134,6 +1134,8 @@ fn pipelines_run_again_after_a_restart() {
             &kept,
             Arc::clone(&shutdown),
         );
+        // The board said its start was a clean one: what it ran starts again at once.
+        assert!(bridge.start.take("go\nunclean 0\nspread_ms 0"));
         (bridge, shutdown)
     };
 

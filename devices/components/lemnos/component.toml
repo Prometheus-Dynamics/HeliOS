@@ -14,7 +14,7 @@ description = "Lemnos packaging for systemd: the lemnosd, lemnos-orion and lemno
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "50f1bc58520b947420e72edc032a09fbb57708b0"  # Lemnos dev: orion-precheck keeps its session alive
+ref = "dd6c64d20f7f229370a84b9d4dd5eebe3fd54b41"  # Lemnos dev: the start held after power cuts, how each boot ended
 
 [[install]]
 from = { source = "src", path = "packaging/systemd/lemnosd.service" }

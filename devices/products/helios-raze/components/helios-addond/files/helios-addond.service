@@ -5,7 +5,7 @@
 Description=HeliOS add-on helper
 # After Orion: it owns /run/orion, and its start gives everything already there to orion-comm, which would make an
 # add-on's mDNS record a file Orion does not read (it reads root's only).
-After=local-fs.target orion-comm.service
+After=local-fs.target orion-comm.service lemnosd.service
 RequiresMountsFor=/data
 Before=helios-api.service
 StartLimitIntervalSec=0

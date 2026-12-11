@@ -93,6 +93,11 @@ pub trait System {
     fn boot_good(&self) -> bool;
     /// Whether the board's security switch is on.
     fn security_on(&self) -> bool;
+    /// Why the board holds its saved work at this start (Lemnos's `system.start/1`: several restarts in a row
+    /// without a clean shutdown), `None` when it does not or does not say.
+    fn start_held(&self) -> Option<String> {
+        None
+    }
 }
 
 pub struct Store<S: System> {
@@ -902,7 +907,11 @@ impl<S: System> Store<S> {
         let _ = fs::remove_dir_all(self.root.join(".incoming"));
         let mut names = self.names();
         names.retain(|n| self.enabled(n));
-        let late = self.starts.borrow_mut().begin(&self.sys.boot_id(), &names);
+        let mut late = self.starts.borrow_mut().begin(&self.sys.boot_id(), &names);
+        if let Some(why) = self.sys.start_held() {
+            self.starts.borrow_mut().hold(&names, &why);
+            late = true;
+        }
         if late {
             let starts = self.starts.borrow();
             let why = |n: &String| starts.late(n).unwrap_or_default();
@@ -931,7 +940,16 @@ impl<S: System> Store<S> {
     /// Looked at every few seconds while [`Self::busy`]: the next late start, and the end of a good one. `now` is the
     /// time since the helper started. Answers what it did.
     pub fn step(&self, now: Duration) -> Option<String> {
-        let due = self.starts.borrow_mut().due(now, || self.sys.boot_good());
+        // While the board holds its saved work, nothing starts; a release lets them start late, one at a time.
+        let held = self.sys.start_held();
+        if held.is_none() {
+            self.starts.borrow_mut().release();
+        }
+        let due = if held.is_some() {
+            None
+        } else {
+            self.starts.borrow_mut().due(now, || self.sys.boot_good())
+        };
         let said = due.map(|name| self.start(&name));
         match self.starts.borrow_mut().step(now) {
             Ok(()) => said,

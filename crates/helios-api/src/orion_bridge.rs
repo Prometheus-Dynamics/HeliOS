@@ -36,6 +36,8 @@ const POLL_WAIT: Duration = Duration::from_secs(20);
 /// multi-sensor bursts never saturate the JSON feed), and at least every `FAST_TICK` (30 Hz).
 const MIN_FAST_GAP: Duration = Duration::from_millis(16);
 const FAST_TICK: Duration = Duration::from_millis(33);
+/// How often the board's start (`system.start/1`) is asked while it is unknown or held.
+const START_ASK_TICK: Duration = Duration::from_secs(3);
 const FULL_TICK: Duration = Duration::from_secs(1);
 /// How often a session reads the board's facts again, to see whether its serial changed.
 const IDENTITY_TICK: Duration = Duration::from_secs(10);
@@ -2288,6 +2290,7 @@ fn run_orion_worker(
         let mut last_full = Instant::now() - FULL_TICK;
         let mut last_fast = Instant::now() - FAST_TICK;
         let mut last_peer_scan = Instant::now() - PEER_SCAN_TICK;
+        let mut last_start_ask: Option<Instant> = None;
 
         while !shutdown.load(Ordering::Relaxed) {
             let mut force_full = false;
@@ -2486,6 +2489,26 @@ fn run_orion_worker(
                 state
                     .preview_subs
                     .retain(|_, (_, last_used)| last_used.elapsed() < PREVIEW_IDLE_DROP);
+            }
+
+            // Whether what the board ran before it restarted may start again: asked of the slots device until it says,
+            // and while it holds the work (a release may come).
+            if is_primary
+                && last_start_ask.is_none_or(|t| t.elapsed() >= START_ASK_TICK)
+                && bridge.pipelines.start.asking()
+                && let Some(res) = state.slots_resource.clone()
+            {
+                last_start_ask = Some(Instant::now());
+                if let Ok(out) = call_lemnos_method(
+                    &orion,
+                    &res,
+                    "system.start/1",
+                    "state",
+                    b"",
+                    Duration::from_secs(2),
+                ) {
+                    bridge.pipelines.start.take(&String::from_utf8_lossy(&out));
+                }
             }
 
             let wait = Duration::from_millis(if is_primary { 8 } else { 15 });

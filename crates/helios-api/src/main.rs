@@ -18,6 +18,7 @@ mod orion_bridge;
 mod pipeline_bridge;
 mod pipeline_store;
 mod settings_store;
+mod start_gate;
 
 use std::env;
 use std::fs;

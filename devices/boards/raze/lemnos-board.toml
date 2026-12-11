@@ -206,6 +206,9 @@ config = { timeout_s = 15 }
 # Source: Lemnos docs/slots.md in the GROW2 commit (not yet merged; Atlas cites it by rev once it is pinned).
 # This board is MBR (board.toml [disk] scheme = "mbr") and its eMMC is 14,910 MiB; the slots device grows its data
 # partition (data = "/data") by this rule.
+# power_alarm: the PMIC's under-voltage alarm (hwmon rpi_volt, in0_lcrit_alarm, 0 when clear); a boot that saw it set
+# ends `+uv` in the boot history (Lemnos dd6c64d2, docs/boards.md "system-slots"). The start hold after unclean starts
+# (system.start/1) keeps its defaults: hold at 3, 20 boots kept.
 [[devices]]
 id = "slots"
 driver = "system-slots"
@@ -213,7 +216,7 @@ uses = { indicator = "lights" }
 # crash_log: the pstore mount the previous boot's crash record is read from (Lemnos IMG-REQ-raze 9; docs/boards.md
 # "system-slots"). The region is the ramoops-pi5 overlay's (boards/raze/boot/raze-device.txt); the kernel builds
 # PSTORE, PSTORE_RAM and PSTORE_CONSOLE in (families/bcm2712/assets/linux.fragment) and systemd mounts /sys/fs/pstore.
-config = { data = "/data", record = "tryboot", boot_args = "os", boot_sources = ["rpi-boot-mode-1=/soc@107c000000/mmc@fff000"], reserve_mb = 2048, keep = 3, auto_confirm = true, confirm_uptime_s = 30, confirm_deadline_s = 600, reboot_at_deadline = true, trial_attempts = 3, health = ["device:gadget", "file:/run/board-health/orion-comm", "file:/run/board-health/orion-node"], crash_log = "/sys/fs/pstore" }
+config = { data = "/data", record = "tryboot", boot_args = "os", boot_sources = ["rpi-boot-mode-1=/soc@107c000000/mmc@fff000"], reserve_mb = 2048, keep = 3, auto_confirm = true, confirm_uptime_s = 30, confirm_deadline_s = 600, reboot_at_deadline = true, trial_attempts = 3, health = ["device:gadget", "file:/run/board-health/orion-comm", "file:/run/board-health/orion-node"], crash_log = "/sys/fs/pstore", power_alarm = "hwmon:rpi_volt/in0_lcrit_alarm" }
 
 # The security switch (Lemnos docs/slots.md, "The security switch"). Off by default, and off is fully open. `keys` is the
 # trust root: the bench key's line (components/raze-lemnos-board/files/slot-keys). `record` is on the data partition:

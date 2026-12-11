@@ -68,6 +68,8 @@ pub struct Starts {
     next: Option<Duration>,
     /// When the starts count as good.
     good: Option<Duration>,
+    /// Why the board holds its saved work at this start, while it does.
+    held: Option<String>,
 }
 
 impl Starts {
@@ -82,7 +84,19 @@ impl Starts {
             waiting: Vec::new(),
             next: None,
             good: None,
+            held: None,
         }
+    }
+
+    /// The board holds its saved work at this start: `enabled` wait, for `why`, until [`Self::release`].
+    pub fn hold(&mut self, enabled: &[String], why: &str) {
+        self.waiting = enabled.to_vec();
+        self.held = Some(why.to_owned());
+    }
+
+    /// The board no longer holds its saved work: what waited starts late.
+    pub fn release(&mut self) {
+        self.held = None;
     }
 
     /// Reads the mark, in the boot whose id is `boot`; `enabled` are the add-ons to start. Answers whether they start
@@ -114,6 +128,9 @@ impl Starts {
     /// Why `name` has not started yet, when it is to start late.
     pub fn late(&self, name: &str) -> Option<String> {
         self.waiting.iter().any(|w| w == name).then(|| {
+            if let Some(why) = &self.held {
+                return format!("the board holds its saved work at this start: {why}");
+            }
             format!(
                 "the board restarted {} times within a minute of starting these",
                 self.ended
@@ -182,6 +199,23 @@ impl Starts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_start_keeps_them_waiting_until_released() {
+        let root = crate::package::tests::scratch("starts-held");
+        let names: Vec<String> = ["a", "b"].map(String::from).into();
+        let mut s = Starts::new(&root);
+        assert!(!s.begin("1", &names));
+        s.hold(&names, "power?");
+        assert!(s.busy());
+        assert!(s.late("a").unwrap().contains("holds its saved work"));
+        s.release();
+        assert!(!s.late("a").unwrap().contains("holds"));
+        let first = s.due(Duration::from_secs(0), || true).unwrap();
+        assert_eq!(first, "a");
+        assert_eq!(s.due(Duration::from_secs(1), || true), None);
+        assert_eq!(s.due(APART, || true).as_deref(), Some("a"));
+    }
 
     #[test]
     fn late_ones_start_one_at_a_time() {
