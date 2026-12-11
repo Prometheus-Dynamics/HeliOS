@@ -829,7 +829,18 @@ impl PipelineBridge {
         {
             let mut latest = self.latest.lock().unwrap_or_else(|e| e.into_inner());
             if has_heavy {
-                *latest = Some(result.clone());
+                // A live map's delta keeps the snapshot before it: the call answers the whole map.
+                let prev_map = latest
+                    .as_mut()
+                    .and_then(Value::as_object_mut)
+                    .and_then(|o| o.remove("map"));
+                let mut stored = result.clone();
+                if let Some(obj) = stored.as_object_mut()
+                    && let Some(map) = obj.remove("map")
+                {
+                    obj.insert("map".to_owned(), merge_map(prev_map, map));
+                }
+                *latest = Some(stored);
             } else {
                 let prev_depth = latest
                     .as_mut()
@@ -896,7 +907,12 @@ impl PipelineBridge {
             "board.pipeline.rename" => self.cmd_rename(&mut guard, args),
             "board.pipeline.delete" => self.cmd_delete(&mut guard, args),
             "board.pipeline.heatmap" => self.cmd_heatmap(&mut guard, args),
-            "board.pipeline.detections" => self.cmd_detections(&mut guard),
+            "board.pipeline.detections" => self.cmd_detections(&mut guard).and_then(|answer| {
+                only_parts(
+                    answer,
+                    args.get("parts").and_then(Value::as_str).unwrap_or(""),
+                )
+            }),
             "board.pipeline.mesh" => Ok(self.cmd_mesh(args)),
             _ => Err(format!("unknown pipeline call `{name}`")),
         };
@@ -3747,8 +3763,149 @@ pub fn build_ml_classify_graph_json(
         .map_err(|e| format!("failed to serialize ml-classify graph: {e}"))
 }
 
+/// The fields of a detections answer a caller can ask for by name (`parts`); the others always come.
+const DETECTION_PARTS: &[&str] = &[
+    "detections",
+    "poses",
+    "robot_pose",
+    "map",
+    "depth",
+    "ml",
+    "mesh",
+    "cameras",
+    "runs",
+];
+
+/// A detections answer with only the `parts` named (comma-separated; empty: all of it). A part not named comes
+/// empty: `[]` for `detections` and `poses`, null for the rest, so the answer keeps its shape.
+fn only_parts(mut answer: Value, parts: &str) -> Result<Value, String> {
+    let wanted: Vec<&str> = parts
+        .split(',')
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .collect();
+    if wanted.is_empty() {
+        return Ok(answer);
+    }
+    if let Some(bad) = wanted.iter().find(|p| !DETECTION_PARTS.contains(p)) {
+        return Err(format!(
+            "`parts`: `{bad}` is not a part of the answer (the parts are {})",
+            DETECTION_PARTS.join(", ")
+        ));
+    }
+    if let Some(obj) = answer.as_object_mut() {
+        for part in DETECTION_PARTS {
+            if !wanted.contains(part)
+                && let Some(value) = obj.get_mut(*part)
+            {
+                *value = if matches!(*part, "detections" | "poses") {
+                    json!([])
+                } else {
+                    Value::Null
+                };
+            }
+        }
+    }
+    Ok(answer)
+}
+
+/// Whether a live map's sample is a delta: its `keyframes` and `tags` both there and empty, and `points` only that
+/// tick's new ones. Anything else is a snapshot, the whole map.
+fn is_map_delta(map: &Value) -> bool {
+    let empty = |key: &str| {
+        map.get(key)
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+    };
+    empty("keyframes") && empty("tags")
+}
+
+/// The map the detections call answers: the last snapshot of the same camera's map with the points of every delta
+/// since, and the newest delta's state, pose and frame. A snapshot replaces it.
+fn merge_map(prev: Option<Value>, new: Value) -> Value {
+    if !is_map_delta(&new) {
+        return new;
+    }
+    let Some(mut base) = prev.filter(|p| p.is_object() && p.get("camera") == new.get("camera"))
+    else {
+        return new;
+    };
+    if let (Some(base_obj), Value::Object(new_obj)) = (base.as_object_mut(), new) {
+        for (key, value) in new_obj {
+            match key.as_str() {
+                "keyframes" | "tags" => {}
+                "points" => {
+                    let Value::Array(points) = value else {
+                        continue;
+                    };
+                    match base_obj.get_mut("points") {
+                        Some(Value::Array(have)) => have.extend(points),
+                        _ => {
+                            base_obj.insert(key, Value::Array(points));
+                        }
+                    }
+                }
+                _ => {
+                    base_obj.insert(key, value);
+                }
+            }
+        }
+    }
+    base
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_call_keeps_the_whole_map_across_deltas() {
+        let snapshot = json!({"camera": "c", "state": "tracking", "frame": 1,
+            "points": [[0, 0, 0], [1, 0, 0]], "keyframes": [{"id": 0}], "tags": [{"id": 3}]});
+        let delta = json!({"camera": "c", "state": "lost", "frame": 2,
+            "points": [[2, 0, 0]], "keyframes": [], "tags": []});
+        let merged = merge_map(Some(snapshot.clone()), delta.clone());
+        assert_eq!(merged["points"].as_array().unwrap().len(), 3);
+        assert_eq!(merged["keyframes"], json!([{"id": 0}]));
+        assert_eq!(merged["tags"], json!([{"id": 3}]));
+        assert_eq!(
+            (merged["state"].clone(), merged["frame"].clone()),
+            (json!("lost"), json!(2))
+        );
+        // The next delta adds to the merged map; a snapshot replaces it.
+        let again = merge_map(Some(merged), delta.clone());
+        assert_eq!(again["points"].as_array().unwrap().len(), 4);
+        let fresh =
+            json!({"camera": "c", "points": [[9, 9, 9]], "keyframes": [{"id": 1}], "tags": []});
+        assert_eq!(merge_map(Some(again), fresh.clone()), fresh);
+        // Nothing to add to (another camera's map, or none): the delta stands as it is.
+        let other = json!({"camera": "d", "points": [], "keyframes": [{"id": 0}], "tags": []});
+        assert_eq!(merge_map(Some(other), delta.clone()), delta);
+        assert_eq!(merge_map(None, delta.clone()), delta);
+    }
+
+    #[test]
+    fn a_detections_answer_carries_only_the_parts_asked_for() {
+        let answer = json!({"active": true, "sequence": 7, "detections": [{"id": 1}], "poses": [{"id": 1}],
+            "robot_pose": {"x": 1}, "map": {"points": [[0, 0, 0]]}, "depth": {"w": 1}, "ml": null,
+            "mesh": null, "cameras": null, "runs": [{"run_id": 1}]});
+        assert_eq!(only_parts(answer.clone(), "").unwrap(), answer);
+        let small = only_parts(answer.clone(), "robot_pose, poses").unwrap();
+        assert_eq!(small["robot_pose"], json!({"x": 1}));
+        assert_eq!(small["poses"], json!([{"id": 1}]));
+        assert_eq!(
+            (small["detections"].clone(), small["map"].clone()),
+            (json!([]), Value::Null)
+        );
+        assert_eq!(
+            (small["runs"].clone(), small["sequence"].clone()),
+            (Value::Null, json!(7))
+        );
+        let err = only_parts(answer, "map,pointcloud").unwrap_err();
+        assert!(
+            err.contains("`pointcloud`") && err.contains("robot_pose"),
+            "{err}"
+        );
+    }
+
     use super::*;
 
     /// Two cameras at one rate, the second's result always in hand last: both go out, each at its own pace.

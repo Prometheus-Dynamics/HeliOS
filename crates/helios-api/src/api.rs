@@ -1431,8 +1431,12 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.pipeline.detections",
         module: Module::Vision,
-        summary: "The active pipeline's newest result: what the detections topic carried last",
-        args: &[],
+        summary: "The active pipeline's newest result: what the detections topic carried last, its live map whole (the last snapshot with every delta's points since). `parts` names the fields wanted, comma-separated, of detections, poses, robot_pose, map, depth, ml, mesh, cameras and runs (empty: all); one not named comes empty ([] or null), so a caller over a small link asks for what fits. A board whose whole answer is small may send it all",
+        args: &[Arg {
+            name: "parts",
+            ty: "string",
+            default: Some(""),
+        }],
         ok: "pipeline_detections",
     },
     Call {
