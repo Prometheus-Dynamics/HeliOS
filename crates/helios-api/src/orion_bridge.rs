@@ -3632,7 +3632,8 @@ fn preview_topic_for(state: &SessionState, asked: &str) -> Result<String, String
 struct StyxCamera {
     id: String,
     preview_topic: String,
-    /// Whether Styx reports the camera as actively streaming.
+    /// Whether the camera is there to be read: Styx lists it streaming, or idle (closed because nobody reads it,
+    /// opened again by its first reader; Styx f5c02a74 `close_unread_after_ms`).
     live: bool,
     /// The camera's stream sockets (`socket`, `isp0_socket`, `isp1_socket`), as Styx lists them.
     sockets: Vec<String>,
@@ -3655,7 +3656,10 @@ fn styx_cameras_from(cameras_json: &str) -> Vec<StyxCamera> {
                 .get("id")
                 .and_then(Value::as_str)
                 .unwrap_or(preview_topic);
-            let live = camera.get("state").and_then(Value::as_str) == Some("streaming");
+            let live = matches!(
+                camera.get("state").and_then(Value::as_str),
+                Some("streaming" | "idle")
+            );
             let sockets = ["socket", "isp0_socket", "isp1_socket"]
                 .iter()
                 .filter_map(|key| camera.get(key).and_then(Value::as_str))
@@ -5129,19 +5133,37 @@ mod tests {
             {"id":"lemnos:cam0-sensor","resource":"styx.lemnos:cam0-sensor","state":"streaming",
              "preview_topic":"styx.lemnos:cam0-sensor.preview","preview_viewers":0,"recording":false,
              "socket":"/run/styx/cam0.sock","isp0_socket":null,"isp1_socket":"/run/styx/cam0.isp1.sock"},
-            {"id":"usb:cam1","resource":"styx.usb:cam1","state":"stopped","recording":false}
+            {"id":"usb:cam1","resource":"styx.usb:cam1","state":"stopped","recording":false},
+            {"id":"replay-room","resource":"styx.replay-room","state":"idle","preview_topic":"styx.replay-room.preview",
+             "socket":"/run/styx/replay-room.sock"},
+            {"id":"usb:cam2","resource":"styx.usb:cam2","state":"backoff","preview_topic":"styx.usb:cam2.preview"}
         ]"#;
         assert_eq!(
             styx_cameras_from(cameras),
-            [StyxCamera {
-                id: "lemnos:cam0-sensor".into(),
-                preview_topic: "styx.lemnos:cam0-sensor.preview".into(),
-                live: true,
-                sockets: vec![
-                    "/run/styx/cam0.sock".into(),
-                    "/run/styx/cam0.isp1.sock".into()
-                ],
-            }]
+            [
+                StyxCamera {
+                    id: "lemnos:cam0-sensor".into(),
+                    preview_topic: "styx.lemnos:cam0-sensor.preview".into(),
+                    live: true,
+                    sockets: vec![
+                        "/run/styx/cam0.sock".into(),
+                        "/run/styx/cam0.isp1.sock".into()
+                    ],
+                },
+                // Idle: nobody reads it, so Styx closed it; it is still there to read, and a reader opens it.
+                StyxCamera {
+                    id: "replay-room".into(),
+                    preview_topic: "styx.replay-room.preview".into(),
+                    live: true,
+                    sockets: vec!["/run/styx/replay-room.sock".into()],
+                },
+                StyxCamera {
+                    id: "usb:cam2".into(),
+                    preview_topic: "styx.usb:cam2.preview".into(),
+                    live: false,
+                    sockets: vec![],
+                }
+            ]
         );
         assert!(styx_cameras_from("[]").is_empty());
         assert!(styx_cameras_from("not json").is_empty());
