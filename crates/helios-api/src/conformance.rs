@@ -2150,8 +2150,8 @@ fn the_layout_conversion_puts_eidos_corners_where_the_tag_is_printed() {
 
 /// The data a simulated board serves, from a host built as daedalusd builds one with the plugins an image loads, and
 /// nothing else: every page of `board.pipeline.catalog`, `board.pipeline.list`, and each preset's
-/// `board.pipeline.graph` after it was started on a stand-in camera (`board.pipeline.activate`'s error kept when it
-/// would not start). Run on demand: `HELIOS_SIM_FIXTURE=<file>` the file to write, `HELIOS_SIM_PLUGINS` the plugin
+/// `board.pipeline.graph` and `board.pipeline.heatmap` after it was started on a stand-in camera
+/// (`board.pipeline.activate`'s error kept when it would not start). Run on demand: `HELIOS_SIM_FIXTURE=<file>` the file to write, `HELIOS_SIM_PLUGINS` the plugin
 /// libraries besides Styx's `styx.source` (`:`-separated: Eidos's, Lemnos's, helios-fusion-source's),
 /// `HELIOS_SIM_FROM` a JSON object of where they came from, written into the file. The camera's socket path is
 /// written as a board's, under `/run/styx/cameras`.
@@ -2234,6 +2234,11 @@ fn simulator_fixture() {
             json!({ "name": name, "socket": socket }),
         ) {
             entry["activate_error"] = json!(why);
+        } else {
+            // The run as the board reports it: its plan explained (inserted conversions and transfers included),
+            // and timings of this PC, after a second of frames.
+            thread::sleep(Duration::from_secs(1));
+            entry["heatmap"] = answer(&bridge, "board.pipeline.heatmap", json!({ "name": name }));
         }
         match bridge.call("board.pipeline.graph", json!({ "name": name })) {
             Ok(got) => {
