@@ -26,21 +26,26 @@ const DEFAULT_COMPRESSION: i32 = 80;
 /// How long a notice shows.
 const NOTICE: Duration = Duration::from_secs(10);
 
-static TOLD: Mutex<Option<(Instant, Vec<String>)>> = Mutex::new(None);
+static TOLD: Mutex<Option<(Instant, Duration, Vec<String>)>> = Mutex::new(None);
 
 /// Writes `lines` over every streamed picture for a while: PhotonVision's page has no place of its own for what the
 /// board refuses. The pictures it looks for targets in are not these.
 pub fn tell(lines: Vec<String>) {
-    *TOLD.lock().unwrap() = Some((Instant::now(), lines));
+    tell_for(lines, NOTICE);
+}
+
+/// [`tell`], for `long`.
+pub fn tell_for(lines: Vec<String>, long: Duration) {
+    *TOLD.lock().unwrap() = Some((Instant::now(), long, lines));
 }
 
 /// What there is to tell now.
 fn told() -> Option<Vec<String>> {
     let mut told = TOLD.lock().unwrap();
-    if told.as_ref().is_some_and(|(since, _)| since.elapsed() > NOTICE) {
+    if told.as_ref().is_some_and(|(since, long, _)| since.elapsed() > *long) {
         *told = None;
     }
-    told.as_ref().map(|(_, lines)| lines.clone())
+    told.as_ref().map(|(_, _, lines)| lines.clone())
 }
 
 /// `lines` on a dark band over the top of a picture `width` wide, as large as fits.

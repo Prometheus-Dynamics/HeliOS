@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""guard_test.py <stand.py> <styx-service> <add-on tree> <png folder of tags> <state dir>: see run.sh.
+
+What PhotonVision offers and the add-on lacks is refused, and the camera goes on finding tags (start/java/.../Guard.java):
+each type the add-on lacks, as a change of type and as a new pipeline; Calibration; Focus Mode. Then a camera saved on
+types it lacks, as one from before the guard or an imported stock export would be: it starts on AprilTag pipelines,
+finds tags, and PhotonVision's log names what was changed."""
+import asyncio
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+
+import msgpack
+import websockets
+
+stand, styx, tree, frames, base = sys.argv[1:]
+PORT = 5824
+failures = []
+# PhotonVision's base indexes (PipelineType), as its websocket takes them.
+REFLECTIVE, COLORED_SHAPE, APRILTAG, ARUCO, OBJECT_DETECTION = 0, 1, 2, 3, 4
+CALIBRATION = {"count": 0, "minCount": 10, "hasEnough": False, "videoModeIndex": 0, "squareSizeIn": 1.0, "markerSizeIn": 0.75,
+               "patternWidth": 8, "patternHeight": 8, "boardType": 1, "useOldPattern": False, "tagFamily": 0}
+
+
+def check(ok, what):
+    print(("ok    " if ok else "FAIL  ") + what, flush=True)
+    if not ok:
+        failures.append(what)
+
+
+def log(state):
+    try:
+        return open(state + "/photonvision.log", errors="replace").read()
+    except OSError:
+        return ""
+
+
+async def watch(seconds, send=()):
+    """Sends `send` as the page does, then for `seconds`: (results with a tag, results, the camera as last told)."""
+    async with websockets.connect("ws://127.0.0.1:%d/websocket_data" % PORT, max_size=None) as ws:
+        camera = None
+        while camera is None:
+            camera = (msgpack.unpackb(await ws.recv(), strict_map_key=False).get("cameraSettings") or [None])[0]
+        for key, value in send:
+            await ws.send(msgpack.packb({key: value, "cameraUniqueName": camera["uniqueName"]}))
+        tagged = results = 0
+        end = time.time() + seconds
+        while time.time() < end:
+            try:
+                m = msgpack.unpackb(await asyncio.wait_for(ws.recv(), 0.5), strict_map_key=False)
+            except asyncio.TimeoutError:
+                continue
+            if m.get("cameraSettings"):
+                camera = m["cameraSettings"][0]
+            for r in (m.get("updatePipelineResult") or {}).values():
+                results += 1
+                tagged += bool(r.get("targets"))
+        return tagged, results, camera
+
+
+def kind(camera):
+    """The camera's current pipeline type, by the page's numbering, and its pipelines' names."""
+    return camera["currentPipelineSettings"]["pipelineType"], list(camera.get("pipelineNicknames") or [])
+
+
+def up(state):
+    p = subprocess.Popen([sys.executable, "-I", "-B", stand, frames, "--styx", styx, "--tree", tree, "--state", state, "--port", str(PORT), "--fps", "15"],
+                         stdout=subprocess.PIPE, text=True)
+    if not p.stdout.readline().startswith("stand: http"):
+        p.terminate()
+        p.wait(60)
+        sys.exit("guard: the stand did not come up; see its logs in " + state)
+    return p
+
+
+def down(p):
+    p.terminate()
+    p.wait(60)
+
+
+state = base + "/camera"
+p = up(state)
+try:
+    tagged, results, camera = asyncio.run(watch(4))
+    before = kind(camera)
+    check(tagged >= 20, "the camera finds tags: %d of %d results" % (tagged, results))
+    for what, send, says in (
+        ("Reflective", [("pipelineType", REFLECTIVE)], "Reflective is not on HeliOS yet"),
+        ("Colored Shape", [("pipelineType", COLORED_SHAPE)], "Colored Shape is not on HeliOS yet"),
+        ("ArUco", [("pipelineType", ARUCO)], "ArUco is not on HeliOS yet"),
+        ("Object Detection", [("pipelineType", OBJECT_DETECTION)], "Object Detection is not on HeliOS yet"),
+        # addNewPipeline counts from FocusCamera, three before Reflective, as PhotonVision's DataSocketHandler adds three.
+        ("a new Reflective pipeline", [("addNewPipeline", ["shapes", REFLECTIVE])], "Reflective is not on HeliOS yet"),
+        ("a new ArUco pipeline", [("addNewPipeline", ["markers", ARUCO])], "ArUco is not on HeliOS yet"),
+        ("Start Calibration", [("startPnpCalibration", CALIBRATION), ("takeCalibrationSnapshot", True)], "Calibration is not on HeliOS yet"),
+        ("Focus Mode", [("currentPipeline", -3)], "Focus Mode is not on HeliOS yet"),
+    ):
+        said = log(state).count(says)
+        tagged, results, camera = asyncio.run(watch(4, send))
+        check(kind(camera) == before, "%s is refused: the camera is as it was %s" % (what, kind(camera)))
+        check(tagged >= 20, "and it goes on finding tags: %d of %d results" % (tagged, results))
+        check(log(state).count(says) > said, "and PhotonVision's log says \"%s\"" % says)
+    tagged, results, camera = asyncio.run(watch(4, [("driverMode", True)]))
+    # The first result or two may be from before the switch.
+    check(results >= 20 and tagged <= 2, "Driver Mode is not refused: %d results, %d with a tag" % (results, tagged))
+    tagged, results, camera = asyncio.run(watch(4, [("driverMode", False)]))
+    check(tagged >= 20 and kind(camera) == before, "and off again, tags: %d of %d results" % (tagged, results))
+finally:
+    down(p)
+
+# Saved on types the add-on lacks, and in Calibration: the camera's first pipeline Reflective, and an ArUco one after it.
+db = sqlite3.connect(state + "/pv/photonvision_config/photon.sqlite")
+unique, config = db.execute("select unique_name, config_json from cameras").fetchone()
+config = json.loads(config)
+first = config["pipelineSettings"][0]
+config["pipelineSettings"] = [
+    dict(first, type="ReflectivePipelineSettings", pipelineType="Reflective", pipelineNickname="Reef shapes"),
+    dict(first, type="ArucoPipelineSettings", pipelineType="Aruco", pipelineIndex=1, pipelineNickname="Markers"),
+]
+# Left in Calibration, as Start Calibration before the guard left a camera: on a board it started in it again.
+config["currentPipelineIndex"] = -2
+db.execute("update cameras set config_json = ? where unique_name = ?", (json.dumps(config), unique))
+db.commit()
+db.close()
+p = up(state)
+try:
+    tagged, results, camera = asyncio.run(watch(4))
+    check(tagged >= 20, "a camera saved in Calibration, on Reflective and ArUco, finds tags: %d of %d results" % (tagged, results))
+    check(kind(camera) == (before[0], ["Reef shapes", "Markers"]), "on AprilTag pipelines of the same names: %s" % (kind(camera),))
+    said = [l for l in log(state).splitlines() if "changed at the start" in l]
+    check(bool(said) and all(w in said[-1] for w in ("Reef shapes", "Reflective", "Markers", "ArUco", "was in Calibration")),
+          "and PhotonVision's log names them: %s" % (said[-1][-160:] if said else "nothing"))
+    tagged, results, camera = asyncio.run(watch(4, [("currentPipeline", 1)]))
+    check(tagged >= 20, "the other one finds tags too: %d of %d results" % (tagged, results))
+finally:
+    down(p)
+print("guard: " + ("FAIL" if failures else "PASS"))
+sys.exit(bool(failures))

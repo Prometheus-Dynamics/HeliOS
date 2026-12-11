@@ -22,6 +22,39 @@ add-on's jar from that release, and the lane checks the result entry for entry a
 
 Its Gaia product and component are in `devices/addons/photonvision/`.
 
+## What works, and what does not yet
+
+The package summary says the same, so a team reads it before installing.
+
+| PhotonVision's | On the add-on |
+|---|---|
+| AprilTag pipeline, 2D and 3D | Works |
+| Driver Mode | Works |
+| A calibration imported (from Atlas, stock PhotonVision, or Import Settings) | Works |
+| Import Settings | Works for the above; other pipelines become AprilTag ones, below |
+| Reflective, Colored Shape, ArUco, Object Detection | **Not yet: refused** |
+| Calibration (Start Calibration), Focus Mode | **Not yet: refused.** Calibrate in Atlas or stock PhotonVision and import it |
+
+**Refused** (`start/java/.../Guard.java`): choosing one of these types, adding a pipeline of one, Start
+Calibration and Focus Mode are dropped before the camera takes them. The camera goes on as it was;
+PhotonVision's log and, for ten seconds, the streamed picture say what is not there yet and what works.
+A camera saved on such a type, from an imported stock export or from before alpha-2.11, has those
+pipelines made AprilTag pipelines of the same names and camera settings at the start, before
+PhotonVision reads them, and a camera saved in Calibration or Focus Mode starts on its first
+pipeline; the log and the picture (two minutes) name each change. Before this, Start Calibration left
+the camera saved in it: on a Raze (alpha-2.10, 2026-12-11) PhotonVision started in it again, failed at
+every frame, and grew to the add-on's 768 MB until the system ended it, over and over.
+
+**Under it** (`adapter/src/lib.rs`, `missing`): a function the adapter lacks throws nothing. It is
+logged once, the first time, and returns nothing found. Before this, one thrown into PhotonVision's
+camera thread outside its pipeline's own catch (the HSV threshold of Reflective and Colored Shape)
+ended that thread: the camera gave no results and no picture until PhotonVision was started again,
+and, the type being saved, not even then. Where OpenCV's own Java converts what a missing function
+gives back (`findContours`'s contours), its wrapper still throws on the empty result; that is inside
+a pipeline, which PhotonVision catches each frame, logging it each time: so those types are refused
+rather than left to run. What each type would need is in `adapter/pending.list` (groups c, d and
+aruco).
+
 ## What ships of upstream's
 
 `payload.py strip` copies the release jar entry for entry, in order, every entry's bytes, time and

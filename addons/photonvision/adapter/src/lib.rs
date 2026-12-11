@@ -7,8 +7,11 @@
 //! them loads this library, and upstream's are not in the payload at all.
 //!
 //! - The JNI exports are generated (`build.rs`) from `natives.list`, every native the jars declare.
-//!   A native named in `natives.table` calls its implementation here; any other throws
-//!   `UnsupportedOperationException` naming the library and function.
+//!   A native named in `natives.table` calls its implementation here. Any other, and a case an implementation does not
+//!   provide, throws nothing: it says once in the log what is missing ([`missing`]) and returns zero, leaving its output
+//!   as it was. A missing function thrown into PhotonVision's camera thread outside its pipeline's own catch (its HSV
+//!   threshold, when a camera's type is Reflective or Colored Shape) ends that thread, and the camera with it, until
+//!   PhotonVision is started again; a frame with nothing found in it is all a team sees instead.
 //! - `tools/natives.py check` is the build check: every native PhotonVision's bytecode reaches is
 //!   implemented, or listed in `pending.list` with the step that implements it.
 //! - The image object is the adapter's own [`mat::Mat`]; OpenCV's `nativeObj` is a pointer to one.
@@ -100,7 +103,8 @@ pub fn jcall<R: Zero>(
         Ok(Err(Error::Cv(m))) => ("org/opencv/core/CvException", format!("HeliOS adapter: {what}: {m}")),
         Ok(Err(Error::Arg(m))) => ("java/lang/IllegalArgumentException", format!("{what}: {m}")),
         Ok(Err(Error::Unsupported(m))) => {
-            ("java/lang/UnsupportedOperationException", format!("HeliOS adapter: {what}: {m}"))
+            missing(&format!("HeliOS adapter: {what}: {m}"));
+            return R::ZERO;
         }
         Ok(Err(Error::Jni(e))) => ("java/lang/IllegalStateException", format!("HeliOS adapter: {what}: JNI: {e}")),
         Err(_) => ("java/lang/IllegalStateException", format!("HeliOS adapter: {what} panicked")),
@@ -111,12 +115,39 @@ pub fn jcall<R: Zero>(
     R::ZERO
 }
 
-/// The body of every generated stub: throw `UnsupportedOperationException(message)`.
-pub fn unsupported(raw: *mut jni::sys::JNIEnv, message: &str) {
-    // SAFETY: as in `jcall`.
-    if let Ok(mut env) = unsafe { JNIEnv::from_raw(raw) } {
-        let _ = env.throw_new("java/lang/UnsupportedOperationException", message);
+/// The body of every generated stub.
+pub fn unsupported(_raw: *mut jni::sys::JNIEnv, message: &str) {
+    missing(message);
+}
+
+/// What the adapter was asked for and does not provide: said once in the log, the first time. PhotonVision asks again
+/// at each frame.
+pub fn missing(message: &str) {
+    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.iter().any(|m| m == message) {
+        eprintln!("[ERROR] {message}; nothing is done instead (said once)");
+        said.push(message.to_owned());
     }
+}
+
+/// `org.photonvision.addon.Notice.tell(String, int)`, the add-on's own Java (start/java/.../Notice.java): `text`'s
+/// lines over every streamed picture for `seconds` ([`cscore::mjpeg::tell_for`]).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_photonvision_addon_Notice_tell(
+    raw: *mut jni::sys::JNIEnv,
+    _class: jni::sys::jclass,
+    text: jni::sys::jstring,
+    seconds: jni::sys::jint,
+) {
+    jcall(raw, "Notice.tell", |env| {
+        // SAFETY: `text` is the String the JVM passed to this native.
+        let text = unsafe { jni::objects::JString::from_raw(text) };
+        let text: String = env.get_string(&text)?.into();
+        let long = std::time::Duration::from_secs(seconds.clamp(1, 600) as u64);
+        cscore::mjpeg::tell_for(text.lines().map(str::to_owned).collect(), long);
+        Ok(())
+    })
 }
 
 #[allow(clippy::all, unused_variables)]

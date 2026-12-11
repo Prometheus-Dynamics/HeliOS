@@ -1,7 +1,7 @@
 //! Generates the native adapter's JNI exports. One export per native in `natives.list` (every
 //! native the adapted jars declare, from `tools/natives.py declare`): the implementation
 //! `natives.table` names
-//! for it, or a stub that throws `UnsupportedOperationException` naming the function. Exports use
+//! for it, or a stub that logs once that the function is missing and returns zero (`crate::missing`). Exports use
 //! JNI's long (overload-safe) names.
 use std::collections::BTreeMap;
 use std::env;

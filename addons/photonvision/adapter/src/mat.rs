@@ -253,6 +253,9 @@ pub struct Mat {
     pub submatrix: bool,
 }
 
+/// OpenCV's `Range.all()`, as its Java passes it (`MatOfPoint2f(Mat)` among others).
+const ALL: (i32, i32) = (i32::MIN, i32::MAX);
+
 impl Mat {
     pub fn new(rows: i32, cols: i32, typ: i32) -> Result<Self> {
         if rows < 0 || cols < 0 {
@@ -415,8 +418,9 @@ impl Mat {
         Ok(())
     }
 
-    /// Rows `start..end` as a header over the same pixels.
+    /// Rows `start..end` as a header over the same pixels; OpenCV's `Range.all()` is every row.
     pub fn row_range(&self, start: i32, end: i32) -> Result<Self> {
+        let (start, end) = if (start, end) == ALL { (0, self.rows) } else { (start, end) };
         if start < 0 || end < start || end > self.rows {
             return cv(format!("row range {start}..{end} outside 0..{}", self.rows));
         }
@@ -430,8 +434,9 @@ impl Mat {
         Ok(out)
     }
 
-    /// Columns `start..end` as a header over the same pixels.
+    /// Columns `start..end` as a header over the same pixels; OpenCV's `Range.all()` is every column.
     pub fn col_range(&self, start: i32, end: i32) -> Result<Self> {
+        let (start, end) = if (start, end) == ALL { (0, self.cols) } else { (start, end) };
         if start < 0 || end < start || end > self.cols {
             return cv(format!("col range {start}..{end} outside 0..{}", self.cols));
         }
@@ -1257,6 +1262,14 @@ pub fn rotate(_: &mut JNIEnv, src: jlong, dst: jlong, code: jint) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencvs_range_all_is_every_row_and_column() {
+        let m = Mat::new(3, 4, make_type(CV_32F, 2)).unwrap();
+        let all = m.row_range(ALL.0, ALL.1).unwrap().col_range(ALL.0, ALL.1).unwrap();
+        assert_eq!((all.rows, all.cols, all.submatrix), (3, 4, false));
+        assert!(m.row_range(-1, 2).is_err());
+    }
 
     #[test]
     fn row_views_share_pixels_and_copies_do_not() {

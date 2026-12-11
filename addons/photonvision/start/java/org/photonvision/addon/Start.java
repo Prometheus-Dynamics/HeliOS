@@ -19,7 +19,7 @@ import org.wpilib.vision.camera.UsbCamera;
 /**
  * The add-on's Java entry: puts PhotonVision's stored network settings within the add-on rules,
  * and an imported camera's in step with the board's ({@link CarryOver}), through PhotonVision's own
- * settings code, then runs PhotonVision's own Main. At every start, since
+ * settings code, and its pipelines to the types the add-on has ({@link Guard}), then runs PhotonVision's own Main. At every start, since
  * a factory reset or an imported settings file puts them back.
  */
 public final class Start {
@@ -71,10 +71,12 @@ public final class Start {
             // They stay disconnected.
             System.err.println("photonvision add-on: imported cameras: " + e);
         }
+        // Pipelines of a type the add-on lacks would stop their camera.
+        boolean mended = Guard.mend(settings.getConfig().getCameraConfigurations().values());
         if (change) {
             settings.setNetworkSettings(net);
         }
-        if (change || given) {
+        if (change || given || mended) {
             settings.saveToDisk();
         }
         if (change) {
@@ -118,6 +120,7 @@ public final class Start {
             System.err.println("photonvision add-on: told.sock: " + e);
         }
         Gain.watch();
+        Guard.watch();
         Main.main(args);
     }
 }

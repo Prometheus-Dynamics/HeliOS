@@ -5,8 +5,8 @@
       Every native method the jars declare in the adapted classes (OpenCV, WPILib AprilTag and
       cscore, photon-targeting), one
       per line: "<class> <name> <descriptor>". build.rs generates an export for each: the
-      implementation named in src/adapter/natives.table, or a stub that throws
-      UnsupportedOperationException naming the function. An OpenCV bump is: rerun this, rebuild.
+      implementation named in src/adapter/natives.table, or a stub that writes
+      a log line naming the function, once, and nothing done. An OpenCV bump is: rerun this, rebuild.
 
   natives.py check --classes <dir|jar>... --libs <jar>... --list natives.list --table natives.table
                    --pending pending.list

@@ -30,6 +30,9 @@
 #      NetworkTables on a fresh install, after a factory reset or an import, but the server set.
 #   9. a camera's exposure (tests/exposure/run.sh): the default and two other values of
 #      PhotonVision's against the time Styx reports in force, on Styx's test camera.
+#  10. the guard (tests/guard/run.sh): each type PhotonVision offers and the add-on lacks, Calibration and Focus Mode
+#      are refused and the camera goes on finding tags; a camera saved on such types starts on AprilTag pipelines.
+#      A function the adapter lacks throws nothing and is logged once (tests/start/run.sh, MissingTest.java).
 # Set PV_ADDON_RUST_ONLY=1 to run part 1 alone when the jars are not fetched.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -124,6 +127,8 @@ echo "== start: PhotonVision started by it, in a network of its own (tests/start
 
 echo "== exposure: PhotonVision's against the camera's, on Styx's test camera (tests/exposure/run.sh)"
 "$here/tests/exposure/run.sh" "$target/start-test/tree" "$CARGO_TARGET_DIR/styx-wire-run/png" "$target/exposure"
+echo "== guard: what the add-on lacks is refused, and the camera goes on (tests/guard/run.sh)"
+"$here/tests/guard/run.sh" "$target/start-test/tree" "$CARGO_TARGET_DIR/styx-wire-run/png" "$target/guard"
 
 echo "== replay through PhotonVision's own Java: stock and adapter"
 "$here/tests/replay/run.sh" "$x86" "$payload/photonvision-linuxx86-64.jar" "$payload/overlay-linuxx86-64.jar" "$target/replay"

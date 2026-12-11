@@ -62,14 +62,11 @@ public final class Replay {
         Files.createDirectories(out);
 
         if (!LoadJNI.loadLibraries()) throw new IllegalStateException("PhotonVision's loader failed");
-        // Which native library answered OpenCV's calls: the adapter's stub names itself.
-        String opencv;
-        try {
-            opencv =
-                    org.opencv.core.Core.getBuildInformation().lines().map(String::strip).filter(l -> !l.isEmpty()).findFirst().orElse("OpenCV");
-        } catch (UnsupportedOperationException e) {
-            opencv = e.getMessage();
-        }
+        // Which native library answered OpenCV's calls: the adapter has no build information to give.
+        String info = org.opencv.core.Core.getBuildInformation();
+        String opencv = info == null
+                ? "HeliOS adapter"
+                : info.lines().map(String::strip).filter(l -> !l.isEmpty()).findFirst().orElse("OpenCV");
 
         ConfigManager.getInstance().load();
         AprilTagFieldLayout field = AprilTagFieldLayout.loadField(AprilTagFields.k2024Crescendo);
