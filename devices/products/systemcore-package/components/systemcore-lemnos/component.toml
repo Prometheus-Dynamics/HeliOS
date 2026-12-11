@@ -6,7 +6,7 @@ description = "Lemnos command-line client (/usr/bin/lemnos-ctl) for SystemCore."
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "173835dc7958b71670673096cbddbf5f892ed3b3"  # Lemnos dev: a board that lost power says so in its boot record
+ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"  # Lemnos dev: a Coral starting cold is not a fault; lemnosd is back 100 ms after it dies
 
 [sources.toolchain]
 rust = "1.100.1"
