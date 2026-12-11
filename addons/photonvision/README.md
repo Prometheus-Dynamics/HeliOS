@@ -31,20 +31,21 @@ The package summary says the same, so a team reads it before installing.
 | AprilTag pipeline, 2D and 3D | Works |
 | ArUco pipeline (its 36h11 and 16h5), 2D and 3D | Works: Eidos's detector stands in for OpenCV's ArUco one, below |
 | Driver Mode | Works |
+| Calibration in PhotonVision's page (Start Calibration), chessboard and ChArUco | Works: Eidos's board finders and camera solve stand in for OpenCV's, below |
 | A calibration imported (from Atlas, stock PhotonVision, or Import Settings) | Works |
 | Import Settings | Works for the above; other pipelines become AprilTag ones, below |
 | Reflective, Colored Shape, Object Detection | **Not yet: refused** |
-| Calibration (Start Calibration), Focus Mode | **Not yet: refused.** Calibrate in Atlas or stock PhotonVision and import it |
+| Focus Mode | **Not yet: refused** |
 
-**Refused** (`start/java/.../Guard.java`): choosing one of these types, adding a pipeline of one, Start
-Calibration and Focus Mode are dropped before the camera takes them. The camera goes on as it was;
+**Refused** (`start/java/.../Guard.java`): choosing one of these types, adding a pipeline of one, and
+Focus Mode are dropped before the camera takes them. The camera goes on as it was;
 PhotonVision's log and, for ten seconds, the streamed picture say what is not there yet and what works.
 A camera saved on such a type, from an imported stock export or from before alpha-2.11, has those
 pipelines made AprilTag pipelines of the same names and camera settings at the start, before
-PhotonVision reads them, and a camera saved in Calibration or Focus Mode starts on its first
-pipeline; the log and the picture (two minutes) name each change. Before this, Start Calibration left
-the camera saved in it: on a Raze (alpha-2.10, 2026-12-11) PhotonVision started in it again, failed at
-every frame, and grew to the add-on's 768 MB until the system ended it, over and over.
+PhotonVision reads them, and a camera saved in Focus Mode starts on its first pipeline; the log and
+the picture (two minutes) name each change. A camera saved in Calibration starts in it again, as on
+stock. (Before calibration worked, alpha-2.10, a camera left in it on a Raze failed at every frame and
+grew to the add-on's 768 MB until the system ended it, over and over; alpha-2.11 to 2.14 refused it.)
 
 **Under it** (`adapter/src/lib.rs`, `missing`): a function the adapter lacks throws nothing. It is
 logged once, the first time, and returns nothing found. Before this, one thrown into PhotonVision's
@@ -61,6 +62,28 @@ OpenCV's dictionary, every frame a full search, corners in OpenCV's order and pi
 ArUco3 parameters have no counterpart and are kept unused. PhotonVision's own corner refinement
 (`cornerSubPix`, `adapter/src/subpix.rs`) and square-tag solve follow, as on stock. On the replay's
 frames it finds the tags stock's ArUco finds, corners within 0.01 px of stock's (`tests/replay`).
+
+**Calibration** (`adapter/src/calibrate.rs`, from alpha-2.15): PhotonVision's own calibration, its OpenCV
+path (mrcal is not on the add-on). `findChessboardCorners` is Eidos's chessboard detector, a board it cannot
+place whole not found; PhotonVision's `cornerSubPix` follows, as on stock. ChArUco (`CharucoBoard`,
+`detectBoard`, `matchImagePoints`) is Eidos's ChArUco board and detector, legacy pattern included, corner ids
+as OpenCV numbers them; OpenCV's ChArUco detector parameters have no counterpart and are kept unused.
+`calibrateCameraExtended` is Eidos's camera solve: OpenCV's five coefficients (k1, k2, p1, p2, k3), from
+PhotonVision's guess, per-view poses and errors, the intrinsics' deviations from its covariance (the poses'
+are not given: PhotonVision does not read them). Snapshots are saved as PNG, as on stock.
+`tests/calibration` renders both boards through a known camera, 13 views each, neither board square (a 9 x 7
+chessboard, an 8 x 6 ChArUco), and runs PhotonVision's calibration pipeline from the release jar and from the
+add-on. The adapter finds every view stock finds. Its chessboard corners are stock's (0.19 px from the truth,
+median, both); its ChArUco corners are 0.22 px from it, against stock's 0.74. Its solve is cv2.calibrateCamera's
+on the same points, within 0.001 px. Against the true camera each leg's fx, fy, cx and cy are within 2 of their
+own standard deviations (OpenCV's, on the same points), and that is the gate, at 3: what 13 views pin down bounds
+every solver alike (cv2 on the true corners plus 0.25 px of noise misses the true camera by 3 to 12 px over the
+boards' area, by the noise alone), so a solve is not judged against stock's luck. Stock's page reports about 1 px
+per view where its own camera reprojects its points at 0.2 to 0.3 px (cv2's); the add-on reports its 0.2.
+The stand test calibrates through the page itself (`tests/calibration/stand.sh`): Start Calibration, 20
+snapshots, End Calibration, and the calibration saved for the camera's mode from every snapshot, each view's
+mean error within 0.5 px, fx and fy within 1% of the truth. The snapshots are held in memory until End Calibration, as on stock: the Java grew from about
+200 to 256 MiB over 20 of 1280 x 800 on the PC.
 
 ## What ships of upstream's
 

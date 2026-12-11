@@ -17,6 +17,10 @@
 #   5. the replay (tests/replay/run.sh): PhotonVision's own AprilTag pipeline from the release jar
 #      and from the x86-64 payload on the truth frames and the 2024 field images ($PV_FIELD_DIR),
 #      each against the truth and against each other (tests/replay/compare.py's gate);
+#   5b. calibration (tests/calibration/run.sh): PhotonVision's own calibration pipeline, chessboard and ChArUco, from
+#      the release jar and from the x86-64 payload, on boards rendered through a known camera; the adapter's solve
+#      against that camera and against stock's (tests/calibration/compare.py's gate); and the page's own calibration
+#      on the stand, snapshots to End Calibration (tests/calibration/stand.sh);
 #   6. the adapter's resize against cv2.resize, every output byte (tests/resize/resize_oracle.py);
 #      its drawing against cv2's, to within a pixel of an edge (tests/draw/draw_oracle.py);
 #      its cvtColor is held to cv2's on all 2^24 colours by a unit test;
@@ -129,6 +133,10 @@ echo "== exposure: PhotonVision's against the camera's, on Styx's test camera (t
 "$here/tests/exposure/run.sh" "$target/start-test/tree" "$CARGO_TARGET_DIR/styx-wire-run/png" "$target/exposure"
 echo "== guard: what the add-on lacks is refused, and the camera goes on (tests/guard/run.sh)"
 "$here/tests/guard/run.sh" "$target/start-test/tree" "$CARGO_TARGET_DIR/styx-wire-run/png" "$target/guard"
+echo "== calibrating in PhotonVision's page, on the stand: snapshots of a rendered chessboard, then End Calibration (tests/calibration/stand.sh)"
+"$here/tests/calibration/stand.sh" "$target/start-test/tree" "$target/calibration-stand"
 
 echo "== replay through PhotonVision's own Java: stock and adapter"
 "$here/tests/replay/run.sh" "$x86" "$payload/photonvision-linuxx86-64.jar" "$payload/overlay-linuxx86-64.jar" "$target/replay"
+echo "== calibration in PhotonVision's page, on rendered boards: stock and adapter (tests/calibration/run.sh)"
+"$here/tests/calibration/run.sh" "$x86" "$payload/photonvision-linuxx86-64.jar" "$payload/overlay-linuxx86-64.jar" "$target/calibration"

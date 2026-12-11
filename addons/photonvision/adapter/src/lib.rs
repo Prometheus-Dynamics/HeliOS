@@ -27,6 +27,7 @@
 pub mod apriltag;
 pub mod aruco;
 pub mod calib3d;
+pub mod calibrate;
 pub mod color;
 pub mod cscore;
 pub mod draw;

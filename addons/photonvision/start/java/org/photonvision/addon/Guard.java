@@ -24,13 +24,13 @@ import org.wpilib.math.util.Pair;
 
 /**
  * What PhotonVision offers and the add-on does not have yet is refused, not run: the adapter lacks the functions they
- * need (adapter/pending.list), and before this a Reflective, Colored Shape or ArUco camera stopped for good.
+ * need (adapter/pending.list), and before this a Reflective or Colored Shape camera stopped for good.
  *
  * <ul>
  *   <li>A camera's saved pipelines of another type, from before or from an imported stock export, are AprilTag
  *       pipelines at the start, before PhotonVision reads them ({@link #mend}), and PhotonVision's log and picture say
  *       which.
- *   <li>A change to one of those types, a new pipeline of one, Calibration and Focus Mode are dropped before the
+ *   <li>A change to one of those types, a new pipeline of one, and Focus Mode are dropped before the
  *       camera takes them ({@link #watch}): the camera goes on as it was, and the log and the picture say why.
  * </ul>
  */
@@ -39,10 +39,11 @@ final class Guard {
 
     private static final Logger logger = new Logger(Guard.class, LogGroup.VisionModule);
 
-    /** The types that work on the add-on. Driver Mode is not a user pipeline's type. */
-    static final Set<PipelineType> WORKS = Set.of(PipelineType.AprilTag, PipelineType.Aruco, PipelineType.DriverMode);
+    /** The types that work on the add-on. Driver Mode and Calibration are not a user pipeline's type. */
+    static final Set<PipelineType> WORKS =
+            Set.of(PipelineType.AprilTag, PipelineType.Aruco, PipelineType.DriverMode, PipelineType.Calib3d);
 
-    static final String WHAT_WORKS = "Works today: AprilTag and ArUco (2D and 3D), Driver Mode, imported calibrations.";
+    static final String WHAT_WORKS = "Works today: AprilTag and ArUco (2D and 3D), Driver Mode, calibrating (chessboard and ChArUco) or importing a calibration.";
 
     /** What {@link #mend} changed, said once PhotonVision's page can show it. */
     private static final List<String> mended = new ArrayList<>();
@@ -67,9 +68,6 @@ final class Guard {
     /** Why the add-on refuses {@code type}, else null. */
     static String refusal(PipelineType type) {
         if (type == null || WORKS.contains(type)) return null;
-        if (type == PipelineType.Calib3d) {
-            return "Calibration is not on HeliOS yet: calibrate in Atlas (or stock PhotonVision) and import it.";
-        }
         return name(type) + " is not on HeliOS yet.";
     }
 
@@ -78,10 +76,7 @@ final class Guard {
         return switch (prop) {
             case "changePipelineType" -> value instanceof Number n ? refusal(type(n.intValue())) : null;
             case "newPipelineInfo" -> value instanceof Pair<?, ?> p && p.getSecond() instanceof PipelineType t ? refusal(t) : null;
-            case "startCalibration" -> refusal(PipelineType.Calib3d);
-            case "changePipeline" -> value instanceof Number n && n.intValue() == PipelineManager.CAL_3D_INDEX
-                    ? refusal(PipelineType.Calib3d)
-                    : value instanceof Number n && n.intValue() == PipelineManager.FOCUS_INDEX ? refusal(PipelineType.FocusCamera) : null;
+            case "changePipeline" -> value instanceof Number n && n.intValue() == PipelineManager.FOCUS_INDEX ? refusal(PipelineType.FocusCamera) : null;
             default -> null;
         };
     }
@@ -93,11 +88,10 @@ final class Guard {
     static boolean mend(Collection<CameraConfiguration> cameras) {
         boolean changed = false;
         for (var camera : cameras) {
-            // Saved in Calibration or Focus Mode (from before the guard): PhotonVision would start in it again, and
-            // Calibration failed at each frame, leaked what it had, and filled the add-on's memory on a board.
-            if (camera.currentPipelineIndex == PipelineManager.CAL_3D_INDEX || camera.currentPipelineIndex == PipelineManager.FOCUS_INDEX) {
-                mended.add(camera.nickname + " was in " + (camera.currentPipelineIndex == PipelineManager.FOCUS_INDEX ? "Focus Mode" : "Calibration")
-                        + ", and is on its first pipeline");
+            // Saved in Focus Mode: PhotonVision would start in it again. (Calibration, from before alpha-2.15, starts in
+            // Calibration again, as on stock.)
+            if (camera.currentPipelineIndex == PipelineManager.FOCUS_INDEX) {
+                mended.add(camera.nickname + " was in Focus Mode, and is on its first pipeline");
                 camera.currentPipelineIndex = 0;
                 changed = true;
             }

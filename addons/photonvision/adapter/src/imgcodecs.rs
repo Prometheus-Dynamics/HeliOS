@@ -1,5 +1,5 @@
-//! OpenCV's `Imgcodecs`, as far as PhotonVision uses it: the snapshots it saves, as JPEG, and the pictures of an
-//! imported calibration, which are PNG, as its page shows them.
+//! OpenCV's `Imgcodecs`, as far as PhotonVision uses it: the snapshots it saves, as JPEG; the pictures of a
+//! calibration, which are PNG, as its calibration saves them and its page shows them.
 
 use jni::JNIEnv;
 use jni::sys::{jboolean, jlong, jobject};
@@ -14,6 +14,48 @@ use super::{Result, cv};
 const QUALITY: u8 = 95;
 /// `IMWRITE_JPEG_QUALITY`.
 const JPEG_QUALITY: i32 = 1;
+
+fn is_png(name: &str) -> bool {
+    name.to_ascii_lowercase().ends_with(".png")
+}
+
+/// The picture as a PNG file's bytes (lossless, as OpenCV's): grey, or BGR/BGRA turned to PNG's RGB/RGBA.
+fn png_bytes(mat: &Mat) -> Result<Vec<u8>> {
+    if mat.empty() || mat.depth() != CV_8U {
+        return cv("a PNG of an empty or not 8-bit picture");
+    }
+    let n = mat.channels() as usize;
+    let colour = match n {
+        1 => png::ColorType::Grayscale,
+        3 => png::ColorType::Rgb,
+        4 => png::ColorType::Rgba,
+        n => return cv(format!("a PNG of {n} channels")),
+    };
+    let (w, h) = (mat.cols as usize, mat.rows as usize);
+    // SAFETY: the rows lie within the Mat's storage, which outlives this.
+    let pixels = unsafe { std::slice::from_raw_parts(mat.read_ptr(), mat.step * (h - 1) + mat.row_bytes()) };
+    let mut packed = Vec::with_capacity(w * h * n);
+    for row in pixels.chunks(mat.step).take(h) {
+        for px in row[..w * n].chunks_exact(n) {
+            match n {
+                1 => packed.push(px[0]),
+                3 => packed.extend([px[2], px[1], px[0]]),
+                _ => packed.extend([px[2], px[1], px[0], px[3]]),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, w as u32, h as u32);
+    encoder.set_color(colour);
+    encoder.set_depth(png::BitDepth::Eight);
+    // OpenCV's default (IMWRITE_PNG_COMPRESSION 1) is a fast one.
+    encoder.set_compression(png::Compression::Fast);
+    let written = encoder.write_header().and_then(|mut w| w.write_image_data(&packed).and_then(|()| w.finish()));
+    match written {
+        Ok(()) => Ok(out),
+        Err(why) => cv(format!("PNG: {why}")),
+    }
+}
 
 fn is_jpeg(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
@@ -50,10 +92,13 @@ fn quality(params: &[i32]) -> u8 {
 /// since PhotonVision's page shows no snapshot at all while one of them does not read.
 pub fn imwrite(env: &mut JNIEnv, filename: jobject, img: jlong) -> Result<jboolean> {
     let name = jstring(env, filename)?;
-    if !is_jpeg(&name) {
+    let data = if is_jpeg(&name) {
+        jpeg(m(img)?, QUALITY)?
+    } else if is_png(&name) {
+        png_bytes(m(img)?)?
+    } else {
         return cv(format!("no writer for {name}"));
-    }
-    let data = jpeg(m(img)?, QUALITY)?;
+    };
     if let Err(why) = std::fs::write(&name, data) {
         eprintln!("photonvision add-on: {name} was not saved: {why}");
         let _ = std::fs::remove_file(&name);
@@ -176,5 +221,16 @@ mod tests {
         assert_eq!([&[][..], &[JPEG_QUALITY, 60], &[2, 1, JPEG_QUALITY, 400], &[7]].map(quality), [95, 60, 100, 95]);
         let sizes = [60, 95].map(|q| jpeg(&mat_of(3), q).unwrap().len());
         assert!(sizes[0] < sizes[1], "{sizes:?}");
+    }
+
+    #[test]
+    fn a_png_reads_back_as_written() {
+        for channels in [1, 3, 4] {
+            let mat = mat_of(channels);
+            let back = picture(&png_bytes(&mat).unwrap()).unwrap();
+            let want: Vec<u8> = smooth(channels).chunks(channels).flat_map(|p| if channels == 1 { [p[0]; 3] } else { [p[0], p[1], p[2]] }).collect();
+            let got: Vec<u8> = back.to_f64().into_iter().map(|v| v as u8).collect();
+            assert_eq!(got, want, "{channels} channels");
+        }
     }
 }

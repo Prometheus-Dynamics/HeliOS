@@ -171,6 +171,8 @@ org/wpilib/vision/camera/CameraServerJNI removeListener (I)V cscore::remove_list
 
 # --- Core
 org/opencv/core/Core rotate_0 (JJI)V mat::rotate
+org/opencv/core/Core norm_1 (JI)D mat::norm_typed
+org/opencv/core/Core norm_2 (J)D mat::norm
 
 # --- Imgproc colour conversions (color.rs)
 org/opencv/imgproc/Imgproc cvtColor_1 (JJII)V color::cvt_color
@@ -213,3 +215,17 @@ org/opencv/objdetect/DetectorParameters set_useAruco3Detection_0 (JZ)V aruco::se
 # --- Imgproc: corners to sub-pixel, the ArUco pipeline's (and calibration's); its threshold view (subpix.rs)
 org/opencv/imgproc/Imgproc cornerSubPix_0 (JJDDDDIID)V subpix::corner_sub_pix
 org/opencv/imgproc/Imgproc adaptiveThreshold_0 (JJDIIID)V subpix::adaptive_threshold
+
+# --- calibration in PhotonVision's page, over Eidos's board finders and camera solve (calibrate.rs)
+org/opencv/calib3d/Calib3d findChessboardCorners_0 (JDDJI)Z calibrate::find_chessboard_corners
+org/opencv/calib3d/Calib3d drawChessboardCorners_0 (JDDJZ)V calibrate::draw_chessboard_corners
+org/opencv/calib3d/Calib3d calibrateCameraExtended_1 (JJDDJJJJJJJI)D calibrate::calibrate_camera_extended
+org/opencv/calib3d/Calib3d projectPoints_0 (JJJJJJJD)V calibrate::project_points_aspect
+org/opencv/objdetect/CharucoBoard CharucoBoard_1 (DDFFJ)J calibrate::new_charuco_board
+org/opencv/objdetect/CharucoBoard setLegacyPattern_0 (JZ)V calibrate::set_legacy_pattern
+org/opencv/objdetect/CharucoDetector CharucoDetector_3 (J)J calibrate::new_charuco_detector
+org/opencv/objdetect/CharucoDetector getDetectorParameters_0 (J)J calibrate::charuco_detector_parameters
+org/opencv/objdetect/CharucoDetector detectBoard_2 (JJJJ)V calibrate::detect_board
+org/opencv/objdetect/Board matchImagePoints_0 (JJJJJ)V calibrate::match_image_points
+org/opencv/objdetect/Board delete (J)V aruco::delete
+org/opencv/objdetect/Objdetect drawDetectedCornersCharuco_0 (JJJDDDD)V calibrate::draw_detected_corners_charuco

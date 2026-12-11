@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 import msgpack
@@ -103,7 +104,13 @@ async def set_up():
         new = lambda: [c for c in (seen.get("visionSourceManager") or {}).get("allConnectedCameras", [])]
         await look(ws, lambda: [c for c in cameras() if c.get("isConnected", True)] or new(), "PhotonVision finds no camera")
         if not cameras():
-            post("utils/assignUnmatchedCamera", {"cameraInfo": new()[0]})
+            try:
+                post("utils/assignUnmatchedCamera", {"cameraInfo": new()[0]})
+            except urllib.error.HTTPError as e:
+                # A saved camera's module came up between the look and the post: PhotonVision answers 404, the camera
+                # being in use already.
+                if e.code != 404:
+                    raise
             await look(ws, cameras, "the camera was not activated")
         cam = cameras()[0]
         name = cam["uniqueName"]

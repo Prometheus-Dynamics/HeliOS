@@ -63,6 +63,9 @@ pub enum Obj {
     Dictionary(ArucoDictionaryKind),
     Params(Params),
     Detector(Box<Detector>),
+    /// A ChArUco board (`calibrate.rs`).
+    Board(Box<super::calibrate::Charuco>),
+    CharucoDetector(Box<eidos_detectors::calibration_target::CharucoDetector>),
 }
 
 /// OpenCV's `PredefinedDictionaryType`, by number.
@@ -115,11 +118,11 @@ impl Detector {
     }
 }
 
-fn new_obj(o: Obj) -> jlong {
+pub(crate) fn new_obj(o: Obj) -> jlong {
     Box::into_raw(Box::new(o)) as jlong
 }
 
-fn obj<'a>(h: jlong) -> Result<&'a mut Obj> {
+pub(crate) fn obj<'a>(h: jlong) -> Result<&'a mut Obj> {
     if h == 0 {
         return Err(Error::Arg("null object".into()));
     }
@@ -127,7 +130,7 @@ fn obj<'a>(h: jlong) -> Result<&'a mut Obj> {
     Ok(unsafe { &mut *(h as *mut Obj) })
 }
 
-fn kind_of(h: jlong) -> Result<ArucoDictionaryKind> {
+pub(crate) fn predefined_of(h: jlong) -> Result<ArucoDictionaryKind> {
     match obj(h)? {
         Obj::Dictionary(k) => Ok(*k),
         _ => Err(Error::Arg("not a dictionary".into())),
@@ -154,7 +157,7 @@ pub fn get_predefined_dictionary(_: &mut JNIEnv, n: jint) -> Result<jlong> {
     Ok(new_obj(Obj::Dictionary(kind)))
 }
 
-/// `delete` of any of them (`Algorithm`, `Dictionary`, `DetectorParameters`), from its finalizer.
+/// `delete` of any of them (`Algorithm`, `Dictionary`, `DetectorParameters`, `Board`), from its finalizer.
 pub fn delete(_: &mut JNIEnv, h: jlong) -> Result<()> {
     if h != 0 {
         // SAFETY: as in `obj`; Java's finalizer calls this once.
@@ -165,11 +168,11 @@ pub fn delete(_: &mut JNIEnv, h: jlong) -> Result<()> {
 
 /// `new ArucoDetector(dictionary)`, OpenCV's default parameters.
 pub fn new_detector(_: &mut JNIEnv, dict: jlong) -> Result<jlong> {
-    Ok(new_obj(Obj::Detector(Box::new(Detector::new(kind_of(dict)?, Params::default())))))
+    Ok(new_obj(Obj::Detector(Box::new(Detector::new(predefined_of(dict)?, Params::default())))))
 }
 
 pub fn set_dictionary(_: &mut JNIEnv, h: jlong, dict: jlong) -> Result<()> {
-    let kind = kind_of(dict)?;
+    let kind = predefined_of(dict)?;
     let d = detector(h)?;
     if d.kind != kind {
         d.kind = kind;

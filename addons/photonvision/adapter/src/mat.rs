@@ -1259,9 +1259,39 @@ pub fn rotate(_: &mut JNIEnv, src: jlong, dst: jlong, code: jint) -> Result<()> 
     mat(dst)?.write_packed(out_rows as i32, out_cols as i32, typ, &out)
 }
 
+/// `Core.norm(src, normType)` and `Core.norm(src)` (L2) over every element and channel: `NORM_INF` 1, `NORM_L1` 2,
+/// `NORM_L2` 4, `NORM_L2SQR` 5. PhotonVision takes a rotation vector's angle this way.
+pub fn norm_of(v: &[f64], kind: i32) -> Result<f64> {
+    Ok(match kind & 7 {
+        1 => v.iter().fold(0.0, |m, x| f64::max(m, x.abs())),
+        2 => v.iter().map(|x| x.abs()).sum(),
+        4 => v.iter().map(|x| x * x).sum::<f64>().sqrt(),
+        5 => v.iter().map(|x| x * x).sum(),
+        k => return crate::cv(format!("Core.norm of type {k}")),
+    })
+}
+
+pub fn norm(_: &mut JNIEnv, src: jlong) -> Result<f64> {
+    norm_of(&mat(src)?.to_f64(), 4)
+}
+
+pub fn norm_typed(_: &mut JNIEnv, src: jlong, kind: jint) -> Result<f64> {
+    norm_of(&mat(src)?.to_f64(), kind)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn norms_as_opencvs() {
+        let v = [3.0, -4.0, 0.0];
+        assert_eq!(norm_of(&v, 4).unwrap(), 5.0);
+        assert_eq!(norm_of(&v, 1).unwrap(), 4.0);
+        assert_eq!(norm_of(&v, 2).unwrap(), 7.0);
+        assert_eq!(norm_of(&v, 5).unwrap(), 25.0);
+        assert!(norm_of(&v, 6).is_err());
+    }
 
     #[test]
     fn opencvs_range_all_is_every_row_and_column() {

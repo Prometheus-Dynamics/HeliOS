@@ -22,7 +22,7 @@ pub const SOLVEPNP_IPPE_SQUARE: i32 = 7;
 pub const SOLVEPNP_SQPNP: i32 = 8;
 
 /// The points of a vector-shaped Mat with `n` coordinates each (OpenCV's `checkVector`).
-pub fn points(mat: &Mat, n: i32) -> Result<Vec<f64>> {
+pub(crate) fn points(mat: &Mat, n: i32) -> Result<Vec<f64>> {
     if mat.empty() {
         return Ok(Vec::new());
     }
@@ -220,6 +220,18 @@ fn column(v: [f64; 3]) -> Mat {
 
 /// OpenCV Java's `vector<Mat>` return: a `n x 1` CV_32SC2 Mat of new Mat handles, each as
 /// (high 32 bits, low 32 bits); `Converters.Mat_to_vector_Mat` wraps and owns them.
+/// OpenCV Java's `List<Mat>` argument (`Converters.vector_Mat_to_Mat`): an n x 1 two-channel int Mat of handles, each
+/// as (high 32 bits, low 32 bits).
+pub(crate) fn vector_of(list: &Mat) -> Result<Vec<jlong>> {
+    if list.empty() {
+        return Ok(Vec::new());
+    }
+    if list.typ != make_type(CV_32S, 2) || list.cols != 1 {
+        return cv("a List<Mat> argument that is not OpenCV's n x 1 CV_32SC2".to_string());
+    }
+    Ok((0..list.rows as usize).map(|r| ((list.get_f64(r, 0, 0) as i64) << 32) | (list.get_f64(r, 0, 1) as i64 & 0xFFFF_FFFF)).collect())
+}
+
 pub(crate) fn vector_mat(dst: &mut Mat, mats: Vec<Mat>) -> Result<()> {
     let mut words = Vec::with_capacity(mats.len() * 2);
     for mat in mats {
