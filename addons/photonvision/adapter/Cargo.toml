@@ -22,7 +22,8 @@ crate-type = ["cdylib", "rlib"]
 eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593", default-features = false }
 eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593", default-features = false }
 eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593", default-features = false, features = ["std"] }
-eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593" }
+# neon (the board), simd and x86 (a PC): without them every loop of the tag search is its plain Rust, five times slower.
+eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593", features = ["neon", "simd", "x86"] }
 eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593", default-features = false, features = ["std"] }
 eidos-geometry = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593" }
 styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "8b44e97c399b21cfe14827a5b0fe4955c41a853f", default-features = false }

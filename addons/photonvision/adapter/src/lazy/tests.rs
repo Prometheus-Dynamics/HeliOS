@@ -389,3 +389,16 @@ fn grey_drawn_on_is_told_apart() {
     draw(&mut m, line).unwrap();
     assert!(recipe(&m).grey_and_drawing().is_none());
 }
+
+#[test]
+fn limited_range_luma_widens_as_the_formula_says() {
+    let src: Vec<u8> = (0..=255).collect();
+    let mut dst = vec![0; 256];
+    for (offset, scale) in [(16u8, 298u16), (0, 256), (16, 256), (0, 298)] {
+        widen(&src, &mut dst, offset, scale);
+        for (v, &o) in src.iter().zip(&dst) {
+            let c = i32::from(scale) * i32::from(v.saturating_sub(offset)) + 128;
+            assert_eq!(i32::from(o), (c >> 8).clamp(0, 255), "{v} by {scale} from {offset}");
+        }
+    }
+}

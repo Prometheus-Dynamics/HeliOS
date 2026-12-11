@@ -247,23 +247,44 @@ shows to what the camera has.
 
 ## What a team gets
 
-PhotonVision takes the newest frame each time and skips those it has no time for. Measured
-on Raze #1 with the board held to two cores and PhotonVision to 0.8 of one:
-
-| camera | frames a second it gives | results a second |
-|---|---:|---:|
-| ribbon, 1280x800 | 120 | about 67 |
-
-The image itself sets PhotonVision no CPU limit today. A picture of half the size or a slower
-camera needs less: a 640x480 USB camera at 30 frames a second took 0.14 of a core.
+PhotonVision takes the newest frame each time and skips those it has no time for. The image sets it no CPU limit.
 
 ## Speed against stock
 
-### On a board (2026-12-10)
+### On a board (2026-12-11)
 
-Raze #1 (Compute Module 5), with no camera running, the lights off and every other pipeline stopped.
+Raze #1 (Compute Module 5), two cores, with no camera running, the lights off and every other pipeline stopped.
 
-**The watched picture**, on frames of the same wall, one thread, not pinned: what one streamed picture costs, from grey to
+**Finding tags.** PhotonVision's own AprilTag pipeline at its defaults, on recorded 1280x800 grey frames: the unmodified
+release jar with its own libraries, and ours. Two sets: a 16h5 wall seen by a Raze (40 frames), and a simulated 36h11
+scene (80 frames). Medians of three rounds of each, in turn, in one run; the rounds agree within 8%.
+
+| | stock: a frame | frames a second | ours: a frame | frames a second |
+|---|---:|---:|---:|---:|
+| 16h5, 2D | 30.1 ms | 33 | 1.9 ms | 518 |
+| 16h5, 3D | 30.0 ms | 33 | 1.9 ms | 528 |
+| 36h11, 2D | 22.8 ms | 44 | 2.1 ms | 482 |
+| 36h11, 3D | 23.2 ms | 43 | 2.1 ms | 481 |
+
+The same runs' CPU, of all threads: 47.6 ms a frame against 2.8 (16h5, 2D), 33.1 against 2.8 (36h11, 2D).
+
+- Tags found, as a share of the frames, the same in 2D and 3D:
+
+| | 16h5: 3 | 5 | 6 | 36h11: 18 | 19 | 20 |
+|---|---:|---:|---:|---:|---:|---:|
+| stock | 100% | 100% | 5% | 44% | 100% | 100% |
+| ours | 100% | 100% | 88% | 44% | 100% | 100% |
+
+- Poses: where a tag is differs from stock's by 0.2 to 1.1% of its distance (medians, by tag). On 36h11 tags 19 and 20
+  the way it faces differs by over 5 degrees in 28 of 160; which is right was not checked.
+- It is the pipeline alone, from a grey frame in memory to tags and poses, and publishing them with nobody connected. No
+  camera or stream, so these are not rates or latencies a team sees. Stock on a board cannot be compared whole with a
+  ribbon camera: its driver for those needs libraries the image has not (libcamera, EGL, GBM, OpenGL).
+- The test is `tests/java/.../Rate.java`.
+
+### The watched picture (2026-12-10)
+
+Raze #1, with no camera running, the lights off and every other pipeline stopped, on frames of the same wall, one thread, not pinned: what one streamed picture costs, from grey to
 JPEG, with alpha-2.6's way and alpha-2.7's. `adapter/examples/watched.rs`. The JPEGs are the same size.
 
 | | alpha-2.6 | alpha-2.7 | of which the JPEG itself |

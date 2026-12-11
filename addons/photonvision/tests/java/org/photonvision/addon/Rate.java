@@ -3,6 +3,7 @@ package org.photonvision.addon;
 import io.avaje.jsonb.Jsonb;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -17,6 +18,7 @@ import org.opencv.core.CvType;
 import org.opencv.core.Mat;
 import org.photonvision.common.LoadJNI;
 import org.photonvision.common.configuration.ConfigManager;
+import org.photonvision.common.dataflow.networktables.NTDataPublisher;
 import org.photonvision.vision.apriltag.AprilTagFamily;
 import org.photonvision.vision.calibration.CameraCalibrationCoefficients;
 import org.photonvision.vision.camera.QuirkyCamera;
@@ -24,6 +26,7 @@ import org.photonvision.vision.frame.Frame;
 import org.photonvision.vision.frame.FrameStaticProperties;
 import org.photonvision.vision.frame.FrameThresholdType;
 import org.photonvision.vision.opencv.CVMat;
+import org.photonvision.vision.pipe.CVPipe;
 import org.photonvision.vision.pipeline.AprilTagPipeline;
 import org.photonvision.vision.target.TargetModel;
 
@@ -61,12 +64,13 @@ public final class Rate {
         return out;
     }
 
-    /** One array for every frame: a new one each would be the collector's time, not the pipeline's. */
-    static byte[] one;
+    /** Every frame, where the libraries read it as it is: copying it into a Mat would be this test's time. */
+    static ByteBuffer frames;
 
     public static void main(String[] args) throws Exception {
         String label = args[0];
         byte[] bytes = Files.readAllBytes(Path.of(args[1]));
+        frames = ByteBuffer.allocateDirect(bytes.length).put(bytes).flip();
         int w = Integer.parseInt(args[2]);
         int h = Integer.parseInt(args[3]);
         boolean small = args[5].equals("16h5");
@@ -91,10 +95,11 @@ public final class Rate {
             long seq = 0;
             // One pass to warm up, which the poses are written from: they are each frame's own.
             for (int i = 0; i < count; i++) {
-                run(pipeline, bytes, i, w, h, props, seq++);
+                run(pipeline, i, w, h, props, seq++);
                 if (threeD && args.length > 7) Files.write(Path.of(args[7]), lines(i), StandardOpenOption.CREATE, i == 0 ? StandardOpenOption.TRUNCATE_EXISTING : StandardOpenOption.APPEND);
             }
             poses.clear();
+            Arrays.fill(stage, 0);
             var before = threads();
             var pass = new ArrayList<String>();
             double cpu = cpuMs();
@@ -106,7 +111,7 @@ public final class Rate {
                     began = System.nanoTime();
                 }
                 long t = System.nanoTime();
-                var result = run(pipeline, bytes, n % count, w, h, props, seq++);
+                var result = run(pipeline, n % count, w, h, props, seq++);
                 took[n] = (System.nanoTime() - t) / 1e6;
                 for (int id : result) seen.merge(id, 1, Integer::sum);
             }
@@ -132,6 +137,9 @@ public final class Rate {
                     took.length,
                     settings.threads,
                     Runtime.getRuntime().availableProcessors());
+            System.out.printf("stages %s %s %s, ms a frame:", label, args[5], threeD ? "3D" : "2D");
+            for (int i = 0; i < stage.length; i++) System.out.printf(Locale.ROOT, " %s %.3f;", STAGES[i], stage[i] / 1e6 / took.length);
+            System.out.println();
             System.out.printf("passes %s %s %s: %s ms a frame; CPU ms by thread: ", label, args[5], threeD ? "3D" : "2D", String.join(", ", pass));
             System.out.println(busy.entrySet().stream().limit(6).map(e -> e.getValue() + " " + e.getKey()).toList());
             System.out.printf("tags %s %s %s: %s of %d frames%n", label, args[5], threeD ? "3D" : "2D", seen, took.length);
@@ -174,23 +182,53 @@ public final class Rate {
         return String.format(Locale.ROOT, "%.3f (%.3f to %.3f)", s[s.length / 2], s[s.length / 20], s[s.length - 1 - s.length / 20]);
     }
 
-    static int[] run(AprilTagPipeline pipeline, byte[] bytes, int i, int w, int h, FrameStaticProperties props, long seq) {
-        Mat grey = new Mat(h, w, CvType.CV_8UC1);
-        if (one == null) one = new byte[w * h];
-        System.arraycopy(bytes, i * w * h, one, 0, one.length);
-        grey.put(0, 0, one);
+    /** Where a frame's time goes: what makes it here, what PhotonVision says its pipes took, and the rest of its Java. */
+    static final String[] STAGES = {"making the frame", "finding tags", "poses", "PhotonVision's pipeline around them", "publishing", "letting go"};
+    static final double[] stage = new double[STAGES.length];
+
+    /** PhotonVision's own publisher of a camera's results, to a NetworkTables nobody reads. */
+    static NTDataPublisher publisher;
+
+    /** What the pipeline's tag detection took last, by its own clock. */
+    static long finding(AprilTagPipeline pipeline) {
+        try {
+            var pipe = AprilTagPipeline.class.getDeclaredField("aprilTagDetectionPipe");
+            var result = CVPipe.class.getDeclaredField("result");
+            pipe.setAccessible(true);
+            result.setAccessible(true);
+            return ((CVPipe.CVPipeResult<?>) result.get(pipe.get(pipeline))).nanosElapsed;
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static int[] run(AprilTagPipeline pipeline, int i, int w, int h, FrameStaticProperties props, long seq) {
+        if (publisher == null) publisher = new NTDataPublisher("rate", () -> 0, v -> {}, () -> false, v -> {}, () -> -1, v -> {}, () -> true, v -> {});
+        var at = new long[5];
+        at[0] = System.nanoTime();
+        Mat grey = new Mat(h, w, CvType.CV_8UC1, frames.slice(i * w * h, w * h));
         var frame = new Frame(seq, new CVMat(new Mat()), new CVMat(grey), FrameThresholdType.GREYSCALE, 0, props);
+        at[1] = System.nanoTime();
         var result = pipeline.run(frame, QuirkyCamera.DefaultCamera);
+        at[2] = System.nanoTime();
+        publisher.accept(result);
+        at[3] = System.nanoTime();
         last.clear();
         for (var t : result.targets) {
-            var at = t.getBestCameraToTarget3d().getTranslation();
+            var to = t.getBestCameraToTarget3d().getTranslation();
             var q = t.getBestCameraToTarget3d().getRotation().getQuaternion();
-            last.add(String.format(Locale.ROOT, "%d,%.5f,%.5f,%.5f,%.5f,%.6f,%.6f,%.6f,%.6f", t.getFiducialId(), t.getPoseAmbiguity(), at.getX(), at.getY(), at.getZ(), q.getW(), q.getX(), q.getY(), q.getZ()));
-            poses.computeIfAbsent(t.getFiducialId(), k -> new ArrayList<>()).add(new double[] {t.getPoseAmbiguity(), at.getX(), at.getY(), at.getZ()});
+            last.add(String.format(Locale.ROOT, "%d,%.5f,%.5f,%.5f,%.5f,%.6f,%.6f,%.6f,%.6f", t.getFiducialId(), t.getPoseAmbiguity(), to.getX(), to.getY(), to.getZ(), q.getW(), q.getX(), q.getY(), q.getZ()));
+            poses.computeIfAbsent(t.getFiducialId(), k -> new ArrayList<>()).add(new double[] {t.getPoseAmbiguity(), to.getX(), to.getY(), to.getZ()});
         }
         int[] ids = result.targets.stream().mapToInt(t -> t.getFiducialId()).toArray();
+        long go = System.nanoTime();
         result.release();
         frame.release();
+        at[4] = System.nanoTime() - go;
+        long find = finding(pipeline);
+        long pipes = (long) result.processingNanos;
+        long[] each = {at[1] - at[0], find, pipes - find, at[2] - at[1] - pipes, at[3] - at[2], at[4]};
+        for (int k = 0; k < each.length; k++) stage[k] += each[k];
         return ids;
     }
 }

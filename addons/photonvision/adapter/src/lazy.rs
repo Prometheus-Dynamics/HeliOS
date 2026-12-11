@@ -257,9 +257,7 @@ pub fn luma(format: &MediaFormat, p: &dyn Planes, dst: &mut [u8], stride: usize)
         } else if code == FourCc::NV12 || code == FourCc::I420 || code == FourCc::YU12 {
             let r = p.plane_row(0, y, w).ok_or("short Y plane")?;
             if expand {
-                for (o, &v) in out.iter_mut().zip(r) {
-                    *o = lut[v as usize];
-                }
+                widen(r, out, m.y_offset, m.y_scale);
             } else {
                 out.copy_from_slice(r);
             }
@@ -280,6 +278,16 @@ pub fn luma(format: &MediaFormat, p: &dyn Planes, dst: &mut [u8], stride: usize)
         }
     }
     Ok(())
+}
+
+/// A row of limited-range luma, full-range: `((v - offset)·scale + 128) >> 8`, 255 at most. In 16 bits, so the compiler
+/// does sixteen pixels at a time: `scale` is 256 and a little more, whose 256 is the pixel itself.
+fn widen(src: &[u8], dst: &mut [u8], offset: u8, scale: u16) {
+    let more = scale.saturating_sub(256).min(256);
+    for (o, &v) in dst.iter_mut().zip(src) {
+        let c = u16::from(v.saturating_sub(offset));
+        *o = (c + ((c * more + 128) >> 8)).min(255) as u8;
+    }
 }
 
 // ------------------------------------------------------------------------------------- recipes
