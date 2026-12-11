@@ -163,6 +163,11 @@ impl PluginLoader for Plugins {
                 .collect(),
         })
     }
+
+    // As daedalusd's: the catalog names each node's plugin by its backends.
+    fn plugin_backends(&self, name: &str) -> Option<Vec<String>> {
+        self.set.backends_of(name).map(<[String]>::to_vec)
+    }
 }
 
 /// Where cargo put the plugin library `lib<name>.so` it built with this test: beside the test, in
@@ -2141,4 +2146,128 @@ fn the_layout_conversion_puts_eidos_corners_where_the_tag_is_printed() {
     // cell at (1, 1) inside the white ring.
     let image = tag36h11_image(TAG36H11_10);
     assert!(image[0][0] && !image[1][1] && !image[1][8] && !image[8][8] && !image[8][1]);
+}
+
+/// The data a simulated board serves, from a host built as daedalusd builds one with the plugins an image loads, and
+/// nothing else: every page of `board.pipeline.catalog`, `board.pipeline.list`, and each preset's
+/// `board.pipeline.graph` after it was started on a stand-in camera (`board.pipeline.activate`'s error kept when it
+/// would not start). Run on demand: `HELIOS_SIM_FIXTURE=<file>` the file to write, `HELIOS_SIM_PLUGINS` the plugin
+/// libraries besides Styx's `styx.source` (`:`-separated: Eidos's, Lemnos's, helios-fusion-source's),
+/// `HELIOS_SIM_FROM` a JSON object of where they came from, written into the file. The camera's socket path is
+/// written as a board's, under `/run/styx/cameras`.
+#[test]
+#[ignore = "writes the simulator's fixture: run on demand with HELIOS_SIM_FIXTURE"]
+fn simulator_fixture() {
+    let Some(out) = std::env::var_os("HELIOS_SIM_FIXTURE").map(PathBuf::from) else {
+        eprintln!("simulator_fixture: no HELIOS_SIM_FIXTURE: not run");
+        return;
+    };
+    let dir = scratch("sim-fixture");
+    let host = ServiceHost::builder(Registry::new())
+        .backend(Arc::new(CpuBackend))
+        .plugins(Box::new(Plugins {
+            loader: Loader::new(),
+            set: PluginSet::new(),
+        }))
+        .codecs(WireCodecs::byte_form())
+        .build();
+    let mut plugins = vec![cdylib("styx_daedalus_source")];
+    plugins.extend(
+        std::env::var("HELIOS_SIM_PLUGINS")
+            .unwrap_or_default()
+            .split(':')
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from),
+    );
+    for path in &plugins {
+        if let Err(err) = host.load_plugin(&path.to_string_lossy()) {
+            panic!("{}: {}", path.display(), err.message);
+        }
+    }
+    let sock = dir.join("daedalusd.sock");
+    let _listener = host.listen_unix(&sock).unwrap();
+    let board = TestBoard::start_with(
+        "helios-sim-fixture",
+        Options {
+            heartbeat_ms: Some(60_000),
+            ..Options::default()
+        },
+    );
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let styx_dir = dir.join("styx");
+    std::fs::create_dir_all(&styx_dir).unwrap();
+    let camera_socket = styx_dir.join("cam0.isp1.sock");
+    let camera_thread = camera_of(
+        camera_socket.clone(),
+        vec![tag_view(false)],
+        Arc::new(AtomicUsize::new(0)),
+        Arc::clone(&shutdown),
+    );
+    let bridge = Bridge::start_at(
+        Places {
+            orion: board.address(),
+            daedalus_sock: sock,
+            styx_dir: styx_dir.clone(),
+            settings: dir.join("settings.json"),
+            calibrations: dir.join("calibrations"),
+            peers: Vec::new(),
+        },
+        "0.0.0-test",
+        Arc::clone(&shutdown),
+    );
+    let (mut pages, mut after, mut nodes) = (Vec::new(), Value::Null, 0);
+    loop {
+        let page = answer(&bridge, "board.pipeline.catalog", json!({ "after": after }));
+        nodes += page["nodes"].as_array().map_or(0, Vec::len);
+        after = page["next"].clone();
+        pages.push(page);
+        if after.is_null() {
+            break;
+        }
+    }
+    let socket = camera_socket.to_string_lossy().into_owned();
+    let mut presets = serde_json::Map::new();
+    for name in crate::pipeline_bridge::PRESETS {
+        let mut entry = json!({});
+        if let Err(why) = bridge.call(
+            "board.pipeline.activate",
+            json!({ "name": name, "socket": socket }),
+        ) {
+            entry["activate_error"] = json!(why);
+        }
+        match bridge.call("board.pipeline.graph", json!({ "name": name })) {
+            Ok(got) => {
+                check("board.pipeline.graph", &Ok(got.clone()));
+                entry["graph"] = got;
+            }
+            Err(why) => entry["graph_error"] = json!(why),
+        }
+        let _ = bridge.call("board.pipeline.stop", json!({}));
+        presets.insert(name.to_owned(), entry);
+    }
+    let list = answer(&bridge, "board.pipeline.list", json!({}));
+    shutdown.store(true, Ordering::Relaxed);
+    camera_thread.join().unwrap();
+    let from: Value = std::env::var("HELIOS_SIM_FROM")
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or(Value::Null);
+    let fixture = json!({
+        "about": "board.pipeline answers of a host built as daedalusd builds one, with the plugins an image loads; written by helios-api's conformance::simulator_fixture. The stand-in camera is a 640x400 GREY socket, written as a board's path.",
+        "from": from,
+        "plugins": plugins.iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>(),
+        "catalog_nodes": nodes,
+        "catalog_pages": pages,
+        "pipeline_list": list,
+        "presets": presets,
+    });
+    let text = serde_json::to_string_pretty(&fixture)
+        .unwrap()
+        .replace(&*styx_dir.to_string_lossy(), "/run/styx/cameras");
+    std::fs::write(&out, text).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    eprintln!(
+        "simulator_fixture: {nodes} catalog nodes, written to {}",
+        out.display()
+    );
 }
