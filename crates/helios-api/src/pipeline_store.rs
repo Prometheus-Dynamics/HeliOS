@@ -56,6 +56,53 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Refuses a setting `args` names that is out of its range or of the wrong kind, so a call never answers as if
+    /// it took a value it kept the old one over. An empty string or null names nothing.
+    pub(crate) fn check(args: &Value) -> Result<(), String> {
+        let named = |key: &str| {
+            args.get(key)
+                .filter(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty()))
+        };
+        let refuse =
+            |key: &str, range: &str, v: &Value| Err(format!("`{key}` is {range}, not {v}"));
+        if let Some(v) = named("pyramid_level")
+            && !v.as_u64().is_some_and(|n| n <= 3)
+        {
+            return refuse("pyramid_level", "a whole number from 0 to 3", v);
+        }
+        if let Some(v) = named("top_k")
+            && !v.as_u64().is_some_and(|n| (1..=50).contains(&n))
+        {
+            return refuse("top_k", "a whole number from 1 to 50", v);
+        }
+        if let Some(v) = named("confidence")
+            && !v.as_f64().is_some_and(|c| c > 0.0 && c < 1.0)
+        {
+            return refuse("confidence", "a number over 0 and under 1", v);
+        }
+        if let Some(v) = named("tag_size_m")
+            && !v.as_f64().is_some_and(|m| m.is_finite() && m > 0.0)
+        {
+            return refuse("tag_size_m", "a size in metres over 0", v);
+        }
+        let one_of = |key: &str, choices: &[&str]| match named(key) {
+            Some(v) if !v.as_str().is_some_and(|s| choices.contains(&s.trim())) => {
+                refuse(key, &format!("one of {}", choices.join(", ")), v)
+            }
+            _ => Ok(()),
+        };
+        one_of("layout", &["field", "none"])?;
+        one_of("accelerator", &["auto", "cpu", "npu"])?;
+        for key in ["tracked", "swap_eyes"] {
+            if let Some(v) = named(key)
+                && !v.is_boolean()
+            {
+                return refuse(key, "true or false", v);
+            }
+        }
+        Ok(())
+    }
+
     /// Takes what a call's `args` name; what they leave out stays.
     pub(crate) fn take(&mut self, args: &Value) {
         let text = |key: &str| {
@@ -350,6 +397,34 @@ mod tests {
         let third = Store::open(&path);
         assert_eq!(id(&third, "next"), id(&again, "next"));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_setting_out_of_its_range_is_refused_not_kept_over() {
+        for bad in [
+            json!({ "pyramid_level": 4 }),
+            json!({ "top_k": 0 }),
+            json!({ "top_k": 51 }),
+            json!({ "confidence": 1.0 }),
+            json!({ "confidence": "0.5" }),
+            json!({ "tag_size_m": 0 }),
+            json!({ "layout": "fields" }),
+            json!({ "accelerator": "gpu" }),
+            json!({ "tracked": "yes" }),
+        ] {
+            let why = Settings::check(&bad).unwrap_err();
+            let key = bad.as_object().unwrap().keys().next().unwrap().clone();
+            assert!(why.contains(&format!("`{key}`")), "{bad}: {why}");
+        }
+        for good in [
+            json!({}),
+            Value::Null,
+            json!({ "pyramid_level": 3, "top_k": 50, "confidence": 0.25, "tag_size_m": 0.1651 }),
+            json!({ "layout": "none", "accelerator": " npu ", "tracked": false, "swap_eyes": true }),
+            json!({ "family": " ", "layout": "", "confidence": null }),
+        ] {
+            assert_eq!(Settings::check(&good), Ok(()), "{good}");
+        }
     }
 
     #[test]

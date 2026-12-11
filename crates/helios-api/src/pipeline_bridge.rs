@@ -1607,6 +1607,7 @@ impl PipelineBridge {
             .get("additive")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        crate::pipeline_store::Settings::check(args)?;
         let settings = inner.store.settings(name, args);
         let active = self.run(inner, name, &settings, additive)?;
         inner.store.keep_settings(name, &settings);
@@ -1647,6 +1648,7 @@ impl PipelineBridge {
     }
 
     fn cmd_deploy(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
+        crate::pipeline_store::Settings::check(args)?;
         let Some(text) = args
             .get("graph_json")
             .and_then(Value::as_str)
@@ -1696,6 +1698,7 @@ impl PipelineBridge {
                 "`{name}` is a graph of your own: its settings are in its document (board.pipeline.deploy)"
             ));
         }
+        crate::pipeline_store::Settings::check(args)?;
         let mut settings = inner.store.settings(&name, args);
         let active = {
             let camera = settings.socket.clone();
