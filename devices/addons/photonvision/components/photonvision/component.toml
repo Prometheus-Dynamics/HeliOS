@@ -71,7 +71,7 @@ source = "make"
 network = true
 outputs = ["photonvision.jar", "vendor", "cargo.toml"]
 # What it fetches, by the files that name it: the lane writes this and gaia lock then fetches again when one changes.
-env = { FETCHES = "7fea31c918487c1deddc0979732f6d3b0054049ca72da3e7e17f5c0a29ac055b" }
+env = { FETCHES = "66b45ca78030f21b11e1c2f55fa7f388c7d006ba2ad9da5175a1bb49c41d930f" }
 
 [prefetch.settings]
 targets = "fetch"

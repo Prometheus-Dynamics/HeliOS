@@ -15,8 +15,12 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 jdk="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
 rm -rf "$out"
 mkdir -p "$out"/tree/{bin,shell,lib,jar} "$out/cls"
-javac -Xlint:all -Werror --release 25 -cp "$stripped" -d "$out/cls" "$here/../../start/java/org/photonvision/addon/Start.java"
+javac -Xlint:all -Werror --release 25 -cp "$stripped" -d "$out/cls" "$here/../../start/java/org/photonvision/addon/"*.java
 jar --create --file "$out/tree/jar/start.jar" -C "$out/cls" .
+# Which camera here an imported camera's settings are given to.
+mkdir "$out/carry"
+javac -Xlint:all -Werror --release 25 -cp "$out/cls:$stripped" -d "$out/carry" "$here/../java/org/photonvision/addon/CarryOverTest.java"
+(cd "$out/carry" && timeout 60 java -cp "$out/carry:$out/cls:$stripped" org.photonvision.addon.CarryOverTest "$out/carry")
 cp "$start" "$out/tree/bin/start"
 ln -s ../bin/start "$out/tree/shell/bash"
 cp "$lib" "$out/tree/lib/libpvport.so"

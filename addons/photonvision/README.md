@@ -124,7 +124,7 @@ board without it.
   |---|---|
   | Reboot Device | Nothing. The page says the request could not be fulfilled, and PhotonVision's log (View Logs) that the board is restarted from Atlas |
   | Restart Software | Ends PhotonVision alone; its unit starts it again |
-  | Factory Reset, Import Settings | Change PhotonVision's own settings, then as Restart Software |
+  | Factory Reset, Import Settings | Change PhotonVision's own settings, then as Restart Software; whose cameras an import's are is below |
   | Offline Update | Nothing: the request fails |
 
 ## Cameras and streams
@@ -148,6 +148,17 @@ Exposure is given in 100 µs, as V4L2 and so PhotonVision's settings have a USB 
 20, is 2 ms. A ribbon camera's is too, for the same default: 20 µs, as upstream takes it, is a black
 picture. Gain is not sent: stock PhotonVision gives it only to a few USB cameras it knows by
 their ids, so a camera's stays automatic, and a Camera Gain slider, where one shows, does nothing.
+
+### Settings from a stock PhotonVision
+
+Import Settings takes a stock PhotonVision's export: its pipelines, calibrations, camera names, robot address and field.
+PhotonVision ties each camera's settings to the USB port the camera was in, which no camera here has, so `CarryOver.java`
+gives them at every start to the board's camera that can only be that one: of the same USB vendor and product, and of
+several alike the one of the same serial number. Left disconnected, to be set up again: a camera that is not plugged in,
+several alike that nothing tells apart, and a ribbon camera's settings. A resolution this camera has not here goes to the
+first in its list, and the add-on's log says to choose it again; one it has may still be another than before, since
+PhotonVision saves the resolution's place in the list, so look at each. Tried on a PC with an export made by hand
+(`tests/java/.../CarryOverTest.java` holds the choosing), not yet with a team's or on a board.
 
 ### The size PhotonVision was told
 
@@ -233,12 +244,25 @@ camera needs less: a 640x480 USB camera at 30 frames a second took 0.14 of a cor
 
 ## Speed against stock
 
+### On a board (2026-12-10)
+
+Raze #1 (Compute Module 5), with no camera running, the lights off and every other pipeline stopped.
+
+**The watched picture**, on frames of the same wall, one thread, not pinned: what one streamed picture costs, from grey to
+JPEG, with alpha-2.6's way and alpha-2.7's. `adapter/examples/watched.rs`. The JPEGs are the same size.
+
+| | alpha-2.6 | alpha-2.7 | of which the JPEG itself |
+|---|---:|---:|---:|
+| 2D | 15.3 ms | 7.6 ms | 6.0 ms |
+| 3D | 15.0 ms | 7.2 ms | 6.1 ms |
+
+### On a PC
+
 The add-on is not offered until its per-frame path is at least as fast as stock's on the board.
 Against stock, PC, rough: 1280×720 BGR, the fastest of 200 calls, the adapter's kernels against
 cv2 4.13 (the OpenCV PhotonVision ships is close to it), measured on a loaded build machine at
 `nice 19` (`PV_TIMING=1 cargo test --release --lib resize::timing`, `PV_ADAPTER_THREADS` for 1
-thread; cv2 with `setNumThreads`). Board numbers replace these when they are taken.
-
+thread; cv2 with `setNumThreads`). 
 | call | adapter, 1 thread | stock, 1 thread | adapter, 4 threads | stock, 4 threads |
 |---|---:|---:|---:|---:|
 | cvtColor BGR2GRAY | 473 µs | 252 µs | 387 µs | 80 µs |

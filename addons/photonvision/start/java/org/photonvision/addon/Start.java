@@ -14,10 +14,12 @@ import org.photonvision.common.configuration.ConfigManager;
 import org.photonvision.common.configuration.NetworkConfig;
 import org.photonvision.common.logging.LogGroup;
 import org.photonvision.common.logging.Logger;
+import org.wpilib.vision.camera.UsbCamera;
 
 /**
  * The add-on's Java entry: puts PhotonVision's stored network settings within the add-on rules,
- * through PhotonVision's own settings code, then runs PhotonVision's own Main. At every start, since
+ * and an imported camera's in step with the board's ({@link CarryOver}), through PhotonVision's own
+ * settings code, then runs PhotonVision's own Main. At every start, since
  * a factory reset or an imported settings file puts them back.
  */
 public final class Start {
@@ -60,9 +62,22 @@ public final class Start {
             net.runNTServer = false;
             change = true;
         }
+        boolean given = false;
+        try {
+            var usb = Path.of(System.getProperty("photonvision.addon.usb", "/sys/bus/usb/devices"));
+            var cameras = settings.getConfig().getCameraConfigurations().values();
+            given = !CarryOver.give(cameras, UsbCamera.enumerateUsbCameras(), CarryOver.devices(usb), CarryOver::modes).isEmpty();
+        } catch (IOException | RuntimeException e) {
+            // They stay disconnected.
+            System.err.println("photonvision add-on: imported cameras: " + e);
+        }
         if (change) {
             settings.setNetworkSettings(net);
+        }
+        if (change || given) {
             settings.saveToDisk();
+        }
+        if (change) {
             System.out.println("photonvision add-on: NetworkTables server " + (unset(net.ntServerAddress) ? "not set" : net.ntServerAddress) + ", none run here");
         }
     }

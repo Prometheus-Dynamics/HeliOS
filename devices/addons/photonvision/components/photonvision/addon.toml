@@ -3,7 +3,7 @@
 format = "helios-addon"
 name = "photonvision"
 title = "PhotonVision"
-version = "2027.0.0-alpha-2.7"
+version = "2027.0.0-alpha-2.8"
 arch = "aarch64"
 boards = ["raze"]
 summary = "PhotonVision on this board's cameras. Set your team number in its Settings to connect it to the robot. Run NetworkTables Server does nothing here: HeliOS runs the board's own. Held to 0.8 of a CPU core, it works through about 67 of the 120 frames a second of a 1280x800 camera."

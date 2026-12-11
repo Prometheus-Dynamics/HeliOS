@@ -57,13 +57,16 @@ build: toolchain
 	$(PAYLOAD) overlay --kind $(KIND) --stripped $(TREE)/jar/photonvision.jar \
 	    --adapter $(W)/target/$(BOARD)/release/libpvadapter.so --out $(TREE)/jar/overlay.jar
 	javac -Xlint:all -Werror --release 25 -cp $(TREE)/jar/photonvision.jar -d $(W)/cls \
-	    $(DEPS)/start/java/org/photonvision/addon/Start.java
+	    $(DEPS)/start/java/org/photonvision/addon/*.java
 	jar --create --date=1980-02-01T00:00:00Z --file $(TREE)/jar/start.jar -C $(W)/cls .
 	$(PAYLOAD) scan --kind $(KIND) $(TREE)/jar
 	cp -r $(DEPS)/jre $(TREE)/jre
 	chmod -R u+w $(TREE)/jre
 # The shared class archives of the modes this Java is not run in (the board's is classes.jsa): 46 MB.
 	rm $(TREE)/jre/lib/server/classes_{nocoops,coh,nocoops_coh}.jsa
+# Java's windows, fonts, sound and picture arithmetic. PhotonVision has no window: of java.desktop it uses colours, and
+# JPEG and PNG for its saved pictures (libawt, libawt_headless, libjavajpeg).
+	rm $(TREE)/jre/lib/lib{awt_xawt,jawt,fontmanager,freetype,lcms,mlib_image,splashscreen,jsound}.so
 	chmod 0644 $(TREE)/jar/*
 
 .PHONY: toolchain fetch build
