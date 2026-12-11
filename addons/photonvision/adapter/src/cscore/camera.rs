@@ -349,6 +349,14 @@ impl Camera {
     /// (any new frame when 0) into `frame`, as its preset pixel format, within `timeout`. The
     /// frame's time on `wpi::util::Now()`'s base (`offset_us` added to its monotonic µs), or 0.
     pub fn grab(&self, frame: &mut WpiRawFrame, timeout: Duration, last_time: i64, offset_us: i64) -> i64 {
+        let time = self.grab_next(frame, timeout, last_time, offset_us);
+        if time == 0 {
+            self.holds.release();
+        }
+        time
+    }
+
+    fn grab_next(&self, frame: &mut WpiRawFrame, timeout: Duration, last_time: i64, offset_us: i64) -> i64 {
         let deadline = Instant::now() + timeout;
         self.send_waiting();
         let mut live = self.live.lock().unwrap();
@@ -363,6 +371,11 @@ impl Camera {
                 continue;
             }
             let l = live.as_mut().unwrap();
+            // The last grab's frame goes when the next is there to take, so there are never both; not before, since
+            // PhotonVision's stream thread has it for a little of that time, and it would be copied.
+            if l.reader.pending() > 0 {
+                self.holds.release();
+            }
             let next = match l.reader.latest() {
                 Ok(Some(f)) => f,
                 Ok(None) => {

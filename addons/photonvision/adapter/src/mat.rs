@@ -86,6 +86,23 @@ impl Storage {
         Self::make(ptr, len, true, Owner::Heap(words))
     }
 
+    /// Memory whose bytes are all about to be written: freed pixels' of its size, as they were left, when there are some.
+    /// Clearing a picture that is replaced whole, as [`Storage::heap`] does, was 0.4 ms of a 1280x800 frame on a Raze.
+    fn spare(len: usize) -> Arc<Self> {
+        let words = len.div_ceil(8).max(1);
+        let spare = {
+            let mut spare = SPARE.lock().unwrap();
+            spare.iter().position(|s| s.len() == words).map(|i| spare.swap_remove(i))
+        };
+        match spare {
+            Some(mut words) => {
+                let ptr = words.as_mut_ptr().cast::<u8>();
+                Self::make(ptr, len, true, Owner::Heap(words))
+            }
+            None => Self::heap(len),
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.len
     }
@@ -205,8 +222,22 @@ impl Drop for Storage {
         if self.lazy.get_mut().map(|l| l.recipe.is_some()).unwrap_or(false) {
             crate::lazy::unregister(self.ptr as usize);
         }
+        if let Owner::Heap(words) = &mut self._owner
+            && words.len() >= SPARE_FROM
+        {
+            let mut spare = SPARE.lock().unwrap();
+            if spare.len() >= SPARE_MOST {
+                spare.remove(0);
+            }
+            spare.push(std::mem::take(words));
+        }
     }
 }
+
+/// Freed pictures' memory, the longest freed first: at most [`SPARE_MOST`], of [`SPARE_FROM`] words or more.
+static SPARE: Mutex<Vec<Vec<u64>>> = Mutex::new(Vec::new());
+const SPARE_MOST: usize = 6;
+const SPARE_FROM: usize = 8192;
 
 /// The adapter's `cv::Mat`.
 #[derive(Clone, Default)]
@@ -353,6 +384,17 @@ impl Mat {
             return Ok(());
         }
         *self = Self::new(rows, cols, typ)?;
+        Ok(())
+    }
+
+    /// [`Mat::create`] for a Mat whose every pixel is written next: new pixels hold whatever they hold.
+    pub fn create_unset(&mut self, rows: i32, cols: i32, typ: i32) -> Result<()> {
+        let typ = typ & 0xFFF;
+        if rows <= 0 || cols <= 0 || (self.rows == rows && self.cols == cols && self.typ == typ && self.data.is_some()) {
+            return self.create(rows, cols, typ);
+        }
+        let step = cols as usize * elem_size_of(typ);
+        *self = Self { rows, cols, typ, step, offset: 0, data: Some(Storage::spare(step * rows as usize)), submatrix: false };
         Ok(())
     }
 

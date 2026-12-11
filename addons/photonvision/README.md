@@ -202,8 +202,8 @@ A USB camera's JPEG frames are held as the JPEG and decoded when read (`adapter/
 zune-jpeg): as grey for the detector, which is the JPEG's own luma and makes no colour, and again as
 BGR only for a stream someone watches. A JPEG that does not decode is logged and its pixels not made.
 
-Frames are held, not copied: the camera holds at most one, the last grab's, and lets it go before it
-takes the next. If some Mat still needs it then, it is copied out of its lease, and only then, so a
+Frames are held, not copied: the camera holds at most one, the last grab's, and lets it go when the
+next is there to take. If some Mat still needs it then, it is copied out of its lease, and only then, so a
 Mat kept across frames never holds the camera's ring. Styx cuts off a reader that keeps more than the
 ring can spare, and reconnecting loses frames: holding two ran vivid at 44 fps
 of 60, holding one at 60. A cut-off is logged as a warning.

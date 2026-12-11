@@ -29,7 +29,7 @@ use crate::color::{self, COLOR_BGR2GRAY};
 use crate::unjpeg;
 use crate::mat::{Mat, Storage, channels_of, make_type, CV_8U};
 
-/// Camera frames the adapter holds at once, per camera: the last grab's, until the next grab. Styx
+/// Camera frames the adapter holds at once, per camera: the last grab's, until the next frame is there. Styx
 /// cuts off a reader that keeps more than its ring can spare (one, of a V4L2 camera's four buffers),
 /// and the reader then loses frames reconnecting. (A later Styx says how many:
 /// `Reader::hold_room`; the adapter's pin does not have it yet.)
@@ -194,14 +194,12 @@ impl Held {
 pub struct Holds(Mutex<Vec<Arc<Held>>>);
 
 impl Holds {
-    /// Before a grab into the RawFrame buffer at `data`: the last grab's frame goes first, so the
-    /// adapter never has both. The buffer's own recipe is dropped, and the frame is given back, or
-    /// detached (copied) when some other Mat still needs it.
+    /// Before a grab into the RawFrame buffer at `data`: the buffer's own recipe is dropped. The last grab's
+    /// frame goes ([`Holds::release`]) when the next is there.
     pub fn before_grab(&self, data: *mut u8) {
         if let Some(buffer) = frame_storage_at(data) {
             buffer.discard();
         }
-        self.release();
     }
 
     /// A newly grabbed frame. Frames beyond [`HOLD`] go: given back when no Mat uses them,
@@ -222,7 +220,8 @@ impl Holds {
         self.0.lock().unwrap().iter().filter(|h| h.is_leased()).count()
     }
 
-    /// Lets every frame go (the camera's reader is closing): detached where still used.
+    /// Lets every frame go (the next one is there, none came, or the camera's reader is closing): detached (copied)
+    /// where still used.
     pub fn release(&self) {
         for old in self.0.lock().unwrap().drain(..) {
             if Arc::strong_count(&old) > 1 {
@@ -367,6 +366,10 @@ impl Recipe {
     pub fn run(&self, mem: &mut [u8]) {
         if let Err(why) = self.try_run(mem) {
             crate::cscore::log(crate::cscore::LOG_ERROR, &format!("HeliOS adapter: a frame could not be made: {why}"));
+            // Its memory may be another picture's (`Storage::spare`).
+            if !matches!(self.base, Base::InPlace) {
+                mem.fill(0);
+            }
         }
     }
 
@@ -517,7 +520,7 @@ pub fn defer(src: &Mat, dst: &mut Mat, op: Op, out_rows: i32, out_cols: i32, out
         return Ok(false);
     }
     let src_header = src.clone();
-    dst.create(out_rows, out_cols, out_typ)?;
+    dst.create_unset(out_rows, out_cols, out_typ)?;
     let Some(dst_storage) = dst.data.clone() else { return Ok(false) };
     if !dst.whole() || !dst.writable() || Arc::ptr_eq(&dst_storage, &src_storage) {
         return Ok(false);
@@ -539,7 +542,7 @@ pub fn defer_copy(src: &Mat, dst: &mut Mat) -> crate::Result<bool> {
     if matches!(recipe.base, Base::InPlace) {
         return Ok(false);
     }
-    dst.create(src.rows, src.cols, src.typ)?;
+    dst.create_unset(src.rows, src.cols, src.typ)?;
     let Some(dst_storage) = dst.data.clone() else { return Ok(false) };
     if Arc::ptr_eq(&dst_storage, &src_storage) {
         return Ok(true);

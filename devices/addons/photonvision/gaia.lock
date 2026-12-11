@@ -4,7 +4,7 @@ version = 1
 [source."photonvision.adapter"]
 kind = "tree"
 path = "../../../addons/photonvision/adapter"
-digest = "sha256:c83b7d4c1e0c1e7591fc34f7351688ed1e0e50842ef1b1ac38ec11f282503019"
+digest = "sha256:3b9af8324c4608f1260b8e3fa162a1cd75699c7e1d888afb1489111b1f60d1ab"
 
 [source."photonvision.cargo"]
 kind = "download"

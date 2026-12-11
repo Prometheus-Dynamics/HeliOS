@@ -290,6 +290,7 @@ fn the_steady_pipeline_copies_nothing() {
     frame_mat.data = Some(buffer.clone());
     for k in 0..30 {
         holds.before_grab(data);
+        holds.release();
         assert_eq!(counts.alive.load(Ordering::SeqCst), 0, "frame {k}: the last frame is still held at the next grab");
         let held = nv12(32, 24, 100 + k, &counts);
         buffer.set_recipe(Recipe { base: Base::Camera { frame: held.clone(), grey: false }, ops: Vec::new(), out: Layout::of(&frame_mat) });
@@ -401,4 +402,31 @@ fn limited_range_luma_widens_as_the_formula_says() {
             assert_eq!(i32::from(o), (c >> 8).clamp(0, 255), "{v} by {scale} from {offset}");
         }
     }
+}
+
+/// A picture's memory is another's again, uncleared, only where all of it is made: a new Mat is clear, and one that could
+/// not be made too.
+#[test]
+fn freed_pictures_memory_never_shows() {
+    let counts = Counts::default();
+    let (w, h) = (320, 240);
+    let typ = make_type(CV_8U, 1);
+    let dirty = || drop({
+        let mut m = Mat::new(h, w, typ).unwrap();
+        (0..h as usize).for_each(|r| m.row_mut(r).fill(0xAB));
+        m
+    });
+    dirty();
+    let held = nv12(w as usize, h as usize, 50, &counts);
+    let colour = camera_mat(&held, false);
+    let mut grey = Mat::default();
+    assert!(defer(&colour, &mut grey, Op::Cvt(COLOR_BGR2GRAY), h, w, typ).unwrap());
+    let plain = camera_mat(&held, true);
+    assert_eq!(pixels(&grey), pixels(&plain));
+    dirty();
+    assert!(pixels(&Mat::new(h, w, typ).unwrap()).iter().all(|&p| p == 0));
+    dirty();
+    let mut broken = Mat::default();
+    assert!(defer(&colour, &mut broken, Op::Cvt(-1), h, w, typ).unwrap());
+    assert!(pixels(&broken).iter().all(|&p| p == 0));
 }
