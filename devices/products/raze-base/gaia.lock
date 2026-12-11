@@ -383,8 +383,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."styx-orion-bridge.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "baa060aa00d46794b7bf568e76cd7263ac7b377c"
-commit = "baa060aa00d46794b7bf568e76cd7263ac7b377c"
+ref = "a25b083e676113e287b2a6bd107359bcd6eabb25"
+commit = "a25b083e676113e287b2a6bd107359bcd6eabb25"
 
 [source."styx-orion-bridge.toolchain.cargo"]
 kind = "download"

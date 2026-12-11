@@ -1,6 +1,8 @@
 # The Gaia `dev` commit the descriptions in devices/ are checked with, read by
 # scripts/check-devices.sh. This is HeliOS's pin, written by hand. It is not Gaia's
 # lock: each product's own gaia.lock is written by `gaia lock`.
+# Moved to a8adb256 (2026-12-10): a git lock whose full-commit ref and commit differ is refused; Buildroot runs in one
+# pinned root and tools cannot write into the store, so the Buildroot and Rust steps are made once more. Before: 3004162b.
 # Moved to 3004162b (2026-12-10): each build empties the store's trash; no step keys change. Before: 84974e69.
 # Moved to 84974e69 (2026-12-10): a file already in the store is neither copied nor left in its trash; no step keys
 # change. Before: 85f84269.
@@ -167,4 +169,4 @@
 # disk), config-dir #151, slot-disk-blobs #152 (the first flash carries the bootloader areas).
 version = 1
 url = "https://github.com/Prometheus-Dynamics/Gaia-Image-Builder.git"
-commit = "3004162b1e3ed71598b79c766caaa10d80614ce7"
+commit = "a8adb25622fe2d6151a54b467b4a82ec92516bb7"

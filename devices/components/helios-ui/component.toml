@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "4a17b79b6edba8923b3ccfc61c92fbf8e8cb6657"  # Atlas dev: a camera is given to an add-on on its page; tag boxes by family; a robot on the field again
+ref = "5fcabb3a61232ea73f7532bcdb9e477c06f41665"  # Atlas dev: who signed an add-on is on its entry; a refusal stands under its row and goes
 subdir = "apps/desktop"
 
 [sources.root]
