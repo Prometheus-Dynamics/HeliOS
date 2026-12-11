@@ -101,6 +101,8 @@ pub struct Store<S: System> {
     pub arch: String,
     pub sys: S,
     pub starts: RefCell<Starts>,
+    /// The cameras at the last look ([`Store::look_at_cameras`]).
+    pub seen: RefCell<Vec<String>>,
 }
 
 const UPLOAD_CHUNK_MAX: usize = 48 << 10;
@@ -451,7 +453,7 @@ impl<S: System> Store<S> {
 
     /// Assigns the add-on's claims, keeping assignments that still hold (they survive updates).
     fn assign_claims(&self, name: &str, m: &Checked) -> Result<Value, String> {
-        let cameras = self.sys.cameras();
+        let cameras = self.cameras_here();
         let old = read_json(&self.claims_file(name));
         let held = self.held(name);
         let listening = self.sys.listening_ports();
@@ -462,9 +464,23 @@ impl<S: System> Store<S> {
             .filter(|c| c["kind"] == "port" && c["met"] == true)
             .filter_map(|c| c["value"].as_u64().map(|p| p as u16))
             .collect();
-        let mut taken_here = BTreeSet::new();
+        let wanted = wants(&m.manifest.claim, &cameras);
         let mut out = serde_json::Map::new();
-        for w in wants(&m.manifest.claim, &cameras) {
+        // A camera that is away keeps what is its own for when it is back, the user's choices with it.
+        let away = |key: &str| {
+            let per = |c: &Claim| c.per.as_deref() == Some("camera");
+            let of = |c: &&Claim| key.split_once('@').is_some_and(|(name, _)| name == c.name);
+            m.manifest.claim.iter().filter(of).any(per) && wanted.iter().all(|w| w.key != key)
+        };
+        let mut taken_here = BTreeSet::new();
+        for (key, c) in old.as_object().into_iter().flatten() {
+            if c["met"] == true && away(key) {
+                let text = |k: &str| c[k].as_str().unwrap_or_default();
+                taken_here.insert(slot(text("kind"), text("proto"), &c["value"]));
+                out.insert(key.clone(), c.clone());
+            }
+        }
+        for w in wanted.iter().cloned() {
             let prev = &old[&w.key];
             let mut entry = json!({"kind": w.kind, "proto": w.proto, "prefer": w.prefer, "exact": w.exact, "needed": w.needed});
             // A value the user set, or an earlier assignment, is kept while it is still free.
@@ -628,8 +644,7 @@ impl<S: System> Store<S> {
         board.insert(
             "cameras".into(),
             toml::Value::Array(
-                self.sys
-                    .cameras()
+                self.cameras_here()
                     .into_iter()
                     .map(toml::Value::String)
                     .collect(),
@@ -755,17 +770,7 @@ impl<S: System> Store<S> {
             self.sys.stop(&units)?;
             return Ok(Some(why));
         }
-        let env = self.write_config(name, &claims)?;
-        let mdns: Vec<String> = claims
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, c)| c["kind"] == "mdns" && c["met"] == true)
-            .filter_map(|(_, c)| c["value"].as_str().map(str::to_owned))
-            .collect();
-        self.sys.mdns(name, &mdns)?;
-        let specs = self.unit_specs(name, &version, &m, &env);
-        self.sys.write_units(&specs)?;
+        self.prepare(name, &version, &m, &claims)?;
         let waits = m.manifest.run.iter().all(|r| r.ready.is_none());
         if !units.is_empty()
             && let Err(e) = self.starts.borrow_mut().starting()
@@ -774,6 +779,97 @@ impl<S: System> Store<S> {
         }
         self.sys.restart(&units, waits)?;
         Ok(None)
+    }
+
+    /// Writes what the add-on starts from: its configuration, its names on the network, its units.
+    fn prepare(
+        &self,
+        name: &str,
+        version: &str,
+        m: &Checked,
+        claims: &Value,
+    ) -> Result<(), String> {
+        let env = self.write_config(name, claims)?;
+        let mdns: Vec<String> = claims
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, c)| c["kind"] == "mdns" && c["met"] == true)
+            .filter_map(|(_, c)| c["value"].as_str().map(str::to_owned))
+            .collect();
+        self.sys.mdns(name, &mdns)?;
+        let specs = self.unit_specs(name, version, m, &env);
+        self.sys.write_units(&specs)
+    }
+
+    /// Has a running add-on take its new configuration, each program as its `reload` says, or all by a `restart`.
+    fn deliver(&self, name: &str, m: &Checked, restart: bool) -> Result<(), String> {
+        for (r, u) in m.manifest.run.iter().zip(&self.units(name, m)) {
+            let u = std::slice::from_ref(u);
+            match (restart, r.reload.as_deref()) {
+                (true, _) | (false, None) => self.sys.restart(u, r.ready.is_none())?,
+                (false, Some("sighup")) => self.sys.signal_hup(u)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn cameras_file(&self) -> PathBuf {
+        self.root.join("cameras.json")
+    }
+
+    /// The board's cameras as the add-ons have them: kept over a restart, as they start before Styx has any.
+    fn cameras_here(&self) -> Vec<String> {
+        let kept: Option<Vec<String>> =
+            serde_json::from_value(read_json(&self.cameras_file())).ok();
+        kept.unwrap_or_else(|| self.sys.cameras())
+    }
+
+    /// Looked at every few seconds: cameras that came or went, and stayed so for two looks, are told to the running
+    /// add-ons. No camera at all is Styx being away. Answers what it did.
+    pub fn look_at_cameras(&self) -> Option<String> {
+        let now = self.sys.cameras();
+        let before = self.seen.replace(now.clone());
+        if now.is_empty() || now != before || read_json(&self.cameras_file()) == json!(now) {
+            return None;
+        }
+        let text = json!(now).to_string();
+        if let Err(e) = write_atomic(&self.cameras_file(), text.as_bytes()) {
+            return Some(e);
+        }
+        let mut said = format!("the cameras are {}", now.join(", "));
+        for name in self.names() {
+            match self.tell(&name) {
+                Ok(true) => said += &format!("; {name} told"),
+                Ok(false) => {}
+                Err(e) => said += &format!("; {name}: {e}"),
+            }
+        }
+        Some(said)
+    }
+
+    /// Gives a running add-on the cameras there are now; whether that is news to it. One that has no `reload` is
+    /// started again only if its claims changed.
+    fn tell(&self, name: &str) -> Result<bool, String> {
+        let Ok(before) = fs::read(self.config_path(name)) else {
+            return Ok(false);
+        };
+        let version = self.current(name).unwrap_or_default();
+        let m = self.manifest_of(name, &version)?;
+        let had = read_json(&self.claims_file(name));
+        let claims = self.assign_claims(name, &m)?;
+        if Self::claims_unmet(&claims).is_some() {
+            return self.bring_up(name).map(|_| true);
+        }
+        self.prepare(name, &version, &m, &claims)?;
+        if fs::read(self.config_path(name)).is_ok_and(|now| now == before) {
+            return Ok(false);
+        }
+        if claims != had || m.manifest.run.iter().all(|r| r.reload.is_some()) {
+            self.deliver(name, &m, false)?;
+        }
+        Ok(true)
     }
 
     fn bring_down(&self, name: &str, version: Option<&str>) -> Result<(), String> {
@@ -1401,15 +1497,7 @@ impl<S: System> Store<S> {
         if self.enabled(&n) && !late && self.item(&n)["state"] != "needs_update" {
             let claims = read_json(&self.claims_file(&n));
             self.write_config(&n, &claims)?;
-            let units = self.units(&n, &m);
-            for (r, u) in m.manifest.run.iter().zip(&units) {
-                let u = std::slice::from_ref(u);
-                match (restart, r.reload.as_deref()) {
-                    (true, _) | (false, None) => self.sys.restart(u, r.ready.is_none())?,
-                    (false, Some("sighup")) => self.sys.signal_hup(u)?,
-                    _ => {}
-                }
-            }
+            self.deliver(&n, &m, restart)?;
         }
         self.settings_get(&n)
     }

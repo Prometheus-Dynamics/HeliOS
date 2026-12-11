@@ -28,7 +28,8 @@ const UNIT_DIR: &str = "/run/systemd/system";
 const MDNS_DIR: &str = "/run/orion/mdns.d";
 const CAMERA_DIR: &str = "/run/styx/cameras";
 const STYX_CONTROL: &str = "/run/styx/control.sock";
-/// How often the cameras held for add-ons are looked at (Styx drops a claim when it restarts), and their starts.
+/// How often the board's cameras, those held for add-ons (Styx drops a claim when it restarts) and the add-ons' starts
+/// are looked at.
 const LOOK: Duration = Duration::from_secs(2);
 
 /// The real system. `live` is the board's live `addon-*` Orion resources, as helios-api sends them with each
@@ -271,29 +272,30 @@ fn arg(args: &[String], flag: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_owned())
 }
 
-/// Holds the cameras the add-ons are to hold, and sees to their starts: looked at after each `call`, and every few
-/// seconds while there is anything to do. `began`: when the helper started.
+/// Holds the cameras the add-ons are to hold, sees to their starts, and tells them of cameras that come and go: looked
+/// at after each `call`, and every few seconds. `began`: when the helper started.
 fn look_after(store: &Mutex<Store<Real>>, calls: &mpsc::Receiver<()>, began: Instant) {
     let mut keeper = Keeper::new(STYX_CONTROL);
+    let mut looked: Option<Instant> = None;
     loop {
-        let (held, busy) = {
+        let held = {
             let store = store.lock().unwrap_or_else(|e| e.into_inner());
             if store.busy()
                 && let Some(line) = store.step(began.elapsed())
             {
                 eprintln!("helios-addond: {line}");
             }
-            (store.held_cameras(), store.busy())
+            // Every look, and not after a call too: what comes and goes has that long to settle.
+            if looked.is_none_or(|at| at.elapsed() >= LOOK) {
+                looked = Some(Instant::now());
+                if let Some(line) = store.look_at_cameras() {
+                    eprintln!("helios-addond: {line}");
+                }
+            }
+            store.held_cameras()
         };
         keeper.step(&held);
-        let next = if held.is_empty() && !busy {
-            calls
-                .recv()
-                .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
-        } else {
-            calls.recv_timeout(LOOK)
-        };
-        if next == Err(mpsc::RecvTimeoutError::Disconnected) {
+        if calls.recv_timeout(LOOK) == Err(mpsc::RecvTimeoutError::Disconnected) {
             return;
         }
         while calls.try_recv().is_ok() {}
@@ -369,6 +371,7 @@ fn main() {
     }
     let store = Store {
         starts: Starts::new(&root).into(),
+        seen: Default::default(),
         root,
         run_dir: PathBuf::from("/run/helios-addons"),
         keys,

@@ -22,6 +22,9 @@ struct Fake {
     /// This boot's id, and whether it has finished.
     boot: String,
     up: RefCell<bool>,
+    /// The cameras, when not these two: cam0 and cam1.
+    cameras: RefCell<Option<Vec<String>>>,
+    restarts: RefCell<usize>,
 }
 
 impl System for Fake {
@@ -48,6 +51,7 @@ impl System for Fake {
     fn restart(&self, units: &[String], wait: bool) -> Result<(), String> {
         self.active.borrow_mut().extend(units.iter().cloned());
         *self.waited.borrow_mut() = wait;
+        *self.restarts.borrow_mut() += 1;
         Ok(())
     }
     fn signal_hup(&self, _: &[String]) -> Result<(), String> {
@@ -77,7 +81,8 @@ impl System for Fake {
         "raze-test".into()
     }
     fn cameras(&self) -> Vec<String> {
-        vec!["cam0".into(), "cam1".into()]
+        let two = || vec!["cam0".into(), "cam1".into()];
+        self.cameras.borrow().clone().unwrap_or_else(two)
     }
     fn account_ids(&self, _: &str, _: &str) -> Option<(u32, u32)> {
         Some((960, 960))
@@ -114,6 +119,7 @@ fn store(dir: &Path, sys: Fake) -> Store<Fake> {
         arch: "aarch64".into(),
         sys,
         starts: Starts::new(&dir.join("addons")).into(),
+        seen: Default::default(),
     }
 }
 
@@ -175,6 +181,58 @@ fn install_runs_with_claims_config_and_units() {
         .unwrap();
     assert_eq!(desc["page_kind"], "described");
     assert!(desc["calls"].as_array().unwrap().len() >= 8);
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// An add-on starts before Styx has the cameras, and has them all the same; one that comes or goes is told to it, and
+/// keeps the table the user chose.
+#[test]
+fn cameras_outlive_a_restart_and_are_told_as_they_change() {
+    let d = scratch("store-cameras-change");
+    let of = |list: &[&str]| Some(list.iter().map(|c| (*c).to_owned()).collect());
+    let config = || fs::read_to_string(d.join("run/robot-keys/config.toml")).unwrap();
+    let s = store(&d, Fake::default());
+    install(&s, &sample(&d, "0.1.0")).unwrap();
+    let table = json!({"name": "robot-keys", "claim": "table@cam1", "value": "back"});
+    s.call("addon.claims.set", &table).unwrap();
+    assert!(s.look_at_cameras().is_none(), "not before two looks agree");
+    s.look_at_cameras().unwrap();
+    assert!(s.look_at_cameras().is_none(), "once");
+
+    // A restart: Styx has no camera yet, and then the same ones.
+    fs::remove_dir_all(d.join("run")).unwrap();
+    let s = store(&d, Fake::default());
+    *s.sys.cameras.borrow_mut() = of(&[]);
+    s.boot();
+    assert!(config().contains("\"cam0\", \"cam1\""), "{}", config());
+    assert!(
+        config().contains("\"table@cam1\" = \"back\""),
+        "{}",
+        config()
+    );
+    for _ in 0..3 {
+        assert!(s.look_at_cameras().is_none());
+    }
+    *s.sys.cameras.borrow_mut() = None;
+    for _ in 0..3 {
+        assert!(s.look_at_cameras().is_none());
+    }
+
+    // One goes, and its table with it; the add-on takes the change without a restart.
+    *s.sys.cameras.borrow_mut() = of(&["cam0"]);
+    s.look_at_cameras();
+    assert!(s.look_at_cameras().unwrap().contains("robot-keys told"));
+    assert!(config().contains("cameras = [\"cam0\"]"), "{}", config());
+    // It is back.
+    *s.sys.cameras.borrow_mut() = None;
+    s.look_at_cameras();
+    s.look_at_cameras().unwrap();
+    assert!(
+        config().contains("\"table@cam1\" = \"back\""),
+        "{}",
+        config()
+    );
+    assert_eq!(*s.sys.restarts.borrow(), 1, "it watches its configuration");
     let _ = fs::remove_dir_all(&d);
 }
 

@@ -338,6 +338,10 @@ The same values come as environment: `HELIOS_CLAIM_<NAME>` (upper case, `-` and 
 `HELIOS_CONFIG`, `HELIOS_STATE`. An add-on uses these and never a fixed number from its own files. A change is
 delivered as `[[run]] reload` says, and published on the board's `addon_config:<name>` topic.
 
+`cameras` are the board's as of now, or at a start the ones it last had: an add-on starts before the cameras do. One
+that is plugged in or taken away for a few seconds is a change; an add-on that names no `reload` is not started again
+for it unless its claims changed. A camera that is away keeps its claims' values for when it is back.
+
 ## 6. Settings
 
 ### 6.1 Calls
