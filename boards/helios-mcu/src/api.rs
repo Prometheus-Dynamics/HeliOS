@@ -1204,6 +1204,14 @@ pub const SHAPES: &[Shape] = &[
                 name: "calibration",
                 ty: "json",
             },
+            Field {
+                name: "nominal",
+                ty: "bool",
+            },
+            Field {
+                name: "nominal_from",
+                ty: "?string",
+            },
         ],
     },
     Shape {

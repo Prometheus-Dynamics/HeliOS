@@ -244,7 +244,7 @@ ok = "calibration_saved"
 [[call]]
 name = "calibration.get"
 module = "calibration"
-summary = "A saved calibration (eidos:camera_calibration) of `camera` (a stream or a camera) at `width` x `height` (0 and 0: the newest)"
+summary = "A saved calibration (eidos:camera_calibration) of `camera` (a stream or a camera) at `width` x `height` (0 and 0: the newest); with none saved, the board's nominal lens for that camera, `nominal` true, at its size or scaled to one of the same aspect"
 args = [{ name = "camera", type = "string", default = "" }, { name = "width", type = "u32", default = "0" }, { name = "height", type = "u32", default = "0" }]
 ok = "calibration_file"
 
@@ -1056,8 +1056,11 @@ fields = [{ name = "dropped", type = "[u32]" }]
 [shape.calibration_saved]
 fields = [{ name = "camera", type = "string" }, { name = "path", type = "string" }, { name = "tag_graph", type = "string" }]
 
+# A camera's calibration. `nominal`: no calibration is saved, and this is the board's nominal lens for the camera (its
+# description's, /etc/helios/lenses.json), with `nominal_from` saying how its numbers were come by. A nominal lens
+# is for drawing (a view cone), never for solving a pose: show it as "nominal lens, not calibrated".
 [shape.calibration_file]
-fields = [{ name = "camera", type = "string" }, { name = "width", type = "u32" }, { name = "height", type = "u32" }, { name = "calibration", type = "json" }]
+fields = [{ name = "camera", type = "string" }, { name = "width", type = "u32" }, { name = "height", type = "u32" }, { name = "calibration", type = "json" }, { name = "nominal", type = "bool" }, { name = "nominal_from", type = "?string" }]
 
 # A camera's mount: `transform` as camera.mount.set keeps it (null before one is set); `path` and `tag_graph` (what
 # became of the running tag graph) answer a set.

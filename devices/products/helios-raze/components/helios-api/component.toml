@@ -41,6 +41,15 @@ from = { file = "files/00-helios-api.conf" }
 to = "/usr/lib/tmpfiles.d/00-helios-api.conf"
 mode = "0644"
 
+# The Raze camera's nominal lens (calibration.get answers it, `nominal: true`, for a camera with no saved
+# calibration; no graph solves with it). The board's stated 150 degree diagonal as an equal-angle fisheye at
+# 1280x800: f = 754.7 px (half the diagonal) / 75 degrees in radians = 576.6 px, the principal point at the centre,
+# no distortion terms; H 127.2, V 79.5, D 150.0 degrees. The derivation is also in the file's `nominal_from`.
+[[install]]
+from = { file = "files/lenses.json" }
+to = "/etc/helios/lenses.json"
+mode = "0644"
+
 # board.diagnostics.capture's root part (docs/diagnostics.md): helios-api (group diagcapture) writes a token to
 # /run/board-diagnostics/ask, and board-diagnostics-threads.path runs this same binary as root
 # (`helios-api diagnostics-threads`), which reads the services' threads (wchan, kernel stack) and fds, which only

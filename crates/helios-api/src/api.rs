@@ -479,7 +479,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "calibration.get",
         module: Module::Calibration,
-        summary: "A saved calibration (eidos:camera_calibration) of `camera` (a stream or a camera) at `width` x `height` (0 and 0: the newest)",
+        summary: "A saved calibration (eidos:camera_calibration) of `camera` (a stream or a camera) at `width` x `height` (0 and 0: the newest); with none saved, the board's nominal lens for that camera, `nominal` true, at its size or scaled to one of the same aspect",
         args: &[
             Arg {
                 name: "camera",
@@ -2165,6 +2165,14 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "calibration",
                 ty: "json",
+            },
+            Field {
+                name: "nominal",
+                ty: "bool",
+            },
+            Field {
+                name: "nominal_from",
+                ty: "?string",
             },
         ],
     },

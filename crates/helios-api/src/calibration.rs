@@ -134,7 +134,15 @@ pub struct CalibrationBridge {
     /// daedalusd is made while it is held, so no call waits on another.
     inner: Arc<Mutex<Inner>>,
     hooks: Arc<Hooks>,
+    /// The board's nominal lenses ([`LENSES`]): what `calibration.get` answers, marked nominal, for a camera with no
+    /// saved calibration. Null when the board names none.
+    lenses: Value,
 }
+
+/// The board's nominal lenses, from its description (devices/): `{"cameras": [{camera, width, height, calibration,
+/// nominal_from}]}`, `camera` a Styx camera id and `calibration` an eidos:camera_calibration. Only
+/// `calibration.get` answers them, as nominal: no graph solves with one.
+pub const LENSES: &str = "/etc/helios/lenses.json";
 
 /// What `calibration.save` did, for the tag graph to take it up.
 pub struct Saved {
@@ -157,6 +165,10 @@ impl CalibrationBridge {
             root,
             inner: Arc::default(),
             hooks: Arc::default(),
+            lenses: fs::read(LENSES)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or(Value::Null),
         }
     }
 
@@ -184,7 +196,7 @@ impl CalibrationBridge {
             "calibration.view" => self.view(args),
             "calibration.reset" => self.reset(args),
             "calibration.solve" => self.solve(args),
-            "calibration.get" => get(&self.root, &self.styx_dir, args),
+            "calibration.get" => get(&self.root, &self.styx_dir, &self.lenses, args),
             "camera.mount.get" => self.mount_get(args),
             "calibration.stop" => self.stop(args),
             _ => Err(format!("`{name}` is not on this board")),
@@ -1295,7 +1307,7 @@ pub fn newest(root: &Path, stream: &str) -> Option<Value> {
 
 /// `calibration.get`: the saved calibration of a camera (a stream, or a camera whose stream is
 /// found as `calibration.start` finds it) at `width` x `height`, or its newest when they are 0.
-fn get(root: &Path, styx_dir: &Path, args: &Value) -> Result<Value, String> {
+fn get(root: &Path, styx_dir: &Path, lenses: &Value, args: &Value) -> Result<Value, String> {
     let stream = camera_stream(root, styx_dir, &text(args, "camera"))?;
     let size = |key: &str| args.get(key).and_then(Value::as_u64).unwrap_or(0);
     let (width, height) = (size("width"), size("height"));
@@ -1306,6 +1318,11 @@ fn get(root: &Path, styx_dir: &Path, args: &Value) -> Result<Value, String> {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
     };
+    if calibration.is_none()
+        && let Some(lens) = nominal_for(lenses, &stream)
+    {
+        return nominal_answer(lens, &stream, width, height);
+    }
     let calibration = calibration.ok_or_else(|| {
         if width == 0 && height == 0 {
             format!("no calibration is saved for `{stream}`")
@@ -1318,6 +1335,64 @@ fn get(root: &Path, styx_dir: &Path, args: &Value) -> Result<Value, String> {
         "width": calibration["width"],
         "height": calibration["height"],
         "calibration": calibration,
+        "nominal": false,
+        "nominal_from": Value::Null,
+    }))
+}
+
+/// The board's nominal lens of the camera `stream` belongs to (its socket stem, as Styx names it, with any `.isp0`
+/// or `.isp1`).
+fn nominal_for<'a>(lenses: &'a Value, stream: &str) -> Option<&'a Value> {
+    lenses.get("cameras")?.as_array()?.iter().find(|lens| {
+        lens.get("camera")
+            .and_then(Value::as_str)
+            .is_some_and(|id| {
+                let stem = styx_socket_stem(id);
+                stream == stem || stream.starts_with(&format!("{stem}."))
+            })
+    })
+}
+
+/// `calibration.get`'s answer from a nominal lens: at its own size (asked 0 x 0, or that size), or scaled to a size
+/// of the same aspect (pixel centres kept); any other size has none.
+fn nominal_answer(lens: &Value, stream: &str, width: u64, height: u64) -> Result<Value, String> {
+    let size = |key: &str| lens.get(key).and_then(Value::as_u64).unwrap_or(0);
+    let (own_w, own_h) = (size("width"), size("height"));
+    let (w, h) = if width == 0 && height == 0 {
+        (own_w, own_h)
+    } else {
+        (width, height)
+    };
+    let mut calibration = lens.get("calibration").cloned().unwrap_or(Value::Null);
+    if (w, h) != (own_w, own_h) {
+        if own_w == 0 || own_h == 0 || w * own_h != h * own_w {
+            return Err(format!(
+                "no calibration is saved for `{stream}` at {w}x{h}, and its nominal lens is for {own_w}x{own_h}"
+            ));
+        }
+        let scale = w as f64 / own_w as f64;
+        for key in ["fx", "fy", "cx", "cy"] {
+            if let Some(v) = calibration.get(key).and_then(Value::as_f64) {
+                let scaled = if key.starts_with('c') {
+                    (v + 0.5) * scale - 0.5
+                } else {
+                    v * scale
+                };
+                calibration[key] = json!(scaled);
+            }
+        }
+    }
+    if let Some(obj) = calibration.as_object_mut() {
+        obj.insert("width".to_owned(), json!(w));
+        obj.insert("height".to_owned(), json!(h));
+    }
+    Ok(json!({
+        "camera": stream,
+        "width": w,
+        "height": h,
+        "calibration": calibration,
+        "nominal": true,
+        "nominal_from": lens.get("nominal_from").cloned().unwrap_or(Value::Null),
     }))
 }
 
@@ -1476,6 +1551,68 @@ fn kept_since(before: &Value, after: &Value) -> Option<Value> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_camera_with_no_saved_calibration_answers_its_nominal_lens_marked_nominal() {
+        let root = scratch("nominal");
+        let lenses = include_str!(
+            "../../../devices/products/helios-raze/components/helios-api/files/lenses.json"
+        );
+        let lenses: Value = serde_json::from_str(lenses).unwrap();
+        let stream = format!("{}.isp1", styx_socket_stem("lemnos:cam0-sensor"));
+        fs::create_dir_all(root.join(&stream)).unwrap();
+        let styx = root.join("styx");
+        let ask = |w: u64, h: u64| {
+            get(
+                &root,
+                &styx,
+                &lenses,
+                &json!({ "camera": stream, "width": w, "height": h }),
+            )
+        };
+        let got = ask(0, 0).unwrap();
+        assert_eq!(
+            (
+                got["nominal"].clone(),
+                got["width"].clone(),
+                got["height"].clone()
+            ),
+            (json!(true), json!(1280), json!(800))
+        );
+        assert!(got["nominal_from"].as_str().unwrap().contains("150"));
+        let c = &got["calibration"];
+        assert_eq!(c["lens"], "fisheye");
+        // Equal-angle: the half diagonal (754.7 px) is 75 degrees, so the diagonal is 150.
+        let f = c["fx"].as_f64().unwrap();
+        let half_diagonal = (640f64).hypot(400.0);
+        assert!(
+            ((half_diagonal / f).to_degrees() - 75.0).abs() < 0.05,
+            "{f}"
+        );
+        // Half the size: the same lens, scaled about the pixel centres.
+        let half = ask(640, 400).unwrap();
+        assert!((half["calibration"]["fx"].as_f64().unwrap() - f / 2.0).abs() < 1e-9);
+        assert!((half["calibration"]["cx"].as_f64().unwrap() - 319.5).abs() < 1e-9);
+        assert!(
+            ask(1280, 720)
+                .unwrap_err()
+                .contains("nominal lens is for 1280x800")
+        );
+        // A saved calibration wins, and says it is not nominal.
+        let saved = json!({ "lens": "pinhole", "fx": 900.0, "fy": 900.0, "cx": 640.0, "cy": 400.0,
+            "width": 1280, "height": 800 });
+        fs::write(root.join(&stream).join("1280x800.json"), saved.to_string()).unwrap();
+        let got = ask(0, 0).unwrap();
+        assert_eq!(
+            (got["nominal"].clone(), got["calibration"]["fx"].clone()),
+            (json!(false), json!(900.0))
+        );
+        // Another camera has no nominal lens: as before, an error.
+        let other = format!("{}.isp1", styx_socket_stem("usb:cam1"));
+        fs::create_dir_all(root.join(&other)).unwrap();
+        assert!(get(&root, &styx, &lenses, &json!({ "camera": other })).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
     fn scratch(tag: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("helios-cal-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -1598,6 +1735,7 @@ mod tests {
         let got = get(
             &root,
             &root,
+            &Value::Null,
             &json!({ "camera": "cam0.isp1", "width": 640, "height": 400 }),
         )
         .unwrap();
@@ -1610,6 +1748,7 @@ mod tests {
             get(
                 &root,
                 &root,
+                &Value::Null,
                 &json!({ "camera": "cam0.isp1", "width": 1280, "height": 800 })
             )
             .is_err()
