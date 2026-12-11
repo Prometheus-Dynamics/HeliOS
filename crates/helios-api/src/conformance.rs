@@ -1908,7 +1908,8 @@ fn two_cameras_place_the_robot(
 /// bottom-left (Eidos docs/pose.md, "Tag (object) frame and corner order"). The rendering is `tag_view`'s, the
 /// AprilTag library's `apriltag_to_image` placed as WPILib places a tag: seen from the front, the image's left is
 /// the tag's -y and its top +z, so its corners are (0, -h, +h), (0, +h, +h), (0, +h, -h), (0, -h, -h) in the tag's
-/// WPILib frame.
+/// WPILib frame. Reference tag images come from the AprilTag library or apriltag-imgs, never from `cv2.aruco`: OpenCV's
+/// `DICT_APRILTAG_36h11` images are the official tags turned 180 degrees.
 #[test]
 fn the_layout_conversion_puts_eidos_corners_where_the_tag_is_printed() {
     let h = TAG_SIDE_M / 2.0;
