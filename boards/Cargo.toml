@@ -22,7 +22,7 @@ rust-version = "1.100"
 # Styx and Eidos move as a pair: Eidos names its own Styx rev, and the build must hold one Styx, since its types
 # cross into Eidos. Styx aa7ea169 is the rev Eidos 371af59d pins.
 [workspace.dependencies]
-daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875", default-features = false }
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae", default-features = false }
 eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593", default-features = false }
 eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593", default-features = false }
 eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "5a8c06e2ccb981236e2a8d2cdb740954ee528593", default-features = false }

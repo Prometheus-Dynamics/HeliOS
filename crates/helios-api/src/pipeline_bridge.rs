@@ -1679,9 +1679,7 @@ impl PipelineBridge {
         let client = self.ensure_client(inner)?;
         // daedalusd refuses a document whose `requires` the board cannot meet, before storing it; its reason goes
         // back whole.
-        let diags = client
-            .put_graph(name, text)
-            .map_err(|e| format!("put_graph failed: {e}"))?;
+        let diags = client.put_graph(name, text).map_err(|e| put_refused(&e))?;
         if diags.iter().any(|d| d.severity == Severity::Error) {
             return Ok(json!({ "ok": false, "diagnostics": djson::diagnostics(&diags) }));
         }
@@ -1992,11 +1990,19 @@ fn started_json(active: &ActivePipeline) -> Value {
     })
 }
 
+/// Why daedalusd did not take a graph: its own words when it refused the graph ("graph `NAME` was not stored: ..."),
+/// which name the node, the port and the rule; otherwise what went wrong with the call.
+fn put_refused(error: &impl std::fmt::Display) -> String {
+    let text = error.to_string();
+    match text.find("graph `") {
+        Some(at) if text.contains("was not stored") => text[at..].to_owned(),
+        _ => format!("daedalusd put_graph failed: {text}"),
+    }
+}
+
 /// Puts a graph into daedalusd; its first error, if daedalusd finds one. Gives the document daedalusd stored.
 fn put_graph(client: &Client, name: &str, json: &str) -> Result<Value, String> {
-    let diags = client
-        .put_graph(name, json)
-        .map_err(|e| format!("daedalusd put_graph failed: {e}"))?;
+    let diags = client.put_graph(name, json).map_err(|e| put_refused(&e))?;
     match diags.iter().find(|d| d.severity == Severity::Error) {
         Some(error) => Err(format!("graph diagnostic: {}", error.message)),
         None => stored_document(client, name),

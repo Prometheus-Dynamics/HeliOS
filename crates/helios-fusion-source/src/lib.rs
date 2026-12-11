@@ -64,7 +64,7 @@ impl std::fmt::Debug for Nt4PoseState {
 
 #[node(
     id = "helios.nt4_limelight_source",
-    label = "Limelight robot pose",
+    label = "Limelight Robot Pose",
     summary = "Reads the robot pose a Limelight publishes over NetworkTables, for fusion with this board's tags and IMU",
     inputs(config = Nt4LimelightConfig),
     outputs(camera_pose, connected, tag_count),
@@ -140,7 +140,7 @@ impl Default for Nt4PhotonVisionConfig {
 
 #[node(
     id = "helios.nt4_photonvision_source",
-    label = "PhotonVision robot pose",
+    label = "PhotonVision Robot Pose",
     summary = "Reads the robot pose a PhotonVision camera publishes over NetworkTables, for fusion with this board's tags and IMU",
     inputs(config = Nt4PhotonVisionConfig),
     outputs(camera_pose, connected, tag_count),
@@ -223,7 +223,7 @@ impl std::fmt::Debug for OrionPoseState {
 
 #[node(
     id = "helios.orion_pose_source",
-    label = "Peer board tag poses",
+    label = "Peer Board Tag Poses",
     summary = "Reads the tag poses another board publishes over Orion, for fusion across boards",
     inputs(config = OrionPoseConfig),
     outputs(camera_pose, connected, tag_count),

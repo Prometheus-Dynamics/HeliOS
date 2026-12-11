@@ -970,23 +970,24 @@ fn every_answer_is_what_board_toml_says() {
     let mut over: Value = serde_json::from_str(&doubling_graph()).unwrap();
     over["graph"]["edges"].as_array_mut().unwrap().remove(0);
     over["graph"]["nodes"][1]["consts"] = json!({ "n": { "type": "int", "value": 5000 } });
-    let refused = answer(
-        &bridge,
-        "board.pipeline.deploy",
-        json!({ "name": "doubling (over its range)", "graph_json": over.to_string() }),
-    );
-    assert_eq!(refused["ok"], false, "{refused}");
-    let why = refused["diagnostics"][0]["message"]
-        .as_str()
-        .unwrap_or_default();
+    let why = bridge
+        .call(
+            "board.pipeline.deploy",
+            json!({ "name": "doubling (over its range)", "graph_json": over.to_string() }),
+        )
+        .map(|ok| panic!("a constant over its port's maximum deploys: {ok}"))
+        .unwrap_err();
     assert!(
-        why.contains("test.conformance.double") && why.contains("`n`") && why.contains("max 1000"),
-        "{refused}"
+        why.starts_with("graph `doubling (over its range)` was not stored: ")
+            && why.contains("test.conformance.double")
+            && why.contains("`n`")
+            && why.contains("max 1000"),
+        "{why}"
     );
     let list = answer(&bridge, "board.pipeline.list", json!({}));
     assert!(
-        !list["pipelines"].to_string().contains("over its range"),
-        "the board keeps no refused graph: {list}"
+        !list.to_string().contains("over its range"),
+        "neither the board nor daedalusd keeps a refused graph: {list}"
     );
     eprintln!("a constant past its range, as deploy gives it: {why}");
     if has_eidos {

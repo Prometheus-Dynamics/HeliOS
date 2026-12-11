@@ -6,7 +6,7 @@ description = "Daedalus command-line client (daedalus-ctl)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Daedalus.git"
-ref = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875"  # Daedalus next, the node listing gives each node's title and each port's min, max, step and odd (2026-12-11); before: aac93202
+ref = "e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae"  # Daedalus next, put_graph refuses a graph with an error before storing it, the stored one kept (2026-12-11); before: f5e7fbc3
 
 [sources.toolchain]
 rust = "1.100.1"
