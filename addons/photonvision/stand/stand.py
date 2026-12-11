@@ -125,7 +125,7 @@ control = state + "/control.sock"
 if os.path.exists(control):
     os.unlink(control)
 with open(state + "/service.toml", "w") as fh:
-    # No scan of this PC's own cameras: the one camera is the recording, with a camera's exposure control.
+    # No scan of this PC's own cameras: the one camera is the recording, with a camera's exposure control and gain.
     fh.write("""socket_dir = "%s"
 backends = ["libcamera"]
 cameras = ["field"]
@@ -150,6 +150,22 @@ max = 5000
 step = 1
 default = 157
 standard = "exposure"
+[[camera.field.replay_device.device_control]]
+id = 0x00980913
+name = "Gain"
+kind = "integer"
+min = 0
+max = 80
+step = 1
+default = 16
+""")
+    else:
+        fh.write("""[[camera.field.replay_device.control]]
+control = "gain"
+min = 1000
+max = 15938
+step = 1
+auto = true
 """)
 child("styx", [a.styx, state + "/service.toml"])
 until(lambda: os.path.exists(control), "Styx's service gave no control socket", 20)

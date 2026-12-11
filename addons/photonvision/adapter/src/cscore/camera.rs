@@ -544,7 +544,10 @@ impl Camera {
     pub fn properties(&self) -> Vec<Property> {
         let Some(id) = self.id() else { return Vec::new() };
         match client().controls(&id) {
-            Ok(answer) => properties(&answer.standard, &answer.device),
+            Ok(answer) => {
+                let gain = list().into_iter().find(|c| c.id == id).and_then(|c| c.gain_applied);
+                properties(&answer.standard, &answer.device, gain)
+            }
             Err(e) => {
                 log(LOG_DEBUG, &format!("{}: controls: {e}", self.name));
                 Vec::new()
@@ -555,10 +558,13 @@ impl Camera {
     /// Sets a property's control.
     pub fn set(&self, p: &Property, value: i32) -> Result<(), String> {
         let id = self.id().ok_or_else(|| format!("no Styx camera at {}", self.path))?;
+        // PhotonVision's gain is 0 to 100 whatever the camera's is, and a driver takes a number past its range as its end.
+        let value = if p.name == "gain" && p.min < p.max { value.clamp(p.min, p.max) } else { value };
         self.waiting.lock().unwrap().sets.retain(|(q, _)| q.target.control() != p.target.control());
         let mut c = client();
         let r = match &p.target {
             Target::None => return Err(format!("{} is not a control of this camera", p.name)),
+            Target::SensorGain => c.set_named(&id, "gain", &sensor_gain(value).to_string(), 0),
             Target::Standard(name, units) => c.set_named(&id, name, &(i64::from(value.max(0)) * i64::from(*units)).to_string(), 0),
             // Auto on hands the control to the camera; auto off is the manual value set next.
             Target::Auto(name) if value != 0 => c.set_named(&id, name, "auto", 0),
@@ -640,6 +646,8 @@ pub enum Target {
     None,
     /// A standard control, set by its Styx name, and how many of its units one of the property's is.
     Standard(String, u32),
+    /// A sensor's gain ([`sensor_gain`]).
+    SensorGain,
     /// The automatic switch of a standard control (a cscore boolean).
     Auto(String),
     /// V4L2's `exposure_auto` menu over Styx's exposure.
@@ -653,11 +661,26 @@ impl Target {
     fn control(&self) -> Option<String> {
         match self {
             Target::None => None,
+            Target::SensorGain => Some("gain".to_owned()),
             Target::Standard(name, _) | Target::Auto(name) | Target::ExposureMode(name) => Some(name.clone()),
             Target::Device(id) => Some(id.to_string()),
         }
     }
 }
+
+/// PhotonVision's gain, 0 to 100, as Styx counts a sensor's, in thousandths: from 1 to 10, as upstream takes a ribbon
+/// camera's (LibcameraGpuSettables).
+fn sensor_gain(value: i32) -> i32 {
+    1000 + value.clamp(0, 100) * 90
+}
+
+/// [`sensor_gain`]'s other way, to the nearest.
+fn from_sensor_gain(milli: u32) -> i32 {
+    ((milli.clamp(1000, 10_000) - 1000 + 45) / 90) as i32
+}
+
+/// PhotonVision's own default gain, for a sensor whose gain now is not known.
+const DEFAULT_GAIN: i32 = 75;
 
 /// cscore's names for Styx's standard controls (the V4L2 names PhotonVision's settings look for),
 /// and the name of each one's automatic switch.
@@ -708,7 +731,9 @@ fn units(name: &str) -> u32 {
     if name == "exposure" { 100 } else { 1 }
 }
 
-fn properties(standard: &[ControlLine], device: &[DeviceLine]) -> Vec<Property> {
+/// A camera's controls as cscore properties. `gain` is what a sensor's is now, in thousandths. A gain's default is the one
+/// the camera is at, where it is known: PhotonVision's starts there (start/java/.../Gain.java).
+fn properties(standard: &[ControlLine], device: &[DeviceLine], gain: Option<u32>) -> Vec<Property> {
     use styx_select::Span;
     let mut out = Vec::new();
     for line in standard {
@@ -716,7 +741,18 @@ fn properties(standard: &[ControlLine], device: &[DeviceLine]) -> Vec<Property> 
         if !settable(line.access) {
             continue;
         }
-        if let Some(Span::Manual { min, max }) = line.range {
+        if line.name == "gain" && line.unit.as_deref() == Some("milli") {
+            out.push(Property {
+                name: (*name).to_owned(),
+                kind: super::KIND_INTEGER,
+                min: 0,
+                max: 100,
+                step: 1,
+                default: gain.map_or(DEFAULT_GAIN, from_sensor_gain),
+                choices: Vec::new(),
+                target: Target::SensorGain,
+            });
+        } else if let Some(Span::Manual { min, max }) = line.range {
             let units = units(&line.name);
             out.push(Property {
                 name: (*name).to_owned(),
@@ -724,7 +760,10 @@ fn properties(standard: &[ControlLine], device: &[DeviceLine]) -> Vec<Property> 
                 min: min.div_ceil(units) as i32,
                 max: (max / units).min(i32::MAX as u32) as i32,
                 step: (line.step.unwrap_or(1) / units).max(1) as i32,
-                default: shown(&line.default) / units as i32,
+                default: match line.value {
+                    Shown::Value(styx_controls::ControlValue::Manual(now)) if line.name == "gain" => now as i32,
+                    _ => shown(&line.default) / units as i32,
+                },
                 choices: Vec::new(),
                 target: Target::Standard(line.name.clone(), units),
             });
@@ -782,13 +821,13 @@ fn properties(standard: &[ControlLine], device: &[DeviceLine]) -> Vec<Property> 
             _ => continue,
         };
         out.push(Property {
-            name,
             kind,
             min: d.min.unwrap_or(0).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
             max: d.max.unwrap_or(0).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
             step: d.step.unwrap_or(1).min(i32::MAX as u64) as i32,
-            default: d.default.unwrap_or(0).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+            default: d.value.filter(|_| name == "gain").or(d.default).unwrap_or(0).clamp(i32::MIN as i64, i32::MAX as i64) as i32,
             choices,
+            name,
             target: Target::Device(d.id),
         });
     }
@@ -916,8 +955,25 @@ mod tests {
         let standard = styx_service::control::parse_controls(&lines);
         assert_eq!(standard.len(), 3, "{standard:?}");
         assert!(!settable(standard[2].access), "{:?}", standard[2].access);
-        let names: Vec<String> = properties(&standard, &[]).into_iter().map(|p| p.name).collect();
+        let names: Vec<String> = properties(&standard, &[], None).into_iter().map(|p| p.name).collect();
         assert_eq!(names, ["raw_exposure_absolute", "exposure_auto", "white_balance_temperature", "white_balance_automatic"]);
+    }
+
+    /// A sensor's gain, which Styx counts in thousandths, is PhotonVision's 0 to 100; a USB camera's is its own numbers.
+    #[test]
+    fn gains() {
+        let of = |line: &str, now| {
+            let standard = styx_service::control::parse_controls(&[line]);
+            let p = properties(&standard, &[], now).into_iter().find(|p| p.name == "gain").unwrap();
+            (p.max, p.default, matches!(p.target, Target::SensorGain))
+        };
+        let sensor = "control gain unit=milli range=1000..15938 step=- default=1000 effective=1000..15938 auto=true access=read_write value=auto";
+        assert_eq!(of(sensor, Some(3_700)), (100, 30, true));
+        assert_eq!(of(sensor, Some(15_938)), (100, 100, true));
+        assert_eq!(of(sensor, None), (100, 75, true));
+        assert_eq!(of("control gain unit=- range=0..255 step=1 default=64 effective=unknown auto=false access=read_write value=31", None), (255, 31, false));
+        assert_eq!([-1, 0, 30, 75, 100, 200].map(sensor_gain), [1000, 1000, 3700, 7750, 10_000, 10_000]);
+        assert!((0..=100).all(|v| from_sensor_gain(sensor_gain(v) as u32) == v));
     }
 
     /// PhotonVision's exposure is cscore's: a USB camera's in 100 µs, a sensor's in Styx's µs.
@@ -930,7 +986,7 @@ mod tests {
         let ribbon = ["control exposure unit=us range=29..8260 step=1 default=unknown effective=unknown auto=true access=read_write value=auto"];
         let of = |lines: &[&str]| {
             let answer = styx_service::control::parse_controls_answer(lines);
-            let p = properties(&answer.standard, &answer.device).into_iter().find(|p| p.name == "raw_exposure_absolute").unwrap();
+            let p = properties(&answer.standard, &answer.device, None).into_iter().find(|p| p.name == "raw_exposure_absolute").unwrap();
             let Target::Standard(name, units) = p.target else { panic!("{:?}", p.target) };
             (name, units, p.min, p.max, p.step, p.default)
         };

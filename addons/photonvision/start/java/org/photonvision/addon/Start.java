@@ -117,6 +117,7 @@ public final class Start {
         } catch (IOException e) {
             System.err.println("photonvision add-on: told.sock: " + e);
         }
+        Gain.watch();
         Main.main(args);
     }
 }

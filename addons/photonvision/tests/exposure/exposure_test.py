@@ -23,8 +23,8 @@ VALUES = (20, 50, 156)  # PhotonVision's default first
 failures = []
 
 
-def in_force(state):
-    """(Styx's us, a USB camera's own value)."""
+def controls(state):
+    """What Styx says of the camera's controls."""
     with socket.socket(socket.AF_UNIX) as s:
         s.connect(state + "/control.sock")
         s.settimeout(5)
@@ -32,7 +32,12 @@ def in_force(state):
         text = b""
         while not re.search(rb"^(ok|err)", text, re.M):
             text += s.recv(65536)
-    text = text.decode()
+    return text.decode()
+
+
+def in_force(state):
+    """(Styx's us, a USB camera's own value)."""
+    text = controls(state)
     found = [re.search(pattern, text, re.M) for pattern in (r"^control exposure .* value=(\S+)", r"^device 0x009a0902 .* value=(\S+)")]
     return tuple(m and m.group(1) for m in found)
 
@@ -79,15 +84,67 @@ def rebooting(state):
         failures.append("reboot")
 
 
-async def put(value):
-    async with websockets.connect("ws://127.0.0.1:%d/websocket_data" % PORT, max_size=None) as ws:
-        while True:
-            cameras = msgpack.unpackb(await ws.recv(), strict_map_key=False).get("cameraSettings")
-            if cameras:
-                break
-        # A whole number of PhotonVision's double, as its page sends it.
-        await ws.send(msgpack.packb({"changePipelineSetting": {"cameraExposureRaw": value, "cameraUniqueName": cameras[0]["uniqueName"]}}))
+def gain(camera, state, value, why):
+    """PhotonVision's gain, 0 to 100, is a ribbon camera's 1 to 10 times, and a USB camera's own number up to its most."""
+    want = str(min(value, 80) if camera == "usb" else 1000 + 90 * value)
+    pattern = r"^device 0x00980913 .* value=(\S+)" if camera == "usb" else r"^control gain .* value=(\S+)"
+    end = time.time() + 15
+    while True:
+        line = re.search(pattern, controls(state), re.M)
+        got = line and line.group(1)
+        shown = asyncio.run(page())
+        ok = got == want and shown["currentPipelineSettings"]["cameraGain"] == value
+        if ok or time.time() > end:
+            break
+        time.sleep(0.3)
+    print("%sa %s camera's gain, %s: PhotonVision shows %s, the camera has %s" % ("ok    " if ok else "FAIL  ", camera, why, shown["currentPipelineSettings"]["cameraGain"], got), flush=True)
+    if not ok:
+        failures.append(("gain", camera, value))
+
+
+def gains(camera, state):
+    gain(camera, state, 16 if camera == "usb" else 75, "as PhotonVision finds it")
+    asyncio.run(put(40, "cameraGain"))
+    gain(camera, state, 40, "the slider moved")
+    # A change of pipeline, where PhotonVision forgets the gain of a camera it does not take to have one.
+    asyncio.run(send({"addNewPipeline": ["Second", 2]}))
+    asyncio.run(send({"currentPipeline": 1}))
+    asyncio.run(put(100, "cameraGain"))
+    gain(camera, state, 100, "another pipeline's")
+    asyncio.run(send({"currentPipeline": 0}))
+    gain(camera, state, 40, "the first pipeline's again")
+
+
+async def first(ws):
+    while True:
+        cameras = msgpack.unpackb(await ws.recv(), strict_map_key=False).get("cameraSettings")
+        if cameras:
+            return cameras[0]
+
+
+def connect():
+    return websockets.connect("ws://127.0.0.1:%d/websocket_data" % PORT, max_size=None)
+
+
+async def page():
+    """The camera as a page just opened shows it."""
+    async with connect() as ws:
+        return await first(ws)
+
+
+async def send(what):
+    """As the page does: what about the one camera."""
+    async with connect() as ws:
+        unique = (await first(ws))["uniqueName"]
+        for key, value in what.items():
+            message = {key: dict(value, cameraUniqueName=unique)} if isinstance(value, dict) else {key: value, "cameraUniqueName": unique}
+            await ws.send(msgpack.packb(message))
         await asyncio.sleep(1)
+
+
+async def put(value, setting="cameraExposureRaw"):
+    # A whole number of PhotonVision's double, as its page sends it.
+    await send({"changePipelineSetting": {setting: value}})
 
 
 for camera in ("usb", "ribbon"):
@@ -102,6 +159,7 @@ for camera in ("usb", "ribbon"):
             if i:
                 asyncio.run(put(value))
             check(camera, state, value)
+        gains(camera, state)
         given(camera, state)
         rebooting(state)
     finally:

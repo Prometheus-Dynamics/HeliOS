@@ -13,8 +13,10 @@ import java.util.Map;
 import java.util.function.ToLongFunction;
 import java.util.stream.Stream;
 import org.photonvision.common.configuration.CameraConfiguration;
+import org.photonvision.vision.camera.CameraQuirk;
 import org.photonvision.vision.camera.PVCameraInfo;
 import org.photonvision.vision.camera.PVCameraInfo.PVUsbCameraInfo;
+import org.photonvision.vision.camera.QuirkyCamera;
 import org.photonvision.vision.pipeline.CVPipelineSettings;
 import org.wpilib.util.PixelFormat;
 import org.wpilib.vision.camera.UsbCamera;
@@ -132,8 +134,10 @@ final class CarryOver {
             for (var pair : pairs) {
                 if (pairs.stream().filter(p -> p.saved == pair.saved || p.camera == pair.camera).count() != 1) continue;
                 pair.saved.matchedCameraInfo = PVCameraInfo.fromUsbCameraInfo(pair.camera);
-                // PhotonVision works these out again, as for a camera added here.
-                pair.saved.cameraQuirks = null;
+                // As for a camera added here, but that a gain it was set to is still its own.
+                boolean gain = pair.saved.cameraQuirks != null && pair.saved.cameraQuirks.hasQuirk(CameraQuirk.Gain);
+                pair.saved.cameraQuirks = QuirkyCamera.getQuirkyCamera(pair.camera.vendorId, pair.camera.productId, pair.camera.name);
+                if (gain) pair.saved.cameraQuirks.updateQuirks(Map.of(CameraQuirk.Gain, true));
                 resolutions(pair.saved, modes.applyAsLong(pair.camera));
                 lost.remove(pair.saved);
                 free.remove(pair.camera);

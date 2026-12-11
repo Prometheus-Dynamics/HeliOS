@@ -146,8 +146,14 @@ own, encoded by styx-jpeg only while someone watches. CameraServer's event liste
 sends no events (PhotonVision listens to none).
 Exposure is given in 100 µs, as V4L2 and so PhotonVision's settings have a USB camera's: its default,
 20, is 2 ms. A ribbon camera's is too, for the same default: 20 µs, as upstream takes it, is a black
-picture. Gain is not sent: stock PhotonVision gives it only to a few USB cameras it knows by
-their ids, so a camera's stays automatic, and a Camera Gain slider, where one shows, does nothing.
+picture.
+
+Camera Gain works on every camera that has a gain; a camera without one shows no slider. Stock
+PhotonVision keeps a gain only for a few cameras it knows by their ids, and forgets any other's at
+the next change of pipeline, so `Gain.java` marks the board's as cameras with one. A camera starts at
+the gain it has when PhotonVision first has it, and is no longer on automatic gain from then on: 0 to
+100 is 1 to 10 times on a ribbon camera, as upstream has it, and a USB camera's own numbers, up to
+its most. `tests/exposure/` holds it on Styx's test camera; not yet tried on a board.
 
 ### Settings from a stock PhotonVision
 

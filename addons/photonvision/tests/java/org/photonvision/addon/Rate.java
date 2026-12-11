@@ -5,10 +5,13 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TreeMap;
 import org.opencv.core.CvType;
 import org.opencv.core.Mat;
@@ -29,7 +32,7 @@ import org.photonvision.vision.target.TargetModel;
  * release jar and its own natives, and with the add-on's. From grey to poses: not the camera, the colour conversion or
  * the streamed picture.
  *
- * <pre>java -cp &lt;classes&gt;:&lt;jars&gt; org.photonvision.addon.Rate &lt;label&gt; &lt;grey frames&gt; &lt;width&gt; &lt;height&gt; &lt;calibration&gt; &lt;16h5 or 36h11&gt; &lt;passes&gt;</pre>
+ * <pre>java -cp &lt;classes&gt;:&lt;jars&gt; org.photonvision.addon.Rate &lt;label&gt; &lt;grey frames&gt; &lt;width&gt; &lt;height&gt; &lt;calibration&gt; &lt;16h5 or 36h11&gt; &lt;passes&gt; [poses' file]</pre>
  */
 public final class Rate {
     private Rate() {}
@@ -40,6 +43,26 @@ public final class Rate {
         String[] f = stat.substring(stat.lastIndexOf(')') + 2).split(" ");
         return (Long.parseLong(f[11]) + Long.parseLong(f[12])) * 10.0;
     }
+
+    /** Each thread's CPU time so far, in ms, by its id and name. */
+    static Map<String, Double> threads() throws IOException {
+        var out = new TreeMap<String, Double>();
+        try (var tasks = Files.newDirectoryStream(Path.of("/proc/self/task"))) {
+            for (Path task : tasks) {
+                try {
+                    String stat = Files.readString(task.resolve("stat"));
+                    String[] f = stat.substring(stat.lastIndexOf(')') + 2).split(" ");
+                    out.put(task.getFileName() + " " + stat.substring(stat.indexOf('(') + 1, stat.lastIndexOf(')')), (Long.parseLong(f[11]) + Long.parseLong(f[12])) * 10.0);
+                } catch (IOException e) {
+                    // It ended.
+                }
+            }
+        }
+        return out;
+    }
+
+    /** One array for every frame: a new one each would be the collector's time, not the pipeline's. */
+    static byte[] one;
 
     public static void main(String[] args) throws Exception {
         String label = args[0];
@@ -66,12 +89,22 @@ public final class Rate {
             var seen = new TreeMap<Integer, Integer>();
             var took = new double[count * passes];
             long seq = 0;
-            // One pass to warm up.
-            for (int i = 0; i < count; i++) run(pipeline, bytes, i, w, h, props, seq++);
+            // One pass to warm up, which the poses are written from: they are each frame's own.
+            for (int i = 0; i < count; i++) {
+                run(pipeline, bytes, i, w, h, props, seq++);
+                if (threeD && args.length > 7) Files.write(Path.of(args[7]), lines(i), StandardOpenOption.CREATE, i == 0 ? StandardOpenOption.TRUNCATE_EXISTING : StandardOpenOption.APPEND);
+            }
             poses.clear();
+            var before = threads();
+            var pass = new ArrayList<String>();
             double cpu = cpuMs();
             long wall = System.nanoTime();
+            long began = wall;
             for (int n = 0; n < took.length; n++) {
+                if (n > 0 && n % count == 0) {
+                    pass.add(String.format(Locale.ROOT, "%.2f", (System.nanoTime() - began) / 1e6 / count));
+                    began = System.nanoTime();
+                }
                 long t = System.nanoTime();
                 var result = run(pipeline, bytes, n % count, w, h, props, seq++);
                 took[n] = (System.nanoTime() - t) / 1e6;
@@ -79,6 +112,9 @@ public final class Rate {
             }
             double all = (System.nanoTime() - wall) / 1e6;
             cpu = cpuMs() - cpu;
+            pass.add(String.format(Locale.ROOT, "%.2f", (System.nanoTime() - began) / 1e6 / count));
+            var busy = new TreeMap<Double, String>(Comparator.reverseOrder());
+            for (var e : threads().entrySet()) busy.put(e.getValue() - before.getOrDefault(e.getKey(), 0.0), e.getKey());
             Arrays.sort(took);
             System.out.printf(
                     Locale.ROOT,
@@ -96,6 +132,8 @@ public final class Rate {
                     took.length,
                     settings.threads,
                     Runtime.getRuntime().availableProcessors());
+            System.out.printf("passes %s %s %s: %s ms a frame; CPU ms by thread: ", label, args[5], threeD ? "3D" : "2D", String.join(", ", pass));
+            System.out.println(busy.entrySet().stream().limit(6).map(e -> e.getValue() + " " + e.getKey()).toList());
             System.out.printf("tags %s %s %s: %s of %d frames%n", label, args[5], threeD ? "3D" : "2D", seen, took.length);
             for (var e : poses.entrySet()) {
                 var all3 = e.getValue();
@@ -117,6 +155,13 @@ public final class Rate {
         System.exit(0);
     }
 
+    /** The last frame's tags: `frame,id,ambiguity,x,y,z,qw,qx,qy,qz`, camera to tag. */
+    static final List<String> last = new ArrayList<>();
+
+    static List<String> lines(int frame) {
+        return last.stream().map(l -> frame + "," + l).toList();
+    }
+
     /** Ambiguity, x, y and z of each tag's pose. */
     static final TreeMap<Integer, List<double[]>> poses = new TreeMap<>();
 
@@ -131,11 +176,16 @@ public final class Rate {
 
     static int[] run(AprilTagPipeline pipeline, byte[] bytes, int i, int w, int h, FrameStaticProperties props, long seq) {
         Mat grey = new Mat(h, w, CvType.CV_8UC1);
-        grey.put(0, 0, Arrays.copyOfRange(bytes, i * w * h, (i + 1) * w * h));
+        if (one == null) one = new byte[w * h];
+        System.arraycopy(bytes, i * w * h, one, 0, one.length);
+        grey.put(0, 0, one);
         var frame = new Frame(seq, new CVMat(new Mat()), new CVMat(grey), FrameThresholdType.GREYSCALE, 0, props);
         var result = pipeline.run(frame, QuirkyCamera.DefaultCamera);
+        last.clear();
         for (var t : result.targets) {
             var at = t.getBestCameraToTarget3d().getTranslation();
+            var q = t.getBestCameraToTarget3d().getRotation().getQuaternion();
+            last.add(String.format(Locale.ROOT, "%d,%.5f,%.5f,%.5f,%.5f,%.6f,%.6f,%.6f,%.6f", t.getFiducialId(), t.getPoseAmbiguity(), at.getX(), at.getY(), at.getZ(), q.getW(), q.getX(), q.getY(), q.getZ()));
             poses.computeIfAbsent(t.getFiducialId(), k -> new ArrayList<>()).add(new double[] {t.getPoseAmbiguity(), at.getX(), at.getY(), at.getZ()});
         }
         int[] ids = result.targets.stream().mapToInt(t -> t.getFiducialId()).toArray();
