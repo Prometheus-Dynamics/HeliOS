@@ -6,7 +6,7 @@ description = "Daedalus command-line client (daedalus-ctl)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Daedalus.git"
-ref = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"  # Daedalus next, a feed gets in within one tick (coordinator, round 7, 2026-12-05); before: 567bbc52
+ref = "aac93202af60a7efc9e998436a85c50c7bf5d7a4"  # Daedalus next, a graph whose requires the host cannot meet is refused before it is stored, and a bad constant names its one node, inspect gives the document with requires filled (2026-12-11); before: d60aa54e
 
 [sources.toolchain]
 rust = "1.100.1"

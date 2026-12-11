@@ -630,6 +630,13 @@ args = [
 ok = "pipeline_heatmap"
 
 [[call]]
+name = "board.pipeline.graph"
+module = "vision"
+summary = "A pipeline's graph document as the board holds it, `requires` filled: one of the user's own as stored, a preset as it runs or as made now from its settings and camera; no name: the active one"
+args = [{ name = "name", type = "string", default = "" }]
+ok = "pipeline_graph"
+
+[[call]]
 name = "board.pipeline.detections"
 module = "vision"
 summary = "The active pipeline's newest result: what the detections topic carried last, its live map whole (the last snapshot with every delta's points since). `parts` names the fields wanted, comma-separated, of detections, poses, robot_pose, map, depth, ml, mesh, cameras and runs (empty: all); one not named comes empty ([] or null), so a caller over a small link asks for what fits. A board whose whole answer is small may send it all"
@@ -1191,6 +1198,18 @@ fields = [
   { name = "name", type = "string" },
   { name = "preset", type = "?string" },
   { name = "running", type = "bool" },
+  # The node count of a graph of the user's own, from the document the board keeps (its host bridge included); null
+  # for a preset, which the board makes when it runs (board.pipeline.graph gives its document).
+  { name = "nodes", type = "?u32" },
+]
+
+# `document` a daedalus graph document (format, schema_version, requires, metadata, graph); `preset` the preset it is
+# made from, null for one of the user's own.
+[shape.pipeline_graph]
+fields = [
+  { name = "name", type = "string" },
+  { name = "preset", type = "?string" },
+  { name = "document", type = "json" },
 ]
 
 [shape.pipelines]

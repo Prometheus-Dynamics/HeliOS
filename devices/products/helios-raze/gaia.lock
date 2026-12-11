@@ -20,8 +20,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."daedalus-ctl.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Daedalus.git"
-ref = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
-commit = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+ref = "aac93202af60a7efc9e998436a85c50c7bf5d7a4"
+commit = "aac93202af60a7efc9e998436a85c50c7bf5d7a4"
 
 [source."daedalus-ctl.toolchain.cargo"]
 kind = "download"
@@ -56,8 +56,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."daedalusd.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Daedalus.git"
-ref = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
-commit = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0"
+ref = "aac93202af60a7efc9e998436a85c50c7bf5d7a4"
+commit = "aac93202af60a7efc9e998436a85c50c7bf5d7a4"
 
 [source."daedalusd.toolchain.cargo"]
 kind = "download"
@@ -133,7 +133,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-addond.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:d7269a0afbd20b6323e82f5bc4dac8278e6d917c9b2db3dd1734bae83160f984"
+digest = "sha256:cf16a52df43b51305315912dc009f66be23b34839c67f344de84e5f73ee5c264"
 
 [source."helios-addond.toolchain.cargo"]
 kind = "download"
@@ -163,7 +163,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:d7269a0afbd20b6323e82f5bc4dac8278e6d917c9b2db3dd1734bae83160f984"
+digest = "sha256:cf16a52df43b51305315912dc009f66be23b34839c67f344de84e5f73ee5c264"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
@@ -193,7 +193,7 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."helios-fusion-source.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:d7269a0afbd20b6323e82f5bc4dac8278e6d917c9b2db3dd1734bae83160f984"
+digest = "sha256:cf16a52df43b51305315912dc009f66be23b34839c67f344de84e5f73ee5c264"
 
 [source."helios-fusion-source.toolchain.cargo"]
 kind = "download"

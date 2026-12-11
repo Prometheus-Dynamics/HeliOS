@@ -907,6 +907,7 @@ impl PipelineBridge {
             "board.pipeline.rename" => self.cmd_rename(&mut guard, args),
             "board.pipeline.delete" => self.cmd_delete(&mut guard, args),
             "board.pipeline.heatmap" => self.cmd_heatmap(&mut guard, args),
+            "board.pipeline.graph" => self.cmd_graph(&mut guard, args),
             "board.pipeline.detections" => self.cmd_detections(&mut guard).and_then(|answer| {
                 only_parts(
                     answer,
@@ -1340,7 +1341,9 @@ impl PipelineBridge {
     ) -> Result<ActivePipeline, String> {
         let client = self.ensure_client(inner)?.clone();
         let made = self.make(&client, inner, name, settings)?;
-        put_graph(&client, name, &made.json)?;
+        let stored = put_graph(&client, name, &made.json)?;
+        // A graph of the user's own stored before daedalusd filled `requires` gains them.
+        inner.store.fill_requires(name, &stored);
         let replaced: Vec<ActivePipeline>;
         (replaced, inner.active_runs) = std::mem::take(&mut inner.active_runs)
             .into_iter()
@@ -1665,13 +1668,17 @@ impl PipelineBridge {
         let graph: Value =
             serde_json::from_str(text).map_err(|e| format!("`graph_json` is not JSON: {e}"))?;
         let client = self.ensure_client(inner)?;
+        // daedalusd refuses a document whose `requires` the board cannot meet, before storing it; its reason goes
+        // back whole.
         let diags = client
             .put_graph(name, text)
             .map_err(|e| format!("put_graph failed: {e}"))?;
         if diags.iter().any(|d| d.severity == Severity::Error) {
             return Ok(json!({ "ok": false, "diagnostics": djson::diagnostics(&diags) }));
         }
-        inner.store.keep_graph(name, graph);
+        // What the board keeps says what it needs, whether or not the document sent did.
+        let stored = stored_document(client, name)?;
+        inner.store.keep_graph(name, with_requires(graph, &stored));
         // The document names its own camera, unless this call names another.
         let mut settings = inner.store.settings(name, &Value::Null);
         settings.socket.clear();
@@ -1775,6 +1782,43 @@ impl PipelineBridge {
             inner.tags.remove(name);
         }
         Ok(json!({ "ok": true, "deleted": name }))
+    }
+
+    /// Pipeline `name`'s graph document as the board holds it, `requires` filled: a graph of the user's own as
+    /// stored; a preset as it runs, or, when it does not, as made now from its settings and camera.
+    fn cmd_graph(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
+        self.settle(inner);
+        let name = args
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(|| inner.primary_active().map(|a| &*a.graph))
+            .unwrap_or(DEFAULT_GRAPH_NAME)
+            .to_owned();
+        let known = inner.store.get(&name);
+        if known.is_none() && !PRESETS.contains(&&*name) {
+            return Err(format!("no pipeline `{name}`"));
+        }
+        let preset = known
+            .map_or(Some(&*name), |p| p.preset.as_deref())
+            .map(str::to_owned);
+        let own = known.and_then(|p| p.graph.clone());
+        let client = self.ensure_client(inner)?.clone();
+        let document = match own {
+            Some(graph) if graph.get("requires").is_some() => graph,
+            Some(graph) => {
+                let stored = put_graph(&client, &name, &graph.to_string())?;
+                inner.store.fill_requires(&name, &stored);
+                with_requires(graph, &stored)
+            }
+            None if inner.running().contains(&&*name) => stored_document(&client, &name)?,
+            None => {
+                let settings = inner.store.settings(&name, &Value::Null);
+                let made = self.make(&client, inner, &name, &settings)?;
+                put_graph(&client, &name, &made.json)?
+            }
+        };
+        Ok(json!({ "name": name, "preset": preset, "document": document }))
     }
 
     fn cmd_heatmap(&self, inner: &mut Inner, args: &Value) -> Result<Value, String> {
@@ -1939,15 +1983,38 @@ fn started_json(active: &ActivePipeline) -> Value {
     })
 }
 
-/// Puts a graph into daedalusd; its first error, if daedalusd finds one.
-fn put_graph(client: &Client, name: &str, json: &str) -> Result<(), String> {
+/// Puts a graph into daedalusd; its first error, if daedalusd finds one. Gives the document daedalusd stored.
+fn put_graph(client: &Client, name: &str, json: &str) -> Result<Value, String> {
     let diags = client
         .put_graph(name, json)
         .map_err(|e| format!("daedalusd put_graph failed: {e}"))?;
     match diags.iter().find(|d| d.severity == Severity::Error) {
         Some(error) => Err(format!("graph diagnostic: {}", error.message)),
-        None => Ok(()),
+        None => stored_document(client, name),
     }
+}
+
+/// The document daedalusd holds as graph `name`: its graph, with `requires` filled from what its nodes need (the
+/// provider of each, once). It keeps no `metadata`.
+fn stored_document(client: &Client, name: &str) -> Result<Value, String> {
+    match client
+        .inspect(InspectTarget::Graph(name.to_owned()))
+        .map_err(|e| format!("daedalusd inspect graph failed: {e}"))?
+    {
+        Inspection::Graph { json, .. } => serde_json::from_str(&json)
+            .map_err(|e| format!("daedalusd's document of `{name}` is not JSON: {e}")),
+        _ => Err(format!(
+            "daedalusd answered inspect graph `{name}` with something else"
+        )),
+    }
+}
+
+/// `sent` with the `requires` daedalusd found for it in `stored`: the rest (its camera, its `metadata`) as sent.
+fn with_requires(mut sent: Value, stored: &Value) -> Value {
+    if let Some(requires) = stored.get("requires") {
+        sent["requires"] = requires.clone();
+    }
+    sent
 }
 
 /// The graph document `json` with its field solves' known tags held to `tags`. A document with no field solve is

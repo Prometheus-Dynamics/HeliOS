@@ -849,6 +849,17 @@ pub const CALLS: &[Call] = &[
         ok: "pipeline_heatmap",
     },
     Call {
+        name: "board.pipeline.graph",
+        module: Module::Vision,
+        summary: "A pipeline's graph document as the board holds it, `requires` filled: one of the user's own as stored, a preset as it runs or as made now from its settings and camera; no name: the active one",
+        args: &[Arg {
+            name: "name",
+            ty: "string",
+            default: Some(""),
+        }],
+        ok: "pipeline_graph",
+    },
+    Call {
         name: "board.pipeline.detections",
         module: Module::Vision,
         summary: "The active pipeline's newest result: what the detections topic carried last, its live map whole (the last snapshot with every delta's points since). `parts` names the fields wanted, comma-separated, of detections, poses, robot_pose, map, depth, ml, mesh, cameras and runs (empty: all); one not named comes empty ([] or null), so a caller over a small link asks for what fits. A board whose whole answer is small may send it all",
@@ -2178,6 +2189,10 @@ pub const SHAPES: &[Shape] = &[
                 name: "running",
                 ty: "bool",
             },
+            Field {
+                name: "nodes",
+                ty: "?u32",
+            },
         ],
     },
     Shape {
@@ -2434,6 +2449,23 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "runs",
                 ty: "?[json]",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_graph",
+        fields: &[
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "preset",
+                ty: "?string",
+            },
+            Field {
+                name: "document",
+                ty: "json",
             },
         ],
     },

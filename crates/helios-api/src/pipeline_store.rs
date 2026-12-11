@@ -300,6 +300,26 @@ impl Store {
         self.save();
     }
 
+    /// The `requires` daedalusd found for graph `name` (its document `stored`), on the user's own graph of that
+    /// name when it has none.
+    pub(crate) fn fill_requires(&mut self, name: &str, stored: &Value) {
+        let Some(requires) = stored.get("requires") else {
+            return;
+        };
+        let Some(graph) = self
+            .pipelines
+            .iter_mut()
+            .find(|p| p.name == name)
+            .and_then(|p| p.graph.as_mut())
+        else {
+            return;
+        };
+        if graph.get("requires").is_none() {
+            graph["requires"] = requires.clone();
+            self.save();
+        }
+    }
+
     /// Gives `from` the name `to`; its number stays. A renamed preset leaves the preset itself in place, as new.
     pub(crate) fn rename(&mut self, from: &str, to: &str) {
         if let Some(p) = self.pipelines.iter_mut().find(|p| p.name == from) {
@@ -350,6 +370,11 @@ impl Store {
                     "name": p.name,
                     "preset": p.preset,
                     "running": running.contains(&&*p.name),
+                    // The node count of the user's own document, the host bridge included; a preset has none stored.
+                    "nodes": p.graph.as_ref()
+                        .and_then(|g| g.pointer("/graph/nodes"))
+                        .and_then(Value::as_array)
+                        .map(Vec::len),
                 })
             })
             .collect()

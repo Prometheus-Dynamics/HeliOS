@@ -1887,6 +1887,9 @@ fn an_edited_graph_runs_as_the_board_reports_it(
         "to": { "node": detector, "port": "frame" },
         "policy": policy,
     }));
+    // Sent as an editor sends it: no `requires`, the editor's own `metadata`.
+    doc.as_object_mut().unwrap().remove("requires");
+    doc["metadata"] = json!({ "editor": { "edited": true } });
     let since = Instant::now();
     let deployed = answer(
         bridge,
@@ -1895,6 +1898,64 @@ fn an_edited_graph_runs_as_the_board_reports_it(
     );
     assert_eq!(deployed["ok"], true, "{deployed}");
     let result = posed(since, true);
+    // The board keeps it with what it needs filled in, the editor's metadata as sent; listed with its node count.
+    let kept = answer(bridge, "board.pipeline.graph", json!({ "name": NAME }));
+    assert_eq!(kept["preset"], Value::Null, "{kept}");
+    let has_eidos = |document: &Value| {
+        document["requires"]
+            .as_array()
+            .is_some_and(|r| r.iter().any(|q| q["id"] == "eidos"))
+    };
+    assert!(has_eidos(&kept["document"]), "{kept}");
+    assert_eq!(kept["document"]["metadata"], doc["metadata"], "{kept}");
+    // HELIOS_TAG_TRUTH_DUMP=<dir>: the document as sent and as the board keeps it.
+    if let Some(out) = std::env::var_os("HELIOS_TAG_TRUTH_DUMP").map(PathBuf::from) {
+        std::fs::create_dir_all(&out).unwrap();
+        for (file, document) in [
+            ("edited.sent.json", &doc),
+            ("edited.kept.json", &kept["document"]),
+        ] {
+            std::fs::write(out.join(file), serde_json::to_vec_pretty(document).unwrap()).unwrap();
+        }
+    }
+    let listed = answer(bridge, "board.pipeline.list", json!({}));
+    let entry = listed["pipelines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == NAME)
+        .unwrap_or_else(|| panic!("{listed}"));
+    assert_eq!(
+        entry["nodes"],
+        doc["graph"]["nodes"].as_array().unwrap().len(),
+        "{entry}"
+    );
+    // A preset read back is the document it runs as, with what it needs.
+    let preset = answer(
+        bridge,
+        "board.pipeline.graph",
+        json!({ "name": "apriltag-live" }),
+    );
+    assert_eq!(preset["preset"], "apriltag-live", "{preset}");
+    assert_eq!(preset["document"]["format"], "daedalus.graph", "{preset}");
+    assert!(has_eidos(&preset["document"]), "{preset}");
+    // The same document needing a plugin the board has not is refused with the reason, and the run and the stored
+    // graph stay as they were.
+    let mut unmet = doc.clone();
+    unmet["requires"] = json!([{ "id": "eidos" }, { "id": "helios-test-absent" }]);
+    let why = bridge
+        .call(
+            "board.pipeline.deploy",
+            json!({ "graph_json": unmet.to_string(), "name": NAME }),
+        )
+        .expect_err("a document whose requires the board cannot meet is taken");
+    assert!(
+        why.contains("helios-test-absent") && why.contains("was not stored: it requires"),
+        "{why}"
+    );
+    eprintln!("deploy, requires not met: {why}");
+    let still = answer(bridge, "board.pipeline.heatmap", json!({ "name": NAME }));
+    assert_eq!(still["run_id"], deployed["run_id"], "{still}");
     // Frames enough for the timing.
     thread::sleep(Duration::from_secs(3));
     let heat = answer(bridge, "board.pipeline.heatmap", json!({ "name": NAME }));
@@ -1928,6 +1989,29 @@ fn an_edited_graph_runs_as_the_board_reports_it(
         .iter()
         .find(|r| r["node_id"] == LABEL)
         .unwrap_or_else(|| panic!("no heatmap row for {LABEL}: {heat}"));
+    // A constant the filter's plugin refuses names that node and that constant, nothing else of the graph.
+    let mut bad = doc.clone();
+    bad["requires"] = json!([]);
+    bad["graph"]["nodes"][filter] = json!({ "id": "eidos:filter.unsharp_mask", "consts": {
+        "radius": { "type": "int", "value": 2 },
+        "amount": { "type": "float", "value": 0.6 },
+        "border": { "type": "str", "value": "no-such-border" },
+    } });
+    let why = bridge
+        .call(
+            "board.pipeline.deploy",
+            json!({ "graph_json": bad.to_string(), "name": "apriltag-live (bad constant)" }),
+        )
+        .expect_err("a graph with a constant its plugin refuses runs");
+    assert!(
+        why.contains("eidos:filter.unsharp_mask")
+            && why.contains("border")
+            && why.contains("no-such-border")
+            && !why.contains("apriltag_pose")
+            && !why.contains("multi_tag_pose"),
+        "{why}"
+    );
+    eprintln!("a bad constant, as deploy gives it: {why}");
     let errors = tag_truth_errors(&result);
     eprintln!(
         "edited graph ({FILTER}), 640x400 GREY on this machine: {:.0} us a frame on average, p50 {:.0} us, p90 {:.0} us, over {} frames; per-tag {:.4} m {:.3} deg, field {:.4} m {:.3} deg",
