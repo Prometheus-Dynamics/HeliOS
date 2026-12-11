@@ -4,9 +4,12 @@
 #
 #   run.sh <start program> <libpvport.so> <stripped jar> <overlay jar> <out dir>
 #
+# It runs under stand/guarded.sh, since it presses Reboot Device: nothing it starts can reach this
+# PC's power, and what tries is in <out dir>/power.log.
+#
 # <out dir> is emptied first. It needs unprivileged user namespaces, as Gaia's builds do.
 set -euo pipefail
-[ $# -eq 5 ] || { sed -n '2,9p' "$0" >&2; exit 2; }
+[ $# -eq 5 ] || { sed -n '2,12p' "$0" >&2; exit 2; }
 start="$1" lib="$2" stripped="$3" overlay="$4" out="$5"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 jdk="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
@@ -21,7 +24,7 @@ cp "$overlay" "$out/tree/jar/overlay.jar"
 cp "$stripped" "$out/tree/jar/photonvision.jar"
 ln -s "$jdk" "$out/tree/jre"
 # dummy0 takes every packet that would leave: the default route, and nobody behind it.
-unshare --user --map-root-user --net --pid --mount-proc --fork --kill-child bash -euc '
+"$here/../../stand/guarded.sh" "$out/power.log" unshare --net --pid --mount-proc --fork --kill-child bash -euc '
     ip link set lo up
     ip link add dummy0 type dummy
     ip addr add 10.9.9.2/24 dev dummy0

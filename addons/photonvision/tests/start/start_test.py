@@ -304,10 +304,26 @@ def main():
     check(get("/", NT)[1] == HELIOS, "the board's own still answers")
     check("NT4 server socket error: address already in use" in r.text() and get("/")[0] == 200, "PhotonVision's does not start, and it carries on")
 
-    # Restart Software.
+    # Reboot Device. Nothing here reaches this PC (stand/guarded.sh), which is seen first: a reboot asked for outright is
+    # only written down. PhotonVision's is not even that.
+    power = OUT + "/power.log"
+    subprocess.run(["reboot", "now"], check=False)
+    check(open(power).read() == "reboot now\n", "a reboot here only writes its name")
+    os.unlink(power)
+    status, _ = get("/api/utils/restartDevice", method="POST")
+    check(status == 500, "Reboot Device is refused (HTTP %d)" % status)
+    check(until(lambda: "Restart it from Atlas" in r.text(), 10), "and PhotonVision's log says where the board is restarted")
+    check(not os.path.exists(power), "no reboot or systemctl was run")
+    check(r.p.poll() is None and get("/")[0] == 200, "and PhotonVision carries on")
+
+    # Restart Software: it, and nothing else.
+    other = subprocess.Popen(["sleep", "600"])
     began = time.time()
     get("/api/utils/restartProgram", method="POST")
     check(r.ends(60) == 0 and not java(), "Restart Software ends it, for its unit to start again")
+    check(not os.path.exists(power) and other.poll() is None, "with no systemctl run, and nothing else ended")
+    other.kill()
+    other.wait()
     r.stop()
     r = Run("fresh")
     check(r.ready(), "it is ready again")

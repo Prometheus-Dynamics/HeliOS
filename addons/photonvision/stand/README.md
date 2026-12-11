@@ -27,6 +27,12 @@ The recording is `addons/work/field` of the video: 1280x800 frames of Atlas's si
 lens is 54° from top to bottom. For another recording, give its folder and its lens (`--fov`): with
 the wrong one the 3D boxes do not sit on the tags.
 
+Nothing on the page reaches this PC. Reboot Device is refused by the add-on's own start program, as
+on a board; and under that, `guarded.sh` gives PhotonVision a view of this PC where `reboot`,
+`shutdown` and `systemctl` only write their names to `power.log` and the sockets that take such
+requests are missing. The lane presses the button and reads that file. Restart Software ends
+PhotonVision itself and nothing else; here that ends the stand.
+
 A copy of the tree keeps a lane run from replacing it under you: copy `$T/start-test/tree` and give
 the copy as `--tree`.
 
@@ -55,7 +61,7 @@ And these are the stand's:
 | The picture with the boxes is grey | Stock PhotonVision draws on the grey frame it searched | Nothing; a real one looks so |
 | The frame rate and latency over the picture | They are this PC's, and its load's | Crop them, and quote neither |
 | Tag 18's box comes and goes | It is turned away from the camera for part of the recording (19 and 20 are boxed all through) | Nothing, or cut to where all three are |
-| Settings page: "address is not set", "Linux AARCH64", CPU 99 %, "Unknown" | No team number is set, and the board's platform is named here too | Do not film the Settings page, and never press its Reboot Device: it is this PC that it reboots |
+| Settings page: "address is not set", "Linux AARCH64", CPU 99 %, "Unknown" | No team number is set, and the board's platform is named here too | Do not film the Settings page |
 | The sliders under the picture do nothing to it | It is a recording | Do not move one on camera |
 
 A real camera's picture was near black by default: its exposure was set in the wrong unit. USB

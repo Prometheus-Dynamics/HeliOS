@@ -153,7 +153,9 @@ standard = "exposure"
 """)
 child("styx", [a.styx, state + "/service.toml"])
 until(lambda: os.path.exists(control), "Styx's service gave no control socket", 20)
-child("photonvision", [os.path.abspath(a.tree) + "/bin/start"],
+# Nothing PhotonVision runs reaches this PC's power, whatever is pressed on its page.
+guarded = os.path.join(os.path.dirname(os.path.abspath(__file__)), "guarded.sh")
+child("photonvision", [guarded, state + "/power.log", os.path.abspath(a.tree) + "/bin/start"],
       {"HELIOS_TREE": os.path.abspath(a.tree), "HELIOS_STATE": state + "/pv", "HELIOS_CLAIM_WEB": str(a.port), "PV_STYX_CONTROL": control})
 until(page_up, "PhotonVision's page did not come up", 150)
 try:

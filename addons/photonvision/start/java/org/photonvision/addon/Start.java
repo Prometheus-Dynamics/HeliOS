@@ -1,10 +1,19 @@
 package org.photonvision.addon;
 
 import java.io.IOException;
+import java.net.StandardProtocolFamily;
+import java.net.UnixDomainSocketAddress;
+import java.nio.channels.Channels;
+import java.nio.channels.ServerSocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.photonvision.Main;
 import org.photonvision.common.LoadJNI;
 import org.photonvision.common.configuration.ConfigManager;
 import org.photonvision.common.configuration.NetworkConfig;
+import org.photonvision.common.logging.LogGroup;
+import org.photonvision.common.logging.Logger;
 
 /**
  * The add-on's Java entry: puts PhotonVision's stored network settings within the add-on rules,
@@ -58,6 +67,28 @@ public final class Start {
         }
     }
 
+    /**
+     * Puts what the add-on's program has to tell people (start/src/shell.rs) in PhotonVision's log,
+     * which its page shows.
+     */
+    private static void logWhatIsTold() throws IOException {
+        Path at = Path.of("told.sock");
+        Files.deleteIfExists(at);
+        ServerSocketChannel told = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
+        told.bind(UnixDomainSocketAddress.of(at));
+        Thread.ofPlatform().daemon().name("addon-told").start(() -> {
+            while (true) {
+                try (var one = told.accept()) {
+                    byte[] text = Channels.newInputStream(one).readNBytes(1000);
+                    new Logger(Start.class, LogGroup.General).error(new String(text, StandardCharsets.UTF_8));
+                } catch (IOException e) {
+                    System.err.println("photonvision add-on: told.sock: " + e);
+                    return;
+                }
+            }
+        });
+    }
+
     public static void main(String[] args) {
         try {
             keepTheRules();
@@ -65,6 +96,11 @@ public final class Start {
             // Without them PhotonVision could look for a robot nobody named.
             System.err.println("photonvision add-on: its settings could not be put within the add-on rules: " + e);
             System.exit(1);
+        }
+        try {
+            logWhatIsTold();
+        } catch (IOException e) {
+            System.err.println("photonvision add-on: told.sock: " + e);
         }
         Main.main(args);
     }

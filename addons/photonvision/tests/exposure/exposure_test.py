@@ -5,11 +5,14 @@ PhotonVision counts a camera's exposure in 100 us, Styx in us: each value set on
 must be in force on the camera as that time, by Styx's own account, on a USB camera (which has the
 control of its own too, in 100 us) and on a ribbon one."""
 import asyncio
+import os
 import re
 import socket
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 import msgpack
 import websockets
@@ -47,6 +50,18 @@ def check(camera, state, value):
         failures.append((camera, value))
 
 
+def rebooting(state):
+    """Reboot Device, on the stand: the PC's own commands are not reached (stand/guarded.sh writes it down if they are)."""
+    try:
+        status = urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:%d/api/utils/restartDevice" % PORT, method="POST"), timeout=20).status
+    except urllib.error.HTTPError as e:
+        status = e.code
+    ok = status == 500 and not os.path.exists(state + "/power.log")
+    print("%sReboot Device on the stand is refused (HTTP %d), and no reboot or systemctl was run" % ("ok    " if ok else "FAIL  ", status), flush=True)
+    if not ok:
+        failures.append("reboot")
+
+
 async def put(value):
     async with websockets.connect("ws://127.0.0.1:%d/websocket_data" % PORT, max_size=None) as ws:
         while True:
@@ -70,6 +85,7 @@ for camera in ("usb", "ribbon"):
             if i:
                 asyncio.run(put(value))
             check(camera, state, value)
+        rebooting(state)
     finally:
         p.terminate()
         p.wait(60)

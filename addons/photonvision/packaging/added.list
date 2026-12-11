@@ -4,4 +4,4 @@
 # have this sha256. Every other shipped entry is the release's bytes.
 #
 # path in the jar        sha256                                                            source
-web/docs/index.html      a84899522ec1ac0afeeb4e8c6a5426903b4b6035842998acd624acc063700f62  packaging/docs-index.html
+web/docs/index.html      96f8fc7c566a0edb934940be064891d5251bda3f92910d33ffbf657c27f9bfca  packaging/docs-index.html

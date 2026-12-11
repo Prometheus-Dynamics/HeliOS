@@ -3,10 +3,17 @@
 //! - **a restart of its service** (Restart Software, and after an import or a factory reset): its
 //!   Java is asked to end, as systemd would, and the add-on's unit starts it again;
 //! - **the log download**: the add-on's own log, in the files it asks for;
-//! - **anything else** (reboot, nmcli, vcgencmd, hostnamectl...): refused. HeliOS does those.
+//! - **a reboot** (Reboot Device): refused, and PhotonVision's own log, which its page shows, told why;
+//! - **anything else** (nmcli, vcgencmd, hostnamectl...): refused. HeliOS does those.
 
+use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
+/// Where Start.java listens for what PhotonVision's log is to say, in the state directory both run in.
+const TOLD: &str = "told.sock";
+const REBOOT: &str = "reboot now";
+const NO_REBOOT: &str = "Reboot Device does nothing here: an add-on may not restart the board. Restart it from Atlas.";
 const RESTART: &str = "systemctl restart photonvision.service";
 /// The most of the log that is handed out: its end.
 const LOG_MAX: usize = 8 << 20;
@@ -16,12 +23,16 @@ const LOG_MAX: usize = 8 << 20;
 enum Asked<'a> {
     Restart,
     Logs { log: &'a str, kernel: &'a str },
+    Reboot,
     Other,
 }
 
 fn asked(command: &str) -> Asked<'_> {
     if command == RESTART {
         return Asked::Restart;
+    }
+    if command == REBOOT {
+        return Asked::Reboot;
     }
     if command.starts_with("journalctl ")
         && let Some((journal, kernel)) = command.rsplit_once(" && dmesg > ")
@@ -96,6 +107,14 @@ fn restart() -> Result<(), String> {
     Ok(())
 }
 
+/// Has PhotonVision's log say `why`; what a command prints, PhotonVision drops.
+fn tell(why: &str) {
+    let told = UnixStream::connect(TOLD).and_then(|mut s| s.write_all(why.as_bytes()));
+    if let Err(e) = told {
+        eprintln!("photonvision add-on: {TOLD}: {e}");
+    }
+}
+
 /// `bash <args>`; its exit code.
 pub fn run(args: &[String]) -> i32 {
     let command = match args {
@@ -107,6 +126,10 @@ pub fn run(args: &[String]) -> i32 {
         Asked::Logs { log, kernel } => fill(log, &log_text(Path::new("photonvision_config/logs"), LOG_MAX))
             .and_then(|()| fill(kernel, "The kernel's log is not an add-on's to read. It is in HeliOS's diagnostics, in Atlas.\n"))
             .map_err(|e| format!("the log: {e}")),
+        Asked::Reboot => {
+            tell(NO_REBOOT);
+            Err(NO_REBOOT.to_owned())
+        }
         Asked::Other => Err(format!("{command:?} is HeliOS's to do, not an add-on's")),
     };
     match done {
@@ -128,7 +151,8 @@ mod tests {
         // RequestHandler.onLogExportRequest's.
         let logs = "journalctl -a --output cat -u photonvision.service | sed -E 's/\\x1B\\[(0|30|31|32|33|34|35|36|37)m//g' >/tmp/photonvision-journalctl12.txt && dmesg > /tmp/photonvision-kernelogs34.txt";
         assert_eq!(asked(logs), Asked::Logs { log: "/tmp/photonvision-journalctl12.txt", kernel: "/tmp/photonvision-kernelogs34.txt" });
-        for c in ["reboot now", "systemctl restart avahi-daemon.service", "nmcli --version", "", "id -u", "vcgencmd get_throttled", "journalctl > /etc/passwd"] {
+        assert_eq!(asked("reboot now"), Asked::Reboot);
+        for c in ["reboot", "systemctl reboot", "systemctl restart avahi-daemon.service", "nmcli --version", "", "id -u", "vcgencmd get_throttled", "journalctl > /etc/passwd"] {
             assert_eq!(asked(c), Asked::Other, "{c}");
         }
     }

@@ -120,6 +120,13 @@ board without it.
   add-on's own log; everything else (reboot, nmcli, ...) is refused. Offline Update fails by itself:
   the add-on's tree is read-only.
 
+  | Button on PhotonVision's Settings page | What it does on a board |
+  |---|---|
+  | Reboot Device | Nothing. The page says the request could not be fulfilled, and PhotonVision's log (View Logs) that the board is restarted from Atlas |
+  | Restart Software | Ends PhotonVision alone; its unit starts it again |
+  | Factory Reset, Import Settings | Change PhotonVision's own settings, then as Restart Software |
+  | Offline Update | Nothing: the request fails |
+
 ## Cameras and streams
 
 PhotonVision's cameras are Styx's: the adapter's cscore (`adapter/src/cscore/`) offers each camera
