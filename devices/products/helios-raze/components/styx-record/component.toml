@@ -6,7 +6,7 @@ description = "Styx recording CLI (styx-record)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "75ae0f01235f1afb8ddc201e9713ae8381d04a7b"  # Styx dev: JPEG and USB colours; a mode switch answered is over; every frame rate of a mode
+ref = "e7147cb04f6b40dd4867ad8bdd69a70711098332"  # Styx dev: a camera is back a second sooner after lemnosd or Styx restarts
 
 [sources.toolchain]
 rust = "1.100.1"

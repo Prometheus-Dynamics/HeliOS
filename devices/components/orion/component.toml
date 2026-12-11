@@ -21,7 +21,7 @@ description = "Orion: the orion binary as the board's comm core and node logic (
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "8f04d22005dd46005ab3b153cad0fddfd5a75bdd"  # Orion dev: a withdrawn topic leaves nothing open; whole numbers taken as floats; a clock correction never bends sample times (2026-12-10); before: 3d0c3d26
+ref = "3c8deadf2f79182df789b53943fe2ae3bbf2def0"  # Orion dev: its Lemnos at 71efcfbe; before: 8f04d220
 
 # The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
 # lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).
@@ -47,7 +47,7 @@ profile = "service"
 cc = "/src/scripts/zigcc"
 # ORION_REV: the source revision the binary says ("rev <sha>" in orion/version and --version; Orion I167), the
 # 40-hex [sources.src] ref above; check-devices refuses any other value, so a pin move cannot leave it behind.
-env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=8f04d22005dd46005ab3b153cad0fddfd5a75bdd"
+env = "ZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache\nORION_REV=3c8deadf2f79182df789b53943fe2ae3bbf2def0"
 
 [[install]]
 from = "bin/orion"

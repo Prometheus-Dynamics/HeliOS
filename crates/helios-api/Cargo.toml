@@ -14,14 +14,14 @@ path = "src/main.rs"
 daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0", features = ["json"] }
 daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0", default-features = false, features = ["alloc"] }
 daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0" }
-orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "8f04d22005dd46005ab3b153cad0fddfd5a75bdd", features = ["provider", "topics", "records", "actions", "files", "board-config"] }
-orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "8f04d22005dd46005ab3b153cad0fddfd5a75bdd" }
-orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "8f04d22005dd46005ab3b153cad0fddfd5a75bdd" }
-orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "8f04d22005dd46005ab3b153cad0fddfd5a75bdd" }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "3c8deadf2f79182df789b53943fe2ae3bbf2def0", features = ["provider", "topics", "records", "actions", "files", "board-config"] }
+orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "3c8deadf2f79182df789b53943fe2ae3bbf2def0" }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "3c8deadf2f79182df789b53943fe2ae3bbf2def0" }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "3c8deadf2f79182df789b53943fe2ae3bbf2def0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # The LED manager draws its looks with Lemnos's own pattern code (pure, no I/O); at the image's Lemnos.
-lemnos-driver-indicator = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "a19ada098cadf3d602aca213f32405253187ef82", default-features = false }
+lemnos-driver-indicator = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "71efcfbe5d10c758637cf7bc299c05830d40e28f", default-features = false }
 # board.diagnostics.capture and .fetch (docs/diagnostics.md); Atlas's simulated board links the same crate.
 helios-diagnostics = { path = "../helios-diagnostics" }
 
@@ -40,10 +40,10 @@ daedalus-host = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", r
 # keeping it out of public `crates/Cargo.lock` lets GitHub Actions `Next` CI run cleanly).
 daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0" }
 daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0" }
-styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "75ae0f01235f1afb8ddc201e9713ae8381d04a7b", features = ["daedalus"] }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "75ae0f01235f1afb8ddc201e9713ae8381d04a7b" }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "75ae0f01235f1afb8ddc201e9713ae8381d04a7b" }
-styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "75ae0f01235f1afb8ddc201e9713ae8381d04a7b" }
+styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e7147cb04f6b40dd4867ad8bdd69a70711098332", features = ["daedalus"] }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e7147cb04f6b40dd4867ad8bdd69a70711098332" }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e7147cb04f6b40dd4867ad8bdd69a70711098332" }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e7147cb04f6b40dd4867ad8bdd69a70711098332" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "8f04d22005dd46005ab3b153cad0fddfd5a75bdd" }
+orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "3c8deadf2f79182df789b53943fe2ae3bbf2def0" }
