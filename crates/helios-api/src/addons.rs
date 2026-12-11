@@ -66,13 +66,14 @@ pub fn call(sock: &std::path::Path, name: &str, args: &Value) -> Result<Value, S
 
 /// What `addon.call` sends to add-on `name`: its call's arguments as JSON, or why not. `described` is the add-on's
 /// `addon.describe`; `caller` is Orion's name for who asks (`operator:<key>`, `local:<uid>`, `peer:<node>`), empty
-/// for an HTTP client. The add-on sees this program as the caller, so who may make the call is decided here.
+/// for an HTTP client, or none on an open board. The add-on sees this program as the caller, so who may make the
+/// call is decided here.
 pub fn arguments(
     described: &Value,
     name: &str,
     call: &str,
     given: &Value,
-    caller: &str,
+    caller: Option<&str>,
 ) -> Result<Vec<u8>, String> {
     let declared = described["calls"]
         .as_array()
@@ -80,13 +81,14 @@ pub fn arguments(
         .flatten()
         .find(|c| c["name"] == call)
         .ok_or_else(|| format!("{call} is not a call of add-on {name} on this board"))?;
+    let policy = declared["policy"].as_str().unwrap_or_default();
     // A client on the network is let in as another node is.
-    let kind = match caller.split(':').next() {
+    let kind = caller.map(|who| match who.split(':').next() {
         None | Some("") => "peer",
         Some(kind) => kind,
-    };
-    let policy = declared["policy"].as_str().unwrap_or_default();
-    if let Some(allowed) = described["policy"][policy].as_array()
+    });
+    if let Some(kind) = kind
+        && let Some(allowed) = described["policy"][policy].as_array()
         && !allowed.iter().any(|a| a == kind)
     {
         let allowed: Vec<&str> = allowed.iter().filter_map(Value::as_str).collect();
@@ -179,7 +181,7 @@ mod tests {
             ],
         });
         let ask = |board: &Value, call: &str, args: Value, caller: &str| {
-            arguments(board, "x", call, &args, caller)
+            arguments(board, "x", call, &args, Some(caller))
                 .map(|bytes| serde_json::from_slice::<Value>(&bytes).unwrap())
         };
         assert_eq!(
@@ -224,6 +226,8 @@ mod tests {
             let refused = ask(&board, "slot.set", none.clone(), who).unwrap_err();
             assert!(refused.contains("local and operator"), "{who}: {refused}");
         }
+        // An open board holds no one.
+        assert!(arguments(&board, "x", "slot.set", &none, None).is_ok());
         board["state"] = json!("starting_late");
         assert_eq!(
             ask(&board, "slots.get", json!({ "camera": "cam0" }), ""),

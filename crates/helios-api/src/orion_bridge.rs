@@ -1026,7 +1026,10 @@ impl Bridge {
             "addon.describe",
             &json!({ "name": name }),
         )?;
-        let sent = crate::addons::arguments(&described, name, call, &args["args"], caller)?;
+        // A board with its security switch off is open: an add-on's own policy holds no one then.
+        let places = helios_diagnostics::Places::board();
+        let held = helios_diagnostics::security_on(&places.security_view).then_some(caller);
+        let sent = crate::addons::arguments(&described, name, call, &args["args"], held)?;
         crate::addons::run(&self.local_addr, name, call, &sent)
     }
 

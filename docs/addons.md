@@ -499,8 +499,8 @@ refusal shows the board's words (section 14).
 - The resource exists only while the add-on runs. `addon.describe` still gives the page and calls from the installed
   tree, so Atlas can draw a stopped add-on with its controls off.
 - A client with only the board's HTTP (the board's own web page) makes the same calls through `addon.call {name, call,
-  args}`. helios-api sends only what the installed page declares, and holds the caller to the add-on's `[policy]` (an
-  HTTP client counts as a peer).
+  args}`. helios-api sends only what the installed page declares. With the board's security switch on it holds the
+  caller to the add-on's `[policy]`, an HTTP client as a peer; with it off the board is open, its add-ons too.
 - Orion does not reserve the `addon-` prefix; the installer owns the name, refusing one whose resource is live.
 
 ### 10.2 The NT4 mapping fragment
@@ -565,7 +565,7 @@ those marked change are changes under its policy.
 
 `addon_list` items: `{name, title, version, previous?, state: running | starting | stopped | failed | needs_update,
 why?, page: described | web | none, url?, page_sha256?, interfaces: [{name, range, offered?, met}], claims: [{name,
-kind, value?, met}], account, size_bytes, state_bytes, warnings: [string]}`. Atlas fetches `addon.describe` again when
+kind, value?, met}], signed_by, account, size_bytes, state_bytes, warnings: [string]}`. Atlas fetches `addon.describe` again when
 `page_sha256` changes.
 
 Topics: `addons` (the list, on every change) and `addon_config:<name>` (section 5).

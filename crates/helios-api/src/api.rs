@@ -1543,7 +1543,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "addon.list",
         module: Module::Addons,
-        summary: "Every installed add-on: name, title, version, previous, state (running, starting, stopped, failed, needs_update) and why, page (described, web, none), url, page_sha256, interfaces met, claims assigned, content, account, sizes, warnings",
+        summary: "Every installed add-on: name, title, version, previous, state (running, starting, stopped, failed, needs_update) and why, page (described, web, none), url, page_sha256, interfaces met, claims assigned, content, signed_by (the owner of the key that signed it), account, sizes, warnings",
         args: &[],
         ok: "json",
     },

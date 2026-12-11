@@ -11,7 +11,7 @@ description = "Styx Orion control bridge (styx-orion-bridge) exposing styx.* res
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "e7147cb04f6b40dd4867ad8bdd69a70711098332"  # Styx dev: a camera is back a second sooner after lemnosd or Styx restarts
+ref = "baa060aa00d46794b7bf568e76cd7263ac7b377c"  # Styx dev: a camera given back goes back to its config; a busy sensor is waited for
 
 [sources.toolchain]
 rust = "1.100.1"

@@ -1018,6 +1018,7 @@ impl<S: System> Store<S> {
             "claims": claims.as_object().into_iter().flatten().map(|(k, c)| json!({
                 "name": k, "kind": c["kind"], "value": c.get("value"), "met": c["met"], "holder": c.get("holder")})).collect::<Vec<_>>(),
             "content": m.manifest.content.iter().map(|c| json!({"kind": c.kind, "path": self.dir(name).join("current").join(&c.path), "title": c.title})).collect::<Vec<_>>(),
+            "signed_by": self.signer(name, &version),
             "account": self.account(name),
             "cameras": self.cameras(name),
             "size_bytes": dir_bytes(&self.dir(name).join(&version)),
@@ -1271,14 +1272,19 @@ impl<S: System> Store<S> {
         let n = self.known(name)?;
         let ver = self.current(&n).unwrap_or_default();
         let mut bad = package::verify_tree(&self.dir(&n).join(&ver))?;
-        // The kept signature still verifies over the kept sums, with today's keys.
-        let pkg = self.dir(&n).join("package").join(&ver);
-        let sums = fs::read(pkg.join("SHA256SUMS")).unwrap_or_default();
-        let sig = fs::read(pkg.join("addon.sig")).unwrap_or_default();
-        if !signature_ok(&self.keys, &n, &ver, &sums, &sig) {
+        if self.signer(&n, &ver).is_none() {
             bad.push("addon.sig".into());
         }
         Ok(json!({"ok": bad.is_empty(), "bad": bad}))
+    }
+
+    /// The owner of the key that signed an installed version: the kept signature over the kept sums, with today's
+    /// keys.
+    fn signer(&self, name: &str, version: &str) -> Option<&str> {
+        let pkg = self.dir(name).join("package").join(version);
+        let sums = fs::read(pkg.join("SHA256SUMS")).ok()?;
+        let sig = fs::read(pkg.join("addon.sig")).ok()?;
+        signer(&self.keys, name, version, &sums, &sig).map(|key| key.owner.as_str())
     }
 
     fn describe(&self, name: &str) -> Result<Value, String> {
@@ -1559,25 +1565,25 @@ fn set_mode(p: &Path, mode: u32) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", p.display()))
 }
 
-fn signature_ok(keys: &[TrustedKey], name: &str, version: &str, sums: &[u8], sig: &[u8]) -> bool {
+/// The key of `keys` whose signature `sig` is over the package's sums.
+fn signer<'k>(
+    keys: &'k [TrustedKey],
+    name: &str,
+    version: &str,
+    sums: &[u8],
+    sig: &[u8],
+) -> Option<&'k TrustedKey> {
     use ed25519_dalek::{Signature, VerifyingKey};
     if sig.len() != package::SIG_LEN || &sig[..8] != b"LMNSSIG1" {
-        return false;
+        return None;
     }
-    let Some(k) = keys.iter().find(|k| k.id[..] == sig[12..44]) else {
-        return false;
-    };
-    let Ok(vk) = VerifyingKey::from_bytes(&k.public) else {
-        return false;
-    };
-    let Ok(s) = <&[u8; 64]>::try_from(&sig[44..108]) else {
-        return false;
-    };
-    vk.verify_strict(
-        &package::signed_message(name, version, sums),
-        &Signature::from_bytes(s),
-    )
-    .is_ok()
+    let key = keys.iter().find(|k| k.id[..] == sig[12..44])?;
+    let public = VerifyingKey::from_bytes(&key.public).ok()?;
+    let signature = Signature::from_bytes(sig[44..108].try_into().ok()?);
+    public
+        .verify_strict(&package::signed_message(name, version, sums), &signature)
+        .is_ok()
+        .then_some(key)
 }
 
 #[cfg(test)]

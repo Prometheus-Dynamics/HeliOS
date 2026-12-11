@@ -128,6 +128,8 @@ fn install_runs_with_claims_config_and_units() {
     assert_eq!(r["state"], "running", "{r}");
     let item = &s.call("addon.list", &json!({})).unwrap()[0];
     assert_eq!(item["account"], "helios-addon-1");
+    assert!(r["signed_by"].is_string(), "{r}");
+    assert_eq!(item["signed_by"], r["signed_by"]);
     assert_eq!(item["page"], "described");
     assert!(item["page_sha256"].is_string());
     let claims: BTreeMap<String, Value> = item["claims"]

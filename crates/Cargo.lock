@@ -2963,12 +2963,12 @@ dependencies = [
 [[package]]
 name = "styx-controls"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e7147cb04f6b40dd4867ad8bdd69a70711098332#e7147cb04f6b40dd4867ad8bdd69a70711098332"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=baa060aa00d46794b7bf568e76cd7263ac7b377c#baa060aa00d46794b7bf568e76cd7263ac7b377c"
 
 [[package]]
 name = "styx-daedalus"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e7147cb04f6b40dd4867ad8bdd69a70711098332#e7147cb04f6b40dd4867ad8bdd69a70711098332"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=baa060aa00d46794b7bf568e76cd7263ac7b377c#baa060aa00d46794b7bf568e76cd7263ac7b377c"
 dependencies = [
  "daedalus",
  "daedalus-abi",
@@ -2983,7 +2983,7 @@ dependencies = [
 [[package]]
 name = "styx-daedalus-source"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e7147cb04f6b40dd4867ad8bdd69a70711098332#e7147cb04f6b40dd4867ad8bdd69a70711098332"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=baa060aa00d46794b7bf568e76cd7263ac7b377c#baa060aa00d46794b7bf568e76cd7263ac7b377c"
 dependencies = [
  "daedalus",
  "daedalus-abi",
@@ -3003,12 +3003,12 @@ dependencies = [
 [[package]]
 name = "styx-format"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e7147cb04f6b40dd4867ad8bdd69a70711098332#e7147cb04f6b40dd4867ad8bdd69a70711098332"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=baa060aa00d46794b7bf568e76cd7263ac7b377c#baa060aa00d46794b7bf568e76cd7263ac7b377c"
 
 [[package]]
 name = "styx-frame"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e7147cb04f6b40dd4867ad8bdd69a70711098332#e7147cb04f6b40dd4867ad8bdd69a70711098332"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=baa060aa00d46794b7bf568e76cd7263ac7b377c#baa060aa00d46794b7bf568e76cd7263ac7b377c"
 dependencies = [
  "lemnos-linux-sys",
  "styx-format",
@@ -3017,7 +3017,7 @@ dependencies = [
 [[package]]
 name = "styx-socket"
 version = "2.0.2-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=e7147cb04f6b40dd4867ad8bdd69a70711098332#e7147cb04f6b40dd4867ad8bdd69a70711098332"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?rev=baa060aa00d46794b7bf568e76cd7263ac7b377c#baa060aa00d46794b7bf568e76cd7263ac7b377c"
 dependencies = [
  "lemnos-linux-sys",
  "shm-fdpass",
