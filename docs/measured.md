@@ -45,11 +45,24 @@ Limelight was turned off and on before the run: on dev.1299 an add-on had no cam
 
 ## PhotonVision add-on (2026-12-11)
 
-All with the PhotonVision add-on's Eidos built without NEON (a fault found on 2026-12-11). They are the add-on as it was, and are to be measured again once it is fixed.
+From alpha-2.9 on, Eidos is built with NEON; before it was not (a fault found on 2026-12-11). Quote alpha-2.9.
 
 ### On the tag wall, Raze #2
 
-cam0, 1280x800 at 60 a second, tag16h5 ids 1, 3, 5 and 6 in view, our own pipeline stopped, LEDs off. CPU is cores used by PhotonVision's process, of the board's four; "watched" is one reader of its processed picture.
+Quote these: alpha-2.9 on dev.1312, 07:52 to 08:08Z. cam0, 1280x800, tag16h5, our own pipeline stopped, the add-on held to two cores and started over a minute before. CPU is cores used by PhotonVision's process, of the board's four, three readings of 20 s each; "watched" is one reader of its processed picture.
+
+| | 2D | 3D |
+|---|---|---|
+| 60 a second | 0.19, 0.18, 0.20 | 0.21, 0.20, 0.21 |
+| 60 a second, watched | 0.64, 0.62, 0.61 | 0.64, 0.63, 0.65 |
+| 60 a second, CPU clock held at 2.4 GHz | 0.14, 0.14, 0.14 | 0.16, 0.17, 0.15 |
+| 120 a second, for a minute | | 0.35, 0.35, 0.35 |
+
+- PhotonVision gave every frame's result at 60, and 120 to 122 a second at 120. Its own latency: 15.1 ms at 60, 14.8 ms at 120.
+- Lowest voltage read: 4.16 V.
+- The board slows its CPU when it has little to do, so the same work reads as more of a core. With the clock held, it is about a quarter less.
+
+Before, on the same wall at 60 a second:
 
 | Add-on | Image | Readings | 2D | 2D, watched | 3D | 3D, watched |
 |---|---|---|---|---|---|---|
@@ -57,40 +70,78 @@ cam0, 1280x800 at 60 a second, tag16h5 ids 1, 3, 5 and 6 in view, our own pipeli
 | alpha-2.6 | dev.1307 | three, 20 s | 0.75, 0.71, 0.73 | 1.74, 1.75, 1.73 | 0.85, 0.76, 0.74 | 1.77, 1.75, 1.75 |
 | alpha-2.8 | dev.1307 | three, 20 s | 0.67, 0.67, 0.67 | 1.06, 1.06, 1.07 | 0.71, 0.68, 0.69 | 1.06, 1.07, 1.07 |
 
-The frame's latency as PhotonVision gives it was 21.5 to 22.7 ms with alpha-2.8, about 23 ms with alpha-2.4.
-
-At 120 a second with its picture watched, the bench supply gives out and the board resets (twice in a row, alpha-2.4), so 60 a second is the mode to quote.
+alpha-2.4 at 120 a second with its picture watched reset the board twice in a row on the bench supply. That has not been tried since.
 
 ### What robot code gets, Raze #2
 
-Quote these: alpha-2.8 on dev.1307, one 20 s run at 04:47Z. Robot code on stock PhotonLib, on a PC that stood in for the robot and ran the NetworkTables server. cam0 as above.
+Quote these: alpha-2.9 on dev.1312, one 20 s run at 08:15Z. Robot code on stock PhotonLib, on a PC that stood in for the robot and ran the NetworkTables server. cam0 at 60 a second, 3D.
 
 - Results at robot code: 59.9 a second, 1,199 of them, 0 missed.
-- A result's age, frame taken to robot code reading it: median 33.5 ms, p99 44.4 ms, longest 48.6 ms. Frame taken to publishing: median 21.9 ms, p99 24.4 ms. The loop read every 20 ms, as a robot's does.
-- Tags in 1,199 of 1,199 results: ids 1, 3 and 5 in every one, 6 in 1,149.
-- Driver mode from robot code: on in 0.29 s, off in 0.34 s.
+- A result's age, frame taken to robot code reading it: median 26.4 ms, p99 36.9 ms, longest 38.6 ms. Frame taken to publishing: median 14.9 ms, p99 17.1 ms. The loop read every 20 ms, as a robot's does.
+- Tags in 1,199 of 1,199 results: ids 3 and 5 in every one, 6 in 1,139. Tag 1 was hidden.
+- Driver mode from robot code: on in 0.28 s, off in 0.29 s.
+- Before, alpha-2.8 on dev.1307: age median 33.5 ms, p99 44.4 ms; taken to publishing 21.9 ms.
 
 Not shown: accuracy. The lens was a made-up one, so the distances mean nothing, and the wall's tag positions are not known, so no multi-tag result was made (0 of 1,199).
 
 ### Against stock PhotonVision's own libraries, Raze #1
 
-Quote rounds 2 and 3, and say it is the tag pipeline alone: the same 160 stored 1280x800 pictures through each side's native library, two cores, 16h5, no camera, no page, no robot. dev.1307, 2026-12-11, three rounds.
+Say it is the tag pipeline alone: PhotonVision's own AprilTag pipeline at its defaults, on stored 1280x800 grey pictures, with the release's own libraries and with ours (NEON on). Two cores, no camera, no page, nobody connected. 2026-12-11, medians of three rounds in one run; the rounds agree within 8%.
 
-| | Frames a second, 2D / 3D | Milliseconds a frame, 2D / 3D | CPU a frame, 2D / 3D |
-|---|---|---|---|
-| Stock, round 1 | 33.7 / 33.5 | 29.66 / 29.89 | 47.69 / 48.56 ms |
-| Stock, round 2 | 33.0 / 33.8 | 30.27 / 29.61 | 47.81 / 48.31 ms |
-| Stock, round 3 | 33.1 / 33.9 | 30.19 / 29.50 | 47.94 / 48.13 ms |
-| Ours, round 1 | 101.3 / 98.4 | 9.87 / 10.16 | 15.50 / 16.25 ms |
-| Ours, round 2 | 126.7 / 123.0 | 7.89 / 8.13 | 8.31 / 8.81 ms |
-| Ours, round 3 | 126.1 / 122.1 | 7.93 / 8.19 | 8.44 / 8.88 ms |
+| | Stock: a frame | Frames a second | Ours: a frame | Frames a second |
+|---|---:|---:|---:|---:|
+| 16h5, 2D | 30.1 ms | 33 | 1.9 ms | 518 |
+| 16h5, 3D | 30.0 ms | 33 | 1.9 ms | 528 |
+| 36h11, 2D | 22.8 ms | 44 | 2.1 ms | 482 |
+| 36h11, 3D | 23.2 ms | 43 | 2.1 ms | 481 |
 
-- Tags found in the 160 pictures: ids 3 and 5 in all of them on both sides; id 6 in 140 with ours and 8 with stock's.
-- Round 1 of ours is slower, in CPU too, and nobody knows why yet. A kit that times each step is being made for it.
+- 16h5 is 40 pictures of a wall seen by a Raze; 36h11 is 80 of a simulated scene.
+- Tags found, as a share of the pictures: 16h5 ids 3 and 5 in all of them on both sides, id 6 in 88% with ours and 5% with stock's; 36h11 the same on both sides.
+- These are not rates or latencies a team sees: there is no camera and no stream in them. Poses, and what differs in them, are in the add-on's README ("Speed against stock").
 
 ### A watched picture, Raze #1
 
 Time to draw and encode one 1280x800 tag picture for the page, before and after alpha-2.7, dev.1307: 15.3 to 7.6 ms in 2D, 15.0 to 7.2 ms in 3D. The JPEG is the same size both ways.
+
+## Our vision beside an add-on (2026-12-11)
+
+`apriltag-live` on Raze #2, dev.1312: tag16h5 on cam0 at 1280x800, with an add-on working at the same time. 20 s each; no run lost power. PhotonVision is alpha-2.8, whose Eidos was built without NEON, so its CPU here is more than it is now. "Tag find" is the time to find the tags in a frame; "all work" is the whole pipeline's.
+
+| Beside it | Ours, a second | Tag find, average / p99 | All work, average | Add-on's CPU | Lowest voltage |
+|---|---:|---:|---:|---:|---:|
+| At 120 a second: | | | | | |
+| nothing | 120.1 | 1.04 / 1.70 ms | 1.37 ms | | 4.17 V |
+| Limelight | 120.1 | 1.07 / 1.70 ms | 1.39 ms | 0.03 core | 4.18 V |
+| PhotonVision on its own camera (USB, 30 a second) | 120.1 | 1.04 / 1.70 ms | 1.37 ms | 0.35 core | 4.14 V |
+| PhotonVision on the same camera | 120.1 | 1.50 / 6.82 ms | 1.83 ms | 1.17 cores | 4.03 V |
+| At 60 a second: | | | | | |
+| nothing but Limelight, idle | 60.1 | 1.10 / 1.70 ms | 1.47 ms | | 4.21 V |
+| PhotonVision on the same camera | 60.1 | 1.31 / 1.97 ms | 1.53 ms | 0.70 core | 4.14 V |
+| PhotonVision on the same camera, its picture watched | 60.1 | 1.26 / 2.36 ms | 1.50 ms | 1.05 cores | 4.11 V |
+
+- Ours kept the camera's full rate in every run.
+- Sharing a camera at 120 a second, PhotonVision kept 96 of the 120; at 60 it kept all 60.
+- Limelight ran with no robot connected. Not shown: either add-on with one connected.
+- A tag was found in 33 to 40 of 40 results looked at, in every run; people moved in front of the wall, so tags are not compared between runs.
+
+## What an add-on may do
+
+True of the code today; each line says how it is known. "Test" is an automated test, "board" a try on a Raze, "code" is read from the code and not tried.
+
+| | What is so | Known by |
+|---|---|---|
+| Before it runs | The package is read whole before anything changes: every file's hash, the list signed, the signature. One changed byte is refused. | test |
+| | With the security switch off (as boards come), a package nobody signed runs too. With it on, only one a key the board trusts signed; adding its key starts it, taking the key back stops it. | test; the switch has not been on on a board |
+| What it runs as | Its own account, no more rights than that, no devices, the system read-only, a folder of its own to write to. | code |
+| What it may claim | Ports, a network name, a NetworkTables name, the LED ring. The board's own are never given out. Nothing stops an add-on with a port from opening others. | code |
+| Cameras | Only those it is given. The board's own pipelines keep theirs, and can share one. | board |
+| What it may ask of the board | Switch off: anything any program may, over Orion or over HTTP from inside its account. | code |
+| | Switch on: over Orion, pipelines, camera mounts and calibrations, LEDs and its own robot keys; over HTTP nothing, from inside the board too. | test |
+| How much it may use | The board's own programs go first (CPU and disk weight 20 against 100). There is no ceiling on its CPU, and one on memory only if the add-on sets it. | code |
+| If it stops or dies | It is started again after 2 s: Limelight was running 7 s after being killed, PhotonVision 12 s. Five failures in a row and it stays stopped. | board; the five in a row, code |
+| | Its camera goes back to the board's settings at once, and is its own again when it is back. | test, board |
+| If it takes the board down | After two boots cut off within a minute, add-ons start late, one at a time, so the board can be reached. | test, board |
+| When it is removed | Its programs, settings and data go; the data stays if asked. What it had HeliOS pass to and from robot code stops. | test |
 
 ## Power at the bench: four busy cores (2026-12-10)
 
