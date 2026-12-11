@@ -23,9 +23,6 @@ org/opencv/objdetect/DetectorParameters set_minSideLengthCanonicalImg_0 (JI)V ar
 org/opencv/objdetect/DetectorParameters set_useAruco3Detection_0 (JZ)V aruco
 org/opencv/objdetect/Dictionary delete (J)V aruco
 org/opencv/objdetect/Objdetect getPredefinedDictionary_0 (I)J aruco
-org/opencv/imgcodecs/Imgcodecs imencode_0 (Ljava/lang/String;JJJ)Z b
-org/opencv/imgcodecs/Imgcodecs imread_1 (Ljava/lang/String;)J b
-org/opencv/imgcodecs/Imgcodecs imwrite_1 (Ljava/lang/String;J)Z b
 org/opencv/calib3d/Calib3d fisheye_distortPoints_1 (JJJJ)V c
 org/opencv/calib3d/Calib3d fisheye_projectPoints_2 (JJJJJJ)V c
 org/opencv/calib3d/Calib3d solvePnP_2 (JJJJJJ)Z c

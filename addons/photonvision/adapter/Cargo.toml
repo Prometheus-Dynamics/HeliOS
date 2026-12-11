@@ -38,6 +38,8 @@ styx-select = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "
 styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "8b44e97c399b21cfe14827a5b0fe4955c41a853f" }
 # A USB camera's JPEG frames, decoded: the decoder Styx uses, at its version.
 zune-jpeg = "0.5.15"
+# An imported calibration's pictures.
+png = "0.18.1"
 libc = "0.2"
 jni = "0.21"
 

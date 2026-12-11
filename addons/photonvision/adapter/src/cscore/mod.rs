@@ -211,7 +211,7 @@ pub fn set_logger(env: &mut JNIEnv, func: jobject, min_level: jint) -> Result<()
 
 // ----------------------------------------------------------------------------------- helpers
 
-fn jstring(env: &mut JNIEnv, s: jobject) -> Result<String> {
+pub(crate) fn jstring(env: &mut JNIEnv, s: jobject) -> Result<String> {
     // SAFETY: the caller's argument is a java.lang.String (or null).
     let s = unsafe { JString::from_raw(s) };
     if s.is_null() {

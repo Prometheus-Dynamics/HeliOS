@@ -155,6 +155,15 @@ the gain it has when PhotonVision first has it, and is no longer on automatic ga
 100 is 1 to 10 times on a ribbon camera, as upstream has it, and a USB camera's own numbers, up to
 its most. `tests/exposure/` holds it on Styx's test camera; not yet tried on a board.
 
+### Snapshots
+
+The camera icon on a stream, and a robot's snapshot requests, save that picture as a JPEG
+(`adapter/src/imgcodecs.rs`) in the add-on's own storage; the Cameras page's Show Saved Snapshots
+shows them to download. Nothing limits how many there are, and the page deletes none but by a
+factory reset. As in stock PhotonVision, that list's Camera Nickname, Stream Type and Time Created
+are wrong: it reads them from the file's name, which ends with the match. An imported calibration's
+pictures show with it. `tests/exposure/` saves one of each stream; not yet tried on a board.
+
 ### Settings from a stock PhotonVision
 
 Import Settings takes a stock PhotonVision's export: its pipelines, calibrations, camera names, robot address and field.

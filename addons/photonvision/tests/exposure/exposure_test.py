@@ -5,9 +5,12 @@ PhotonVision counts a camera's exposure in 100 us, Styx in us: each value set on
 must be in force on the camera as that time, by Styx's own account, on a USB camera (which has the
 control of its own too, in 100 us) and on a ribbon one."""
 import asyncio
+import glob
+import json
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -115,6 +118,43 @@ def gains(camera, state):
     gain(camera, state, 40, "the first pipeline's again")
 
 
+def snapshots(state):
+    """The page's two buttons save the picture before and after the pipeline, and its list shows both."""
+    found = []
+    for button in ("saveInputSnapshot", "saveOutputSnapshot"):
+        asyncio.run(send({button: True}))
+        end = time.time() + 15
+        while time.time() < end:
+            found = glob.glob(state + "/pv/**/imgSaves/*/*.jpg", recursive=True)
+            if len([f for f in found if button[4:-8].lower() in os.path.basename(f)]) == 1:
+                break
+            time.sleep(0.3)
+    sizes = []
+    for f in sorted(found):
+        with open(f, "rb") as fh:
+            sizes.append(jpeg_size(fh.read()))
+    with urllib.request.urlopen("http://127.0.0.1:%d/api/utils/getImageSnapshots" % PORT, timeout=20) as r:
+        listed = sorted(s["snapshotName"] for s in json.load(r))
+    with open(sorted(glob.glob(frames + "/*.png"))[0], "rb") as fh:
+        size = struct.unpack(">II", fh.read(24)[16:])
+    ok = sizes == [size] * 2 and listed == sorted(map(os.path.basename, found))
+    print("%sthe snapshots saved: %s, %s; the page lists %s" % ("ok    " if ok else "FAIL  ", ", ".join(map(os.path.basename, sorted(found))), sizes, listed), flush=True)
+    if not ok:
+        failures.append("snapshots")
+
+
+def jpeg_size(data):
+    """A whole JPEG's width and height."""
+    if not (data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
+        return None
+    at = 2
+    while True:
+        kind, length = struct.unpack(">xBH", data[at:at + 4])
+        if 0xC0 <= kind <= 0xC2:
+            return struct.unpack(">HH", data[at + 5:at + 9])[::-1]
+        at += 2 + length
+
+
 async def first(ws):
     while True:
         cameras = msgpack.unpackb(await ws.recv(), strict_map_key=False).get("cameraSettings")
@@ -160,6 +200,7 @@ for camera in ("usb", "ribbon"):
                 asyncio.run(put(value))
             check(camera, state, value)
         gains(camera, state)
+        snapshots(state)
         given(camera, state)
         rebooting(state)
     finally:

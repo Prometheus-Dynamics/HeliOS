@@ -27,6 +27,7 @@ pub mod color;
 pub mod cscore;
 pub mod draw;
 mod hershey;
+pub mod imgcodecs;
 pub mod filelog;
 pub mod imgproc;
 pub mod linalg;

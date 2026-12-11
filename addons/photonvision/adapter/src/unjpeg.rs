@@ -47,6 +47,16 @@ pub fn decode(jpeg: &[u8], (w, h): (usize, usize), grey: bool, dst: &mut [u8], s
     Ok(())
 }
 
+/// A JPEG of any size: its width and height, and its pixels as BGR.
+pub fn picture(jpeg: &[u8]) -> Option<(usize, usize, Vec<u8>)> {
+    let mut decoder = JpegDecoder::new(ZCursor::new(jpeg));
+    decoder.decode_headers().ok()?;
+    let (w, h) = decoder.dimensions()?;
+    let mut bgr = vec![0; w * h * 3];
+    decode(jpeg, (w, h), false, &mut bgr, w * 3).ok()?;
+    Some((w, h, bgr))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

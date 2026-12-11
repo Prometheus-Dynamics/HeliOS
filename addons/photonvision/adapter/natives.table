@@ -187,3 +187,6 @@ org/opencv/imgproc/Imgproc rectangle_2 (JDDDDDDDDI)V draw::rectangle_2
 org/opencv/imgproc/Imgproc rectangle_6 (JIIIIDDDDI)V draw::rectangle_6
 org/opencv/imgproc/Imgproc resize_2 (JJDDD)V resize::resize_size_fx
 org/opencv/imgproc/Imgproc resize_3 (JJDD)V resize::resize_size
+org/opencv/imgcodecs/Imgcodecs imencode_0 (Ljava/lang/String;JJJ)Z imgcodecs::imencode
+org/opencv/imgcodecs/Imgcodecs imread_1 (Ljava/lang/String;)J imgcodecs::imread
+org/opencv/imgcodecs/Imgcodecs imwrite_1 (Ljava/lang/String;J)Z imgcodecs::imwrite
