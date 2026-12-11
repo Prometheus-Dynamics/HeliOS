@@ -49,6 +49,7 @@ const ADD_ON_MAY: &[&str] = &[
     "board.pipeline.detections",
     "board.pipeline.heatmap",
     "board.pipeline.list",
+    "board.pipeline.mesh",
     "board.pipeline.stop",
     "board.pipeline.tags",
     "calibration.get",

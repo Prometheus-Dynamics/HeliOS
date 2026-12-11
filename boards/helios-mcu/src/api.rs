@@ -851,6 +851,24 @@ pub const CALLS: &[Call] = &[
         ok: "pipeline_detections",
     },
     Call {
+        name: "board.pipeline.mesh",
+        module: Module::Vision,
+        summary: "The live map's mesh pieces and submap poses that came after `since`, oldest first, up to about `max_bytes` of pieces: each piece is `{submap, revision, part, parts, vertices, indices}` in its submap's frame and replaces the one with the same submap and part, each pose `{submap, revision, translation, quat}` replaces its submap's. Ask again with `next` while `more`; drop what you hold when `epoch` changes. A result's `mesh` says the newest `seq`",
+        args: &[
+            Arg {
+                name: "since",
+                ty: "u64",
+                default: Some("0"),
+            },
+            Arg {
+                name: "max_bytes",
+                ty: "u64",
+                default: Some("1048576"),
+            },
+        ],
+        ok: "pipeline_mesh",
+    },
+    Call {
         name: "imu.stream.start",
         module: Module::Imu,
         summary: "Starts the IMU's sample stream (topic `imu:*`), or renews it: it stops by itself `lease_ms` after the last start",
@@ -2389,6 +2407,10 @@ pub const SHAPES: &[Shape] = &[
                 ty: "?json",
             },
             Field {
+                name: "mesh",
+                ty: "?json",
+            },
+            Field {
                 name: "cameras",
                 ty: "?[json]",
             },
@@ -2473,6 +2495,39 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "camera_socket",
                 ty: "?string",
+            },
+        ],
+    },
+    Shape {
+        name: "pipeline_mesh",
+        fields: &[
+            Field {
+                name: "epoch",
+                ty: "?u64",
+            },
+            Field {
+                name: "seq",
+                ty: "u64",
+            },
+            Field {
+                name: "next",
+                ty: "u64",
+            },
+            Field {
+                name: "more",
+                ty: "bool",
+            },
+            Field {
+                name: "pieces",
+                ty: "[json]",
+            },
+            Field {
+                name: "submaps",
+                ty: "[json]",
+            },
+            Field {
+                name: "dropped",
+                ty: "u64",
             },
         ],
     },

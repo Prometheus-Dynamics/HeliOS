@@ -1172,6 +1172,12 @@ impl Calls {
             "board.pipeline.heatmap" => Ok(self.pipeline_heatmap_json()),
             #[cfg(feature = "vision")]
             "board.pipeline.detections" => Ok(self.pipeline_detections_json()),
+            // No live map runs on this board: its mesh is always empty.
+            #[cfg(feature = "vision")]
+            "board.pipeline.mesh" => Ok(
+                "{\"epoch\":null,\"seq\":0,\"next\":0,\"more\":false,\"pieces\":[],\"submaps\":[],\"dropped\":0}"
+                    .to_string(),
+            ),
             "board.software.restart" if self.identity.can_restart => Ok("null".to_string()),
             "board.software.restart" => {
                 Err("board.software.restart is not on this board".to_string())

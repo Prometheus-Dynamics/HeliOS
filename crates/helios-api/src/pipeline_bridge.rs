@@ -242,6 +242,8 @@ pub struct PipelineBridge {
     /// Where each custom Daedalus host output port event goes (`outputs:<id>` / `<resource>.outputs`).
     output_sink: Mutex<Option<ResultSink>>,
     list_sink: Mutex<Option<ListSink>>,
+    /// The live map's mesh, as its pieces came (`board.pipeline.mesh`).
+    mesh: Mutex<crate::mesh::MeshStore>,
     /// Set when a run's outputs ended: whether daedalusd still has each run is looked at again.
     check_runs: AtomicBool,
     /// When the poller started, for results' times when their frames carry none.
@@ -293,6 +295,7 @@ impl PipelineBridge {
             sink: Mutex::new(None),
             output_sink: Mutex::new(None),
             list_sink: Mutex::new(None),
+            mesh: Mutex::new(crate::mesh::MeshStore::default()),
             check_runs: AtomicBool::new(false),
             started: Instant::now(),
             running: AtomicBool::new(false),
@@ -500,6 +503,10 @@ impl PipelineBridge {
                     latest_depth = None;
                     latest_ml = None;
                     latest_custom_ports.clear();
+                    self.mesh
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .start_over();
                     apriltag_of.clear();
                     ml_of.clear();
                     together.clear();
@@ -522,6 +529,12 @@ impl PipelineBridge {
                     if latest_map.as_ref().is_some_and(|(id, _)| !alive(*id)) {
                         latest_map = None;
                         pruned = true;
+                    }
+                    {
+                        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+                        if mesh.run().is_some_and(|id| !alive(id)) {
+                            mesh.start_over();
+                        }
                     }
                     if latest_depth.as_ref().is_some_and(|(id, _)| !alive(*id)) {
                         latest_depth = None;
@@ -658,6 +671,14 @@ impl PipelineBridge {
                                     map_dirty = true;
                                 }
                             }
+                            "mesh_json" => {
+                                if let Some(piece) = apriltag_payload(value) {
+                                    self.mesh
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .came(run_id, &piece);
+                                }
+                            }
                             "depth_json" => {
                                 if let Some(mut payload) = apriltag_payload(value) {
                                     if let Some(obj) = payload.as_object_mut() {
@@ -777,7 +798,12 @@ impl PipelineBridge {
     /// When `has_heavy` is false, any previously cached `depth` / `map` blobs in `self.latest` are
     /// preserved for `board.pipeline.detections` without cloning/re-sending them on pure
     /// AprilTag/ML ticks.
-    fn give(&self, result: Value, has_heavy: bool) {
+    fn give(&self, mut result: Value, has_heavy: bool) {
+        if let Some(head) = self.mesh.lock().unwrap_or_else(|e| e.into_inner()).head()
+            && let Some(obj) = result.as_object_mut()
+        {
+            obj.insert("mesh".to_owned(), head);
+        }
         if sees_target(&result) {
             let now = self.started.elapsed().as_millis() as u64;
             self.seen_ms.store(now.max(1), Ordering::Relaxed);
@@ -858,6 +884,7 @@ impl PipelineBridge {
             "board.pipeline.delete" => self.cmd_delete(&mut guard, args),
             "board.pipeline.heatmap" => self.cmd_heatmap(&mut guard, args),
             "board.pipeline.detections" => self.cmd_detections(&mut guard),
+            "board.pipeline.mesh" => Ok(self.cmd_mesh(args)),
             _ => Err(format!("unknown pipeline call `{name}`")),
         };
         if matches!(
@@ -1775,6 +1802,19 @@ impl PipelineBridge {
 
     /// The newest merged result across all running pipelines, as the `detections` topic carried it;
     /// before its first, the primary graph with no detections.
+    /// The live map's mesh pieces and submap poses that came after `since` (`board.pipeline.mesh`).
+    fn cmd_mesh(&self, args: &Value) -> Value {
+        let since = args["since"].as_u64().unwrap_or(0);
+        let most = args["max_bytes"]
+            .as_u64()
+            .map_or(crate::mesh::ANSWER_BYTES, |n| n as usize)
+            .clamp(4096, crate::mesh::ANSWER_BYTES);
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .since(since, most)
+    }
+
     fn cmd_detections(&self, inner: &mut Inner) -> Result<Value, String> {
         self.settle(inner);
         let Some(active) = inner.primary_active().cloned() else {

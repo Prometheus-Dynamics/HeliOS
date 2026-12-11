@@ -10,6 +10,7 @@ mod faults;
 mod imu_fusion;
 mod journal;
 mod led;
+mod mesh;
 mod models;
 mod multi_camera;
 mod orion_api;

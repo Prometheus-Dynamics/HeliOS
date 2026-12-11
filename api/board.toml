@@ -635,6 +635,13 @@ summary = "The active pipeline's newest result: what the detections topic carrie
 args = []
 ok = "pipeline_detections"
 
+[[call]]
+name = "board.pipeline.mesh"
+module = "vision"
+summary = "The live map's mesh pieces and submap poses that came after `since`, oldest first, up to about `max_bytes` of pieces: each piece is `{submap, revision, part, parts, vertices, indices}` in its submap's frame and replaces the one with the same submap and part, each pose `{submap, revision, translation, quat}` replaces its submap's. Ask again with `next` while `more`; drop what you hold when `epoch` changes. A result's `mesh` says the newest `seq`"
+args = [{ name = "since", type = "u64", default = "0" }, { name = "max_bytes", type = "u64", default = "1048576" }]
+ok = "pipeline_mesh"
+
 # ----------------------------------------------------------------------------------------------------------- imu
 # The board's IMU, for a calibration tool: a stream of its samples while a tool holds a lease, and the calibration
 # its sensors apply. A board without an IMU serves the module too: get says no sensor is present, and start and set
@@ -1300,8 +1307,20 @@ fields = [
   { name = "map", type = "?json" },
   { name = "depth", type = "?json" },
   { name = "ml", type = "?json" },
+  { name = "mesh", type = "?json" },
   { name = "cameras", type = "?[json]" },
   { name = "runs", type = "?[json]" },
+]
+
+[shape.pipeline_mesh]
+fields = [
+  { name = "epoch", type = "?u64" },
+  { name = "seq", type = "u64" },
+  { name = "next", type = "u64" },
+  { name = "more", type = "bool" },
+  { name = "pieces", type = "[json]" },
+  { name = "submaps", type = "[json]" },
+  { name = "dropped", type = "u64" },
 ]
 
 # The board's entry (`board:<id>`), at least every second. Every board says who it is: `shown` (its name for people),
