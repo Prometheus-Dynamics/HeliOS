@@ -8,13 +8,12 @@ import org.opencv.core.MatOfPoint2f;
 import org.opencv.core.Scalar;
 import org.opencv.core.Size;
 import org.opencv.imgproc.Imgproc;
-import org.opencv.objdetect.Objdetect;
 import org.photonvision.common.LoadJNI;
 
 /**
  * A function the adapter does not have, called through PhotonVision's own OpenCV classes on the adapter: nothing is
  * thrown (a throw in PhotonVision's camera thread ends the camera), and what is missing is logged once, however often it
- * is called (run.sh counts the lines). The cases are among those Reflective, Colored Shape, ArUco and Calibration reach.
+ * is called (run.sh counts the lines). The cases are among those Reflective, Colored Shape, Focus Mode and Calibration reach.
  */
 public class MissingTest {
     static int failed = 0;
@@ -37,7 +36,7 @@ public class MissingTest {
         // Not findContours: OpenCV's own Java converts what it gets back, and an empty result is not of the type it
         // converts, so its wrapper throws (inside a pipeline, where PhotonVision catches it each frame).
         check("Imgproc.HoughCircles", () -> Imgproc.HoughCircles(mask, new Mat(), Imgproc.HOUGH_GRADIENT, 1.0, 10.0));
-        check("Objdetect.getPredefinedDictionary", () -> Objdetect.getPredefinedDictionary(Objdetect.DICT_4X4_1000));
+        check("Imgproc.Laplacian", () -> Imgproc.Laplacian(picture, new Mat(), CvType.CV_64F));
         boolean[] found = {true};
         check("Calib3d.findChessboardCorners", () -> found[0] = Calib3d.findChessboardCorners(picture, new Size(7, 7), new MatOfPoint2f()));
         System.out.println((found[0] ? "FAIL  " : "ok    ") + "and a chessboard is not found in it");

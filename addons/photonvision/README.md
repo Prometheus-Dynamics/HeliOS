@@ -29,10 +29,11 @@ The package summary says the same, so a team reads it before installing.
 | PhotonVision's | On the add-on |
 |---|---|
 | AprilTag pipeline, 2D and 3D | Works |
+| ArUco pipeline (its 36h11 and 16h5), 2D and 3D | Works: Eidos's detector stands in for OpenCV's ArUco one, below |
 | Driver Mode | Works |
 | A calibration imported (from Atlas, stock PhotonVision, or Import Settings) | Works |
 | Import Settings | Works for the above; other pipelines become AprilTag ones, below |
-| Reflective, Colored Shape, ArUco, Object Detection | **Not yet: refused** |
+| Reflective, Colored Shape, Object Detection | **Not yet: refused** |
 | Calibration (Start Calibration), Focus Mode | **Not yet: refused.** Calibrate in Atlas or stock PhotonVision and import it |
 
 **Refused** (`start/java/.../Guard.java`): choosing one of these types, adding a pipeline of one, Start
@@ -52,8 +53,14 @@ ended that thread: the camera gave no results and no picture until PhotonVision 
 and, the type being saved, not even then. Where OpenCV's own Java converts what a missing function
 gives back (`findContours`'s contours), its wrapper still throws on the empty result; that is inside
 a pipeline, which PhotonVision catches each frame, logging it each time: so those types are refused
-rather than left to run. What each type would need is in `adapter/pending.list` (groups c, d and
-aruco).
+rather than left to run. What each type would need is in `adapter/pending.list` (groups c and d).
+
+**ArUco** (`adapter/src/aruco.rs`, from alpha-2.14): OpenCV's ArUco detector is Eidos's tag detector with
+OpenCV's dictionary, every frame a full search, corners in OpenCV's order and pixel convention;
+`errorCorrectionRate` is OpenCV's, the dictionary's correction bits times it; the adaptive-threshold and
+ArUco3 parameters have no counterpart and are kept unused. PhotonVision's own corner refinement
+(`cornerSubPix`, `adapter/src/subpix.rs`) and square-tag solve follow, as on stock. On the replay's
+frames it finds the tags stock's ArUco finds, corners within 0.01 px of stock's (`tests/replay`).
 
 ## What ships of upstream's
 

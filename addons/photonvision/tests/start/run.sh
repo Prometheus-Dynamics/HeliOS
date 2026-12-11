@@ -26,7 +26,7 @@ mkdir "$out/missing"
 javac -Xlint:all -Werror --release 25 -cp "$stripped" -d "$out/missing" "$here/../java/org/photonvision/addon/MissingTest.java"
 (cd "$out/missing" && timeout 60 java --enable-native-access=ALL-UNNAMED -Duser.home="$out/missing" -cp "$out/missing:$overlay:$stripped" \
     org.photonvision.addon.MissingTest 2>"$out/missing/stderr.txt")
-for f in Core.inRange Imgproc.HoughCircles Objdetect.getPredefinedDictionary Calib3d.findChessboardCorners; do
+for f in Core.inRange Imgproc.HoughCircles Imgproc.Laplacian Calib3d.findChessboardCorners; do
     n=$(grep -c "OpenCV $f(" "$out/missing/stderr.txt" || true)
     [ "$n" = 1 ] && echo "ok    $f is logged once, called three times" || { echo "FAIL  $f is logged $n times, called three times"; exit 1; }
 done

@@ -5,24 +5,6 @@
 # the coordinator); robot photon-targeting's robot-side estimation (constrained solvePnP), which
 # the jar bundles but the server never calls. Checked by tools/natives.py check against the pinned
 # jar; the check fails on a reached native that is neither here nor in natives.table.
-org/opencv/core/Algorithm delete (J)V aruco
-org/opencv/imgproc/Imgproc adaptiveThreshold_0 (JJDIIID)V aruco
-org/opencv/objdetect/ArucoDetector ArucoDetector_2 (J)J aruco
-org/opencv/objdetect/ArucoDetector detectMarkers_1 (JJJJ)V aruco
-org/opencv/objdetect/ArucoDetector getDetectorParameters_0 (J)J aruco
-org/opencv/objdetect/ArucoDetector setDetectorParameters_0 (JJ)V aruco
-org/opencv/objdetect/ArucoDetector setDictionary_0 (JJ)V aruco
-org/opencv/objdetect/DetectorParameters delete (J)V aruco
-org/opencv/objdetect/DetectorParameters set_adaptiveThreshConstant_0 (JD)V aruco
-org/opencv/objdetect/DetectorParameters set_adaptiveThreshWinSizeMax_0 (JI)V aruco
-org/opencv/objdetect/DetectorParameters set_adaptiveThreshWinSizeMin_0 (JI)V aruco
-org/opencv/objdetect/DetectorParameters set_adaptiveThreshWinSizeStep_0 (JI)V aruco
-org/opencv/objdetect/DetectorParameters set_errorCorrectionRate_0 (JD)V aruco
-org/opencv/objdetect/DetectorParameters set_minMarkerLengthRatioOriginalImg_0 (JF)V aruco
-org/opencv/objdetect/DetectorParameters set_minSideLengthCanonicalImg_0 (JI)V aruco
-org/opencv/objdetect/DetectorParameters set_useAruco3Detection_0 (JZ)V aruco
-org/opencv/objdetect/Dictionary delete (J)V aruco
-org/opencv/objdetect/Objdetect getPredefinedDictionary_0 (I)J aruco
 org/opencv/calib3d/Calib3d fisheye_distortPoints_1 (JJJJ)V c
 org/opencv/calib3d/Calib3d fisheye_projectPoints_2 (JJJJJJ)V c
 org/opencv/calib3d/Calib3d solvePnP_2 (JJJJJJ)Z c
@@ -44,7 +26,6 @@ org/opencv/calib3d/Calib3d drawChessboardCorners_0 (JDDJZ)V d
 org/opencv/calib3d/Calib3d findChessboardCorners_0 (JDDJI)Z d
 org/opencv/calib3d/Calib3d fisheye_calibrate_0 (JJDDJJJJIIID)D d
 org/opencv/calib3d/Calib3d projectPoints_0 (JJJJJJJD)V d
-org/opencv/imgproc/Imgproc cornerSubPix_0 (JJDDDDIID)V d
 org/opencv/objdetect/Board delete (J)V d
 org/opencv/objdetect/Board matchImagePoints_0 (JJJJJ)V d
 org/opencv/objdetect/CharucoBoard CharucoBoard_1 (DDFFJ)J d

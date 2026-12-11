@@ -23,6 +23,8 @@ Gate:
     where solvers stop centimetres apart);
   - the streamed picture, 2D and 3D, every frame: it draws what stock draws; on the truth frames,
     all but 1 % of the pixels either draws are within 3 px of the same colour of the other's.
+  - the ArUco pipeline (OpenCV's ArUco detector, 36h11): the adapter meets the truth as above (corners
+    without apriltag's half pixel), and finds the tags stock does, corners within 0.1 px of stock's;
 Recorded, not gated: corner and pose differences between the adapter (Eidos) and stock (apriltag)
 on every frame, the decision margins, and which multi-tag solution each publishes.
 """
@@ -34,6 +36,8 @@ import sys
 import zipfile
 
 TRUTH_CORNER_PX = 0.5
+# Both legs refine ArUco corners with cornerSubPix from nearly the same start: they land on the same point.
+ARUCO_CORNER_PX = 0.1
 TRUTH_POSE_M = 0.02
 TRUTH_POSE_REL = 0.01
 TRUTH_POSE_DEG = 2.0
@@ -83,8 +87,9 @@ def pct(values, p):
     return v[min(len(v) - 1, int(round(p / 100 * (len(v) - 1))))]
 
 
-def against_truth(truth, sources):
-    """Rows (source, frame, tag, corner px, pose m, pose deg) and the failures."""
+def against_truth(truth, sources, origin=0.5):
+    """Rows (source, frame, tag, corner px, pose m, pose deg) and the failures. `origin`: where the source's pixel
+    centres are (apriltag's corners are half a pixel from the truth's, OpenCV's ArUco's are not)."""
     rows, failures = [], []
     for name, recs in sources.items():
         for frame, t in sorted(truth.items()):
@@ -94,7 +99,7 @@ def against_truth(truth, sources):
                 if g is None:
                     failures.append(f"{name} misses tag {tag['id']} on {frame}")
                     continue
-                corner = corner_diff([v - 0.5 for v in g["corners"]], tag["corners"])
+                corner = corner_diff([v - origin for v in g["corners"]], tag["corners"])
                 dt, ang, rng = pose_diff(tag["cameraToTarget"], g["best"])
                 rows.append((name, frame, tag["id"], corner, dt, ang))
                 if corner > TRUTH_CORNER_PX:
@@ -111,6 +116,11 @@ def against_truth(truth, sources):
                 if dt > TRUTH_MULTI_M or ang > TRUTH_MULTI_DEG:
                     failures.append(f"{name} {frame} multi-tag {dt:.3f} m / {ang:.2f} deg off")
     return rows, failures
+
+
+def aruco_view(recs):
+    """The ArUco pipeline's results of each frame, as the AprilTag pipeline's are kept."""
+    return {f: {"frame": f, "targets": r.get("aruco", []), "multi": r.get("arucoMulti")} for f, r in recs.items()}
 
 
 def known_gaps(path):
@@ -315,6 +325,31 @@ def main(out, truth_dir, release_jar):
     report += ["| %s | %s | %s | %.3f | %.4f | %.3f |" % r for r in rows]
     if any(x.startswith("stock") for x in f):
         report += ["", "Stock PhotonVision does not meet the truth: the rendering, not the code under test, is wrong."]
+
+    # PhotonVision's ArUco pipeline: OpenCV's ArUco detector (stock) against Eidos's (adapter).
+    sa, aa = aruco_view(stock), aruco_view(adapter)
+    rows, f = against_truth(truth, {"stock ArUco": sa, "adapter ArUco": aa}, origin=0.0)
+    failures += [x for x in f if x.startswith("adapter")]
+    report += ["", "### ArUco pipeline against the truth (gate: the adapter; stock recorded)", "",
+               "| Source | Frame | Tag | Corners (px) | Pose (m) | Pose (deg) |", "|---|---|---|---|---|---|"]
+    report += ["| %s | %s | %s | %.3f | %.4f | %.3f |" % r for r in rows]
+    report += [f"- {x}" for x in f]
+    vs, seen, f = against_stock(sa, aa, set())
+    only_stock = [x for x in f if "stock only" in x]
+    only_adapter = [x for x in f if "adapter only" in x]
+    failures += ["ArUco " + x for x in only_stock + only_adapter]
+    if max(vs["corner"], default=0.0) > ARUCO_CORNER_PX:
+        failures.append(f"ArUco corners {max(vs['corner']):.3f} px from stock's")
+    report += ["", f"### ArUco pipeline, adapter against stock (gate: the same tags, corners within {ARUCO_CORNER_PX} px)", "",
+               f"Tags: stock {sum(len(r['targets']) for r in sa.values())}, adapter {sum(len(r['targets']) for r in aa.values())}; "
+               f"{len(only_stock)} found by stock only, {len(only_adapter)} by the adapter only.", "",
+               "| Quantity | Median | P95 | Max | Unit |", "|---|---|---|---|---|",
+               row("corner offset (worst of 4)", vs["corner"], "px"),
+               row("best pose translation", vs["dt"], "m"),
+               row("best pose rotation", vs["dang"], "deg"),
+               row("multi-tag translation", vs["multi_dt"], "m"),
+               row("multi-tag rotation", vs["multi_ang"], "deg"), ""]
+    report += [f"- {x}" for x in f]
 
     oracle = cv2_multi(adapter, field, calibration)
     if oracle is None:

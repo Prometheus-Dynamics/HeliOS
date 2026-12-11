@@ -24,6 +24,7 @@ import org.photonvision.vision.frame.FrameThresholdType;
 import org.photonvision.vision.opencv.CVMat;
 import org.photonvision.vision.pipeline.AprilTagPipeline;
 import org.photonvision.vision.pipeline.AprilTagPipelineSettings;
+import org.photonvision.vision.pipeline.ArucoPipeline;
 import org.photonvision.vision.pipeline.OutputStreamPipeline;
 import org.photonvision.vision.pipeline.result.CVPipelineResult;
 import org.photonvision.vision.target.TargetModel;
@@ -88,6 +89,16 @@ public final class Replay {
         // Every detection kept; the margins are recorded per detection instead.
         settings.decisionMargin = 0;
 
+        // PhotonVision's ArUco pipeline on the same frames: OpenCV's ArUco detector, its sub-pixel refinement, and
+        // the square-tag solve, on the 36h11 dictionary.
+        var aruco = new ArucoPipeline();
+        var arucoSettings = aruco.getSettings();
+        arucoSettings.tagFamily = AprilTagFamily.kTag36h11;
+        arucoSettings.solvePNPEnabled = true;
+        arucoSettings.doMultiTarget = true;
+        arucoSettings.doSingleTargetAlways = true;
+        arucoSettings.outputShouldDraw = false;
+
         var drawn = (AprilTagPipelineSettings) settings.clone();
         drawn.outputShouldDraw = true;
         var stream = new OutputStreamPipeline();
@@ -149,39 +160,20 @@ public final class Replay {
                     new Frame(
                             seq++, new CVMat(new Mat()), new CVMat(greyMat), FrameThresholdType.GREYSCALE, 0, props);
             CVPipelineResult result = pipeline.run(frame, QuirkyCamera.DefaultCamera);
-            var targets = new ArrayList<String>();
-            for (var t : result.targets) {
-                var c = t.getTargetCorners();
-                targets.add(
-                        String.format(
-                                Locale.ROOT,
-                                "{\"id\":%d,\"corners\":[%s],\"best\":%s,\"alt\":%s,\"ambiguity\":%.9f,\"yaw\":%.6f,\"pitch\":%.6f,\"area\":%.6f}",
-                                t.getFiducialId(),
-                                String.join(
-                                        ",",
-                                        c.stream().map(p -> String.format(Locale.ROOT, "%.6f,%.6f", p.x, p.y)).toList()),
-                                pose(t.getBestCameraToTarget3d()),
-                                pose(t.getAltCameraToTarget3d()),
-                                t.getPoseAmbiguity(),
-                                t.getYaw(),
-                                t.getPitch(),
-                                t.getArea()));
-            }
-            String multi = "null";
-            if (result.multiTagResult.isPresent()) {
-                var m = result.multiTagResult.get();
-                multi =
-                        String.format(
-                                Locale.ROOT,
-                                "{\"pose\":%s,\"ids\":%s,\"reprojErr\":%.6f}",
-                                pose(m.estimatedPose.best),
-                                m.fiducialIDsUsed,
-                                m.estimatedPose.bestReprojErr);
-            }
+            var targets = targets(result);
+            var arucoFrame =
+                    new Frame(
+                            seq++, new CVMat(new Mat()), new CVMat(greyMat.clone()), FrameThresholdType.GREYSCALE, 0, props);
+            CVPipelineResult arucoResult = aruco.run(arucoFrame, QuirkyCamera.DefaultCamera);
+            var arucoTargets = targets(arucoResult);
+            String arucoMulti = multi(arucoResult);
+            arucoResult.release();
+            arucoFrame.release();
+            String multi = multi(result);
             lines.append(
                     String.format(
-                            "{\"frame\":\"%s\",\"targets\":[%s],\"multi\":%s,\"detections\":%s}%n",
-                            input.name(), String.join(",", targets), multi, margins));
+                            "{\"frame\":\"%s\",\"targets\":[%s],\"multi\":%s,\"detections\":%s,\"aruco\":[%s],\"arucoMulti\":%s}%n",
+                            input.name(), String.join(",", targets), multi, margins, String.join(",", arucoTargets), arucoMulti));
             for (boolean threeD : new boolean[] {false, true}) {
                 drawn.solvePNPEnabled = threeD;
                 var picture = greyMat.clone();
@@ -208,9 +200,41 @@ public final class Replay {
         Files.writeString(out.resolve(label + ".opencv.txt"), opencv + "\n");
         detector.close();
         pipeline.release();
+        aruco.release();
         System.out.printf("replay %s: %d frames (%s)%n", label, inputs.size(), opencv);
         // ConfigManager's save thread is not a daemon.
         System.exit(0);
+    }
+
+    static List<String> targets(CVPipelineResult result) {
+        var targets = new ArrayList<String>();
+        for (var t : result.targets) {
+            var c = t.getTargetCorners();
+            targets.add(
+                    String.format(
+                            Locale.ROOT,
+                            "{\"id\":%d,\"corners\":[%s],\"best\":%s,\"alt\":%s,\"ambiguity\":%.9f,\"yaw\":%.6f,\"pitch\":%.6f,\"area\":%.6f}",
+                            t.getFiducialId(),
+                            String.join(",", c.stream().map(p -> String.format(Locale.ROOT, "%.6f,%.6f", p.x, p.y)).toList()),
+                            pose(t.getBestCameraToTarget3d()),
+                            pose(t.getAltCameraToTarget3d()),
+                            t.getPoseAmbiguity(),
+                            t.getYaw(),
+                            t.getPitch(),
+                            t.getArea()));
+        }
+        return targets;
+    }
+
+    static String multi(CVPipelineResult result) {
+        if (result.multiTagResult.isEmpty()) return "null";
+        var m = result.multiTagResult.get();
+        return String.format(
+                Locale.ROOT,
+                "{\"pose\":%s,\"ids\":%s,\"reprojErr\":%.6f}",
+                pose(m.estimatedPose.best),
+                m.fiducialIDsUsed,
+                m.estimatedPose.bestReprojErr);
     }
 
     /** A binary greymap (P5, 8-bit), as the truth frames are written. */

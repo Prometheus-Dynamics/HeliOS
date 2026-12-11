@@ -40,9 +40,9 @@ final class Guard {
     private static final Logger logger = new Logger(Guard.class, LogGroup.VisionModule);
 
     /** The types that work on the add-on. Driver Mode is not a user pipeline's type. */
-    static final Set<PipelineType> WORKS = Set.of(PipelineType.AprilTag, PipelineType.DriverMode);
+    static final Set<PipelineType> WORKS = Set.of(PipelineType.AprilTag, PipelineType.Aruco, PipelineType.DriverMode);
 
-    static final String WHAT_WORKS = "Works today: AprilTag (2D and 3D), Driver Mode, imported calibrations.";
+    static final String WHAT_WORKS = "Works today: AprilTag and ArUco (2D and 3D), Driver Mode, imported calibrations.";
 
     /** What {@link #mend} changed, said once PhotonVision's page can show it. */
     private static final List<String> mended = new ArrayList<>();

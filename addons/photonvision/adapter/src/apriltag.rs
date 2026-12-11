@@ -146,7 +146,7 @@ pub fn clear_families(_: &mut JNIEnv, h: jlong) -> Result<()> {
     Ok(())
 }
 
-fn grey_entry(width: u32, height: u32, stride: usize) -> Result<FrameEntry> {
+pub(crate) fn grey_entry(width: u32, height: u32, stride: usize) -> Result<FrameEntry> {
     let w = std::num::NonZeroU32::new(width).ok_or_else(|| Error::Arg("zero width".into()))?;
     let hgt = std::num::NonZeroU32::new(height).ok_or_else(|| Error::Arg("zero height".into()))?;
     let format = MediaFormat::new(

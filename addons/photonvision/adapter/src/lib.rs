@@ -25,6 +25,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref, clippy::too_many_arguments)]
 
 pub mod apriltag;
+pub mod aruco;
 pub mod calib3d;
 pub mod color;
 pub mod cscore;
@@ -38,6 +39,7 @@ pub mod lazy;
 pub mod mat;
 pub mod par;
 pub mod resize;
+pub mod subpix;
 pub mod timesync;
 pub mod unjpeg;
 #[cfg(test)]

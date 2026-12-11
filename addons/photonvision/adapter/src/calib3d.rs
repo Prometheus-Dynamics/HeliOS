@@ -220,7 +220,7 @@ fn column(v: [f64; 3]) -> Mat {
 
 /// OpenCV Java's `vector<Mat>` return: a `n x 1` CV_32SC2 Mat of new Mat handles, each as
 /// (high 32 bits, low 32 bits); `Converters.Mat_to_vector_Mat` wraps and owns them.
-fn vector_mat(dst: &mut Mat, mats: Vec<Mat>) -> Result<()> {
+pub(crate) fn vector_mat(dst: &mut Mat, mats: Vec<Mat>) -> Result<()> {
     let mut words = Vec::with_capacity(mats.len() * 2);
     for mat in mats {
         let handle = mat::into_handle(mat);

@@ -1,6 +1,6 @@
 # Implemented natives: <class> <name> <descriptor> <function in crate::adapter>.
 # build.rs exports each with a typed JNI signature; tools/natives.py check checks them against
-# natives.list and PhotonVision's reach. Every other declared native throws, naming itself.
+# natives.list and PhotonVision's reach. Every other declared native logs its name once, and does nothing.
 
 # --- Mat (the adapter's image object)
 org/opencv/core/CleanableMat n_delete (J)V mat::n_delete
@@ -190,3 +190,26 @@ org/opencv/imgproc/Imgproc resize_3 (JJDD)V resize::resize_size
 org/opencv/imgcodecs/Imgcodecs imencode_0 (Ljava/lang/String;JJJ)Z imgcodecs::imencode
 org/opencv/imgcodecs/Imgcodecs imread_1 (Ljava/lang/String;)J imgcodecs::imread
 org/opencv/imgcodecs/Imgcodecs imwrite_1 (Ljava/lang/String;J)Z imgcodecs::imwrite
+
+# --- objdetect: OpenCV's ArUco detector over Eidos's (aruco.rs)
+org/opencv/objdetect/Objdetect getPredefinedDictionary_0 (I)J aruco::get_predefined_dictionary
+org/opencv/objdetect/Dictionary delete (J)V aruco::delete
+org/opencv/core/Algorithm delete (J)V aruco::delete
+org/opencv/objdetect/ArucoDetector ArucoDetector_2 (J)J aruco::new_detector
+org/opencv/objdetect/ArucoDetector detectMarkers_1 (JJJJ)V aruco::detect_markers
+org/opencv/objdetect/ArucoDetector getDetectorParameters_0 (J)J aruco::get_detector_parameters
+org/opencv/objdetect/ArucoDetector setDetectorParameters_0 (JJ)V aruco::set_detector_parameters
+org/opencv/objdetect/ArucoDetector setDictionary_0 (JJ)V aruco::set_dictionary
+org/opencv/objdetect/DetectorParameters delete (J)V aruco::delete
+org/opencv/objdetect/DetectorParameters set_adaptiveThreshConstant_0 (JD)V aruco::set_adaptive_thresh_constant
+org/opencv/objdetect/DetectorParameters set_adaptiveThreshWinSizeMax_0 (JI)V aruco::set_adaptive_thresh_win_size_max
+org/opencv/objdetect/DetectorParameters set_adaptiveThreshWinSizeMin_0 (JI)V aruco::set_adaptive_thresh_win_size_min
+org/opencv/objdetect/DetectorParameters set_adaptiveThreshWinSizeStep_0 (JI)V aruco::set_adaptive_thresh_win_size_step
+org/opencv/objdetect/DetectorParameters set_errorCorrectionRate_0 (JD)V aruco::set_error_correction_rate
+org/opencv/objdetect/DetectorParameters set_minMarkerLengthRatioOriginalImg_0 (JF)V aruco::set_min_marker_length_ratio_original_img
+org/opencv/objdetect/DetectorParameters set_minSideLengthCanonicalImg_0 (JI)V aruco::set_min_side_length_canonical_img
+org/opencv/objdetect/DetectorParameters set_useAruco3Detection_0 (JZ)V aruco::set_use_aruco3_detection
+
+# --- Imgproc: corners to sub-pixel, the ArUco pipeline's (and calibration's); its threshold view (subpix.rs)
+org/opencv/imgproc/Imgproc cornerSubPix_0 (JJDDDDIID)V subpix::corner_sub_pix
+org/opencv/imgproc/Imgproc adaptiveThreshold_0 (JJDIIID)V subpix::adaptive_threshold
