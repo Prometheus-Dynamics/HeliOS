@@ -215,26 +215,22 @@ uses = { indicator = "lights" }
 # PSTORE, PSTORE_RAM and PSTORE_CONSOLE in (families/bcm2712/assets/linux.fragment) and systemd mounts /sys/fs/pstore.
 config = { data = "/data", record = "tryboot", boot_args = "os", boot_sources = ["rpi-boot-mode-1=/soc@107c000000/mmc@fff000"], reserve_mb = 2048, keep = 3, auto_confirm = true, confirm_uptime_s = 30, confirm_deadline_s = 600, reboot_at_deadline = true, trial_attempts = 3, health = ["device:gadget", "file:/run/board-health/orion-comm", "file:/run/board-health/orion-node"], crash_log = "/sys/fs/pstore" }
 
-# The security switch (Lemnos S2 #255; docs/slots.md "The security switch"; board: Lemnos 46143a55 docs/boards.md:739-745 and 980-983).
-# OFF by default. record and keys are absolute paths; keys is the trust root the switch checks itself, and no key file
-# ships on the image yet (as before: an unreadable keys file leaves the board trusting no bundle). orion = false: the
-# Raze's Orion precheck is not at Orion's current revision, so ON stays refused with that reason until it is.
+# The security switch (Lemnos docs/slots.md, "The security switch"). Off by default, and off is fully open. `keys` is the
+# trust root: the bench key's line (components/raze-lemnos-board/files/slot-keys). `orion = true`: on must close Orion and
+# SSH too, so Orion is asked first. Nothing can ask it yet: lemnosd runs in no group that opens Orion's socket, so no
+# orion-precheck device is named here and Lemnos refuses "on" by name. It did not before, and "on" left SSH, Orion and
+# the web page open (found by Atlas, 2026-12-10).
 [security]
 record = "/var/lib/lemnos/security.rec"
 keys = "/etc/lemnos/slot-keys"
-# "Orion sessions and its shell are NOT yet covered by the switch on this image (C32)."
-orion = false
+orion = true
 
-# The security device: serves system.security/1 and takes its facts from [security] above. Its uses name the
-# stakeholders that answer for themselves. The Raze has no system-flash device (first flash is not in this file),
-# so only the slots device is named; a board with no stakeholder bound judges on its trust root alone.
+# Serves system.security/1 and takes its facts from [security] above. `slots` answers for itself before a change.
+# `identity` names this board in what turns the switch off: without it, off could never be allowed.
 [[devices]]
 id = "security"
 driver = "system-security"
-uses = { slots = "slots" }
-# MOVES AT S2b: uses gains identity = "identity" (the system-identity device; S2b makes the security device's uses
-# the place for it). The tip does not accept it yet, so it is not written here. The S2b form is:
-#   uses = { slots = "slots", identity = "identity" }
+uses = { slots = "slots", identity = "identity" }
 
 [[devices]]
 id = "reboot"

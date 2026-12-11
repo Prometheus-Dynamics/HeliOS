@@ -469,8 +469,9 @@ mDNS names and NT4 fragment are registered; its instances start. A failed check 
 reason. The board's own services never wait for an add-on.
 
 An add-on that takes the board down as it starts (more power than the supply gives, a kernel fault) would do so at
-every start, and the board could never be reached to stop it. So when three boots in a row end within a minute of
-starting the add-ons, the next boot starts them late: 60 s after the board's own services are up, one every 20 s.
+every start, and the board could never be reached to stop it. So when two boots in a row end within a minute of
+starting the add-ons, the next boot starts them late: 60 s after the board's own services are up, one every 20 s. Two,
+because after three the firmware runs the image before this one, and an add-on is ruled out first.
 Their state reads `starting_late` meanwhile, and says why; `addon.enable` starts one at once. They still start by
 themselves, since a robot switched off and on quickly looks the same from here. Once the add-ons have run a minute, or
 the board is shut down cleanly, the count is gone. The board's own pipelines are not held back.

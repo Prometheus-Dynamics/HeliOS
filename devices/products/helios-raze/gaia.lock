@@ -123,7 +123,7 @@ digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f9323
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:9ddde3694c773ac88328dffdbb22455ebfb7c3382f73f05472eada58762aa638"
+digest = "sha256:ddce31f38b99a1ed5ac26ce21d526e20b5ea02ea790a85e832bbba019ac57051"
 
 [source."helios-addond.root"]
 kind = "image"
@@ -133,7 +133,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-addond.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:c8d317040d17df1eae96f87a29f569e1035c0617a3224281ae105456cd63390f"
+digest = "sha256:78753abd6e4b7784bb44dcd9db2e15fcf54a2aa6b665d22104fc23f196d55dd9"
 
 [source."helios-addond.toolchain.cargo"]
 kind = "download"
@@ -163,7 +163,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:c8d317040d17df1eae96f87a29f569e1035c0617a3224281ae105456cd63390f"
+digest = "sha256:78753abd6e4b7784bb44dcd9db2e15fcf54a2aa6b665d22104fc23f196d55dd9"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
@@ -193,7 +193,7 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."helios-fusion-source.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:c8d317040d17df1eae96f87a29f569e1035c0617a3224281ae105456cd63390f"
+digest = "sha256:78753abd6e4b7784bb44dcd9db2e15fcf54a2aa6b665d22104fc23f196d55dd9"
 
 [source."helios-fusion-source.toolchain.cargo"]
 kind = "download"
@@ -255,8 +255,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."lemnos-ctl.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
-commit = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
+ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
+commit = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
 
 [source."lemnos-ctl.toolchain.cargo"]
 kind = "download"
@@ -281,8 +281,8 @@ digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc
 [source."lemnos-module.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
-commit = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
+ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
+commit = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
 
 [source."lemnos-orion.root"]
 kind = "image"
@@ -292,8 +292,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."lemnos-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
-commit = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
+ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
+commit = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
 
 [source."lemnos-orion.toolchain.cargo"]
 kind = "download"
@@ -323,8 +323,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."lemnos-restart.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
-commit = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
+ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
+commit = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
 
 [source."lemnos-restart.toolchain.cargo"]
 kind = "download"
@@ -354,8 +354,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."lemnos-slot-init.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
-commit = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
+ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
+commit = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
 
 [source."lemnos-slot-init.toolchain.cargo"]
 kind = "download"
@@ -385,8 +385,8 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."lemnos-source-plugin.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
-commit = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
+ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
+commit = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
 
 [source."lemnos-source-plugin.toolchain.cargo"]
 kind = "download"
@@ -416,8 +416,8 @@ digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f9323
 [source."lemnos.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
-commit = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
+ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
+commit = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
 
 [source."lemnosd.root"]
 kind = "image"
@@ -427,8 +427,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."lemnosd.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
-commit = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
+ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
+commit = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
 
 [source."lemnosd.toolchain.cargo"]
 kind = "download"
@@ -588,8 +588,8 @@ files = [
 [source."raze-lemnos-board.lemnos"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
-commit = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"
+ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
+commit = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"
 
 [source."raze-lemnos-board.root"]
 kind = "image"

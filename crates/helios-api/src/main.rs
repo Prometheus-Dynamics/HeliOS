@@ -229,6 +229,13 @@ fn handle_connection(
         MAX_BODY_BYTES
     };
 
+    if let Some(resp) = held_by_security(
+        &header_str,
+        &helios_diagnostics::Places::board().security_view,
+    ) {
+        return write_response(&mut stream, &resp, true);
+    }
+
     if content_len > max_body {
         let resp = Response::json(
             413,
@@ -626,6 +633,23 @@ fn dispatch_request(
     }
 
     (route_path(path, web_dir, bridge.is_some()), include_body)
+}
+
+/// The refusal of a request for the board itself (its calls, updates, pictures and models) while the board's security
+/// switch is on: nothing in HTTP says who asks, so no one is let in. The page and what it says of the program stay.
+fn held_by_security(raw_headers: &str, view: &Path) -> Option<Response> {
+    let target = raw_headers.lines().next()?.split_whitespace().nth(1)?;
+    let path = target.split_once('?').map_or(target, |(p, _)| p);
+    let the_board = matches!(path, "/call" | "/updates")
+        || path.starts_with("/api/")
+        || parse_stream_request(raw_headers).is_some();
+    (the_board && helios_diagnostics::security_on(view)).then(|| {
+        Response::json(
+            403,
+            "Forbidden",
+            r#"{"error":"this board's security switch is on: use the Atlas app, which can sign in"}"#.to_owned(),
+        )
+    })
 }
 
 fn is_model_upload_request(raw_headers: &str) -> bool {
@@ -1062,6 +1086,42 @@ mod tests {
 
     fn body_str(resp: &Response) -> &str {
         std::str::from_utf8(&resp.body).expect("utf-8 body")
+    }
+
+    #[test]
+    fn the_security_switch_holds_the_board_and_not_its_page() {
+        let view = env::temp_dir().join(format!("helios-api-security-{}", std::process::id()));
+        let _ = fs::remove_file(&view);
+        let held = |line: &str| {
+            held_by_security(&format!("{line} HTTP/1.1\r\nHost: x"), &view).map(|r| r.status_code)
+        };
+        let board = [
+            "POST /call",
+            "GET /updates?after=3",
+            "GET /stream",
+            "GET /camera/stream/cam0.mjpg?fps=5",
+            "GET /api/models",
+            "PUT /api/models/x.tflite",
+        ];
+        let page = ["GET /", "GET /assets/app.js", "GET /health", "GET /v1/info"];
+        for off in [None, Some("off\ngeneration 2\n")] {
+            if let Some(text) = off {
+                fs::write(&view, text).expect("write the view");
+            }
+            for line in board.iter().chain(&page) {
+                assert_eq!(held(line), None, "{line} with the switch off");
+            }
+        }
+        for on in ["on\ngeneration 3\n", "", "off\n"] {
+            fs::write(&view, on).expect("write the view");
+            for line in board {
+                assert_eq!(held(line), Some(403), "{line} with the switch {on:?}");
+            }
+            for line in page {
+                assert_eq!(held(line), None, "{line} with the switch {on:?}");
+            }
+        }
+        fs::remove_file(&view).expect("remove the view");
     }
 
     #[test]

@@ -16,7 +16,7 @@ description = "Lemnos packaging for systemd: the lemnosd and lemnos-orion units,
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"  # Lemnos dev: a Coral starting cold is not a fault; lemnosd is back 100 ms after it dies
+ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"  # Lemnos dev: a fallback's cause stays in the boot history
 
 [[install]]
 from = { source = "src", path = "packaging/systemd/lemnosd.service" }

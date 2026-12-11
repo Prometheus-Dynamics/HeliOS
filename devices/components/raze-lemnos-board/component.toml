@@ -26,7 +26,7 @@ mode = "0644"
 # usb-gadget device; scripts/check-lemnos-gadget.py enforces that pairing both ways.
 [sources.lemnos]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "73cfd55008bf79de751e3f8f3138aa9f8a2db3aa"  # Lemnos dev: a Coral starting cold is not a fault; lemnosd is back 100 ms after it dies
+ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"  # Lemnos dev: a fallback's cause stays in the boot history
 
 # The image lemnos-ctl is built in, and the generator runs in (Gaia #100: a [generate] tool is built for the build
 # machine and run in the image its component's `root` source names). The same image lemnos-ctl's own component uses.
@@ -198,9 +198,7 @@ mode = "0644"
 # The security render unit (`lemnos-ctl tree --security-unit`, from the board file's [security] table). Reason: it
 # makes /run/board (RuntimeDirectory, the daemon's user) and /var/lib/lemnos (StateDirectory) before lemnosd starts.
 # security.conf names /run/board without a `-`, so lemnosd cannot start where nothing made it. It also renders the
-# view /run/board/security. NOT added: the /etc/board -> /run/board link (packaging/README.md). Reason: the console gate
-# (raze-base-files console-allowed) reads /etc/board/security and keeps reading an absent view (console open, as on D1)
-# until the switch is ruled on separately; Gaia has no link form at our pin either.
+# view /run/board/security.
 [[install]]
 from = { generated = "security.service" }
 to = "/usr/lib/systemd/system/lemnos-board-security.service"
@@ -209,6 +207,11 @@ mode = "0644"
 [[services]]
 unit = "lemnos-board-security.service"
 enable = true
+
+# Every reader (Orion, the SSH login, the console, helios-api) looks for the view in /etc/board (Lemnos packaging/README.md).
+[[install]]
+from = { link = "/run/board" }
+to = "/etc/board"
 
 # The bridge's settings and its unit's grant, both written by the generator from the board file (Lemnos f84a02fc,
 # `lemnos-ctl tree --bridge-env` and `--bridge-dropin`): the USB link's line (LEMNOS_ORION_LINKS=<gadget>=<link>), each

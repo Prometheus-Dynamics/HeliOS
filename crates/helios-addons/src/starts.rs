@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// How many boots in a row ended soon after they started the add-ons, for the next to start them late.
-pub const BOOTS: u32 = 3;
+/// How many boots in a row ended soon after they started the add-ons, for the next to start them late. Two: after three
+/// the board's firmware runs the image before this one, and the add-ons are to be ruled out before the image is.
+pub const BOOTS: u32 = 2;
 /// How long the board's own services have been up when the first late add-on starts.
 pub const LATE: Duration = Duration::from_secs(60);
 /// The time between one late start and the next.
@@ -193,13 +194,13 @@ mod tests {
     fn late_ones_start_one_at_a_time() {
         let root = crate::package::tests::scratch("starts-order");
         let names: Vec<String> = ["a", "b", "c"].map(String::from).into();
-        for boot in ["1", "2", "3"] {
+        for boot in ["1", "2"] {
             let mut s = Starts::new(&root);
             assert!(!s.begin(boot, &names));
             s.starting().unwrap();
         }
         let mut s = Starts::new(&root);
-        assert!(s.begin("4", &names));
+        assert!(s.begin("3", &names));
         let mut at = Vec::new();
         for t in 0..200 {
             if let Some(name) = s.due(Duration::from_secs(t), || true) {
