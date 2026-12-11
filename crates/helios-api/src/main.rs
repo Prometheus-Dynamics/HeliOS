@@ -11,6 +11,7 @@ mod imu_fusion;
 mod journal;
 mod led;
 mod models;
+mod multi_camera;
 mod orion_api;
 mod orion_bridge;
 mod pipeline_bridge;

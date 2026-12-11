@@ -21,6 +21,9 @@ pub(crate) struct Settings {
     pub tag_size_m: f64,
     /// The camera's socket; empty: the first camera the board has.
     pub socket: String,
+    /// The cameras' sockets, `socket` the first, of a pipeline that makes one pose of several; else empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub cameras: Vec<String>,
     pub model_path: Option<String>,
     pub labels_path: Option<String>,
     pub confidence: f64,
@@ -37,6 +40,7 @@ impl Default for Settings {
             pyramid_level: 1,
             tag_size_m: 0.1651,
             socket: String::new(),
+            cameras: Vec::new(),
             model_path: None,
             labels_path: None,
             confidence: 0.25,
@@ -72,6 +76,24 @@ impl Settings {
         }
         if let Some(socket) = text("socket") {
             self.socket = socket;
+            self.cameras.clear();
+        }
+        let named = args.get("cameras").and_then(Value::as_array);
+        if let Some(named) = named.filter(|all| !all.is_empty()) {
+            let mut cameras: Vec<String> = Vec::new();
+            for socket in named.iter().filter_map(Value::as_str).map(str::trim) {
+                if !socket.is_empty() && !cameras.iter().any(|known| known == socket) {
+                    cameras.push(socket.to_owned());
+                }
+            }
+            if let Some(first) = cameras.first() {
+                self.socket = first.clone();
+            }
+            self.cameras = if cameras.len() > 1 {
+                cameras
+            } else {
+                Vec::new()
+            };
         }
         if let Some(path) = text("model_path") {
             self.model_path = Some(path);

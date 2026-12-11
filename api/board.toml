@@ -525,7 +525,7 @@ ok = "pipeline_catalog"
 [[call]]
 name = "board.pipeline.activate"
 module = "vision"
-summary = "Runs a pipeline on the camera, with the settings it last ran with unless they are named; set `additive = true` to run alongside other active pipelines"
+summary = "Runs a pipeline on the camera, with the settings it last ran with unless they are named; set `additive = true` to run alongside other active pipelines. Two to four sockets in `cameras` make one pose of several cameras, the first setting the pace (a tag pipeline; each camera needs its mount)"
 args = [
   { name = "name", type = "string", default = "apriltag-live" },
   { name = "graph", type = "string", default = "" },
@@ -534,6 +534,7 @@ args = [
   { name = "pyramid_level", type = "u8", default = "1" },
   { name = "tag_size_m", type = "f64", default = "0.1651" },
   { name = "socket", type = "string", default = "" },
+  { name = "cameras", type = "[string]", default = "[]" },
   { name = "model_path", type = "string", default = "" },
   { name = "labels_path", type = "string", default = "" },
   { name = "confidence", type = "f64", default = "0.25" },
@@ -1163,6 +1164,7 @@ fields = [
   { name = "pyramid_level", type = "u8" },
   { name = "tag_size_m", type = "f64" },
   { name = "socket", type = "?string" },
+  { name = "cameras", type = "?[string]" },
   { name = "model_path", type = "?string" },
   { name = "labels_path", type = "?string" },
   { name = "confidence", type = "?f64" },
@@ -1272,6 +1274,10 @@ fields = [
 # camera's own in its preview. `camera` is the Styx stream it reads; `at_ms` when helios-api took it (wall clock).
 # `timestamp_ns` is when the frame was taken and `ready_ns` when its result was here, both on the board's
 # CLOCK_MONOTONIC: their difference is the pipeline's latency.
+# `cameras` is there for a pipeline that makes one pose of several cameras: each in the pipeline's order, with its own
+# frame's time and size, `detections`, `poses`, the `robot_pose` it alone gives (null when it gives none), its `mount`,
+# and whether the pose `used` it (else `why_not`). The rest is the first camera's, and `robot_pose` all of theirs:
+# null when no camera places the robot.
 [shape.pipeline_detections]
 fields = [
   { name = "active", type = "bool" },
@@ -1294,6 +1300,7 @@ fields = [
   { name = "map", type = "?json" },
   { name = "depth", type = "?json" },
   { name = "ml", type = "?json" },
+  { name = "cameras", type = "?[json]" },
   { name = "runs", type = "?[json]" },
 ]
 

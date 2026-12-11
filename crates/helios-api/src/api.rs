@@ -1114,7 +1114,7 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "board.pipeline.activate",
         module: Module::Vision,
-        summary: "Runs a pipeline on the camera, with the settings it last ran with unless they are named; set `additive = true` to run alongside other active pipelines",
+        summary: "Runs a pipeline on the camera, with the settings it last ran with unless they are named; set `additive = true` to run alongside other active pipelines. Two to four sockets in `cameras` make one pose of several cameras, the first setting the pace (a tag pipeline; each camera needs its mount)",
         args: &[
             Arg {
                 name: "name",
@@ -1150,6 +1150,11 @@ pub const CALLS: &[Call] = &[
                 name: "socket",
                 ty: "string",
                 default: Some(""),
+            },
+            Arg {
+                name: "cameras",
+                ty: "[string]",
+                default: Some("[]"),
             },
             Arg {
                 name: "model_path",
@@ -3138,6 +3143,10 @@ pub const SHAPES: &[Shape] = &[
                 ty: "?string",
             },
             Field {
+                name: "cameras",
+                ty: "?[string]",
+            },
+            Field {
                 name: "model_path",
                 ty: "?string",
             },
@@ -3340,6 +3349,10 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "ml",
                 ty: "?json",
+            },
+            Field {
+                name: "cameras",
+                ty: "?[json]",
             },
             Field {
                 name: "runs",

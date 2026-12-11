@@ -31,6 +31,7 @@ use daedalus_graph::{
 };
 use serde_json::{Value, json};
 
+use crate::multi_camera::{Port, Together};
 use crate::pipeline_store::{Settings, Store};
 
 pub(crate) const STYX_CAMERA_DIR: &str = "/run/styx/cameras";
@@ -72,7 +73,7 @@ pub type ResultSink = Box<dyn Fn(&Value) + Send + Sync>;
 /// The rate results come at: the mean gap between them, on the source frames' own times when they carry
 /// them (else on when they were taken), smoothed.
 #[derive(Default)]
-struct RateMeter {
+pub(crate) struct RateMeter {
     run: Option<RunId>,
     last_ns: Option<u64>,
     gap_ns: Option<f64>,
@@ -80,7 +81,7 @@ struct RateMeter {
 
 impl RateMeter {
     /// Takes the time of a result of `run`; the rate in Hz, once there are two.
-    fn sample(&mut self, run: RunId, at_ns: u64) -> Option<f64> {
+    pub(crate) fn sample(&mut self, run: RunId, at_ns: u64) -> Option<f64> {
         if self.run != Some(run) {
             *self = RateMeter {
                 run: Some(run),
@@ -134,6 +135,14 @@ impl Turns {
     }
 }
 
+/// A camera a pipeline runs on.
+#[derive(Clone, Debug)]
+pub(crate) struct RunCamera {
+    pub socket: String,
+    /// Where it sits on the robot, when that is known.
+    pub mount: Option<Value>,
+}
+
 #[derive(Clone, Debug)]
 struct ActivePipeline {
     graph: String,
@@ -146,7 +155,9 @@ struct ActivePipeline {
     tracked: bool,
     pyramid_level: u8,
     tag_size_m: f64,
+    /// The first camera's socket.
     socket: String,
+    cameras: Vec<RunCamera>,
     model_path: Option<String>,
     labels_path: Option<String>,
     confidence: f64,
@@ -180,6 +191,7 @@ struct Made {
     json: String,
     family: String,
     socket: String,
+    cameras: Vec<RunCamera>,
     model_path: Option<String>,
     labels_path: Option<String>,
 }
@@ -349,6 +361,7 @@ impl PipelineBridge {
         // Every run's own newest tags and ML results: a result that goes out is its run's, not another's.
         let mut apriltag_of: BTreeMap<RunId, Value> = BTreeMap::new();
         let mut ml_of: BTreeMap<RunId, Value> = BTreeMap::new();
+        let mut together: BTreeMap<RunId, Together> = BTreeMap::new();
         let mut latest_custom_ports: BTreeMap<String, Value> = BTreeMap::new();
         let mut active_runs: Vec<ActivePipeline> = Vec::new();
         let mut prev_run_ids: Vec<RunId> = Vec::new();
@@ -489,6 +502,7 @@ impl PipelineBridge {
                     latest_custom_ports.clear();
                     apriltag_of.clear();
                     ml_of.clear();
+                    together.clear();
                     prev_run_ids.clear();
                     turns = Turns::default();
                     depth_dirty = false;
@@ -519,6 +533,7 @@ impl PipelineBridge {
                     }
                     apriltag_of.retain(|id, _| alive(*id));
                     ml_of.retain(|id, _| alive(*id));
+                    together.retain(|id, _| alive(*id));
                     turns.keep(alive);
                     rates.retain(|id, _| alive(*id));
                     last_rate_hz.retain(|id, _| alive(*id));
@@ -595,6 +610,26 @@ impl PipelineBridge {
                         }
                         let cam_stream = crate::calibration::stream_of(&run.socket);
                         let meter = rates.entry(run_id).or_default();
+                        if run.cameras.len() > 1
+                            && let Some(out) = Port::named(&port)
+                        {
+                            let Some(payload) = apriltag_payload(value) else {
+                                continue;
+                            };
+                            let of = together.entry(run_id).or_default();
+                            if of.came(out, payload, run_id, received_ns) {
+                                let result = of.result(&run.cameras, received_ns);
+                                if out.camera() == 0
+                                    && let Some(hz) = result["cameras"][0]["rate_hz"].as_f64()
+                                {
+                                    last_rate_hz.insert(run_id, hz);
+                                }
+                                apriltag_of.insert(run_id, result.clone());
+                                latest_apriltag = Some((run_id, result));
+                                turns.came(run_id, received_ns);
+                            }
+                            continue;
+                        }
                         match port.as_str() {
                             "apriltag_json" => {
                                 if let Some(payload) = apriltag_payload(value) {
@@ -961,6 +996,8 @@ impl PipelineBridge {
             let own = inner.store.get(&w.name).is_some_and(|p| p.graph.is_some());
             let there = match &*settings.socket {
                 "" => own || discover_styx_socket().is_some(),
+                // One of several is enough: the others join as they come.
+                _ if settings.cameras.iter().any(|s| Path::new(s).exists()) => true,
                 socket => Path::new(socket).exists(),
             };
             if !there {
@@ -993,10 +1030,69 @@ impl PipelineBridge {
         settings: &Settings,
     ) -> Result<Made, String> {
         let mut made = self.make_whole(client, inner, name, settings)?;
+        if made.cameras.is_empty() {
+            made.cameras.push(RunCamera {
+                mount: self.mount_of(inner, &made.socket),
+                socket: made.socket.clone(),
+            });
+        }
         if let Some(tags) = inner.tags.get(name) {
             made.json = with_tags(&made.json, tags)?;
         }
         Ok(made)
+    }
+
+    /// Where the camera at `socket` sits on the robot: for now, else as it is kept.
+    fn mount_of(&self, inner: &Inner, socket: &str) -> Option<Value> {
+        let stream = crate::calibration::stream_of(socket);
+        let kept = || crate::calibration::mount(&self.calibrations, &stream);
+        inner.mounts.get(&stream).cloned().or_else(kept)
+    }
+
+    /// The tag graph that makes one pose of `settings`' cameras. Each needs its mount: a pose from a camera whose
+    /// place on the robot is not known would pull the others' wrong.
+    fn make_together(
+        &self,
+        client: &Client,
+        inner: &Inner,
+        settings: &Settings,
+        made: &mut Made,
+    ) -> Result<(), String> {
+        if settings.cameras.len() > crate::multi_camera::MOST {
+            return Err(format!(
+                "one pose is made of {} cameras at most",
+                crate::multi_camera::MOST
+            ));
+        }
+        for socket in &settings.cameras {
+            made.cameras.push(RunCamera {
+                socket: socket.clone(),
+                mount: self.mount_of(inner, socket),
+            });
+        }
+        let mut cameras = Vec::new();
+        for camera in &made.cameras {
+            let mount = camera.mount.as_ref();
+            let extrinsics = mount
+                .and_then(crate::calibration::extrinsics_lit)
+                .ok_or_else(|| {
+                    format!(
+                        "camera {} has no mount: say where it sits on the robot first (camera.mount.set)",
+                        crate::calibration::stream_of(&camera.socket)
+                    )
+                })?;
+            let calibration = camera_lit(&self.calibrations, &camera.socket);
+            cameras.push((&*camera.socket, calibration, extrinsics));
+        }
+        made.json = crate::multi_camera::graph_json(&crate::multi_camera::Look {
+            family: &made.family,
+            tracked: settings.tracked,
+            pyramid_level: settings.pyramid_level,
+            tag_size_m: settings.tag_size_m,
+            cameras,
+            fuse_sensors: host_has_plugin(client, "lemnos-daedalus-source"),
+        })?;
+        Ok(())
     }
 
     /// [`Self::make`] with every tag the field has.
@@ -1012,6 +1108,7 @@ impl PipelineBridge {
             json: String::new(),
             family: normalize_family(&settings.family),
             socket: settings.socket.clone(),
+            cameras: Vec::new(),
             model_path: settings.model_path.clone(),
             labels_path: settings.labels_path.clone(),
         };
@@ -1028,6 +1125,13 @@ impl PipelineBridge {
             None if PRESETS.contains(&name) => name,
             None => DEFAULT_GRAPH_NAME,
         };
+        if settings.cameras.len() > 1 {
+            if preset != DEFAULT_GRAPH_NAME {
+                return Err(format!("pipeline {name} runs on one camera"));
+            }
+            self.make_together(client, inner, settings, &mut made)?;
+            return Ok(made);
+        }
         if made.socket.is_empty() {
             let stereo = matches!(
                 preset,
@@ -1041,12 +1145,8 @@ impl PipelineBridge {
         }
         let socket = &*made.socket;
         let cam_lit = camera_lit(&self.calibrations, socket);
-        let stream = crate::calibration::stream_of(socket);
-        let ext_lit = inner
-            .mounts
-            .get(&stream)
-            .cloned()
-            .or_else(|| crate::calibration::mount(&self.calibrations, &stream))
+        let ext_lit = self
+            .mount_of(inner, socket)
             .and_then(|transform| crate::calibration::extrinsics_lit(&transform));
         let fuse_sensors = || host_has_plugin(client, "lemnos-daedalus-source");
         let sbs_swap = settings.swap_eyes.unwrap_or(true);
@@ -1192,6 +1292,7 @@ impl PipelineBridge {
             pyramid_level: settings.pyramid_level,
             tag_size_m: settings.tag_size_m,
             socket: made.socket,
+            cameras: made.cameras,
             model_path: made.model_path,
             labels_path: made.labels_path,
             confidence: settings.confidence,
@@ -1213,7 +1314,10 @@ impl PipelineBridge {
         let matching: Vec<ActivePipeline> = inner
             .active_runs
             .iter()
-            .filter(|a| crate::calibration::stream_of(&a.socket) == stream)
+            .filter(|a| {
+                let mut all = a.cameras.iter();
+                all.any(|c| crate::calibration::stream_of(&c.socket) == stream)
+            })
             .cloned()
             .collect();
         if matching.is_empty() {
@@ -1329,6 +1433,10 @@ impl PipelineBridge {
             .is_none_or(|p| p.graph.is_none())
         {
             settings.socket = run.socket.clone();
+            settings.cameras = match &*run.cameras {
+                [] | [_] => Vec::new(),
+                several => several.iter().map(|c| c.socket.clone()).collect(),
+            };
         }
         let made = self.make(&client, inner, &run.graph, &settings)?;
         put_graph(&client, &run.graph, &made.json)?;
@@ -1338,6 +1446,7 @@ impl PipelineBridge {
         for active in &mut inner.active_runs {
             if active.run_id == run.run_id {
                 active.made_as = run.graph.clone();
+                active.cameras = made.cameras.clone();
             }
         }
         Ok(())
@@ -1374,6 +1483,7 @@ impl PipelineBridge {
                 "pyramid_level": a.pyramid_level,
                 "tag_size_m": a.tag_size_m,
                 "socket": a.socket,
+                "cameras": a.cameras.iter().map(|c| &*c.socket).collect::<Vec<_>>(),
                 "model_path": a.model_path,
                 "labels_path": a.labels_path,
                 "confidence": a.confidence,
@@ -1720,6 +1830,7 @@ fn started_json(active: &ActivePipeline) -> Value {
         "pyramid_level": active.pyramid_level,
         "tag_size_m": active.tag_size_m,
         "socket": active.socket,
+        "cameras": active.cameras.iter().map(|c| &*c.socket).collect::<Vec<_>>(),
         "model_path": active.model_path,
         "labels_path": active.labels_path,
         "confidence": active.confidence,
@@ -1985,13 +2096,14 @@ fn merged_result_json(
                 "graph": r.graph,
                 "run_id": r.run_id,
                 "camera": crate::calibration::stream_of(&r.socket),
+                "cameras": r.cameras.iter().map(|c| crate::calibration::stream_of(&c.socket)).collect::<Vec<_>>(),
                 "rate_hz": rates.get(&r.run_id).copied(),
                 "model_path": r.model_path,
                 "accelerator": r.accelerator,
             })
         })
         .collect();
-    json!({
+    let mut result = json!({
         "active": true,
         "graph": trigger.graph,
         "run_id": trigger.run_id,
@@ -2015,7 +2127,12 @@ fn merged_result_json(
         "depth": depth.cloned(),
         "ml": ml.cloned(),
         "runs": runs_json,
-    })
+    });
+    // Every camera by itself, of a pipeline that makes one pose of several.
+    if let Some(cameras) = field("cameras") {
+        result["cameras"] = cameras;
+    }
+    result
 }
 
 fn discover_styx_socket() -> Option<String> {
@@ -2270,7 +2387,7 @@ fn default_flu_extrinsics_lit() -> Lit {
     }])
 }
 
-fn default_known_tags_lit(tag_size_m: f64) -> Lit {
+pub(crate) fn default_known_tags_lit(tag_size_m: f64) -> Lit {
     Lit::List(
         DEFAULT_FIELD_TAGS
             .iter()
@@ -2359,7 +2476,7 @@ fn host_has_plugin(client: &Client, plugin_name: &str) -> bool {
         .is_some_and(|arr| arr.iter().any(|p| p.as_str() == Some(plugin_name)))
 }
 
-fn lemnos_sensor_nodes() -> (NodeDoc, NodeDoc, NodeDoc) {
+pub(crate) fn lemnos_sensor_nodes() -> (NodeDoc, NodeDoc, NodeDoc) {
     let mut imu = NodeDoc::new("lemnos.imu");
     imu.label = Some("IMU Sensor".to_owned());
     imu.consts.insert(
@@ -3869,6 +3986,7 @@ mod tests {
             pyramid_level: 1,
             tag_size_m: 0.1651,
             socket: "/run/styx/cameras/cam0.isp1.sock".into(),
+            cameras: Vec::new(),
             model_path: None,
             labels_path: None,
             confidence: 0.25,

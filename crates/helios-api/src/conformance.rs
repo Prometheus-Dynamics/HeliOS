@@ -1691,6 +1691,17 @@ fn tag_poses_match_truth() {
         Arc::clone(&showing),
         Arc::clone(&shutdown),
     );
+    // A second camera at the same place on the robot, which sees the same.
+    let (second_socket, second_showing) = (
+        styx_dir.join("cam1.isp1.sock"),
+        Arc::new(AtomicUsize::new(0)),
+    );
+    let second_thread = camera_of(
+        second_socket.clone(),
+        vec![tag_view(false)],
+        Arc::clone(&second_showing),
+        Arc::clone(&shutdown),
+    );
     let bridge = Bridge::start_at(
         Places {
             orion: board.address(),
@@ -1781,10 +1792,21 @@ fn tag_poses_match_truth() {
         )
         .unwrap();
     }
+    showing.store(0, Ordering::Relaxed);
+    let together = two_cameras_place_the_robot(
+        &bridge,
+        [&camera_socket, &second_socket],
+        [&showing, &second_showing],
+    );
     answer(&bridge, "board.pipeline.stop", json!({}));
     shutdown.store(true, Ordering::Relaxed);
     camera_thread.join().unwrap();
+    second_thread.join().unwrap();
     let _ = std::fs::remove_dir_all(&dir);
+    for (what, (m, deg)) in &together {
+        eprintln!("one pose of two cameras, {what}: {m:.4} m {deg:.3} deg");
+        assert!(*m <= 0.02 && *deg <= 1.0, "{what}: {m:.4} m {deg:.3} deg");
+    }
     eprintln!(
         "tag truth, upright: per-tag {:.4} m {:.3} deg, field {:.4} m {:.3} deg; turned: per-tag {:.4} m {:.3} deg, field {:.4} m {:.3} deg",
         upright.0, upright.1, upright.2, upright.3, turned.0, turned.1, turned.2, turned.3
@@ -1802,6 +1824,81 @@ fn tag_poses_match_truth() {
         !within(turned),
         "tags drawn turned 180 degrees are posed as truth: the test cannot see a turned tag frame"
     );
+}
+
+/// The pipeline that makes one pose of two cameras, at `sockets`, over the truth scene: refused until both have a
+/// mount; then with both seeing, with one covered, and with the other. Answers how far each pose was from truth (m,
+/// degrees).
+fn two_cameras_place_the_robot(
+    bridge: &Bridge,
+    sockets: [&Path; 2],
+    showing: [&AtomicUsize; 2],
+) -> Vec<(&'static str, (f64, f64))> {
+    let both = json!({
+        "name": "both",
+        "cameras": sockets.map(|s| s.to_string_lossy().into_owned()),
+    });
+    let streams = ["cam0.isp1", "cam1.isp1"];
+    for stream in streams {
+        let why = bridge
+            .call("board.pipeline.activate", both.clone())
+            .expect_err("a camera has no mount yet");
+        assert!(
+            why.contains(stream) && why.contains("camera.mount.set"),
+            "{why}"
+        );
+        answer(
+            bridge,
+            "camera.mount.set",
+            json!({ "camera": stream, "transform": {
+                "translation": { "x": 0.0, "y": 0.0, "z": 0.0 },
+                "rotation": { "w": 0.5, "x": -0.5, "y": 0.5, "z": -0.5 },
+            } }),
+        );
+    }
+    let started = answer(bridge, "board.pipeline.activate", both);
+    assert_eq!(
+        started["cameras"].as_array().map(Vec::len),
+        Some(2),
+        "{started}"
+    );
+    let mut errors = Vec::new();
+    for (what, used) in [
+        ("both see", [true, true]),
+        ("the first covered", [false, true]),
+        ("the second covered", [true, false]),
+    ] {
+        for (seen, sees) in showing.iter().zip(used) {
+            // A view the camera has not is a blank one.
+            seen.store(if sees { 0 } else { 99 }, Ordering::Relaxed);
+        }
+        let (since, deadline) = (Instant::now(), Instant::now() + Duration::from_secs(30));
+        loop {
+            let got = answer(bridge, "board.pipeline.detections", json!({}));
+            let cameras = got["cameras"].as_array().cloned().unwrap_or_default();
+            let as_wanted = cameras.len() == 2
+                && cameras
+                    .iter()
+                    .zip(used)
+                    .all(|(camera, used)| camera["used"] == used);
+            if as_wanted && since.elapsed() > Duration::from_secs(1) {
+                for (camera, stream) in cameras.iter().zip(streams) {
+                    assert_eq!(camera["camera"], stream);
+                    let tags = camera["detections"].as_array().unwrap().len();
+                    assert_eq!(tags, if camera["used"] == true { 2 } else { 0 }, "{what}");
+                }
+                let mut as_one = got.clone();
+                // The per-tag truth check is the one-camera test's; here only the robot's place is.
+                as_one["poses"] = cameras[usize::from(!used[0])]["poses"].clone();
+                let (_, _, m, deg) = tag_truth_errors(&as_one);
+                errors.push((what, (m, deg)));
+                break;
+            }
+            assert!(Instant::now() < deadline, "{what}: {got}");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    errors
 }
 
 /// HeliOS's field-layout conversion (`wpilib_tag_to_eidos_quat`) puts Eidos's tag corners where the reference
