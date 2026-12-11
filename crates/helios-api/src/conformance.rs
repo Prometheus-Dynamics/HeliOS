@@ -53,8 +53,13 @@ const NOT_HERE: [&str; 5] = [
     "board.files.rename",
 ];
 
-/// Doubles what it is given.
-#[node(id = "test.conformance.double", inputs(n), outputs(out))]
+/// Doubles what it is given. Its title and its input's range show in the catalog.
+#[node(
+    id = "test.conformance.double",
+    label = "Double",
+    inputs(port(name = "n", min = 0, max = 1000, step = 1)),
+    outputs(out)
+)]
 fn double(n: &u64) -> u64 {
     n * 2
 }
@@ -904,18 +909,16 @@ fn every_answer_is_what_board_toml_says() {
 
     // daedalusd: the catalog page by page, then a graph stored, run, looked at, renamed and removed.
     let mut listed: Vec<String> = Vec::new();
+    let mut nodes: Vec<Value> = Vec::new();
     let mut after = String::new();
     let mut pages = 0;
     loop {
         let page = answer(&bridge, "board.pipeline.catalog", json!({ "after": after }));
         assert!(serde_json::to_vec(&page).unwrap().len() < 48 * 1024);
-        listed.extend(
-            page["nodes"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|node| node["id"].as_str().unwrap().to_owned()),
-        );
+        for node in page["nodes"].as_array().unwrap() {
+            listed.push(node["id"].as_str().unwrap().to_owned());
+            nodes.push(node.clone());
+        }
         pages += 1;
         match page["next"].as_str() {
             Some(next) => after = next.to_owned(),
@@ -932,11 +935,46 @@ fn every_answer_is_what_board_toml_says() {
     for id in ["test.conformance.double", "styx.source"] {
         assert!(listed.iter().any(|n| n == id), "{id} is listed");
     }
+    // A node's title and a setting's range are the node's own declaration, as the catalog gives them.
+    let node = |id: &str| -> &Value {
+        nodes
+            .iter()
+            .find(|n| n["id"] == id)
+            .unwrap_or_else(|| panic!("{id} is listed"))
+    };
+    let input = |id: &str, name: &str| -> Value {
+        node(id)["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == name)
+            .unwrap_or_else(|| panic!("{id} has input {name}"))
+            .clone()
+    };
+    let double = node("test.conformance.double");
+    assert_eq!(double["label"], "Double", "{double}");
+    let n = input("test.conformance.double", "n");
+    assert_eq!(
+        (&n["min"], &n["max"], &n["step"]),
+        (&json!(0), &json!(1000), &json!(1)),
+        "{n}"
+    );
+    assert_eq!(n["odd"], false, "{n}");
+    let out = &double["outputs"][0];
+    assert!(
+        out["min"].is_null() && out["max"].is_null(),
+        "no range declared: {out}"
+    );
     if has_eidos {
         assert!(
             listed.iter().any(|n| n == "eidos:calibration.camera"),
             "eidos:calibration.camera is listed"
         );
+        // Eidos declares its parameters' ranges; a u8 parameter's is 0 to 255.
+        for name in ["low", "high"] {
+            let p = input("eidos:filter.contrast_stretch", name);
+            assert_eq!((&p["min"], &p["max"]), (&json!(0), &json!(255)), "{p}");
+        }
     }
     assert!(
         pages > 1,

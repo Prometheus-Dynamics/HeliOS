@@ -11,9 +11,9 @@ name = "helios-api"
 path = "src/main.rs"
 
 [dependencies]
-daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "aac93202af60a7efc9e998436a85c50c7bf5d7a4", features = ["json"] }
-daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "aac93202af60a7efc9e998436a85c50c7bf5d7a4", default-features = false, features = ["alloc"] }
-daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "aac93202af60a7efc9e998436a85c50c7bf5d7a4" }
+daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875", features = ["json"] }
+daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875", default-features = false, features = ["alloc"] }
+daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875" }
 orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72", features = ["provider", "topics", "records", "actions", "files", "board-config"] }
 orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72" }
 orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72" }
@@ -29,17 +29,17 @@ helios-diagnostics = { path = "../helios-diagnostics" }
 [dev-dependencies]
 # The calibration test runs the graph's `drop_views` input on a Daedalus host, with a stand-in node
 # written with `#[node]` (which names the registry and the CPU backend's authoring crate).
-daedalus = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "aac93202af60a7efc9e998436a85c50c7bf5d7a4", features = ["std"] }
-daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "aac93202af60a7efc9e998436a85c50c7bf5d7a4" }
-daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "aac93202af60a7efc9e998436a85c50c7bf5d7a4" }
-daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "aac93202af60a7efc9e998436a85c50c7bf5d7a4" }
+daedalus = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875", features = ["std"] }
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875" }
+daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875" }
+daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875" }
 # The conformance test serves a Daedalus host on a socket of its own, as daedalusd does.
-daedalus-host = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "aac93202af60a7efc9e998436a85c50c7bf5d7a4", features = ["listen"] }
+daedalus-host = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875", features = ["listen"] }
 # ... loading what daedalusd loads on a board: Styx's `styx.source` cdylib (public), plus
 # Eidos's cdylib when `HELIOS_EIDOS_PLUGIN` is supplied locally (Eidos is a private repo, so
 # keeping it out of public `crates/Cargo.lock` lets GitHub Actions `Next` CI run cleanly).
-daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "aac93202af60a7efc9e998436a85c50c7bf5d7a4" }
-daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "aac93202af60a7efc9e998436a85c50c7bf5d7a4" }
+daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875" }
+daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875" }
 styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "7ec7f21dac71fc729b027c2320f19b0768f4a2dc", features = ["daedalus"] }
 styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "7ec7f21dac71fc729b027c2320f19b0768f4a2dc" }
 styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "7ec7f21dac71fc729b027c2320f19b0768f4a2dc" }

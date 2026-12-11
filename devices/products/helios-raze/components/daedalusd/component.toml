@@ -8,7 +8,7 @@ description = "Daedalus graph runtime daemon (daedalusd, glibc dynamic for plugi
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Daedalus.git"
-ref = "aac93202af60a7efc9e998436a85c50c7bf5d7a4"  # Daedalus next, a graph whose requires the host cannot meet is refused before it is stored, and a bad constant names its one node, inspect gives the document with requires filled (2026-12-11); before: d60aa54e
+ref = "f5e7fbc3b8919191650a2ba3cf7f6a2c21332875"  # Daedalus next, the node listing gives each node's title and each port's min, max, step and odd (2026-12-11); before: aac93202
 
 [sources.toolchain]
 rust = "1.100.1"
