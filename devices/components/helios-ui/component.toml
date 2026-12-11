@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "d3a14c1c36dc2b49632f15dc34448b18b73f2a7c"  # Atlas dev: the Add-ons page; every value on screen is the board's (2026-12-10); before: 47247d66
+ref = "872762f85cb9878562f48225216e99a511e06d46"  # Atlas dev: the Add-ons page on a board's own page too, and add-ons that start late
 subdir = "apps/desktop"
 
 [sources.root]

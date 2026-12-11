@@ -65,7 +65,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-lemnos-orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "71efcfbe5d10c758637cf7bc299c05830d40e28f"
+ref = "173835dc7958b71670673096cbddbf5f892ed3b3"  # Lemnos dev: a board that lost power says so in its boot record
 commit = "71efcfbe5d10c758637cf7bc299c05830d40e28f"
 
 [source."systemcore-lemnos-orion.toolchain.cargo"]
@@ -96,7 +96,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-lemnos.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "71efcfbe5d10c758637cf7bc299c05830d40e28f"
+ref = "173835dc7958b71670673096cbddbf5f892ed3b3"  # Lemnos dev: a board that lost power says so in its boot record
 commit = "71efcfbe5d10c758637cf7bc299c05830d40e28f"
 
 [source."systemcore-lemnos.toolchain.cargo"]
@@ -127,7 +127,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."systemcore-lemnosd.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "71efcfbe5d10c758637cf7bc299c05830d40e28f"
+ref = "173835dc7958b71670673096cbddbf5f892ed3b3"  # Lemnos dev: a board that lost power says so in its boot record
 commit = "71efcfbe5d10c758637cf7bc299c05830d40e28f"
 
 [source."systemcore-lemnosd.toolchain.cargo"]

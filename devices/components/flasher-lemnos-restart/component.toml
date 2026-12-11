@@ -8,7 +8,7 @@ description = "the bcm2712 flasher's lemnos-restart (Lemnos da86d0b3, service pr
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "71efcfbe5d10c758637cf7bc299c05830d40e28f"  # Lemnos dev: a connection that ends is made again at once
+ref = "173835dc7958b71670673096cbddbf5f892ed3b3"  # Lemnos dev: a board that lost power says so in its boot record
 
 # The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
 # lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).
