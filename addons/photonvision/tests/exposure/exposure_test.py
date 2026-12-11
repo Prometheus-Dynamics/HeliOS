@@ -50,6 +50,23 @@ def check(camera, state, value):
         failures.append((camera, value))
 
 
+def given(camera, state):
+    """What PhotonVision sets while another has the camera reaches it once that one gives it back."""
+    before = in_force(state)
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(state + "/control.sock")
+        s.settimeout(5)
+        s.sendall(b"claim field 4242 another\n")
+        answer = s.recv(4096).decode().strip()
+        asyncio.run(put(77))
+        time.sleep(3)
+        ok = answer == "ok" and in_force(state) == before
+        print("%swhile another has the camera (%s), PhotonVision's 77 does not reach it: %s" % ("ok    " if ok else "FAIL  ", answer, in_force(state)[0]), flush=True)
+        if not ok:
+            failures.append("claim")
+    check(camera, state, 77)
+
+
 def rebooting(state):
     """Reboot Device, on the stand: the PC's own commands are not reached (stand/guarded.sh writes it down if they are)."""
     try:
@@ -85,6 +102,7 @@ for camera in ("usb", "ribbon"):
             if i:
                 asyncio.run(put(value))
             check(camera, state, value)
+        given(camera, state)
         rebooting(state)
     finally:
         p.terminate()

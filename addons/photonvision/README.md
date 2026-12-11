@@ -146,7 +146,8 @@ own, encoded by styx-jpeg only while someone watches. CameraServer's event liste
 sends no events (PhotonVision listens to none).
 Exposure is given in 100 µs, as V4L2 and so PhotonVision's settings have a USB camera's: its default,
 20, is 2 ms. A ribbon camera's is too, for the same default: 20 µs, as upstream takes it, is a black
-picture.
+picture. Gain is not sent: stock PhotonVision gives it only to a few USB cameras it knows by
+their ids, so a camera's stays automatic, and a Camera Gain slider, where one shows, does nothing.
 
 ### The size PhotonVision was told
 
@@ -209,7 +210,8 @@ Exposure, gain and mode changes go to the camera through Styx's control socket. 
 them only from `control_users` and from the add-on a camera has been given to (the board's
 `addon.cameras.set`). Until a camera is given to PhotonVision, its exposure slider and the rest move
 and do nothing: each refusal is in the add-on's log, and written over the streamed pictures for ten
-seconds, since PhotonVision's page has no place for it. `tests/exposure/` holds what PhotonVision
+seconds, since PhotonVision's page has no place for it. What was refused is sent when the camera
+changes hands, since PhotonVision does not send it again. `tests/exposure/` holds what PhotonVision
 shows to what the camera has.
 
 ## What a team gets

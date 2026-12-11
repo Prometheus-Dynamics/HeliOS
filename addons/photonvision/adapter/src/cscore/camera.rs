@@ -15,6 +15,7 @@
 //!   for (`raw_exposure_absolute`, `exposure_auto`, `gain`, `brightness`, ...), set through the
 //!   control socket. A V4L2 camera's own controls are added under cscore's names for them.
 
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -199,6 +200,40 @@ pub struct Camera {
     info: Mutex<Info>,
     /// The frames this camera's grabs hold (at most `lazy::HOLD`).
     holds: Holds,
+    waiting: Mutex<Waiting>,
+}
+
+/// The settings refused because PhotonVision did not have the camera: they are sent once another has it, since
+/// PhotonVision does not send them again.
+#[derive(Default)]
+struct Waiting {
+    /// The last of each control.
+    sets: Vec<(Property, i32)>,
+    /// Who had the camera at the last refusal, and when that was last looked at.
+    holder: Option<String>,
+    looked: Option<Instant>,
+}
+
+/// How often a camera with settings waiting is looked at.
+const LOOK: Duration = Duration::from_secs(2);
+
+/// Who the service says has camera `id` (its `claimed_by`).
+fn holder(id: &str) -> Option<String> {
+    let mut stream = UnixStream::connect(control_path()).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
+    stream.write_all(b"list\n").ok()?;
+    let mut lines = BufReader::new(stream).lines();
+    while let Some(Ok(line)) = lines.next() {
+        let mut words = line.split_whitespace();
+        match words.next() {
+            Some("camera") if words.next() == Some(id) => {
+                return words.find_map(|w| w.strip_prefix("claimed_by=")).map(str::to_owned);
+            }
+            Some("ok" | "err") => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 impl Camera {
@@ -218,6 +253,7 @@ impl Camera {
                 set_at: None,
             }),
             holds: Holds::default(),
+            waiting: Mutex::default(),
         }
     }
 
@@ -314,6 +350,7 @@ impl Camera {
     /// frame's time on `wpi::util::Now()`'s base (`offset_us` added to its monotonic µs), or 0.
     pub fn grab(&self, frame: &mut WpiRawFrame, timeout: Duration, last_time: i64, offset_us: i64) -> i64 {
         let deadline = Instant::now() + timeout;
+        self.send_waiting();
         let mut live = self.live.lock().unwrap();
         self.holds.before_grab(frame.data);
         loop {
@@ -518,6 +555,7 @@ impl Camera {
     /// Sets a property's control.
     pub fn set(&self, p: &Property, value: i32) -> Result<(), String> {
         let id = self.id().ok_or_else(|| format!("no Styx camera at {}", self.path))?;
+        self.waiting.lock().unwrap().sets.retain(|(q, _)| q.target.control() != p.target.control());
         let mut c = client();
         let r = match &p.target {
             Target::None => return Err(format!("{} is not a control of this camera", p.name)),
@@ -530,7 +568,37 @@ impl Camera {
             Target::ExposureMode(_) => return Ok(()),
             Target::Device(dev) => c.set_device(&id, *dev, i64::from(value)),
         };
-        r.map_err(|e| self.refused(&id, &format!("{} = {value}: {e}", p.name)))
+        r.map_err(|e| {
+            let e = e.to_string();
+            if not_given(&e) {
+                let holder = holder(&id);
+                let mut waiting = self.waiting.lock().unwrap();
+                waiting.sets.push((p.clone(), value));
+                waiting.holder = holder;
+            }
+            self.refused(&id, &format!("{} = {value}: {e}", p.name))
+        })
+    }
+
+    /// Sends the settings that wait for the camera, once another has it than when they were refused.
+    fn send_waiting(&self) {
+        let mut waiting = self.waiting.lock().unwrap();
+        if waiting.sets.is_empty() || waiting.looked.is_some_and(|t| t.elapsed() < LOOK) {
+            return;
+        }
+        waiting.looked = Some(Instant::now());
+        let Some(id) = self.id() else { return };
+        if holder(&id) == waiting.holder {
+            return;
+        }
+        let sets = std::mem::take(&mut waiting.sets);
+        drop(waiting);
+        for (p, value) in sets {
+            match self.set(&p, value) {
+                Ok(()) => log(LOG_INFO, &format!("{}: {} = {value}, refused before, is set", self.name, p.name)),
+                Err(why) => log(LOG_WARNING, &format!("{}: {why}", self.name)),
+            }
+        }
     }
 
     /// [`refusal`], told on the page's pictures too when it is for PhotonVision not having the camera.
@@ -578,6 +646,17 @@ pub enum Target {
     ExposureMode(String),
     /// A device control by its id (a V4L2 camera's own).
     Device(u32),
+}
+
+impl Target {
+    /// The control it sets, whichever way.
+    fn control(&self) -> Option<String> {
+        match self {
+            Target::None => None,
+            Target::Standard(name, _) | Target::Auto(name) | Target::ExposureMode(name) => Some(name.clone()),
+            Target::Device(id) => Some(id.to_string()),
+        }
+    }
 }
 
 /// cscore's names for Styx's standard controls (the V4L2 names PhotonVision's settings look for),
