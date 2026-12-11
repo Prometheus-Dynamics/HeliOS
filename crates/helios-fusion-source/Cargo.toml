@@ -17,16 +17,16 @@ daedalus-derive = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git",
 daedalus-macros = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0" }
 daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0" }
 daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "d60aa54e76a31fd1e077ad2e74c6a65d8a7a65b0" }
-orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e9921779ecd7b17199f43d7451f5bfac84aa93e7", features = ["topics"] }
-orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e9921779ecd7b17199f43d7451f5bfac84aa93e7" }
-orion-nt4 = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e9921779ecd7b17199f43d7451f5bfac84aa93e7", features = ["client"] }
-orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e9921779ecd7b17199f43d7451f5bfac84aa93e7" }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72", features = ["topics"] }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72" }
+orion-nt4 = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72", features = ["client"] }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72" }
 serde_json = "1"
 tokio = { version = "1", default-features = false, features = ["rt", "time", "net", "macros"] }
 
 [dev-dependencies]
-orion-nt4 = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e9921779ecd7b17199f43d7451f5bfac84aa93e7", features = ["client", "server"] }
+orion-nt4 = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72", features = ["client", "server"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "e9921779ecd7b17199f43d7451f5bfac84aa93e7" }
+orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72" }

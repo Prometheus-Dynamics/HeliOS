@@ -234,11 +234,13 @@ id = "orion-precheck"
 driver = "orion-precheck"
 
 # Serves system.security/1 and takes its facts from [security] above. `slots` answers for itself before a change.
-# `identity` names this board in what turns the switch off: without it, off could never be allowed.
+# `identity` names this board in what turns the switch off: without it, off could never be allowed. `operator`: the
+# switch can be turned on with its first operator in one call (set_on_with_operator, Lemnos 65f807e3), enrolled through
+# orion-precheck, which also serves system.operator/1. The switch stays off on every board until the user rules.
 [[devices]]
 id = "security"
 driver = "system-security"
-uses = { slots = "slots", identity = "identity", orion = "orion-precheck" }
+uses = { slots = "slots", identity = "identity", orion = "orion-precheck", operator = "orion-precheck" }
 
 [[devices]]
 id = "reboot"

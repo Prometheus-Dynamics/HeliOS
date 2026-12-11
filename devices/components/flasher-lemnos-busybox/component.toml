@@ -13,7 +13,7 @@ description = "Lemnos for the bcm2712 flasher's BusyBox init: the restart helper
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "dd6c64d20f7f229370a84b9d4dd5eebe3fd54b41"  # Lemnos dev: the start held after power cuts, how each boot ended
+ref = "65f807e35a3d74bcbcb2f9ca138b62b945041296"  # Lemnos dev: the security switch turned on with its operator (set_on_with_operator)
 
 [[install]]
 from = { source = "src", path = "packaging/init/S49lemnos-restart" }
