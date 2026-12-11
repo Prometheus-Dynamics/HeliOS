@@ -10,7 +10,7 @@ path = "make"
 
 [sources.atlas]
 git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
-ref = "5fcabb3a61232ea73f7532bcdb9e477c06f41665"  # Atlas dev: who signed an add-on is on its entry; a refusal stands under its row and goes
+ref = "28fd64255566cdef23341f72650fd88a34b0c821"  # Atlas dev: the ring is lit through the board's LED manager; who signed an add-on is on its entry
 subdir = "apps/desktop"
 
 [sources.root]
