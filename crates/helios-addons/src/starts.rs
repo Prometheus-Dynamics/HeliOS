@@ -1,7 +1,7 @@
 //! When the add-ons start. An add-on that takes the board down as it starts (more power than the supply gives, a
 //! kernel fault) would take it down at every start, so the board could never be reached to stop it. A mark on /data
 //! says the add-ons were started and have not run a minute yet. Once [`BOOTS`] boots in a row have left it behind,
-//! the add-ons start late: after the board's own services have been up [`LATE`], one at a time. They still start by
+//! the add-ons start late: once the board's OS counts this boot a good one, one at a time. They still start by
 //! themselves, since a board switched off and on quickly leaves the same mark.
 
 use std::fs;
@@ -14,13 +14,11 @@ use serde::{Deserialize, Serialize};
 /// How many boots in a row ended soon after they started the add-ons, for the next to start them late. Two: after three
 /// the board's firmware runs the image before this one, and the add-ons are to be ruled out before the image is.
 pub const BOOTS: u32 = 2;
-/// How long the board's own services have been up when the first late add-on starts.
-pub const LATE: Duration = Duration::from_secs(60);
 /// The time between one late start and the next.
-pub const APART: Duration = Duration::from_secs(20);
+pub const APART: Duration = Duration::from_secs(5);
 /// How long the add-ons run before their start counts as a good one.
 pub const GOOD: Duration = Duration::from_secs(60);
-/// The longest a boot that does not finish is waited for, so it never keeps the add-ons off.
+/// The longest a good boot is waited for, so one that never comes keeps no add-on off.
 pub const BOOT_LIMIT: Duration = Duration::from_secs(60);
 
 /// What is on /data while a start has not proved good.
@@ -66,7 +64,7 @@ pub struct Starts {
     started: bool,
     /// The add-ons that are to start late, the next one first.
     waiting: Vec<String>,
-    /// When the next of them starts; `None` until the board's own services are up.
+    /// When the next of them starts; `None` until the first has.
     next: Option<Duration>,
     /// When the starts count as good.
     good: Option<Duration>,
@@ -154,18 +152,13 @@ impl Starts {
         self.marked || !self.waiting.is_empty()
     }
 
-    /// The add-on whose late start is due. `up`: whether the board's own services are.
-    pub fn due(&mut self, now: Duration, up: impl FnOnce() -> bool) -> Option<String> {
+    /// The add-on whose late start is due. `good`: whether the board's OS counts this boot a good one.
+    pub fn due(&mut self, now: Duration, good: impl FnOnce() -> bool) -> Option<String> {
         let first = self.waiting.first()?;
         match self.next {
-            None => {
-                if up() || now >= BOOT_LIMIT {
-                    self.next = Some(now + LATE);
-                }
-                None
-            }
+            None if !good() && now < BOOT_LIMIT => None,
             Some(next) if now < next => None,
-            Some(_) => {
+            None | Some(_) => {
                 self.next = Some(now + APART);
                 Some(first.clone())
             }
@@ -211,10 +204,10 @@ mod tests {
             }
             s.step(Duration::from_secs(t)).unwrap();
             // Good a minute after the last of them.
-            assert_eq!(s.busy(), t < 160, "at {t}");
+            assert_eq!(s.busy(), t < 70, "at {t}");
         }
         let [a, b, c] = names.try_into().unwrap();
-        assert_eq!(at, [(60, a), (80, b), (100, c)]);
+        assert_eq!(at, [(0, a), (5, b), (10, c)]);
         let _ = fs::remove_dir_all(&root);
     }
 }

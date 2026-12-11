@@ -95,7 +95,8 @@ pub struct Verified {
     pub icons: Vec<(&'static str, String, &'static str, Vec<u8>)>,
     pub sums: Vec<u8>,
     pub sig: Vec<u8>,
-    pub key_owner: String,
+    /// `None` when no key the reader trusts signed it: only [`verify_open`] takes those.
+    pub key_owner: Option<String>,
     pub signed_name: String,
     pub signed_version: String,
     // Where the payload is, for `unpack` (unix only).
@@ -108,6 +109,16 @@ pub struct Verified {
 /// Reads and checks the package at `path` against `keys`. It does not read `addon.toml` beyond the signed
 /// name and version check, which the caller does with the manifest it parses (`check_signed_identity`).
 pub fn verify(path: &Path, keys: &[TrustedKey]) -> Result<Verified, String> {
+    read(path, keys, false)
+}
+
+/// [`verify`] for a board whose security switch is off: a package no key of `keys` signed, or nobody did, is read too,
+/// with no `key_owner`. All else that [`verify`] refuses is refused, a signature that does not match its package with it.
+pub fn verify_open(path: &Path, keys: &[TrustedKey]) -> Result<Verified, String> {
+    read(path, keys, true)
+}
+
+fn read(path: &Path, keys: &[TrustedKey], open: bool) -> Result<Verified, String> {
     let file = File::open(path).map_err(|e| format!("not an add-on package: {e}"))?;
     let mut r = BufReader::new(file);
     let not_pkg = |w: &str| format!("not an add-on package: {w}");
@@ -196,7 +207,7 @@ pub fn verify(path: &Path, keys: &[TrustedKey]) -> Result<Verified, String> {
                 }
             }
             for n in ["payload.tar.zst", "SHA256SUMS", "addon.sig"] {
-                order.push((n.into(), true));
+                order.push((n.into(), !(open && n == "addon.sig")));
             }
         }
         members.push((h.path, hash));
@@ -211,39 +222,41 @@ pub fn verify(path: &Path, keys: &[TrustedKey]) -> Result<Verified, String> {
     if r.read(&mut [0u8; 1]).map_err(|e| not_pkg(&e.to_string()))? != 0 {
         return Err(not_pkg("there is data after its end"));
     }
-    if members.last().map(|m| m.0.as_str()) != Some("addon.sig") {
+    let last = members.last().map(|m| m.0.as_str());
+    let signed = last == Some("addon.sig");
+    if !(signed || open && last == Some("SHA256SUMS")) {
         return Err(not_pkg("a member is missing"));
     }
 
     let sig = small.remove("addon.sig").unwrap_or_default();
-    if sig.len() != SIG_LEN {
+    if signed && sig.len() != SIG_LEN {
         return Err(format!(
             "the signature record is malformed: {} bytes, not {SIG_LEN}",
             sig.len()
         ));
     }
-    if &sig[0..8] != b"LMNSSIG1" {
+    if signed && &sig[0..8] != b"LMNSSIG1" {
         return Err("the signature record is malformed: no LMNSSIG1".into());
     }
-    if sig[8] != 1 || sig[9..12] != [0, 0, 0] {
+    if signed && (sig[8] != 1 || sig[9..12] != [0, 0, 0]) {
         return Err(format!(
             "the signature record is malformed: algorithm {} (Ed25519 is 1)",
             sig[8]
         ));
     }
-    let key_id: [u8; 32] = sig[12..44].try_into().unwrap_or([0; 32]);
-    let key = keys.iter().find(|k| k.id == key_id).ok_or_else(|| {
-        format!(
+    let key = keys.iter().find(|k| signed && k.id[..] == sig[12..44]);
+    if key.is_none() && !open {
+        return Err(format!(
             "signed by key {}, which this board does not trust",
-            &hex(&key_id)[..16]
-        )
-    })?;
+            &hex(&sig[12..44])[..16]
+        ));
+    }
 
     // SHA256SUMS lists every member before it, in order.
     let sums = small.remove("SHA256SUMS").unwrap_or_default();
     let sums_text = std::str::from_utf8(&sums).map_err(|_| not_pkg("SHA256SUMS is not text"))?;
     let lines: Vec<&str> = sums_text.lines().collect();
-    let listed = &members[..members.len() - 2];
+    let listed = &members[..members.len() - 1 - usize::from(signed)];
     if lines.len() != listed.len() || !sums_text.ends_with('\n') {
         return Err(not_pkg("SHA256SUMS does not list the members"));
     }
@@ -258,11 +271,13 @@ pub fn verify(path: &Path, keys: &[TrustedKey]) -> Result<Verified, String> {
 
     // The signature is checked before the hashes it covers, so an untrusted file says only that.
     // The signed name and version are recovered by trying the manifest's; any other pair fails the same way.
-    let vk = VerifyingKey::from_bytes(&key.public)
-        .map_err(|_| "the board's key list holds a bad key".to_owned())?;
-    let signature = Signature::from_bytes(sig[44..108].try_into().unwrap_or(&[0; 64]));
-    vk.verify_strict(&signed_message(&name, &version, &sums), &signature)
-        .map_err(|_| "the signature does not match the package".to_owned())?;
+    if let Some(key) = key {
+        let vk = VerifyingKey::from_bytes(&key.public)
+            .map_err(|_| "the board's key list holds a bad key".to_owned())?;
+        let signature = Signature::from_bytes(sig[44..108].try_into().unwrap_or(&[0; 64]));
+        vk.verify_strict(&signed_message(&name, &version, &sums), &signature)
+            .map_err(|_| "the signature does not match the package".to_owned())?;
+    }
 
     for ((member, hash), line) in listed.iter().zip(&lines) {
         let (h, n) = line
@@ -295,7 +310,7 @@ pub fn verify(path: &Path, keys: &[TrustedKey]) -> Result<Verified, String> {
         icons,
         sums,
         sig,
-        key_owner: key.owner.clone(),
+        key_owner: key.map(|k| k.owner.clone()),
         signed_name: name,
         signed_version: version,
         payload_offset,
@@ -848,6 +863,17 @@ pub(crate) mod tests {
             let e = verify(&p, &keys())
                 .and_then(|v| unpack(&v, &d.join(format!("o-{label}"))).map(|_| ()));
             assert!(e.is_err(), "{label}: a one-byte edit passed");
+            if label != "signature" {
+                let e = verify_open(&p, &[]).and_then(|v| unpack(&v, &d.join("open")).map(|_| ()));
+                assert!(
+                    e.is_err(),
+                    "{label}: a one-byte edit passed on an open board"
+                );
+            }
+            assert!(
+                verify_open(&p, &keys()).is_err(),
+                "{label}: on an open board"
+            );
         }
         // A key the board does not know.
         fs::write(&p, &good).unwrap();
@@ -903,7 +929,7 @@ pub(crate) mod tests {
                     icons: Vec::new(),
                     sums: Vec::new(),
                     sig: Vec::new(),
-                    key_owner: String::new(),
+                    key_owner: None,
                     signed_name: "hello-addon".into(),
                     signed_version: "1.0.0".into(),
                     payload_offset: offset,

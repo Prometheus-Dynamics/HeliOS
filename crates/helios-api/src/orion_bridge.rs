@@ -1258,6 +1258,18 @@ impl Bridge {
     /// Runs call `name` for `caller` (Orion's name for who asked; empty for an HTTP client), as the Orion actions
     /// do; a failure is logged.
     pub fn call_as(&self, name: &str, args: Value, caller: &str) -> Result<Value, String> {
+        if helios_diagnostics::security_on(&helios_diagnostics::Places::board().security_view)
+            && let Some(why) = crate::addons::refused(
+                name,
+                &args,
+                caller,
+                &std::fs::read_to_string("/etc/passwd").unwrap_or_default(),
+                std::path::Path::new("/data/addons"),
+            )
+        {
+            self.log_line(&format!("CALL_ERR {name}: {caller}: {why}"));
+            return Err(why);
+        }
         let result = if name.starts_with("board.diagnostics.") {
             check_call(name, &args).and_then(|_| self.diagnostics_call(name, &args, caller))
         } else if name == "addon.call" {

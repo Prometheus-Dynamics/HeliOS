@@ -835,6 +835,7 @@ name = "helios-addons"
 version = "0.1.0-next"
 dependencies = [
  "ed25519-dalek",
+ "helios-diagnostics",
  "ruzstd",
  "serde",
  "serde_json",

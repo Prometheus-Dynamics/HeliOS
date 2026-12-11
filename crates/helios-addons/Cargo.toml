@@ -17,6 +17,7 @@ path = "src/bin/helios-addon-pack.rs"
 
 [dependencies]
 ed25519-dalek = "3"
+helios-diagnostics = { path = "../helios-diagnostics" }
 ruzstd = "0.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

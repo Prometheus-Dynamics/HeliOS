@@ -1550,8 +1550,37 @@ pub const CALLS: &[Call] = &[
     Call {
         name: "addon.keys",
         module: Module::Addons,
-        summary: "The keys this board trusts for add-ons (the slot key list): {keys: [{id, public_key, owner}]}, so a package is checked before it is sent",
+        summary: "The keys this board trusts for add-ons: {keys: [{id, public_key, owner, added}]}, `added` those its users added and the rest the image's. With the security switch on the board takes only a package one of them signed; off, any",
         args: &[],
+        ok: "json",
+    },
+    Call {
+        name: "addon.keys.add",
+        module: Module::Addons,
+        summary: "Has the board trust a key for add-ons: an Ed25519 public key as 64 hex digits, and whose it is. Answers addon.keys. With the security switch on, an operator's alone",
+        args: &[
+            Arg {
+                name: "public_key",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "owner",
+                ty: "string",
+                default: None,
+            },
+        ],
+        ok: "json",
+    },
+    Call {
+        name: "addon.keys.remove",
+        module: Module::Addons,
+        summary: "Takes back a key addon.keys.add gave. Answers addon.keys. With the security switch on, an operator's alone; an add-on that key alone vouched for stops",
+        args: &[Arg {
+            name: "public_key",
+            ty: "string",
+            default: None,
+        }],
         ok: "json",
     },
     Call {

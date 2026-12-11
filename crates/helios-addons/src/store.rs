@@ -89,14 +89,19 @@ pub trait System {
     fn resource_live(&self, resource: &str) -> bool;
     /// The kernel's id of this boot.
     fn boot_id(&self) -> String;
-    /// Whether the board's own services are up: the boot has finished.
-    fn up(&self) -> bool;
+    /// Whether the board's OS counts this boot a good one, so cutting it off no longer costs the OS its place.
+    fn boot_good(&self) -> bool;
+    /// Whether the board's security switch is on.
+    fn security_on(&self) -> bool;
 }
 
 pub struct Store<S: System> {
     pub root: PathBuf,
     pub run_dir: PathBuf,
+    /// The keys the image trusts. The board's own, which its users add, are in a file ([`Store::trusted`]).
     pub keys: Vec<TrustedKey>,
+    /// Whether the security switch was on when last looked at.
+    pub secured: std::cell::Cell<bool>,
     pub facts: BoardFacts,
     pub arch: String,
     pub sys: S,
@@ -761,7 +766,10 @@ impl<S: System> Store<S> {
             .ok_or_else(|| format!("{name} is not installed"))?;
         let m = self.manifest_of(name, &version)?;
         let units = self.units(name, &m);
-        if let Some(why) = self.interfaces_unmet(&m) {
+        if let Some(why) = self
+            .refused(name, &version)
+            .or_else(|| self.interfaces_unmet(&m))
+        {
             self.sys.stop(&units)?;
             return Ok(Some(why));
         }
@@ -923,7 +931,7 @@ impl<S: System> Store<S> {
     /// Looked at every few seconds while [`Self::busy`]: the next late start, and the end of a good one. `now` is the
     /// time since the helper started. Answers what it did.
     pub fn step(&self, now: Duration) -> Option<String> {
-        let due = self.starts.borrow_mut().due(now, || self.sys.up());
+        let due = self.starts.borrow_mut().due(now, || self.sys.boot_good());
         let said = due.map(|name| self.start(&name));
         match self.starts.borrow_mut().step(now) {
             Ok(()) => said,
@@ -946,8 +954,9 @@ impl<S: System> Store<S> {
                     .map(|n| self.item(n))
                     .collect::<Vec<_>>()
             )),
-            "addon.keys" => Ok(json!({"keys": self.keys.iter().map(|k| json!({
-                "id": package::hex(&k.id), "public_key": package::hex(&k.public), "owner": k.owner})).collect::<Vec<_>>()})),
+            "addon.keys" => Ok(self.keys_list()),
+            "addon.keys.add" => self.keys_add(s("public_key")?, s("owner")?),
+            "addon.keys.remove" => self.keys_remove(s("public_key")?),
             "addon.upload" => self.upload(
                 s("sha256")?,
                 args.get("offset").and_then(Value::as_u64).unwrap_or(0),
@@ -1105,6 +1114,8 @@ impl<S: System> Store<S> {
         let claims = read_json(&self.claims_file(name));
         let (state, why) = if !self.enabled(name) {
             ("stopped", None)
+        } else if let Some(w) = self.refused(name, &version) {
+            ("stopped", Some(w))
         } else if let Some(w) = self.interfaces_unmet(&m) {
             ("needs_update", Some(w))
         } else if let Some(w) = Self::claims_unmet(&claims) {
@@ -1226,7 +1237,12 @@ impl<S: System> Store<S> {
     }
 
     pub fn install_file(&self, staged: &Path) -> Result<Value, String> {
-        let v = package::verify(staged, &self.keys)?;
+        let keys = self.trusted();
+        let v = if self.sys.security_on() {
+            package::verify(staged, &keys)?
+        } else {
+            package::verify_open(staged, &keys)?
+        };
         let checked = manifest::check(&v.manifest_text, &self.arch, &self.facts.family)?;
         let name = checked.manifest.addon.name.clone();
         let version = checked.manifest.addon.version.clone();
@@ -1422,11 +1438,115 @@ impl<S: System> Store<S> {
 
     /// The owner of the key that signed an installed version: the kept signature over the kept sums, with today's
     /// keys.
-    fn signer(&self, name: &str, version: &str) -> Option<&str> {
+    fn signer(&self, name: &str, version: &str) -> Option<String> {
         let pkg = self.dir(name).join("package").join(version);
         let sums = fs::read(pkg.join("SHA256SUMS")).ok()?;
         let sig = fs::read(pkg.join("addon.sig")).ok()?;
-        signer(&self.keys, name, version, &sums, &sig).map(|key| key.owner.as_str())
+        signer(&self.trusted(), name, version, &sums, &sig).map(|key| key.owner.clone())
+    }
+
+    /// Why the board's security switch keeps an add-on from running: it is on, and no key the board trusts signed this
+    /// version.
+    fn refused(&self, name: &str, version: &str) -> Option<String> {
+        (self.sys.security_on() && self.signer(name, version).is_none()).then(|| UNKNOWN.to_owned())
+    }
+
+    /// The security switch as it is now: one just turned on stops the add-ons it refuses, and one turned off starts
+    /// them. Answers what it did.
+    pub fn look_at_security(&self) -> Vec<String> {
+        let on = self.sys.security_on();
+        if self.secured.replace(on) == on {
+            return Vec::new();
+        }
+        self.start_each(&self.trusted_by_none())
+    }
+
+    /// The enabled add-ons no key the board trusts signed.
+    fn trusted_by_none(&self) -> Vec<String> {
+        let mut names = self.names();
+        names.retain(|n| {
+            let version = self.current(n).unwrap_or_default();
+            self.enabled(n) && self.signer(n, &version).is_none()
+        });
+        names
+    }
+
+    /// Starts each of `names`, or stops it when the switch and the keys say so now.
+    fn start_each(&self, names: &[String]) -> Vec<String> {
+        names.iter().map(|n| self.start(n)).collect()
+    }
+
+    fn keys_file(&self) -> PathBuf {
+        self.root.join(".keys")
+    }
+
+    /// The keys the board's users added.
+    fn own_keys(&self) -> Vec<TrustedKey> {
+        package::parse_keys(&fs::read_to_string(self.keys_file()).unwrap_or_default())
+    }
+
+    /// Every key the board trusts: the image's, and those its users added.
+    fn trusted(&self) -> Vec<TrustedKey> {
+        let mut keys = self.keys.clone();
+        keys.extend(self.own_keys());
+        keys
+    }
+
+    fn keys_list(&self) -> Value {
+        let row = |k: &TrustedKey, added: bool| json!({"id": package::hex(&k.id), "public_key": package::hex(&k.public), "owner": k.owner, "added": added});
+        let image = self.keys.iter().map(|k| row(k, false));
+        let own = self.own_keys();
+        json!({"keys": image.chain(own.iter().map(|k| row(k, true))).collect::<Vec<_>>()})
+    }
+
+    fn keys_add(&self, public_key: &str, owner: &str) -> Result<Value, String> {
+        let public = package::unhex32(public_key)
+            .ok_or("addon.keys.add: a public key is 64 hex digits (an Ed25519 key's)")?;
+        ed25519_dalek::VerifyingKey::from_bytes(&public)
+            .map_err(|_| "addon.keys.add: that is not an Ed25519 public key")?;
+        let owner = owner.trim();
+        if owner.is_empty() || owner.len() > 64 || owner.chars().any(char::is_control) {
+            return Err("addon.keys.add: the owner is 1 to 64 characters, on one line".into());
+        }
+        if self.trusted().iter().any(|k| k.public == public) {
+            return Err("addon.keys.add: the board already trusts that key".into());
+        }
+        let mut own = self.own_keys();
+        own.extend(package::parse_keys(&format!("{public_key} {owner}")));
+        self.keys_keep(&own)
+    }
+
+    fn keys_remove(&self, public_key: &str) -> Result<Value, String> {
+        let public = package::unhex32(public_key)
+            .ok_or("addon.keys.remove: a public key is 64 hex digits (an Ed25519 key's)")?;
+        let mut own = self.own_keys();
+        let had = own.len();
+        own.retain(|k| k.public != public);
+        if own.len() == had {
+            return Err("addon.keys.remove: not a key that was added to this board".into());
+        }
+        self.keys_keep(&own)
+    }
+
+    /// Keeps `own` as the keys the board's users added, and has the add-ons this is about start or stop.
+    fn keys_keep(&self, own: &[TrustedKey]) -> Result<Value, String> {
+        let before = self.trusted_by_none();
+        let text: String = own
+            .iter()
+            .map(|k| format!("{} {}\n", package::hex(&k.public), k.owner))
+            .collect();
+        fs::create_dir_all(&self.root).map_err(|e| format!("{}: {e}", self.root.display()))?;
+        write_atomic(&self.keys_file(), text.as_bytes())?;
+        if self.sys.security_on() {
+            let after = self.trusted_by_none();
+            let changed: Vec<String> = self
+                .names()
+                .into_iter()
+                .filter(|n| before.contains(n) != after.contains(n))
+                .collect();
+            self.start_each(&changed);
+        }
+        Ok(self.keys_list())
     }
 
     fn describe(&self, name: &str) -> Result<Value, String> {
@@ -1700,6 +1820,9 @@ fn set_mode(p: &Path, mode: u32) -> Result<(), String> {
     fs::set_permissions(p, fs::Permissions::from_mode(mode))
         .map_err(|e| format!("{}: {e}", p.display()))
 }
+
+/// Why an add-on is not run with the security switch on.
+const UNKNOWN: &str = "no key this board trusts signed it, and the board's security switch is on";
 
 /// The key of `keys` whose signature `sig` is over the package's sums.
 fn signer<'k>(

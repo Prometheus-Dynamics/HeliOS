@@ -3,7 +3,7 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use orion::actions::{ActionCall, Outcome, Target};
@@ -33,7 +33,68 @@ pub fn changes(name: &str) -> bool {
             | "addon.claims.set"
             | "addon.cameras.set"
             | "addon.nt4.set"
+            | "addon.keys.add"
+            | "addon.keys.remove"
     )
+}
+
+/// The calls an add-on may make while the board's security switch is on: what a vision add-on is for. Every other is
+/// the board's, or another add-on's.
+const ADD_ON_MAY: &[&str] = &[
+    "addon.list",
+    "board.hardware",
+    "board.nt4.get",
+    "board.pipeline.activate",
+    "board.pipeline.catalog",
+    "board.pipeline.detections",
+    "board.pipeline.heatmap",
+    "board.pipeline.list",
+    "board.pipeline.stop",
+    "board.pipeline.tags",
+    "calibration.get",
+    "camera.mount.get",
+    "camera.mount.set",
+    "imu.calibration.get",
+    "led.release",
+    "led.request",
+    "led.states",
+    "led.status",
+];
+
+/// Why the board does not take call `name` from `caller` (as [`arguments`] has it) while its security switch is on.
+/// `accounts`: the board's `/etc/passwd`; `addons`: where its add-ons are.
+pub fn refused(
+    name: &str,
+    args: &Value,
+    caller: &str,
+    accounts: &str,
+    addons: &Path,
+) -> Option<String> {
+    let keys = matches!(name, "addon.keys.add" | "addon.keys.remove");
+    if keys && !caller.starts_with("operator:") && caller != "local:0" {
+        return Some(
+            "the board's security switch is on: the keys it trusts are an operator's to change"
+                .into(),
+        );
+    }
+    let uid = caller.strip_prefix("local:")?;
+    let account = accounts.lines().find_map(|line| {
+        let mut of = line.split(':');
+        let account = of.next().filter(|n| n.starts_with("helios-addon-"))?;
+        (of.nth(1) == Some(uid)).then_some(account)
+    })?;
+    // Its own robot keys are its own to set.
+    let own = || {
+        args["name"]
+            .as_str()
+            .filter(|n| n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+            .and_then(|n| std::fs::read_to_string(addons.join(n).join("account")).ok())
+            .is_some_and(|of| of == account)
+    };
+    let may = ADD_ON_MAY.contains(&name) || name == "addon.nt4.set" && own();
+    (!may).then(|| {
+        format!("{name} is not an add-on's to call while the board's security switch is on")
+    })
 }
 
 /// One call to the helper at `sock`: its `ok`, or its refusal as said.
@@ -167,6 +228,48 @@ pub fn run(address: &Address, name: &str, call: &str, args: &[u8]) -> Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With the switch on, from inside an add-on's account: its work goes on, the board's is refused.
+    #[test]
+    fn an_addon_does_not_run_a_secured_board() {
+        let dir = std::env::temp_dir().join(format!("helios-api-refused-{}", std::process::id()));
+        for (name, account) in [("mine", "helios-addon-1"), ("theirs", "helios-addon-2")] {
+            std::fs::create_dir_all(dir.join(name)).unwrap();
+            std::fs::write(dir.join(name).join("account"), account).unwrap();
+        }
+        let accounts = "root:x:0:0:::\nhelios:x:930:930:::\nhelios-addon-1:x:960:959:::\n";
+        let ask = |call: &str, name: &str, caller: &str| {
+            refused(call, &json!({"name": name}), caller, accounts, &dir).is_none()
+        };
+        for call in [
+            "board.software.restart",
+            "settings.set",
+            "addon.remove",
+            "addon.install",
+            "addon.keys.add",
+            "board.slots.default",
+            "board.files.write",
+            "board.nt4.set",
+        ] {
+            assert!(!ask(call, "theirs", "local:960"), "{call} was let through");
+            assert!(ask(call, "theirs", "operator:ab12"), "{call}");
+            assert!(ask(call, "theirs", "local:0"), "{call}");
+        }
+        for call in ["board.pipeline.activate", "camera.mount.set", "led.request"] {
+            assert!(ask(call, "x", "local:960"), "{call} was refused");
+        }
+        assert!(ask("addon.nt4.set", "mine", "local:960"));
+        assert!(!ask("addon.nt4.set", "theirs", "local:960"));
+        assert!(!ask("addon.nt4.set", "../theirs", "local:960"));
+        // The board's other programs are its own, but the keys are an operator's.
+        assert!(ask("addon.remove", "theirs", "local:930"));
+        assert!(!ask("addon.keys.add", "x", "local:930"));
+        // Every call named is one there is.
+        for call in ADD_ON_MAY {
+            assert!(crate::api::CALLS.iter().any(|c| c.name == *call), "{call}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// What an add-on is sent: its own calls, its own arguments, from who it lets.
     #[test]

@@ -87,7 +87,19 @@ u32 LE  length, then [package].version
 Gaia signs `[package].name` and `.version`; it does not read `addon.toml`. **The board checks that `addon.toml`'s
 `name` and `version` equal the signed ones.**
 
-**Trust:** the image's key list, the one slots use: `/etc/lemnos/slot-keys`, one line per key, `<64 hex public key>
+**Trust:** it depends on the board's security switch.
+
+- **Off:** any sound package installs and runs, whoever signed it, or if nobody did. `addon.list` says nobody the board
+  knows signed it (`signed_by: null`), and Atlas shows that.
+- **On:** only a package signed by a key the board trusts installs or runs. Turning the switch on stops an add-on
+  that is not, and turning it off starts it again.
+
+Either way a package that does not match its own hashes is refused, and so is one whose signature, by a key the board
+trusts, does not match it.
+
+The keys a board trusts are the image's and those its users add (`addon.keys.add`; with the switch on, an operator's
+alone), so a team signs its own add-ons with a key of its own. The image's list is the one slots use:
+`/etc/lemnos/slot-keys`, one line per key, `<64 hex public key>
 <owner>`. At the bench that is the bench key (Gaia reads `ATLAS_BENCH_SEED_FILE` on the build machine and refuses a key
 whose id is not the description's `key_id`); a shipped add-on carries the released key. `addon.keys` (section 11) gives
 Atlas the same list, so Atlas checks a package before upload with the board's own keys and words.
@@ -462,6 +474,13 @@ starts after the board's own services. An instance that keeps failing is stopped
 The privileged steps (unpacking a root-owned tree, writing drop-ins and mDNS records, starting units) are done by
 HeliOS's add-on manager, which runs as root; helios-api asks it over a local socket only helios-api can reach.
 
+**What an add-on may ask of the board** (over Orion, in the `orion` group):
+
+- **Security switch off:** every call of the board's, as any program on it.
+- **On:** the calls a vision add-on is for, and no other: pipelines, the cameras' mounts and calibrations, the LEDs, and
+  its own robot keys. A restart, a settings change, another add-on's removal and the like are refused
+  (`crates/helios-api/src/addons.rs`, `ADD_ON_MAY`). Over HTTP it gets what anyone does then: nothing, localhost included.
+
 ### 8.3 At boot
 
 For each add-on with `enabled`: its interfaces (section 3.3) and needed claims are checked; its config is written; its
@@ -470,8 +489,9 @@ reason. The board's own services never wait for an add-on.
 
 An add-on that takes the board down as it starts (more power than the supply gives, a kernel fault) would do so at
 every start, and the board could never be reached to stop it. So when two boots in a row end within a minute of
-starting the add-ons, the next boot starts them late: 60 s after the board's own services are up, one every 20 s. Two,
-because after three the firmware runs the image before this one, and an add-on is ruled out first.
+starting the add-ons, the next boot starts them late: once lemnosd has counted the boot a good one (30 s up on the
+Raze), one every 5 s. Two, because after three the firmware runs the image before this one, and an add-on is ruled out
+first.
 Their state reads `starting_late` meanwhile, and says why; `addon.enable` starts one at once. They still start by
 themselves, since a robot switched off and on quickly looks the same from here. Once the add-ons have run a minute, or
 the board is shut down cleanly, the count is gone. The board's own pipelines are not held back.
@@ -559,7 +579,9 @@ those marked change are changes under its policy.
 | `addon.list` | — | `addon_list` | every installed add-on, each with `icon` and `icon_dark` (`{type, sha256}` or null) |
 | `addon.call` | `name, call, args?` | `json` | one of the add-on's own calls, as its page declares it (section 10.1); null for no answer |
 | `addon.icon` | `name`, `variant` (`light` or `dark`, default light) | `addon_icon` | `{type, sha256, data_base64}`: the installed version's icon |
-| `addon.keys` | — | `addon_keys` `{keys: [{id, public_key, owner}]}` | the keys this board trusts for add-ons |
+| `addon.keys` | — | `addon_keys` `{keys: [{id, public_key, owner, added}]}` | the keys this board trusts for add-ons, `added` by its users or the image's |
+| `addon.keys.add` (change) | `public_key` (64 hex digits), `owner` | `addon_keys` | the board trusts that key too; with the security switch on, an operator's alone |
+| `addon.keys.remove` (change) | `public_key` | `addon_keys` | takes back a key that was added; with the switch on, an operator's alone |
 | `addon.upload` (change) | `sha256`, `offset: u64`, `total: u64`, `data_base64` | `{next, total, done}` | one chunk (at most 40,000 bytes decoded) of a package into staging; works over every link |
 | `addon.install` (change) | `sha256` | `addon_installed` `{name, version, previous?, state, warnings}` | checks the staged package (section 14); unpacks it; keeps state, settings and assignments; switches `current`; starts it if enabled (a new add-on is enabled) |
 | `addon.enable` / `addon.disable` (change) | `name` | `addon_state` | starts or stops it, kept across boots |
@@ -859,8 +881,9 @@ check before upload uses the same words.
 | Check | Words |
 |---|---|
 | not a ustar, a member missing, extra or out of order | `not an add-on package: <what>` |
+| `addon.sig` missing, with the security switch on | `not an add-on package: a member is missing` |
 | `addon.sig` malformed | `the signature record is malformed: <what>` |
-| key not in the board's list | `signed by key <id>, which this board does not trust` |
+| key not in the board's list, with the security switch on | `signed by key <id>, which this board does not trust` |
 | signature does not verify | `the signature does not match the package` |
 | a member's hash | `<member> does not match its hash` |
 | a file's hash, a missing or extra file | `<path> does not match the signed tree` |

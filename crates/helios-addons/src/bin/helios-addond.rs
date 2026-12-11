@@ -28,6 +28,10 @@ const UNIT_DIR: &str = "/run/systemd/system";
 const MDNS_DIR: &str = "/run/orion/mdns.d";
 const CAMERA_DIR: &str = "/run/styx/cameras";
 const STYX_CONTROL: &str = "/run/styx/control.sock";
+/// Where lemnosd says whether the board's security switch is on.
+const SECURITY: &str = "/etc/board/security";
+/// Where lemnosd says a boot was a good one: `boot <the kernel's id of it>` on a line.
+const BOOT_GOOD: &str = "/run/lemnos/boot-good";
 /// How often the board's cameras, those held for add-ons (Styx drops a claim when it restarts) and the add-ons' starts
 /// are looked at.
 const LOOK: Duration = Duration::from_secs(2);
@@ -241,12 +245,13 @@ impl System for Real {
             .map(|s| s.trim().to_owned())
             .unwrap_or_default()
     }
-    fn up(&self) -> bool {
-        // It exits non-zero unless all is well, so its word is what counts.
-        Command::new("systemctl")
-            .arg("is-system-running")
-            .output()
-            .is_ok_and(|o| matches!(o.stdout.trim_ascii(), b"running" | b"degraded"))
+    fn security_on(&self) -> bool {
+        helios_diagnostics::security_on(Path::new(SECURITY))
+    }
+    fn boot_good(&self) -> bool {
+        // lemnosd leaves its mark for this boot once it has taken the boot off the firmware's count.
+        let this = format!("boot {}", self.boot_id());
+        fs::read_to_string(BOOT_GOOD).is_ok_and(|mark| mark.lines().any(|l| l == this))
     }
 }
 
@@ -288,6 +293,9 @@ fn look_after(store: &Mutex<Store<Real>>, calls: &mpsc::Receiver<()>, began: Ins
             // Every look, and not after a call too: what comes and goes has that long to settle.
             if looked.is_none_or(|at| at.elapsed() >= LOOK) {
                 looked = Some(Instant::now());
+                for line in store.look_at_security() {
+                    eprintln!("helios-addond: {line}");
+                }
                 if let Some(line) = store.look_at_cameras() {
                     eprintln!("helios-addond: {line}");
                 }
@@ -367,7 +375,7 @@ fn main() {
     };
     let keys = package::parse_keys(&fs::read_to_string(&keys_path).unwrap_or_default());
     if keys.is_empty() {
-        eprintln!("helios-addond: {keys_path} holds no key; every package will be refused");
+        eprintln!("helios-addond: {keys_path} holds no key: no package is known to be anyone's");
     }
     let store = Store {
         starts: Starts::new(&root).into(),
@@ -375,6 +383,7 @@ fn main() {
         root,
         run_dir: PathBuf::from("/run/helios-addons"),
         keys,
+        secured: helios_diagnostics::security_on(Path::new(SECURITY)).into(),
         facts,
         arch: std::env::consts::ARCH.into(),
         sys: Real::default(),

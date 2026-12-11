@@ -21,7 +21,8 @@ struct Fake {
     live: BTreeSet<String>,
     /// This boot's id, and whether it has finished.
     boot: String,
-    up: RefCell<bool>,
+    good: RefCell<bool>,
+    secure: RefCell<bool>,
     /// The cameras, when not these two: cam0 and cam1.
     cameras: RefCell<Option<Vec<String>>>,
     restarts: RefCell<usize>,
@@ -96,8 +97,11 @@ impl System for Fake {
     fn boot_id(&self) -> String {
         self.boot.clone()
     }
-    fn up(&self) -> bool {
-        *self.up.borrow()
+    fn boot_good(&self) -> bool {
+        *self.good.borrow()
+    }
+    fn security_on(&self) -> bool {
+        *self.secure.borrow()
     }
 }
 
@@ -115,6 +119,7 @@ fn store(dir: &Path, sys: Fake) -> Store<Fake> {
         root: dir.join("addons"),
         run_dir: dir.join("run"),
         keys: keys(),
+        secured: Default::default(),
         facts: facts("1.0"),
         arch: "aarch64".into(),
         sys,
@@ -780,19 +785,17 @@ fn two_boots_cut_off_in_a_row_and_the_next_starts_late() {
         (&item["state"], &item["why"]),
         (&json!("starting_late"), &json!(why))
     );
-    // The minute counts from when the board's own services are up.
-    assert_eq!(s.step(secs(10)), None);
-    s.sys.up.replace(true);
-    assert_eq!(s.step(secs(20)), None);
-    assert_eq!(s.step(secs(79)), None);
+    // Not before the board's OS counts the boot a good one, and then at once.
+    assert_eq!(s.step(secs(29)), None);
     assert!(!running(&s));
-    assert_eq!(s.step(secs(80)).unwrap(), "robot-keys: started");
+    s.sys.good.replace(true);
+    assert_eq!(s.step(secs(30)).unwrap(), "robot-keys: started");
     assert!(running(&s));
     assert_eq!(s.item("robot-keys")["state"], "running");
     // A minute on it was a good start: the next boot is an ordinary one.
-    assert_eq!(s.step(secs(139)), None);
+    assert_eq!(s.step(secs(89)), None);
     assert!(s.busy());
-    assert_eq!(s.step(secs(140)), None);
+    assert_eq!(s.step(secs(90)), None);
     assert!(!s.busy());
     assert_eq!(b.boot().1, ["robot-keys: started"]);
 }
@@ -805,9 +808,8 @@ fn a_late_start_cut_off_is_late_again() {
     s.step(secs(30));
     let (s, said) = b.boot();
     assert!(said[0].contains("restarted 2 times"), "{said:?}");
-    s.sys.up.replace(true);
+    s.sys.good.replace(true);
     s.step(secs(0));
-    s.step(secs(60));
     assert!(running(&s));
     let (_, said) = b.boot();
     assert!(said[0].contains("restarted 3 times"), "{said:?}");
@@ -861,7 +863,7 @@ fn start_runs_a_late_add_on_at_once_and_stop_ends_its_wait() {
     assert_eq!(item["state"], "running");
     assert!(running(&s));
     // It is not started a second time when its turn would have come, and its minute counts.
-    s.sys.up.replace(true);
+    s.sys.good.replace(true);
     for t in [0, 30, 59] {
         assert_eq!(s.step(secs(t)), None);
         assert!(s.busy());
@@ -872,7 +874,7 @@ fn start_runs_a_late_add_on_at_once_and_stop_ends_its_wait() {
     let (s, _) = b.after_two_cut_off();
     s.call("addon.disable", &json!({"name": "robot-keys"}))
         .unwrap();
-    s.sys.up.replace(true);
+    s.sys.good.replace(true);
     for t in [0, 60, 120] {
         assert_eq!(s.step(secs(t)), None);
     }
@@ -884,9 +886,7 @@ fn a_boot_that_never_finishes_keeps_nothing_off() {
     let mut b = Board::new("starts-stuck");
     let (s, _) = b.after_two_cut_off();
     assert_eq!(s.step(secs(59)), None);
-    assert_eq!(s.step(secs(60)), None);
-    assert_eq!(s.step(secs(119)), None);
-    assert_eq!(s.step(secs(120)).unwrap(), "robot-keys: started");
+    assert_eq!(s.step(secs(60)).unwrap(), "robot-keys: started");
 }
 
 #[test]
@@ -895,4 +895,89 @@ fn a_mark_that_cannot_be_read_counts_as_one() {
     fs::write(b.dir.join("addons/.starting"), b"").unwrap();
     assert_eq!(b.boot().1, ["robot-keys: started"]);
     assert!(b.boot().1[0].contains("restarted 2 times"));
+}
+
+/// With the switch off any sound package runs, whoever signed it; with it on, only one a trusted key signed.
+#[test]
+fn the_security_switch_says_whose_packages_run() {
+    let d = scratch("signers");
+    let mut s = store(&d, Fake::default());
+    let theirs = std::mem::take(&mut s.keys);
+    let pkg = sample(&d, "0.1.0");
+    s.sys.secure.replace(true);
+    assert!(install(&s, &pkg).unwrap_err().contains("does not trust"));
+    s.sys.secure.replace(false);
+    let r = install(&s, &pkg).unwrap();
+    assert_eq!((&r["signed_by"], &r["why"]), (&Value::Null, &Value::Null));
+    assert!(running(&s));
+
+    // Turned on, it stops what nobody vouches for, and turned off it starts it again.
+    assert!(s.look_at_security().is_empty());
+    s.sys.secure.replace(true);
+    assert_eq!(
+        s.look_at_security(),
+        [format!("robot-keys: not started: {UNKNOWN}")]
+    );
+    assert!(!running(&s));
+    let item = s.item("robot-keys");
+    assert_eq!(
+        (&item["state"], &item["why"]),
+        (&json!("stopped"), &json!(UNKNOWN))
+    );
+    s.call("addon.enable", &json!({"name": "robot-keys"}))
+        .unwrap();
+    assert!(!running(&s));
+    s.sys.secure.replace(false);
+    assert_eq!(s.look_at_security(), ["robot-keys: started"]);
+    s.sys.secure.replace(true);
+    s.look_at_security();
+
+    // Its signer's key, added to the board, has it run, and taken back stops it.
+    let key = crate::package::hex(&theirs[0].public);
+    let add = |key: &str, owner: &str| {
+        s.call(
+            "addon.keys.add",
+            &json!({"public_key": key, "owner": owner}),
+        )
+    };
+    for bad in [add("ab", "Team 1234"), add(&key, " "), add(&key, "a\nb")] {
+        assert!(bad.is_err(), "{bad:?}");
+    }
+    let keys = add(&key, "Team 1234").unwrap();
+    assert_eq!(keys["keys"][0]["owner"], "Team 1234");
+    assert!(running(&s));
+    assert_eq!(s.item("robot-keys")["signed_by"], "Team 1234");
+    assert!(add(&key, "again").is_err());
+    let gone = s.call("addon.keys.remove", &json!({"public_key": key}));
+    assert_eq!(gone.unwrap()["keys"], json!([]));
+    assert!(!running(&s));
+    let _ = fs::remove_dir_all(&d);
+}
+
+/// A package nobody signed runs on an open board, and one that does not match itself on none.
+#[test]
+fn an_unsigned_package_runs_on_an_open_board() {
+    let d = scratch("unsigned");
+    let s = store(&d, Fake::default());
+    let pkg = sample(&d, "0.1.0");
+    let mut bytes = fs::read(&pkg).unwrap();
+    // The signature is the last member: a header and one block, before the two that end the package.
+    let at = bytes.len() - 4 * 512;
+    bytes.drain(at..at + 2 * 512);
+    let plain = d.join("plain.addon");
+    fs::write(&plain, &bytes).unwrap();
+    s.sys.secure.replace(true);
+    assert!(install(&s, &plain).is_err());
+    s.sys.secure.replace(false);
+    let manifest = bytes
+        .windows(18)
+        .position(|w| w == b"Robot-library keys")
+        .unwrap();
+    let mut bad = bytes.clone();
+    bad[manifest] ^= 1;
+    fs::write(d.join("bad.addon"), &bad).unwrap();
+    assert!(install(&s, &d.join("bad.addon")).is_err());
+    assert_eq!(install(&s, &plain).unwrap()["signed_by"], Value::Null);
+    assert!(running(&s));
+    let _ = fs::remove_dir_all(&d);
 }
