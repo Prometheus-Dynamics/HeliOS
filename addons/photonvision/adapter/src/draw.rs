@@ -23,14 +23,34 @@ pub enum Call {
     Fill(u8),
 }
 
+impl Call {
+    /// Its colour (blue, green, red on a BGR picture).
+    pub fn ink(&self) -> [u8; 4] {
+        match self {
+            Call::Line { color, .. }
+            | Call::Rectangle { color, .. }
+            | Call::Circle { color, .. }
+            | Call::Text { color, .. }
+            | Call::Contours { color, .. } => color.map(|c| c.round().clamp(0.0, 255.0) as u8),
+            #[cfg(test)]
+            Call::Fill(v) => [*v; 4],
+        }
+    }
+}
+
 /// `call` drawn into `mem` (`rows`×`cols` of `typ`, rows `step` bytes apart), where and as thick as OpenCV draws it
 /// (tests/draw/draw_oracle.py holds it to within a pixel of cv2's edges).
 pub fn apply(call: &Call, mem: &mut [u8], rows: usize, cols: usize, typ: i32, step: usize) -> std::result::Result<(), String> {
+    apply_in(call, call.ink(), mem, rows, cols, typ, step)
+}
+
+/// [`apply`] in another colour than the call's.
+pub fn apply_in(call: &Call, ink: [u8; 4], mem: &mut [u8], rows: usize, cols: usize, typ: i32, step: usize) -> std::result::Result<(), String> {
     #[cfg(test)]
-    if let Call::Fill(v) = call {
+    if let Call::Fill(_) = call {
         let n = cols * crate::mat::elem_size_of(typ);
         for r in 0..rows {
-            mem[r * step..r * step + n].fill(*v);
+            mem[r * step..r * step + n].fill(ink[0]);
         }
         return Ok(());
     }
@@ -38,17 +58,16 @@ pub fn apply(call: &Call, mem: &mut [u8], rows: usize, cols: usize, typ: i32, st
         return Err(format!("drawing on a Mat of type {typ}"));
     }
     let cn = channels_of(typ) as usize;
-    let (color, thickness) = match call {
-        Call::Line { color, thickness, .. }
-        | Call::Rectangle { color, thickness, .. }
-        | Call::Circle { color, thickness, .. }
-        | Call::Text { color, thickness, .. }
-        | Call::Contours { color, thickness, .. } => (color, *thickness),
+    let thickness = match call {
+        Call::Line { thickness, .. }
+        | Call::Rectangle { thickness, .. }
+        | Call::Circle { thickness, .. }
+        | Call::Text { thickness, .. }
+        | Call::Contours { thickness, .. } => *thickness,
         #[cfg(test)]
         Call::Fill(_) => return Ok(()),
     };
-    let color = color.map(|c| c.round().clamp(0.0, 255.0) as u8);
-    let mut img = Canvas { mem, rows, cols, cn, step, color: &color[..cn.min(4)] };
+    let mut img = Canvas { mem, rows, cols, cn, step, color: &ink[..cn.min(4)] };
     // Half the pen's width; OpenCV's thickness 0 is 1.
     let pen = f64::from(thickness.max(1)) / 2.0;
     match call {
@@ -118,8 +137,15 @@ impl Canvas<'_> {
             let (lo, hi) = ((lo - 1e-9).ceil().max(0.0), (hi + 1e-9).floor().min(self.cols as f64 - 1.0));
             if lo <= hi {
                 let row = &mut self.mem[r * self.step..];
-                for px in row[lo as usize * self.cn..(hi as usize + 1) * self.cn].chunks_exact_mut(self.cn) {
-                    px[..self.color.len()].copy_from_slice(self.color);
+                let span = &mut row[lo as usize * self.cn..(hi as usize + 1) * self.cn];
+                match *self.color {
+                    [v] => span.fill(v),
+                    [b, g, r] => span.as_chunks_mut().0.fill([b, g, r]),
+                    _ => {
+                        for px in span.chunks_exact_mut(self.cn) {
+                            px[..self.color.len()].copy_from_slice(self.color);
+                        }
+                    }
                 }
             }
         }

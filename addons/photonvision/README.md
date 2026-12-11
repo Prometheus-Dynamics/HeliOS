@@ -186,6 +186,11 @@ What PhotonVision draws on a picture (tag boxes, axes, the crosshair, ids) is re
 the picture's pixels are read: only for a stream someone watches (`adapter/src/draw.rs`). It is held
 to OpenCV's own drawing, to within a pixel of an edge (`tests/draw/draw_oracle.py`).
 
+A tag pipeline's streamed picture is grey with drawing on it, which PhotonVision makes BGR for the drawing's colours.
+No BGR is made: the drawing goes on the grey, its colours into the chroma, and those are encoded
+(`Jpeg::encode_drawn`), to the same JPEG byte for byte. A picture is encoded while the next is put, so a slow client
+does not hold up PhotonVision. `adapter/examples/watched.rs` times the steps.
+
 ### Grey is the frame's luma
 
 `BGR2GRAY` of an untouched camera frame is the frame's luma, not OpenCV's grey of the converted

@@ -161,8 +161,8 @@ impl Storage {
     }
 
     /// `op` on the pixels as they are (or will be): added to the waiting recipe, or a recipe on
-    /// the pixels in place.
-    pub fn append(self: &Arc<Self>, op: crate::lazy::Op) {
+    /// the pixels in place (which `layout` says how to read).
+    pub fn append(self: &Arc<Self>, op: crate::lazy::Op, layout: crate::lazy::Layout) {
         let dependents = std::mem::take(&mut self.lazy.lock().unwrap().dependents);
         for d in dependents.iter().filter_map(Weak::upgrade) {
             d.run();
@@ -174,7 +174,7 @@ impl Storage {
                 lazy.recipe = Some(crate::lazy::Recipe {
                     base: crate::lazy::Base::InPlace,
                     ops: vec![op],
-                    out: crate::lazy::Layout { rows: 0, cols: 0, typ: 0, step: 0 },
+                    out: layout,
                 });
                 self.pending.store(true, Ordering::Release);
                 drop(lazy);

@@ -768,15 +768,35 @@ pub fn put_raw_source_frame_data(_: &mut JNIEnv, h: jint, data: jlong, size: jin
     if data == 0 || size <= 0 {
         return Ok(());
     }
+    let (size, width, height, stride) = (size as usize, width.max(0) as usize, height.max(0) as usize, stride.max(0) as usize);
     // Nobody watching: the frame is not kept, so its pixels need not be made (or drawn).
-    if !raw.watched() {
-        raw.put(&[], width.max(0) as usize, height.max(0) as usize, stride.max(0) as usize, pf);
-        return Ok(());
-    }
-    crate::lazy::fill_at(data as usize);
-    // SAFETY: CvSource.putFrame passes its Mat's data and size, valid for this call.
-    let bytes = unsafe { std::slice::from_raw_parts(data as *const u8, size as usize) };
-    raw.put(bytes, width.max(0) as usize, height.max(0) as usize, stride.max(0) as usize, pf);
+    raw.put(|p| {
+        (p.width, p.height, p.stride, p.pixel_format, p.drawing) = (width, height, stride, pf, None);
+        // Pixels not made yet are made where the stream keeps them, not in the Mat and then copied.
+        let recipe = crate::lazy::recipe_at(data as usize).filter(|r| {
+            let laid = (r.out.rows, r.out.cols, r.out.step) == (height, width, stride);
+            pf == rawframe::BGR && r.out.typ == crate::mat::make_type(crate::mat::CV_8U, 3) && laid && size == stride * height && !matches!(r.base, crate::lazy::Base::InPlace)
+        });
+        match recipe {
+            Some(recipe) => match recipe.grey_and_drawing() {
+                Some((grey, drawing)) => {
+                    (p.stride, p.pixel_format, p.drawing) = (width, rawframe::GRAY, Some(drawing));
+                    p.data.resize(width * height, 0);
+                    grey.run(&mut p.data);
+                }
+                None => {
+                    p.data.resize(size, 0);
+                    recipe.run(&mut p.data);
+                }
+            },
+            None => {
+                crate::lazy::fill_at(data as usize);
+                p.data.clear();
+                // SAFETY: CvSource.putFrame passes its Mat's data and size, valid for this call.
+                p.data.extend_from_slice(unsafe { std::slice::from_raw_parts(data as *const u8, size) });
+            }
+        }
+    });
     Ok(())
 }
 

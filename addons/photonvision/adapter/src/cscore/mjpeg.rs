@@ -43,11 +43,8 @@ fn told() -> Option<Vec<String>> {
     told.as_ref().map(|(_, lines)| lines.clone())
 }
 
-/// `lines` on a dark band over the top of a BGR picture, as large as fits its width.
-fn write_over(data: &mut [u8], width: usize, height: usize, stride: usize, lines: &[String]) {
-    if width == 0 || height == 0 || stride < width * 3 || data.len() < stride * (height - 1) + width * 3 {
-        return;
-    }
+/// `lines` on a dark band over the top of a picture `width` wide, as large as fits.
+fn notice(width: usize, lines: &[String]) -> Vec<Call> {
     let longest = lines.iter().map(String::len).max().unwrap_or(0).max(1);
     // A letter of Hershey's is about 20 wide and 21 high, at scale 1.
     let scale = (width as f64 / (longest as f64 * 20.0)).min(1.0);
@@ -66,26 +63,48 @@ fn write_over(data: &mut [u8], width: usize, height: usize, stride: usize, lines
         color: [0.0, 220.0, 255.0, 0.0],
         thickness: if scale > 0.6 { 2 } else { 1 },
     });
-    for call in std::iter::once(band).chain(texts) {
-        let _ = apply(&call, data, height, width, CV_8UC3, stride);
+    std::iter::once(band).chain(texts).collect()
+}
+
+/// Draws `calls` on a BGR picture.
+fn write_over(data: &mut [u8], width: usize, height: usize, stride: usize, calls: &[Call]) {
+    if width == 0 || height == 0 || stride < width * 3 || data.len() < stride * (height - 1) + width * 3 {
+        return;
+    }
+    for call in calls {
+        let _ = apply(call, data, height, width, CV_8UC3, stride);
     }
 }
 
 /// OpenCV's type of a BGR picture.
 const CV_8UC3: i32 = 16;
 
+/// A picture put for the stream.
+#[derive(Default)]
+pub struct Picture {
+    pub data: Vec<u8>,
+    pub width: usize,
+    pub height: usize,
+    pub stride: usize,
+    pub pixel_format: i32,
+    /// What is drawn on it, for a grey picture streamed in colour.
+    pub drawing: Option<Vec<Call>>,
+}
+
+#[derive(Default)]
 struct Latest {
-    data: Vec<u8>,
-    width: usize,
-    height: usize,
-    stride: usize,
-    pixel_format: i32,
+    /// The newest picture, until it is encoded.
+    picture: Option<Picture>,
+    /// Its number; 0 for none. Stays when it is taken to be encoded.
+    put: u64,
+    /// The last number given.
     seq: u64,
+    /// A picture done with: its memory is for the next.
+    spare: Option<Picture>,
 }
 
 struct Encoded {
     seq: u64,
-    quality: u8,
     bytes: Arc<Vec<u8>>,
     jpeg: Jpeg,
 }
@@ -107,72 +126,89 @@ impl RawSource {
             name,
             is_cv,
             mode: Mutex::new(mode),
-            latest: Mutex::new(Latest { data: Vec::new(), width: 0, height: 0, stride: 0, pixel_format: 0, seq: 0 }),
+            latest: Mutex::default(),
             fresh: Condvar::new(),
             watchers: AtomicUsize::new(0),
-            encoded: Mutex::new(Encoded { seq: 0, quality: 0, bytes: Arc::new(Vec::new()), jpeg: Jpeg::new() }),
+            encoded: Mutex::new(Encoded { seq: 0, bytes: Arc::new(Vec::new()), jpeg: Jpeg::new() }),
         }
     }
 
-    /// `putRawSourceFrameData`: the frame's bytes (`data`, `size` of them), kept only while
-    /// someone watches.
     /// Whether a stream client is watching (and a put frame is kept).
     pub fn watched(&self) -> bool {
         self.watchers.load(Ordering::Acquire) > 0
     }
 
-    pub fn put(&self, data: &[u8], width: usize, height: usize, stride: usize, pixel_format: i32) {
+    /// `putRawSourceFrameData`: `fill` writes the picture, and is called only while someone watches.
+    pub fn put(&self, fill: impl FnOnce(&mut Picture)) {
         let mut l = self.latest.lock().unwrap();
         l.seq += 1;
-        if self.watchers.load(Ordering::Acquire) > 0 {
-            l.data.clear();
-            l.data.extend_from_slice(data);
-            l.width = width;
-            l.height = height;
-            l.stride = stride;
-            l.pixel_format = pixel_format;
-        } else {
-            l.data.clear();
+        let seq = l.seq;
+        // The last picture, if nobody encoded it, is not to be any more.
+        l.put = 0;
+        let last = l.picture.take();
+        l.spare = l.spare.take().or(last);
+        if !self.watched() {
+            return;
         }
+        let mut picture = l.spare.take().unwrap_or_default();
+        drop(l);
+        fill(&mut picture);
+        let mut l = self.latest.lock().unwrap();
+        l.picture = Some(picture);
+        l.put = seq;
         drop(l);
         self.fresh.notify_all();
     }
 
     /// The newest frame after `after` as JPEG at `quality`, waiting up to `wait`.
-    fn jpeg_after(&self, after: u64, quality: u8, wait: Duration) -> Option<(u64, Arc<Vec<u8>>)> {
-        let mut l = self.latest.lock().unwrap();
-        while l.seq <= after || l.data.is_empty() {
-            let (next, timeout) = self.fresh.wait_timeout(l, wait).unwrap();
-            l = next;
-            if timeout.timed_out() {
-                return None;
-            }
-        }
-        let seq = l.seq;
-        let mut e = self.encoded.lock().unwrap();
-        if e.seq != seq || e.quality != quality {
-            if l.pixel_format == BGR
-                && let Some(lines) = told()
-            {
-                let Latest { data, width, height, stride, .. } = &mut *l;
-                write_over(data, *width, *height, *stride, &lines);
-            }
-            let mut out = Vec::new();
-            let enc = &mut *e;
-            match enc.jpeg.encode(&l.data, l.width, l.height, l.stride, l.pixel_format, quality, &mut out) {
-                Ok(()) => {
-                    enc.seq = seq;
-                    enc.quality = quality;
-                    enc.bytes = Arc::new(out);
-                }
-                Err(why) => {
-                    log(LOG_ERROR, &format!("{}: {why}", self.name));
+    fn jpeg_after(&self, mut after: u64, quality: u8, wait: Duration) -> Option<(u64, Arc<Vec<u8>>)> {
+        loop {
+            let mut l = self.latest.lock().unwrap();
+            while l.put <= after {
+                let (next, timeout) = self.fresh.wait_timeout(l, wait).unwrap();
+                l = next;
+                if timeout.timed_out() {
                     return None;
                 }
             }
+            drop(l);
+            // One client encodes it, and whoever else waits for it here has it then. Frames are put meanwhile.
+            let mut e = self.encoded.lock().unwrap();
+            let mut l = self.latest.lock().unwrap();
+            let (put, taken) = (l.put, l.picture.take());
+            drop(l);
+            if let Some(mut picture) = taken {
+                let mut out = Vec::with_capacity(e.bytes.len() + e.bytes.len() / 8);
+                let made = encode(&mut picture, &mut e.jpeg, quality, &mut out);
+                self.latest.lock().unwrap().spare = Some(picture);
+                if let Err(why) = made {
+                    log(LOG_ERROR, &format!("{}: {why}", self.name));
+                    out.clear();
+                }
+                (e.seq, e.bytes) = (put, Arc::new(out));
+            }
+            if e.seq > after {
+                if !e.bytes.is_empty() {
+                    return Some((e.seq, e.bytes.clone()));
+                }
+                after = e.seq;
+            }
         }
-        Some((seq, e.bytes.clone()))
     }
+}
+
+/// `picture` with what there is to tell, as JPEG.
+fn encode(picture: &mut Picture, jpeg: &mut Jpeg, quality: u8, out: &mut Vec<u8>) -> Result<(), String> {
+    let Picture { data, width, height, stride, pixel_format, drawing } = picture;
+    let notice = told().map(|lines| notice(*width, &lines)).unwrap_or_default();
+    if let Some(drawing) = drawing {
+        drawing.extend(notice);
+        return jpeg.encode_drawn(data, *width, *height, drawing, quality, out);
+    }
+    if *pixel_format == BGR {
+        write_over(data, *width, *height, *stride, &notice);
+    }
+    jpeg.encode(data, *width, *height, *stride, *pixel_format, quality, out)
 }
 
 /// An `MjpegServer`.
@@ -332,12 +368,12 @@ mod tests {
         for (w, h) in [(320, 200), (1280, 800)] {
             let stride = w * 3 + 4;
             let mut picture = vec![128; stride * h];
-            write_over(&mut picture, w, h, stride, &lines);
+            write_over(&mut picture, w, h, stride, &notice(w, &lines));
             assert!(picture[..stride * h / 4].contains(&255), "it is written at {w}x{h}");
             assert!(picture[stride * h / 2..].iter().all(|b| *b == 128), "and below it the picture stays");
         }
         // A size the bytes do not hold is left alone.
-        write_over(&mut [0; 10], 320, 200, 960, &lines);
-        write_over(&mut [], 0, 0, 0, &lines);
+        write_over(&mut [0; 10], 320, 200, 960, &notice(320, &lines));
+        write_over(&mut [], 0, 0, 0, &notice(0, &lines));
     }
 }

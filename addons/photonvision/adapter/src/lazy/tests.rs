@@ -241,6 +241,12 @@ fn a_drawn_mat_is_drawn_for_every_reader() {
     let bytes = unsafe { std::slice::from_raw_parts(at as *const u8, 16 * 8 * 3) };
     assert!(bytes.iter().all(|&v| v == 15));
 
+    // Drawn on once its pixels are made.
+    let m = camera_mat(&held, false);
+    let _ = pixels(&m);
+    draw(&mut m.clone(), Call::Fill(19)).unwrap();
+    assert!(pixels(&m).iter().all(|&v| v == 19), "what was drawn on made pixels is lost");
+
     // Written: the drawing first, then the write.
     let mut m = camera_mat(&held, false);
     draw(&mut m, Call::Fill(17)).unwrap();
@@ -351,4 +357,35 @@ fn a_jpeg_frame_is_decoded_when_read() {
     let (broken, _) = held(jpeg[..20].to_vec());
     let mut grey = vec![0; w * h];
     assert!(broken.with(|p| luma(&broken.format, p, &mut grey, w)).unwrap().is_err());
+}
+
+/// What PhotonVision streams of a tag pipeline (grey, shrunk or not, made BGR and drawn on) is grey and a drawing.
+#[test]
+fn grey_drawn_on_is_told_apart() {
+    let mut grey = Mat::new(8, 16, make_type(CV_8U, 1)).unwrap();
+    for r in 0..8 {
+        grey.row_mut(r).fill(r as u8);
+    }
+    let line = Call::Line { p1: (0.0, 0.0), p2: (5.0, 5.0), color: [0.0; 4], thickness: 1 };
+    let recipe = |m: &Mat| m.data.as_ref().unwrap().recipe().unwrap();
+    for shrunk in [false, true] {
+        let mut m = grey.clone();
+        let (w, h) = if shrunk { (8, 4) } else { (16, 8) };
+        if shrunk {
+            let op = Op::Resize { w: 8, h: 4, inv_x: 0.5, inv_y: 0.5 };
+            assert!(defer(&m.clone(), &mut m, op, 4, 8, make_type(CV_8U, 1)).unwrap());
+        }
+        assert!(defer(&m.clone(), &mut m, Op::Cvt(COLOR_GRAY2BGR), h, w, make_type(CV_8U, 3)).unwrap());
+        draw(&mut m, line.clone()).unwrap();
+        let (base, drawing) = recipe(&m).grey_and_drawing().unwrap();
+        assert!(drawing == std::slice::from_ref(&line));
+        let mut made = vec![0; (w * h) as usize];
+        base.run(&mut made);
+        assert_eq!((made[0], made[made.len() - 1]), (u8::from(shrunk), 7));
+    }
+    // A colour picture is not.
+    let counts = Counts::default();
+    let mut m = camera_mat(&nv12(16, 8, 1, &counts), false);
+    draw(&mut m, line).unwrap();
+    assert!(recipe(&m).grey_and_drawing().is_none());
 }

@@ -17,6 +17,7 @@
 //! is exactly OpenCV's grey of the converted BGR; on saturated colours it differs by a few levels,
 //! deliberately (the README's "Grey is the frame's luma").
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -328,14 +329,14 @@ pub struct Recipe {
 }
 
 /// Packed pixels between steps.
-struct Img {
+struct Img<'a> {
     rows: usize,
     cols: usize,
     typ: i32,
-    data: Vec<u8>,
+    data: Cow<'a, [u8]>,
 }
 
-impl Img {
+impl Img<'_> {
     fn cn(&self) -> usize {
         channels_of(self.typ) as usize
     }
@@ -347,7 +348,7 @@ impl Img {
 
 static DRAW_WARNED: AtomicBool = AtomicBool::new(false);
 
-fn warn_draw(why: &str) {
+pub(crate) fn warn_draw(why: &str) {
     if !DRAW_WARNED.swap(true, Ordering::Relaxed) {
         crate::cscore::log(crate::cscore::LOG_WARNING, &format!("HeliOS adapter: stream overlays are not drawn: {why}"));
     }
@@ -361,99 +362,120 @@ impl Recipe {
         }
     }
 
+    /// This recipe as a grey picture and what is drawn on it, when that is all it is: grey, resized or not, made
+    /// BGR for the drawing's colours alone.
+    pub fn grey_and_drawing(&self) -> Option<(Recipe, Vec<crate::draw::Call>)> {
+        let grey = match &self.base {
+            Base::Camera { grey, .. } => *grey,
+            Base::Pixels(m) => m.typ == make_type(CV_8U, 1),
+            Base::InPlace => false,
+        };
+        let at = self.ops.iter().position(|o| !matches!(o, Op::Resize { .. }))?;
+        if !grey || !matches!(self.ops[at], Op::Cvt(color::COLOR_GRAY2BGR)) {
+            return None;
+        }
+        let drawing = self.ops[at + 1..].iter().map(|o| if let Op::Draw(call) = o { Some(call.clone()) } else { None });
+        let out = Layout { typ: make_type(CV_8U, 1), step: self.out.cols, ..self.out };
+        Some((Recipe { base: self.base.clone(), ops: self.ops[..at].to_vec(), out }, drawing.collect::<Option<_>>()?))
+    }
+
     fn try_run(&self, mem: &mut [u8]) -> Result<(), String> {
         let out = self.out;
-        let mut ops = &self.ops[..];
-        let mut img = match &self.base {
-            Base::Camera { frame, grey: as_grey } => {
+        // Drawing changes no size: what is drawn last is drawn on the pixels where they end up.
+        let made = self.ops.iter().rposition(|o| !matches!(o, Op::Draw(_))).map_or(0, |i| i + 1);
+        let (mut ops, drawing) = self.ops.split_at(made);
+        let n = out.row_bytes();
+        let img = match &self.base {
+            Base::Camera { frame, grey } => {
                 // BGR2GRAY straight after the camera is the luma (no BGR made).
-                let skip = !*as_grey && matches!(ops.first(), Some(Op::Cvt(COLOR_BGR2GRAY)));
+                let skip = !*grey && matches!(ops.first(), Some(Op::Cvt(COLOR_BGR2GRAY)));
                 if skip {
                     ops = &ops[1..];
                 }
-                let grey = *as_grey || skip;
+                let grey = *grey || skip;
                 let (w, h) = (frame.width(), frame.height());
                 if ops.is_empty() {
-                    return frame.with(|p| {
-                        if grey {
-                            luma(&frame.format, p, mem, out.step)
-                        } else {
-                            let mut scratch = Vec::new();
-                            crate::cscore::convert::to_packed(&frame.format, p, crate::cscore::rawframe::BGR, mem, out.step, &mut scratch)
-                        }
-                    })?;
+                    camera(frame, grey, mem, out.step)?;
+                    None
+                } else {
+                    let cn = if grey { 1 } else { 3 };
+                    let mut data = vec![0u8; w * h * cn];
+                    camera(frame, grey, &mut data, w * cn)?;
+                    Some(Img { rows: h, cols: w, typ: make_type(CV_8U, cn as i32), data: data.into() })
                 }
-                let cn = if grey { 1 } else { 3 };
-                let mut data = vec![0u8; w * h * cn];
-                frame.with(|p| {
-                    if grey {
-                        luma(&frame.format, p, &mut data, w)
-                    } else {
-                        let mut scratch = Vec::new();
-                        crate::cscore::convert::to_packed(&frame.format, p, crate::cscore::rawframe::BGR, &mut data, w * 3, &mut scratch)
-                    }
-                })??;
-                Img { rows: h, cols: w, typ: make_type(CV_8U, cn as i32), data }
             }
             Base::Pixels(m) => {
-                let n = m.row_bytes();
-                let mut data = Vec::with_capacity(n * m.rows.max(0) as usize);
-                for r in 0..m.rows.max(0) as usize {
-                    data.extend_from_slice(m.row(r));
-                }
-                Img { rows: m.rows.max(0) as usize, cols: m.cols.max(0) as usize, typ: m.typ, data }
+                let rows = m.rows.max(0) as usize;
+                let data = if m.whole() && rows > 0 {
+                    m.row(0);
+                    // SAFETY: a whole Mat's rows, one after another, made by the read above; `m` keeps them.
+                    Cow::Borrowed(unsafe { std::slice::from_raw_parts(m.raw_ptr().cast_const(), m.row_bytes() * rows) })
+                } else {
+                    (0..rows).flat_map(|r| m.row(r)).copied().collect::<Vec<_>>().into()
+                };
+                Some(Img { rows, cols: m.cols.max(0) as usize, typ: m.typ, data })
             }
+            Base::InPlace if ops.is_empty() => None,
             Base::InPlace => {
-                // Drawing on the pixels where they are: no copy.
-                if ops.iter().all(|o| matches!(o, Op::Draw(_))) {
-                    for op in ops {
-                        if let Op::Draw(call) = op
-                            && let Err(why) = crate::draw::apply(call, mem, out.rows, out.cols, out.typ, out.step)
-                        {
-                            warn_draw(&why);
-                        }
-                    }
-                    return Ok(());
-                }
-                let n = out.row_bytes();
-                let mut data = Vec::with_capacity(n * out.rows);
-                for r in 0..out.rows {
-                    data.extend_from_slice(&mem[r * out.step..r * out.step + n]);
-                }
-                Img { rows: out.rows, cols: out.cols, typ: out.typ, data }
+                let data: Vec<u8> = (0..out.rows).flat_map(|r| &mem[r * out.step..r * out.step + n]).copied().collect();
+                Some(Img { rows: out.rows, cols: out.cols, typ: out.typ, data: data.into() })
             }
         };
-        for op in ops {
-            img = apply(op, img)?;
+        if let Some(mut img) = img {
+            for op in ops {
+                img = apply(op, img)?;
+            }
+            if (img.rows, img.cols, img.typ) != (out.rows, out.cols, out.typ) {
+                return Err(format!("made {}x{} type {}, expected {}x{} type {}", img.rows, img.cols, img.typ, out.rows, out.cols, out.typ));
+            }
+            for r in 0..out.rows {
+                mem[r * out.step..r * out.step + n].copy_from_slice(img.row(r));
+            }
         }
-        if (img.rows, img.cols, img.typ) != (out.rows, out.cols, out.typ) {
-            return Err(format!("made {}x{} type {}, expected {}x{} type {}", img.rows, img.cols, img.typ, out.rows, out.cols, out.typ));
-        }
-        let n = out.row_bytes();
-        for r in 0..out.rows {
-            mem[r * out.step..r * out.step + n].copy_from_slice(img.row(r));
-        }
+        draw_all(drawing.iter(), mem, out);
         Ok(())
     }
 }
 
-fn apply(op: &Op, mut img: Img) -> Result<Img, String> {
+/// Draws `calls` on the pixels in `mem`, laid out as `out`.
+fn draw_all<'a>(calls: impl Iterator<Item = &'a Op>, mem: &mut [u8], out: Layout) {
+    for op in calls {
+        if let Op::Draw(call) = op
+            && let Err(why) = crate::draw::apply(call, mem, out.rows, out.cols, out.typ, out.step)
+        {
+            warn_draw(&why);
+        }
+    }
+}
+
+/// `p`'s frame into `mem` as BGR, or as grey.
+fn camera(frame: &Held, grey: bool, mem: &mut [u8], step: usize) -> Result<(), String> {
+    frame.with(|p| {
+        if grey {
+            luma(&frame.format, p, mem, step)
+        } else {
+            crate::cscore::convert::to_packed(&frame.format, p, crate::cscore::rawframe::BGR, mem, step, &mut Vec::new())
+        }
+    })?
+}
+
+fn apply<'a>(op: &Op, mut img: Img<'a>) -> Result<Img<'a>, String> {
     match op {
         Op::Cvt(code) => {
             let to = color::channels_after(*code).ok_or_else(|| format!("cvtColor {code}"))?;
             let from = img.cn();
             let mut data = vec![0u8; img.rows * img.cols * to];
             color::convert(*code, |r| &img.data[r * img.cols * from..(r + 1) * img.cols * from], img.cols, &mut data);
-            Ok(Img { rows: img.rows, cols: img.cols, typ: make_type(CV_8U, to as i32), data })
+            Ok(Img { rows: img.rows, cols: img.cols, typ: make_type(CV_8U, to as i32), data: data.into() })
         }
         Op::Resize { w, h, inv_x, inv_y } => {
             let cn = img.cn();
             let data = crate::resize::resize_u8(&img.data, img.cols, img.rows, cn, img.cols * cn, *w, *h, *inv_x, *inv_y);
-            Ok(Img { rows: *h, cols: *w, typ: img.typ, data })
+            Ok(Img { rows: *h, cols: *w, typ: img.typ, data: data.into() })
         }
         Op::Draw(call) => {
             let step = img.cols * img.cn();
-            if let Err(why) = crate::draw::apply(call, &mut img.data, img.rows, img.cols, img.typ, step) {
+            if let Err(why) = crate::draw::apply(call, img.data.to_mut(), img.rows, img.cols, img.typ, step) {
                 warn_draw(&why);
             }
             Ok(img)
@@ -481,7 +503,7 @@ pub fn defer(src: &Mat, dst: &mut Mat, op: Op, out_rows: i32, out_cols: i32, out
     if reuses {
         // In place, same size and type: the op joins the storage's own recipe.
         if src_storage.pending() {
-            src_storage.append(op);
+            src_storage.append(op, Layout::of(src));
             return Ok(true);
         }
         return Ok(false);
@@ -531,7 +553,7 @@ pub fn draw(m: &mut Mat, call: crate::draw::Call) -> crate::Result<()> {
     m.make_writable();
     let Some(storage) = m.data.clone() else { return Ok(()) };
     if m.whole() {
-        storage.append(Op::Draw(call));
+        storage.append(Op::Draw(call), Layout::of(m));
         return Ok(());
     }
     // A view: draw now, offset into the view.
@@ -557,6 +579,12 @@ pub(crate) fn register(at: usize, len: usize, s: Weak<Storage>) {
 
 pub(crate) fn unregister(at: usize) {
     PENDING.lock().unwrap().remove(&at);
+}
+
+/// The recipe not yet run of the storage whose pixels start at `addr`.
+pub fn recipe_at(addr: usize) -> Option<Recipe> {
+    let found = PENDING.lock().unwrap().get(&addr).and_then(|(_, w)| w.upgrade());
+    found?.recipe()
 }
 
 /// Runs the recipe of whatever storage holds `addr`, before a native reads it there.

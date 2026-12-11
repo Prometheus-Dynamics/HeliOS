@@ -2,8 +2,9 @@
 //! or grey PhotonVision asks cscore for, and PhotonVision's BGR or grey stream frames into JPEG
 //! (styx-jpeg, from I420 or grey).
 
-use styx_format::{FourCc, MediaFormat};
+use crate::draw::{Call, apply_in};
 use crate::lazy::Planes;
+use styx_format::{FourCc, MediaFormat};
 use styx_jpeg::{JpegEncoder, PlanarInput};
 use styx_simd::{ColorLayout, YuvMatrix};
 
@@ -115,11 +116,16 @@ pub struct Jpeg {
     y: Vec<u8>,
     cb: Vec<u8>,
     cr: Vec<u8>,
+    /// What [`Jpeg::encode_drawn`] draws, as the colour's number; all 0 between pictures.
+    marks: Vec<u8>,
 }
+
+/// OpenCV's type of a grey picture.
+const CV_8UC1: i32 = 0;
 
 impl Jpeg {
     pub fn new() -> Self {
-        Jpeg { encoder: None, y: Vec::new(), cb: Vec::new(), cr: Vec::new() }
+        Jpeg { encoder: None, y: Vec::new(), cb: Vec::new(), cr: Vec::new(), marks: Vec::new() }
     }
 
     /// `data` (rows of `stride` bytes, `pixel_format`) as JFIF at `quality` (1..=100) into `out`.
@@ -141,10 +147,7 @@ impl Jpeg {
         if width == 0 || height == 0 {
             return Err("an empty frame".into());
         }
-        if self.encoder.as_ref().is_none_or(|(q, _)| *q != quality) {
-            self.encoder = Some((quality, JpegEncoder::new(quality)));
-        }
-        let encoder = &mut self.encoder.as_mut().unwrap().1;
+        let encoder = at_quality(&mut self.encoder, quality);
         let input = match pixel_format {
             GRAY => PlanarInput::Gray { y: data, width, height, stride },
             BGR | BGRA => {
@@ -192,10 +195,137 @@ impl Jpeg {
         };
         encoder.encode(&input, out).map_err(|e| format!("JPEG encoding failed: {e:?}"))
     }
+
+    /// A grey picture (`grey`, packed) with `drawing` on it in colour, as JFIF at `quality` into `out`: the JPEG of
+    /// that picture made BGR and drawn on, byte for byte, without making it. Draws on `grey`.
+    pub fn encode_drawn(&mut self, grey: &mut [u8], width: usize, height: usize, drawing: &[Call], quality: u8, out: &mut Vec<u8>) -> Result<(), String> {
+        if width == 0 || height == 0 || grey.len() != width * height {
+            return Err("an empty frame".into());
+        }
+        self.planes_drawn(grey, width, height, drawing);
+        self.encode_planes(grey, width, height, quality, out)
+    }
+
+    /// Its other half: `luma` and the chroma made with it, encoded.
+    pub fn encode_planes(&mut self, luma: &[u8], width: usize, height: usize, quality: u8, out: &mut Vec<u8>) -> Result<(), String> {
+        let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
+        let input = PlanarInput::I420 { y: luma, u: &self.cb[..cw * ch], v: &self.cr[..cw * ch], width, height, y_stride: width, c_stride: cw };
+        at_quality(&mut self.encoder, quality).encode(&input, out).map_err(|e| format!("JPEG encoding failed: {e:?}"))
+    }
+
+    /// [`Jpeg::encode_drawn`]'s first half: draws on the luma, and makes the chroma, flat but where something is drawn.
+    pub fn planes_drawn(&mut self, grey: &mut [u8], width: usize, height: usize, drawing: &[Call]) {
+        let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
+        for plane in [&mut self.cb, &mut self.cr] {
+            plane.clear();
+            plane.resize(cw * ch, 128);
+        }
+        self.marks.resize(width * height, 0);
+        // The colours drawn in, each marked by its place here and one more. (Past 255 the last stands for the rest:
+        // PhotonVision draws in a handful.)
+        let mut inks: Vec<[u8; 3]> = Vec::new();
+        for call in drawing {
+            let [b, g, r, _] = call.ink();
+            let at = inks.iter().position(|i| *i == [r, g, b]).unwrap_or_else(|| {
+                inks.push([r, g, b]);
+                inks.len() - 1
+            });
+            let ink = at.min(254) as u8 + 1;
+            if let Err(why) = apply_in(call, [ink; 4], &mut self.marks, height, width, CV_8UC1, width) {
+                crate::lazy::warn_draw(&why);
+            }
+        }
+        if inks.is_empty() {
+            return;
+        }
+        let luma: Vec<u8> = inks.iter().map(|[r, g, b]| styx_simd::jpeg::luma(*r, *g, *b)).collect();
+        for r in 0..ch {
+            // An odd last row, or column, is paired with itself.
+            let rows = [2 * r * width, (2 * r + 1).min(height - 1) * width];
+            for left in (0..width).step_by(BLOCK) {
+                let n = BLOCK.min(width - left);
+                if rows.iter().all(|row| blank(&self.marks[row + left..][..n])) {
+                    continue;
+                }
+                for c in left / 2..(left + n).div_ceil(2) {
+                    let columns = [2 * c, (2 * c + 1).min(width - 1)];
+                    // A grey pixel counts for nothing: grey has no chroma.
+                    let mut sum = [0u32; 3];
+                    for mark in rows.iter().flat_map(|row| columns.map(|x| usize::from(self.marks[row + x]))) {
+                        if mark > 0 {
+                            for (s, i) in sum.iter_mut().zip(inks[mark - 1]) {
+                                *s += u32::from(i);
+                            }
+                        }
+                    }
+                    (self.cb[r * cw + c], self.cr[r * cw + c]) = styx_simd::jpeg::chroma(sum[0], sum[1], sum[2]);
+                }
+                for row in rows {
+                    for (mark, y) in self.marks[row + left..][..n].iter_mut().zip(&mut grey[row + left..][..n]) {
+                        if *mark > 0 {
+                            *y = luma[usize::from(*mark) - 1];
+                            *mark = 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Pixels of a row looked at together, for whether any is drawn on.
+const BLOCK: usize = 16;
+
+/// Whether nothing is drawn on these.
+fn blank(marks: &[u8]) -> bool {
+    match <&[u8; BLOCK]>::try_from(marks) {
+        Ok(block) => u128::from_ne_bytes(*block) == 0,
+        Err(_) => marks.iter().all(|m| *m == 0),
+    }
+}
+
+/// The encoder at `quality`.
+fn at_quality(encoder: &mut Option<(u8, JpegEncoder)>, quality: u8) -> &mut JpegEncoder {
+    if encoder.as_ref().is_some_and(|(q, _)| *q != quality) {
+        *encoder = None;
+    }
+    &mut encoder.get_or_insert_with(|| (quality, JpegEncoder::new(quality))).1
 }
 
 impl Default for Jpeg {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A grey picture drawn on is encoded as the same picture made BGR, drawn on and encoded.
+    #[test]
+    fn drawn_grey_is_the_bgr_picture() {
+        let mut jpeg = Jpeg::new();
+        for (w, h) in [(64usize, 48usize), (65, 47), (33, 1), (1, 1), (320, 200)] {
+            let green = [0.0, 255.0, 0.0, 0.0];
+            let drawing = [
+                Call::Line { p1: (-3.0, 2.0), p2: (w as f64, h as f64 - 5.0), color: green, thickness: 1 },
+                Call::Circle { center: (20.0, 20.0), radius: 7, color: [0.0, 0.0, 255.0, 0.0], thickness: 2 },
+                Call::Rectangle { p1: (30.0, 10.0), p2: (60.0, 40.0), color: [255.0, 17.0, 90.0, 0.0], thickness: 3 },
+                Call::Text { text: "16".into(), org: (5.0, 40.0), font: 0, scale: 0.8, color: green, thickness: 2 },
+            ];
+            // Twice, and without drawing: nothing of one picture is left in the next.
+            for drawing in [&drawing[..], &drawing[..2], &[]] {
+                let mut grey: Vec<u8> = (0..(w * h) as u32).map(|i| (i.wrapping_mul(2654435761) >> 24) as u8).collect();
+                let mut bgr: Vec<u8> = grey.iter().flat_map(|v| [*v; 3]).collect();
+                for call in drawing {
+                    crate::draw::apply(call, &mut bgr, h, w, 16, w * 3).unwrap();
+                }
+                let (mut expect, mut made) = (Vec::new(), Vec::new());
+                Jpeg::new().encode(&bgr, w, h, w * 3, BGR, 75, &mut expect).unwrap();
+                jpeg.encode_drawn(&mut grey, w, h, drawing, 75, &mut made).unwrap();
+                assert!(made == expect, "{w}x{h} with {} drawn", drawing.len());
+            }
+        }
     }
 }

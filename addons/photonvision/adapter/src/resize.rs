@@ -252,6 +252,15 @@ pub fn resize(_: &mut JNIEnv, src: jlong, dst: jlong, dsize_w: jdouble, dsize_h:
     }
     let typ = s.typ;
     let src_header = s.clone();
+    // A Mat to its own size in place (PhotonVision's, of each picture it streams at full size): nothing changes.
+    let d = m(dst)?;
+    if (d.rows, d.cols, d.typ, d.offset) == (dh, dw, typ, src_header.offset)
+        && (dh as usize, dw as usize) == (h, w)
+        && let (Some(a), Some(b)) = (&d.data, &src_header.data)
+        && std::sync::Arc::ptr_eq(a, b)
+    {
+        return Ok(());
+    }
     let op = crate::lazy::Op::Resize { w: dw as usize, h: dh as usize, inv_x, inv_y };
     if crate::lazy::defer(&src_header, m(dst)?, op, dh, dw, typ)? {
         return Ok(());
