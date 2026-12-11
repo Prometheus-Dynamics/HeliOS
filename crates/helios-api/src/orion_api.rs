@@ -188,8 +188,16 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
         .parse()
         .map_err(|err| format!("{name:?} is not a resource name: {err}"))?;
 
-    let policy = Policy::new(Admits::OPERATOR.and(Admits::LOCAL).and(Admits::PEER));
+    let trusted = Admits::OPERATOR.and(Admits::LOCAL).and(Admits::PEER);
     let mut registration: Option<Registration> = None;
+    // An add-on is none of those while the board's security switch is on.
+    let policy = |call: &str| {
+        Policy::new(if crate::addons::may_ask(call) {
+            trusted.and(Admits::APP)
+        } else {
+            trusted
+        })
+    };
     for call in api::CALLS {
         let decl = ActionDecl {
             name: call.name,
@@ -198,7 +206,7 @@ fn serve(served: &Arc<dyn Served>, address: &Address, shutdown: &AtomicBool) -> 
         };
         registration = Some(
             orion
-                .register_action(&decl, policy)
+                .register_action(&decl, policy(call.name))
                 .map_err(|err| format!("register {}: {err}", call.name))?,
         );
     }

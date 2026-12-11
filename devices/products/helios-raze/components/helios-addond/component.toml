@@ -54,6 +54,11 @@ from = { file = "files/00-helios-addons.conf" }
 to = "/usr/lib/tmpfiles.d/00-helios-addons.conf"
 mode = "0644"
 
+[[install]]
+from = { file = "files/30-helios-addons.conf" }
+to = "/etc/systemd/system/orion-comm.service.d/30-helios-addons.conf"
+mode = "0644"
+
 # The add-ons' group, and the pool of accounts helios-addond gives out, one per installed add-on (section 8).
 [[groups]]
 name = "helios-addons"

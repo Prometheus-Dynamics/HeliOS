@@ -61,6 +61,14 @@ const ADD_ON_MAY: &[&str] = &[
     "led.status",
 ];
 
+/// The call that sets an add-on's robot keys: its own are its to set, and no other's.
+const OWN_KEYS: &str = "addon.nt4.set";
+
+/// Whether Orion lets an add-on ask for call `name` at all ([`refused`] says which of those it gets).
+pub fn may_ask(name: &str) -> bool {
+    ADD_ON_MAY.contains(&name) || name == OWN_KEYS
+}
+
 /// Why the board does not take call `name` from `caller` (as [`arguments`] has it) while its security switch is on.
 /// `accounts`: the board's `/etc/passwd`; `addons`: where its add-ons are.
 pub fn refused(
@@ -77,7 +85,10 @@ pub fn refused(
                 .into(),
         );
     }
-    let uid = caller.strip_prefix("local:")?;
+    // An add-on is an app to Orion; `local` is what an Orion without `socket.app_groups` calls it.
+    let uid = caller
+        .strip_prefix("app:")
+        .or_else(|| caller.strip_prefix("local:"))?;
     let account = accounts.lines().find_map(|line| {
         let mut of = line.split(':');
         let account = of.next().filter(|n| n.starts_with("helios-addon-"))?;
@@ -91,7 +102,7 @@ pub fn refused(
             .and_then(|n| std::fs::read_to_string(addons.join(n).join("account")).ok())
             .is_some_and(|of| of == account)
     };
-    let may = ADD_ON_MAY.contains(&name) || name == "addon.nt4.set" && own();
+    let may = ADD_ON_MAY.contains(&name) || name == OWN_KEYS && own();
     (!may).then(|| {
         format!("{name} is not an add-on's to call while the board's security switch is on")
     })
@@ -126,7 +137,7 @@ pub fn call(sock: &std::path::Path, name: &str, args: &Value) -> Result<Value, S
 }
 
 /// What `addon.call` sends to add-on `name`: its call's arguments as JSON, or why not. `described` is the add-on's
-/// `addon.describe`; `caller` is Orion's name for who asks (`operator:<key>`, `local:<uid>`, `peer:<node>`), empty
+/// `addon.describe`; `caller` is Orion's name for who asks (`operator:<key>`, `local:<uid>`, `app:<uid>`, `peer:<node>`), empty
 /// for an HTTP client, or none on an open board. The add-on sees this program as the caller, so who may make the
 /// call is decided here.
 pub fn arguments(
@@ -251,16 +262,22 @@ mod tests {
             "board.files.write",
             "board.nt4.set",
         ] {
-            assert!(!ask(call, "theirs", "local:960"), "{call} was let through");
+            for addon in ["app:960", "local:960"] {
+                assert!(!ask(call, "theirs", addon), "{call} was let through");
+            }
+            assert!(!may_ask(call), "{call}");
             assert!(ask(call, "theirs", "operator:ab12"), "{call}");
             assert!(ask(call, "theirs", "local:0"), "{call}");
         }
         for call in ["board.pipeline.activate", "camera.mount.set", "led.request"] {
-            assert!(ask(call, "x", "local:960"), "{call} was refused");
+            for addon in ["app:960", "local:960"] {
+                assert!(ask(call, "x", addon), "{call} was refused");
+            }
+            assert!(may_ask(call), "{call}");
         }
-        assert!(ask("addon.nt4.set", "mine", "local:960"));
-        assert!(!ask("addon.nt4.set", "theirs", "local:960"));
-        assert!(!ask("addon.nt4.set", "../theirs", "local:960"));
+        assert!(ask("addon.nt4.set", "mine", "app:960"));
+        assert!(!ask("addon.nt4.set", "theirs", "app:960"));
+        assert!(!ask("addon.nt4.set", "../theirs", "app:960"));
         // The board's other programs are its own, but the keys are an operator's.
         assert!(ask("addon.remove", "theirs", "local:930"));
         assert!(!ask("addon.keys.add", "x", "local:930"));

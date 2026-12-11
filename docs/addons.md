@@ -479,7 +479,9 @@ HeliOS's add-on manager, which runs as root; helios-api asks it over a local soc
 - **Security switch off:** every call of the board's, as any program on it.
 - **On:** the calls a vision add-on is for, and no other: pipelines, the cameras' mounts and calibrations, the LEDs, and
   its own robot keys. A restart, a settings change, another add-on's removal and the like are refused
-  (`crates/helios-api/src/addons.rs`, `ADD_ON_MAY`). Over HTTP it gets what anyone does then: nothing, localhost included.
+  (`crates/helios-api/src/addons.rs`, `ADD_ON_MAY`), by Orion itself first:
+  an add-on is an app to it (`socket.app_groups`; Orion's `docs/comm.md`, "Apps"), so it also runs no other program's
+  actions and writes no record but its own resource's. Over HTTP it gets what anyone does then: nothing, localhost included.
 
 ### 8.3 At boot
 
