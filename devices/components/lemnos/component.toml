@@ -14,7 +14,7 @@ description = "Lemnos packaging for systemd: the lemnosd, lemnos-orion and lemno
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "cd1cbfe042b286c5d123925d27cdbf87921b9b1d"  # Lemnos dev: a fallback's cause stays in the boot history
+ref = "151629148616b4315f20e9c413423432cd6d2dd4"  # Lemnos dev: the switch's record on the data partition
 
 [[install]]
 from = { source = "src", path = "packaging/systemd/lemnosd.service" }

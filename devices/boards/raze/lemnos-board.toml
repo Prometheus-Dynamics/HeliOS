@@ -216,21 +216,26 @@ uses = { indicator = "lights" }
 config = { data = "/data", record = "tryboot", boot_args = "os", boot_sources = ["rpi-boot-mode-1=/soc@107c000000/mmc@fff000"], reserve_mb = 2048, keep = 3, auto_confirm = true, confirm_uptime_s = 30, confirm_deadline_s = 600, reboot_at_deadline = true, trial_attempts = 3, health = ["device:gadget", "file:/run/board-health/orion-comm", "file:/run/board-health/orion-node"], crash_log = "/sys/fs/pstore" }
 
 # The security switch (Lemnos docs/slots.md, "The security switch"). Off by default, and off is fully open. `keys` is the
-# trust root: the bench key's line (components/raze-lemnos-board/files/slot-keys). `orion = true`: on must close Orion and
-# SSH too, so Orion is asked first. Nothing can ask it yet: lemnosd runs in no group that opens Orion's socket, so no
-# orion-precheck device is named here and Lemnos refuses "on" by name. It did not before, and "on" left SSH, Orion and
-# the web page open (found by Atlas, 2026-12-10).
+# trust root: the bench key's line (components/raze-lemnos-board/files/slot-keys). `record` is on the data partition:
+# /var is in memory here, so a record there would turn the switch off at every restart. An image whose board file names
+# another place does not see it and reads off. `orion = true`: on closes Orion and SSH too, so Orion is asked first.
 [security]
-record = "/var/lib/lemnos/security.rec"
+record = "/data/board/slots/security.rec"
 keys = "/etc/lemnos/slot-keys"
 orion = true
+
+# Asks Orion what stands against a change, over the board's own socket (lemnosd keeps Orion's group for it:
+# components/raze-lemnos-board/files/orion-group.conf).
+[[devices]]
+id = "orion-precheck"
+driver = "orion-precheck"
 
 # Serves system.security/1 and takes its facts from [security] above. `slots` answers for itself before a change.
 # `identity` names this board in what turns the switch off: without it, off could never be allowed.
 [[devices]]
 id = "security"
 driver = "system-security"
-uses = { slots = "slots", identity = "identity" }
+uses = { slots = "slots", identity = "identity", orion = "orion-precheck" }
 
 [[devices]]
 id = "reboot"
