@@ -1409,6 +1409,19 @@ pub const SHAPES: &[Shape] = &[
         ],
     },
     Shape {
+        name: "camera_alias",
+        fields: &[
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "camera",
+                ty: "string",
+            },
+        ],
+    },
+    Shape {
         name: "camera_mount",
         fields: &[
             Field {

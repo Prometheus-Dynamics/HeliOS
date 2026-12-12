@@ -720,6 +720,24 @@ pub const CALLS: &[Call] = &[
         ok: "?frame",
     },
     Call {
+        name: "camera.publisher.alias",
+        module: Module::Nt4,
+        summary: "A second /CameraPublisher/<name> entry for a camera (`camera`: its Styx id, or its device such as cam0), with the board entry's fields and its streams on that camera's preview; an empty `camera` drops it. While it stands, the stream port also serves that camera's stream at its root to a request whose Host is <name>.local. Kept across a restart. Answers every alias",
+        args: &[
+            Arg {
+                name: "name",
+                ty: "string",
+                default: None,
+            },
+            Arg {
+                name: "camera",
+                ty: "string",
+                default: Some(""),
+            },
+        ],
+        ok: "[camera_alias]",
+    },
+    Call {
         name: "board.nt4.get",
         module: Module::Nt4,
         summary: "The board's NetworkTables 4 link",
@@ -2374,6 +2392,19 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "image",
                 ty: "?calibration_image",
+            },
+        ],
+    },
+    Shape {
+        name: "camera_alias",
+        fields: &[
+            Field {
+                name: "name",
+                ty: "string",
+            },
+            Field {
+                name: "camera",
+                ty: "string",
             },
         ],
     },

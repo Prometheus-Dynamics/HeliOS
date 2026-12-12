@@ -55,6 +55,7 @@ const ADD_ON_MAY: &[&str] = &[
     "calibration.get",
     "camera.mount.get",
     "camera.mount.set",
+    "camera.publisher.alias",
     "imu.calibration.get",
     "led.release",
     "led.request",

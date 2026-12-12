@@ -557,6 +557,12 @@ pub struct Bridge {
     orion_logs: Arc<Mutex<VecDeque<(u64, String)>>>,
     /// This board's clock against each peer's (`board.clock.peers`), from Orion's comparisons on the local session.
     peer_clocks: Arc<Mutex<crate::clock_sync::Peers>>,
+    /// `camera.publisher.alias`: each alias's camera as asked, kept across a restart in `camera_aliases_path`.
+    camera_aliases: Arc<Mutex<BTreeMap<String, String>>>,
+    camera_aliases_path: PathBuf,
+    /// Each alias's camera preview topic, as the local session last matched it: what `<alias>.local` is served at
+    /// the root of the stream port.
+    alias_previews: Arc<Mutex<BTreeMap<String, String>>>,
     settings: Arc<Mutex<crate::settings_store::Settings>>,
     /// Where `settings` is kept across a restart (settings_store).
     settings_path: PathBuf,
@@ -635,6 +641,11 @@ impl Bridge {
         let app_logs = Arc::new(Mutex::new(VecDeque::new()));
         let orion_logs = Arc::new(Mutex::new(VecDeque::new()));
         let settings_path = places.settings;
+        let camera_aliases_path = settings_path.with_file_name(CAMERA_ALIASES_FILE);
+        let camera_aliases = fs::read(&camera_aliases_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<BTreeMap<String, String>>(&bytes).ok())
+            .unwrap_or_default();
         let defaults = match json!({
             "keep_last": 3,
             "security": false,
@@ -685,6 +696,9 @@ impl Bridge {
             app_logs: Arc::clone(&app_logs),
             orion_logs: Arc::clone(&orion_logs),
             peer_clocks: Arc::default(),
+            camera_aliases: Arc::new(Mutex::new(camera_aliases)),
+            camera_aliases_path,
+            alias_previews: Arc::default(),
             settings: Arc::clone(&settings),
             settings_path,
             local_addr: places.orion.clone(),
@@ -976,6 +990,27 @@ impl Bridge {
         self.local_tx.clone()
     }
 
+    /// The preview topic an alias's camera streams from, when `host` (a request's Host, with or without its port) is
+    /// `<alias>.local`.
+    pub(crate) fn alias_stream_topic(&self, host: &str) -> Option<String> {
+        let name = match host.rsplit_once(':') {
+            Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) => name,
+            _ => host,
+        };
+        let name = name.trim_end_matches('.');
+        let alias = name
+            .len()
+            .checked_sub(".local".len())
+            .filter(|at| name.is_char_boundary(*at) && name[*at..].eq_ignore_ascii_case(".local"))
+            .map(|at| &name[..at])?;
+        self.alias_previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(alias))
+            .map(|(_, topic)| topic.clone())
+    }
+
     fn local_board_id(&self) -> Option<String> {
         self.fleet
             .lock()
@@ -999,6 +1034,14 @@ impl Bridge {
                 .collect()
         });
         (last, updates)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_alias_preview_for_test(&self, alias: &str, preview_topic: &str) {
+        self.alias_previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(alias.to_owned(), preview_topic.to_owned());
     }
 
     /// A topic's data as if the bridge had read it (the conformance test's real-sized board).
@@ -1357,6 +1400,28 @@ impl Bridge {
                     "mode": "real",
                     "topics": topics,
                 }))
+            }
+            "camera.publisher.alias" => {
+                let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
+                let camera = args.get("camera").and_then(Value::as_str).unwrap_or_default();
+                if !is_camera_alias_name(name) {
+                    return Err(format!(
+                        "`{name}` is not a camera name: 1 to 63 letters, digits, `-` or `_`"
+                    ));
+                }
+                let mut aliases = self.camera_aliases.lock().unwrap_or_else(|e| e.into_inner());
+                if camera.is_empty() {
+                    aliases.remove(name);
+                } else {
+                    aliases.insert(name.to_owned(), camera.to_owned());
+                }
+                let bytes = serde_json::to_vec_pretty(&*aliases).map_err(|e| e.to_string())?;
+                crate::settings_store::write_whole(&self.camera_aliases_path, &bytes)
+                    .map_err(|e| format!("the aliases could not be kept: {e}"))?;
+                Ok(aliases
+                    .iter()
+                    .map(|(name, camera)| json!({ "name": name, "camera": camera }))
+                    .collect())
             }
             "board.clock.peers" => Ok(self
                 .peer_clocks
@@ -2132,6 +2197,23 @@ fn json_str_list(val: Option<&Value>) -> Vec<String> {
 }
 
 const CAMERA_PUBLISHER_TOPIC: &str = "helios.camera_publisher";
+/// Where `camera.publisher.alias`'s aliases are kept, beside the settings file.
+const CAMERA_ALIASES_FILE: &str = "camera-aliases.json";
+
+/// A `/CameraPublisher/<name>` alias, which is also a host name (`<name>.local`): 1 to 63 letters, digits, `-`, `_`.
+fn is_camera_alias_name(name: &str) -> bool {
+    (1..=63).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// Whether `asked` names `camera` (a Styx id, `lemnos:cam0-sensor`): the id itself, or its device without the
+/// `-sensor` role (`cam0`), as add-on claims name cameras.
+fn names_camera(asked: &str, camera: &str) -> bool {
+    let device = camera.rsplit(':').next().unwrap_or(camera);
+    asked == camera || asked == device || Some(asked) == device.strip_suffix("-sensor")
+}
 const CAMERA_PUBLISHER_DEFAULT_FPS: u32 = 30;
 const CAMERA_PUBLISHER_FIELDS: [Field<'static>; 6] = [
     Field {
@@ -2187,6 +2269,8 @@ struct CameraPublisherSnapshot {
 struct CameraPublisherState {
     publisher: Option<Publisher>,
     last_snapshot: Option<CameraPublisherSnapshot>,
+    /// Each alias's own topic (`helios.camera_publisher.<alias>`) and what it last published.
+    aliases: BTreeMap<String, (Publisher, Option<CameraPublisherSnapshot>)>,
     nt4_synced_camera: Option<String>,
     nt4_retry_after: Option<Instant>,
 }
@@ -2921,8 +3005,14 @@ fn handle_nt4_set(
         && (whole.server.is_some() || now.mode == "server")
     {
         let cam_name = camera_publisher_name(Some(&state.hostname), &state.node_name);
-        whole.publish = merge_camera_publisher_rules(&whole.publish, &cam_name);
-        synced_camera = Some(cam_name);
+        let aliases: Vec<String> = state.camera_publisher.aliases.keys().cloned().collect();
+        whole.publish = merge_camera_publisher_rules(&whole.publish, &cam_name, &aliases);
+        synced_camera = Some(
+            std::iter::once(cam_name)
+                .chain(aliases)
+                .collect::<Vec<_>>()
+                .join(","),
+        );
     }
     let pub_refs: Vec<&str> = whole.publish.iter().map(String::as_str).collect();
     let acc_refs: Vec<&str> = whole.accept.iter().map(String::as_str).collect();
@@ -3262,7 +3352,16 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
     // subscribe on demand and drop idle preview subscriptions after `PREVIEW_IDLE_DROP`.
     let styx_listed = styx_camera_list(orion, state);
     if state.is_local {
-        sync_camera_publisher(orion, state, &styx_listed);
+        let aliases = bridge
+            .camera_aliases
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let previews = sync_camera_publisher(orion, state, &styx_listed, &aliases);
+        *bridge
+            .alias_previews
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = previews;
     }
     state.preview_topics = styx_listed
         .iter()
@@ -4309,20 +4408,20 @@ fn build_camera_publisher_snapshot(
     camera_name: &str,
     ips: &[String],
     port: u16,
+    path: &str,
     model: &str,
     primary_camera_id: Option<&str>,
     connected: bool,
 ) -> CameraPublisherSnapshot {
     let mut urls: Vec<String> = Vec::with_capacity(ips.len() + 1);
     for ip in ips {
-        let url = format!("mjpg:http://{ip}:{port}/stream.mjpg?fps={CAMERA_PUBLISHER_DEFAULT_FPS}");
+        let url = format!("mjpg:http://{ip}:{port}/{path}?fps={CAMERA_PUBLISHER_DEFAULT_FPS}");
         if !urls.contains(&url) {
             urls.push(url);
         }
     }
-    let mdns = format!(
-        "mjpg:http://{camera_name}.local:{port}/stream.mjpg?fps={CAMERA_PUBLISHER_DEFAULT_FPS}"
-    );
+    let mdns =
+        format!("mjpg:http://{camera_name}.local:{port}/{path}?fps={CAMERA_PUBLISHER_DEFAULT_FPS}");
     if !urls.contains(&mdns) {
         urls.push(mdns);
     }
@@ -4331,7 +4430,7 @@ fn build_camera_publisher_snapshot(
         .cloned()
         .unwrap_or_else(|| format!("{camera_name}.local"));
     let source =
-        format!("ip:http://{primary_host}:{port}/stream.mjpg?fps={CAMERA_PUBLISHER_DEFAULT_FPS}");
+        format!("ip:http://{primary_host}:{port}/{path}?fps={CAMERA_PUBLISHER_DEFAULT_FPS}");
     let description = match primary_camera_id.filter(|s| !s.is_empty()) {
         Some(cam_id) => format!("{model} ({cam_id})"),
         None => model.to_owned(),
@@ -4393,48 +4492,113 @@ const NT4_ON_PERIOD: &[(&str, &str)] = &[
 
 /// `/CameraPublisher/<camera_name>/*` hierarchy (Elastic / Shuffleboard / Glass).
 fn camera_publisher_nt4_rules(camera_name: &str) -> Vec<String> {
+    camera_publisher_topic_rules(CAMERA_PUBLISHER_TOPIC, camera_name)
+}
+
+/// The same rules for the Orion topic `topic`, onto `/CameraPublisher/<camera_name>`: the board's own entry, or an
+/// alias's (`helios.camera_publisher.<alias>`).
+fn camera_publisher_topic_rules(topic: &str, camera_name: &str) -> Vec<String> {
     let base = format!("/CameraPublisher/{camera_name}");
     vec![
-        format!("{CAMERA_PUBLISHER_TOPIC}:streams=string[]@{base}/streams"),
-        format!("{CAMERA_PUBLISHER_TOPIC}:source=string@{base}/source"),
-        format!("{CAMERA_PUBLISHER_TOPIC}:description=string@{base}/description"),
-        format!("{CAMERA_PUBLISHER_TOPIC}:connected=boolean@{base}/connected"),
-        format!("{CAMERA_PUBLISHER_TOPIC}:mode=string@{base}/mode"),
-        format!("{CAMERA_PUBLISHER_TOPIC}:modes=string[]@{base}/modes"),
+        format!("{topic}:streams=string[]@{base}/streams"),
+        format!("{topic}:source=string@{base}/source"),
+        format!("{topic}:description=string@{base}/description"),
+        format!("{topic}:connected=boolean@{base}/connected"),
+        format!("{topic}:mode=string@{base}/mode"),
+        format!("{topic}:modes=string[]@{base}/modes"),
     ]
+}
+
+/// An alias's Orion topic.
+fn camera_alias_topic(alias: &str) -> String {
+    format!("{CAMERA_PUBLISHER_TOPIC}.{alias}")
 }
 
 /// Preserves all user NT4 publish rules while replacing any prior `helios.camera_publisher:*` rules
 /// with the current `/CameraPublisher/<camera_name>/*` set.
-fn merge_camera_publisher_rules(existing: &[String], camera_name: &str) -> Vec<String> {
-    let prefix = format!("{CAMERA_PUBLISHER_TOPIC}:");
+fn merge_camera_publisher_rules(
+    existing: &[String],
+    camera_name: &str,
+    aliases: &[String],
+) -> Vec<String> {
+    let own = format!("{CAMERA_PUBLISHER_TOPIC}:");
+    let alias = format!("{CAMERA_PUBLISHER_TOPIC}.");
     let mut out: Vec<String> = existing
         .iter()
-        .filter(|rule| !rule.trim_start().starts_with(&prefix))
+        .filter(|rule| {
+            let rule = rule.trim_start();
+            !rule.starts_with(&own) && !rule.starts_with(&alias)
+        })
         .cloned()
         .collect();
     out.extend(camera_publisher_nt4_rules(camera_name));
+    for name in aliases {
+        out.extend(camera_publisher_topic_rules(
+            &camera_alias_topic(name),
+            name,
+        ));
+    }
     out
 }
 
-/// Keeps `helios.camera_publisher` (Orion topic with `expiry_ms: 0`) and Orion's live NT4 publish
-/// rules in sync with this board's Styx cameras, local IPv4 addresses, and hostname.
-fn sync_camera_publisher(orion: &Orion, state: &mut SessionState, cameras: &[StyxCamera]) {
-    if cameras.is_empty() && state.camera_publisher.publisher.is_none() {
+/// Publishes one `/CameraPublisher` entry's fields on `publisher` when they differ from `last`.
+fn publish_camera_snapshot(
+    publisher: &mut Publisher,
+    last: &mut Option<CameraPublisherSnapshot>,
+    snapshot: CameraPublisherSnapshot,
+) {
+    if last.as_ref() == Some(&snapshot) {
         return;
     }
-    if state.camera_publisher.publisher.is_none() {
-        let decl = TopicDecl {
-            name: CAMERA_PUBLISHER_TOPIC,
+    let at = SampleTime::from_nanos(crate::monotonic_ns());
+    let connected_byte = [u8::from(snapshot.connected)];
+    let published = publisher
+        .publish(FieldId(0), at, snapshot.streams_json.as_bytes())
+        .and_then(|()| publisher.publish(FieldId(1), at, snapshot.source.as_bytes()))
+        .and_then(|()| publisher.publish(FieldId(2), at, snapshot.description.as_bytes()))
+        .and_then(|()| publisher.publish(FieldId(3), at, &connected_byte))
+        .and_then(|()| publisher.publish(FieldId(4), at, snapshot.mode.as_bytes()))
+        .and_then(|()| publisher.publish(FieldId(5), at, snapshot.modes_json.as_bytes()));
+    if published.is_ok() {
+        *last = Some(snapshot);
+    }
+}
+
+fn declare_camera_publisher(orion: &Orion, topic: &str) -> Option<Publisher> {
+    orion
+        .declare(&TopicDecl {
+            name: topic,
             fields: &CAMERA_PUBLISHER_FIELDS,
             history: 4,
             expiry_ms: 0,
             max_payload: 2048,
             on_subscribe: OnSubscribe::Latest,
-        };
-        match orion.declare(&decl) {
-            Ok(publisher) => state.camera_publisher.publisher = Some(publisher),
-            Err(_) => return,
+        })
+        .ok()
+}
+
+/// Keeps `helios.camera_publisher` (Orion topic with `expiry_ms: 0`) and Orion's live NT4 publish
+/// rules in sync with this board's Styx cameras, local IPv4 addresses, and hostname; and each
+/// `camera.publisher.alias` as an entry of its own (`helios.camera_publisher.<alias>` onto
+/// `/CameraPublisher/<alias>`), its streams on its camera's preview. Answers each alias whose
+/// camera is listed with that camera's preview topic.
+fn sync_camera_publisher(
+    orion: &Orion,
+    state: &mut SessionState,
+    cameras: &[StyxCamera],
+    aliases: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut previews = BTreeMap::new();
+    if cameras.is_empty()
+        && state.camera_publisher.publisher.is_none()
+        && state.camera_publisher.aliases.is_empty()
+    {
+        return previews;
+    }
+    if state.camera_publisher.publisher.is_none() {
+        match declare_camera_publisher(orion, CAMERA_PUBLISHER_TOPIC) {
+            Some(publisher) => state.camera_publisher.publisher = Some(publisher),
+            None => return previews,
         }
     }
     let camera_name = camera_publisher_name(Some(&state.hostname), &state.node_name);
@@ -4446,50 +4610,73 @@ fn sync_camera_publisher(orion: &Orion, state: &mut SessionState, cameras: &[Sty
         &camera_name,
         &ips,
         port,
+        "stream.mjpg",
         &state.model,
         primary_cam,
         connected,
     );
+    let own = &mut state.camera_publisher;
+    if let Some(publisher) = own.publisher.as_mut() {
+        publish_camera_snapshot(publisher, &mut own.last_snapshot, snapshot);
+    }
 
-    if state.camera_publisher.last_snapshot.as_ref() != Some(&snapshot)
-        && let Some(publisher) = state.camera_publisher.publisher.as_mut()
-    {
-        let at = SampleTime::from_nanos(crate::monotonic_ns());
-        let connected_byte = [u8::from(snapshot.connected)];
-        let published = publisher
-            .publish(FieldId(0), at, snapshot.streams_json.as_bytes())
-            .and_then(|()| publisher.publish(FieldId(1), at, snapshot.source.as_bytes()))
-            .and_then(|()| publisher.publish(FieldId(2), at, snapshot.description.as_bytes()))
-            .and_then(|()| publisher.publish(FieldId(3), at, &connected_byte))
-            .and_then(|()| publisher.publish(FieldId(4), at, snapshot.mode.as_bytes()))
-            .and_then(|()| publisher.publish(FieldId(5), at, snapshot.modes_json.as_bytes()));
-        if published.is_ok() {
-            state.camera_publisher.last_snapshot = Some(snapshot);
+    // An alias dropped takes its topic with it; one added is declared.
+    own.aliases.retain(|name, _| aliases.contains_key(name));
+    for (name, asked) in aliases {
+        let camera = cameras.iter().find(|c| names_camera(asked, &c.id));
+        if let Some(camera) = camera {
+            previews.insert(name.clone(), camera.preview_topic.clone());
         }
+        if !own.aliases.contains_key(name) {
+            let Some(publisher) = declare_camera_publisher(orion, &camera_alias_topic(name)) else {
+                continue;
+            };
+            own.aliases.insert(name.clone(), (publisher, None));
+        }
+        let Some((publisher, last)) = own.aliases.get_mut(name) else {
+            continue;
+        };
+        let path = camera.map_or_else(
+            || "stream.mjpg".to_owned(),
+            |c| format!("stream/{}", c.preview_topic),
+        );
+        let snapshot = build_camera_publisher_snapshot(
+            name,
+            &ips,
+            port,
+            &path,
+            &state.model,
+            Some(asked),
+            camera.is_some_and(|c| c.live),
+        );
+        publish_camera_snapshot(publisher, last, snapshot);
     }
 
-    if state.camera_publisher.nt4_synced_camera.as_deref() == Some(camera_name.as_str()) {
-        return;
+    let alias_names: Vec<String> = own.aliases.keys().cloned().collect();
+    let synced = std::iter::once(camera_name.clone())
+        .chain(alias_names.iter().cloned())
+        .collect::<Vec<_>>()
+        .join(",");
+    if own.nt4_synced_camera.as_deref() == Some(synced.as_str()) {
+        return previews;
     }
-    if state
-        .camera_publisher
+    if own
         .nt4_retry_after
         .is_some_and(|until| Instant::now() < until)
     {
-        return;
+        return previews;
     }
     match orion.nt4_config() {
         Ok(now) => {
             if now.mode == "off" {
-                state.camera_publisher.nt4_retry_after =
-                    Some(Instant::now() + Duration::from_secs(5));
-                return;
+                own.nt4_retry_after = Some(Instant::now() + Duration::from_secs(5));
+                return previews;
             }
-            let merged = merge_camera_publisher_rules(&now.publish, &camera_name);
+            let merged = merge_camera_publisher_rules(&now.publish, &camera_name, &alias_names);
             if merged == now.publish {
-                state.camera_publisher.nt4_synced_camera = Some(camera_name);
-                state.camera_publisher.nt4_retry_after = None;
-                return;
+                own.nt4_synced_camera = Some(synced);
+                own.nt4_retry_after = None;
+                return previews;
             }
             let client = now.mode == "client";
             let server = (client && !now.server.is_empty()).then_some(now.server.as_str());
@@ -4507,17 +4694,17 @@ fn sync_camera_publisher(orion: &Orion, state: &mut SessionState, cameras: &[Sty
                 accept: &acc_refs,
             };
             if orion.set_nt4_config(&update).is_ok() {
-                state.camera_publisher.nt4_synced_camera = Some(camera_name);
-                state.camera_publisher.nt4_retry_after = None;
+                own.nt4_synced_camera = Some(synced);
+                own.nt4_retry_after = None;
             } else {
-                state.camera_publisher.nt4_retry_after =
-                    Some(Instant::now() + Duration::from_secs(5));
+                own.nt4_retry_after = Some(Instant::now() + Duration::from_secs(5));
             }
         }
         Err(_) => {
-            state.camera_publisher.nt4_retry_after = Some(Instant::now() + Duration::from_secs(10));
+            own.nt4_retry_after = Some(Instant::now() + Duration::from_secs(10));
         }
     }
+    previews
 }
 
 /// A file root's directory and whether it is writable. A root the table offers for writing is writable only when
@@ -5323,6 +5510,7 @@ mod tests {
             "raze-front",
             &["10.63.90.11".into(), "172.31.209.217".into()],
             5800,
+            "stream.mjpg",
             "HeliOS Raze",
             Some("lemnos:cam0-sensor"),
             true,
@@ -5346,7 +5534,7 @@ mod tests {
             "lemnos.imu.values:yaw=double@/Imu/yaw".into(),
             "helios.camera_publisher:streams=string[]@/CameraPublisher/old/streams".into(),
         ];
-        let merged = merge_camera_publisher_rules(&existing, "raze-front");
+        let merged = merge_camera_publisher_rules(&existing, "raze-front", &[]);
         assert_eq!(merged[0], "lemnos.imu.values:yaw=double@/Imu/yaw");
         assert!(!merged.iter().any(|r| r.contains("/CameraPublisher/old/")));
         assert!(merged.contains(
@@ -5359,6 +5547,51 @@ mod tests {
             )
         );
         assert_eq!(merged.len(), 7);
+
+        // An alias: its own entry beside the board's, its streams on its camera's preview, as Elastic reads them
+        // (the first `mjpg:` URL, its prefix dropped); the path is one the stream port serves.
+        let aliased = merge_camera_publisher_rules(&merged, "raze-front", &["limelight".into()]);
+        assert_eq!(aliased.len(), 13);
+        assert!(aliased.contains(
+            &"helios.camera_publisher.limelight:streams=string[]@/CameraPublisher/limelight/streams".into()
+        ));
+        let dropped = merge_camera_publisher_rules(&aliased, "raze-front", &[]);
+        assert_eq!(dropped, merged, "a dropped alias takes its rules with it");
+        let snap = build_camera_publisher_snapshot(
+            "limelight",
+            &["10.63.90.11".into()],
+            5800,
+            "stream/styx.lemnos:cam0-sensor.preview",
+            "HeliOS Raze",
+            Some("cam0"),
+            true,
+        );
+        let streams: Vec<String> = serde_json::from_str(&snap.streams_json).expect("json array");
+        assert_eq!(
+            streams,
+            [
+                "mjpg:http://10.63.90.11:5800/stream/styx.lemnos:cam0-sensor.preview?fps=30",
+                "mjpg:http://limelight.local:5800/stream/styx.lemnos:cam0-sensor.preview?fps=30"
+            ]
+        );
+        let elastic_url = streams[0].strip_prefix("mjpg:").unwrap();
+        let path = &elastic_url[elastic_url.find(":5800").unwrap() + 5..];
+        let served = crate::parse_stream_request(&format!(
+            "GET {path} HTTP/1.1\r\nHost: 10.63.90.11:5800\r\n"
+        ))
+        .expect("the stream port serves the alias's URL");
+        assert_eq!(served.topic, "styx.lemnos:cam0-sensor.preview");
+        assert_eq!(served.max_fps, Some(30));
+
+        assert!(names_camera("cam0", "lemnos:cam0-sensor"));
+        assert!(names_camera("lemnos:cam0-sensor", "lemnos:cam0-sensor"));
+        assert!(names_camera("cam0-sensor", "lemnos:cam0-sensor"));
+        assert!(!names_camera("cam1", "lemnos:cam0-sensor"));
+        assert!(is_camera_alias_name("limelight-front"));
+        assert!(!is_camera_alias_name(""));
+        assert!(!is_camera_alias_name("lime light"));
+        assert!(!is_camera_alias_name("limelight.local"));
+        assert!(!is_camera_alias_name(&"x".repeat(64)));
     }
 
     #[test]

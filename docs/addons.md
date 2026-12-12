@@ -569,6 +569,14 @@ HeliOS writes `/run/orion/mdns.d/addon-<name>.conf` (root-owned, mode 0644, the 
 `orion mdns reload` (Orion's `MdnsDeclaredReload`, from Orion c52cb7fd); it removes the file and reloads on disable or
 remove. Orion says an mDNS goodbye only for the names removed. A reload that fails is logged and the add-on runs on.
 
+Orion probes for each name before it answers (RFC 6762), so a name another device on the network holds (a real
+Limelight's `limelight.local`) is not taken, and is tried again when that device lets it go.
+
+An add-on that stands in for a camera another program expects by name pairs an `mdns` claim with
+`camera.publisher.alias {name, camera}`: HeliOS publishes `/CameraPublisher/<name>` beside the board's own entry, its
+streams on that camera's preview, and the stream port (5800) serves that camera's stream at its root to a request
+whose Host is `<name>.local`. Every other Host gets HeliOS's page.
+
 Orion's full text: `/mnt/nvme-wd/coordinator/plans/orion-addon-spec-section.md`.
 
 ## 11. Board calls

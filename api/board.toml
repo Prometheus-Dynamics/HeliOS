@@ -343,6 +343,13 @@ summary = "The camera's latest preview frame; null before the first"
 args = [{ name = "topic", type = "string", default = "" }, { name = "field", type = "string", default = "" }, { name = "id", type = "string", default = "" }]
 ok = "?frame"
 
+[[call]]
+name = "camera.publisher.alias"
+module = "nt4"
+summary = "A second /CameraPublisher/<name> entry for a camera (`camera`: its Styx id, or its device such as cam0), with the board entry's fields and its streams on that camera's preview; an empty `camera` drops it. While it stands, the stream port also serves that camera's stream at its root to a request whose Host is <name>.local. Kept across a restart. Answers every alias"
+args = [{ name = "name", type = "string" }, { name = "camera", type = "string", default = "" }]
+ok = "[camera_alias]"
+
 # ----------------------------------------------------------------------------------------------------------- nt4
 [[call]]
 name = "board.nt4.get"
@@ -1463,6 +1470,12 @@ fields = [
 
 # The IMU's calibration: each sensor, `mode` the orientation's ("6axis", "9axis"; null where the board fuses none),
 # `file` where a Linux board keeps it and in what state (null on an MCU), `health` the IMU's after the last change.
+[shape.camera_alias]
+fields = [
+  { name = "name", type = "string" },
+  { name = "camera", type = "string" },
+]
+
 [shape.clock_peer]
 fields = [
   { name = "node", type = "string" },

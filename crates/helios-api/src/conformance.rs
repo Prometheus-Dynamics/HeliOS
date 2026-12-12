@@ -883,6 +883,30 @@ fn every_answer_is_what_board_toml_says() {
         "the hardware, whole and in order"
     );
 
+    // A camera alias: set, kept beside the settings, and dropped.
+    let set = answer(
+        &bridge,
+        "camera.publisher.alias",
+        json!({ "name": "limelight", "camera": "cam0" }),
+    );
+    assert_eq!(set, json!([{ "name": "limelight", "camera": "cam0" }]));
+    let kept = std::fs::read_to_string(dir.join("camera-aliases.json")).unwrap();
+    assert!(kept.contains("\"limelight\": \"cam0\""), "{kept}");
+    assert!(
+        bridge
+            .call(
+                "camera.publisher.alias",
+                json!({ "name": "lime light", "camera": "cam0" })
+            )
+            .is_err()
+    );
+    let dropped = answer(
+        &bridge,
+        "camera.publisher.alias",
+        json!({ "name": "limelight" }),
+    );
+    assert_eq!(dropped, json!([]));
+
     // The board's Orion: its NT4 client and host name, read, set and put back.
     answer(&bridge, "board.nt4.get", json!({}));
     answer(

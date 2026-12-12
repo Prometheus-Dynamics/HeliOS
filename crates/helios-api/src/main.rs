@@ -233,8 +233,11 @@ fn handle_connection(
         MAX_BODY_BYTES
     };
 
+    let stream_req = parse_stream_request(&header_str)
+        .or_else(|| bridge.and_then(|b| parse_alias_root_request(&header_str, b)));
     if let Some(resp) = held_by_security(
         &header_str,
+        stream_req.is_some(),
         &helios_diagnostics::Places::board().security_view,
     ) {
         return write_response(&mut stream, &resp, true);
@@ -249,7 +252,7 @@ fn handle_connection(
         return write_response(&mut stream, &resp, true);
     }
 
-    if let Some(stream_req) = parse_stream_request(&header_str) {
+    if let Some(stream_req) = stream_req {
         return serve_mjpeg_stream(stream, bridge, shutdown, stream_req);
     }
 
@@ -354,6 +357,43 @@ fn parse_stream_request(raw_headers: &str) -> Option<StreamRequest> {
         topic,
         field,
         target_id,
+        max_fps,
+    })
+}
+
+/// A request for the root of the stream port whose Host is an alias's (`<alias>.local`, `camera.publisher.alias`):
+/// that camera's preview stream, as a Limelight serves its stream at the root of 5800. Any other Host gets the page.
+fn parse_alias_root_request(raw_headers: &str, bridge: &Bridge) -> Option<StreamRequest> {
+    let mut lines = raw_headers.lines();
+    let mut parts = lines.next()?.split_whitespace();
+    if parts.next()? != "GET" {
+        return None;
+    }
+    let target = parts.next()?;
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if path != "/" {
+        return None;
+    }
+    let host = lines.find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case("host")
+            .then(|| value.trim())
+    })?;
+    let topic = bridge.alias_stream_topic(host)?;
+    let max_fps = query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        (k == "fps").then(|| {
+            v.parse::<u32>()
+                .ok()
+                .filter(|n| *n > 0)
+                .map(|n| n.clamp(1, 120))
+        })?
+    });
+    Some(StreamRequest {
+        topic,
+        field: String::new(),
+        target_id: None,
         max_fps,
     })
 }
@@ -641,12 +681,10 @@ fn dispatch_request(
 
 /// The refusal of a request for the board itself (its calls, updates, pictures and models) while the board's security
 /// switch is on: nothing in HTTP says who asks, so no one is let in. The page and what it says of the program stay.
-fn held_by_security(raw_headers: &str, view: &Path) -> Option<Response> {
+fn held_by_security(raw_headers: &str, is_stream: bool, view: &Path) -> Option<Response> {
     let target = raw_headers.lines().next()?.split_whitespace().nth(1)?;
     let path = target.split_once('?').map_or(target, |(p, _)| p);
-    let the_board = matches!(path, "/call" | "/updates")
-        || path.starts_with("/api/")
-        || parse_stream_request(raw_headers).is_some();
+    let the_board = matches!(path, "/call" | "/updates") || path.starts_with("/api/") || is_stream;
     (the_board && helios_diagnostics::security_on(view)).then(|| {
         Response::json(
             403,
@@ -1097,7 +1135,9 @@ mod tests {
         let view = env::temp_dir().join(format!("helios-api-security-{}", std::process::id()));
         let _ = fs::remove_file(&view);
         let held = |line: &str| {
-            held_by_security(&format!("{line} HTTP/1.1\r\nHost: x"), &view).map(|r| r.status_code)
+            let raw = format!("{line} HTTP/1.1\r\nHost: x");
+            held_by_security(&raw, parse_stream_request(&raw).is_some(), &view)
+                .map(|r| r.status_code)
         };
         let board = [
             "POST /call",
@@ -1235,6 +1275,75 @@ mod tests {
             .join()
             .expect("server thread panicked")
             .expect("server returned error");
+    }
+
+    /// The response's head to `GET <target>` with `Host: <host>`, over TCP.
+    fn head_of(addr: std::net::SocketAddr, target: &str, host: &str) -> String {
+        let mut stream = TcpStream::connect(addr).expect("connect");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .expect("timeout");
+        let req = format!("GET {target} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: curl/8\r\n\r\n");
+        stream.write_all(req.as_bytes()).expect("write");
+        let mut got = Vec::new();
+        let mut byte = [0_u8; 1];
+        while !got.ends_with(b"\r\n\r\n") && stream.read(&mut byte).expect("read") == 1 {
+            got.push(byte[0]);
+        }
+        String::from_utf8_lossy(&got).into_owned()
+    }
+
+    #[test]
+    fn an_alias_host_gets_its_cameras_stream_at_the_root_and_any_other_the_page() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+        listener.set_nonblocking(true).expect("set nonblocking");
+        let addr = listener.local_addr().expect("local addr");
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let bridge = Bridge::start(VERSION, Arc::clone(&shutdown));
+        bridge.set_alias_preview_for_test("limelight", "styx.lemnos:cam0-sensor.preview");
+        let web = env::temp_dir().join(format!("helios-api-alias-web-{}", std::process::id()));
+        fs::create_dir_all(&web).unwrap();
+        fs::write(web.join("index.html"), "<html>HeliOS</html>").unwrap();
+        let server_shutdown = Arc::clone(&shutdown);
+        let server_web = web.clone();
+        let handle = thread::spawn(move || {
+            serve_until(
+                &listener,
+                Some(Arc::from(server_web.as_path())),
+                Some(bridge),
+                &server_shutdown,
+            )
+        });
+
+        for host in [
+            "limelight.local:5800",
+            "limelight.local",
+            "LimeLight.local.:5800",
+        ] {
+            let head = head_of(addr, "/", host);
+            assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{host}: {head}");
+            assert!(head.contains("multipart/x-mixed-replace"), "{host}: {head}");
+        }
+        for host in [
+            "raze-front.local:5800",
+            "10.63.90.11:5800",
+            "limelight-2.local",
+            "limelight",
+        ] {
+            let head = head_of(addr, "/", host);
+            assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{host}: {head}");
+            assert!(head.contains("text/html"), "{host}: {head}");
+        }
+        // Only the root: the alias's Host still reaches the board's other paths.
+        let health = head_of(addr, "/health", "limelight.local:5800");
+        assert!(health.contains("application/json"), "{health}");
+
+        shutdown.store(true, Ordering::Relaxed);
+        handle
+            .join()
+            .expect("server thread panicked")
+            .expect("server returned error");
+        let _ = fs::remove_dir_all(&web);
     }
 
     #[test]
