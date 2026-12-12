@@ -555,6 +555,8 @@ pub struct Bridge {
     fleet: Arc<Mutex<FleetRegistry>>,
     app_logs: Arc<Mutex<VecDeque<String>>>,
     orion_logs: Arc<Mutex<VecDeque<(u64, String)>>>,
+    /// This board's clock against each peer's (`board.clock.peers`), from Orion's comparisons on the local session.
+    peer_clocks: Arc<Mutex<crate::clock_sync::Peers>>,
     settings: Arc<Mutex<crate::settings_store::Settings>>,
     /// Where `settings` is kept across a restart (settings_store).
     settings_path: PathBuf,
@@ -682,6 +684,7 @@ impl Bridge {
             fleet: Arc::clone(&fleet),
             app_logs: Arc::clone(&app_logs),
             orion_logs: Arc::clone(&orion_logs),
+            peer_clocks: Arc::default(),
             settings: Arc::clone(&settings),
             settings_path,
             local_addr: places.orion.clone(),
@@ -1355,6 +1358,11 @@ impl Bridge {
                     "topics": topics,
                 }))
             }
+            "board.clock.peers" => Ok(self
+                .peer_clocks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .answer()),
             "board.hardware" => {
                 let bid = target_id
                     .filter(|id| !id.is_empty())
@@ -2210,6 +2218,8 @@ struct SessionState {
     slots_resource: Option<String>,
     ring_resource: Option<String>,
     log_sub: Option<Subscriber>,
+    /// `orion.peers.clock` on the local board, its fields' names as declared, and the comparison being gathered.
+    clock_sub: Option<(Subscriber, Vec<String>, crate::clock_sync::OrionClockTopic)>,
     slots_cache: Value,
     last_slots_at: Option<Instant>,
     said: Option<Value>,
@@ -2807,6 +2817,16 @@ fn init_session(
 
     let hostname = fact("hostname").unwrap_or_else(|| node.name.clone());
     let log_sub = orion.subscribe("orion.log").ok();
+    let clock_sub = is_local
+        .then(|| orion.subscribe(crate::clock_sync::ORION_CLOCK_TOPIC).ok())
+        .flatten()
+        .map(|sub| {
+            (
+                sub,
+                Vec::new(),
+                crate::clock_sync::OrionClockTopic::default(),
+            )
+        });
 
     Ok(SessionState {
         values_newest_ns: 0,
@@ -2830,6 +2850,7 @@ fn init_session(
         slots_resource: None,
         ring_resource: None,
         log_sub,
+        clock_sub,
         slots_cache: Value::Null,
         last_slots_at: None,
         said: None,
@@ -3275,6 +3296,32 @@ fn publish_full(orion: &Orion, bridge: &Bridge, state: &mut SessionState) -> Res
                 while guard.len() > LOG_RING_MAX {
                     guard.pop_front();
                 }
+            }
+        }
+    }
+
+    if let Some((sub, fields, topic)) = state.clock_sub.as_mut() {
+        if fields.is_empty() {
+            *fields = sub.with_declaration(|decl| {
+                decl.and_then(|bytes| Declare::decode(bytes).ok())
+                    .map(|d| {
+                        d.fields
+                            .iter()
+                            .flatten()
+                            .map(|f| f.name.to_owned())
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            });
+        }
+        let mut peers = bridge.peer_clocks.lock().unwrap_or_else(|e| e.into_inner());
+        while let orion::topics::Next::Sample(sample) = sub.next() {
+            let Some(field) = fields.get(usize::from(sample.field.0)) else {
+                continue;
+            };
+            let at_ns = i64::try_from(sample.time.as_nanos()).unwrap_or(i64::MAX);
+            if let Some((node, m)) = topic.feed(field, at_ns, sample.payload) {
+                peers.add(&node, &m);
             }
         }
     }
@@ -4961,6 +5008,7 @@ mod tests {
             slots_resource: None,
             ring_resource: None,
             log_sub: None,
+            clock_sub: None,
             slots_cache: json!({ "state": "ok", "list": {} }),
             last_slots_at: None,
             said: None,

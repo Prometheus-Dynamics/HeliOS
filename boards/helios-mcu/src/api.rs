@@ -1434,6 +1434,60 @@ pub const SHAPES: &[Shape] = &[
         ],
     },
     Shape {
+        name: "clock_method",
+        fields: &[
+            Field {
+                name: "method",
+                ty: "string",
+            },
+            Field {
+                name: "accepted",
+                ty: "u64",
+            },
+            Field {
+                name: "refused",
+                ty: "u64",
+            },
+        ],
+    },
+    Shape {
+        name: "clock_peer",
+        fields: &[
+            Field {
+                name: "node",
+                ty: "string",
+            },
+            Field {
+                name: "at_ns",
+                ty: "u64",
+            },
+            Field {
+                name: "offset_ns",
+                ty: "f64",
+            },
+            Field {
+                name: "sigma_ns",
+                ty: "f64",
+            },
+            Field {
+                name: "drift_ppb",
+                ty: "f64",
+            },
+            Field {
+                name: "drift_sigma_ppb",
+                ty: "f64",
+            },
+            Field {
+                name: "using",
+                ty: "?string",
+            },
+            Field {
+                name: "methods",
+                ty: "[clock_method]",
+            },
+        ],
+    },
+    Shape {
         name: "controller_status",
         fields: &[
             Field {

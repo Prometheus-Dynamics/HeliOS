@@ -650,6 +650,13 @@ summary = "The live map's mesh pieces and submap poses that came after `since`, 
 args = [{ name = "since", type = "u64", default = "0" }, { name = "max_bytes", type = "u64", default = "1048576" }]
 ok = "pipeline_mesh"
 
+[[call]]
+name = "board.clock.peers"
+module = "hardware"
+summary = "This board's clock against each peer it hears (docs/two-board-sync.md): at `at_ns` on this board's CLOCK_MONOTONIC, `offset_ns` (this board's clock less the peer's) with its sigma, the drift in ppb with its sigma, the method it leans on (ptp, orion_exchange, gyro, visual; null when none is fresh), and each method's accepted and refused measurements"
+args = []
+ok = "[clock_peer]"
+
 # ----------------------------------------------------------------------------------------------------------- imu
 # The board's IMU, for a calibration tool: a stream of its samples while a tool holds a lease, and the calibration
 # its sensors apply. A board without an IMU serves the module too: get says no sensor is present, and start and set
@@ -1456,6 +1463,25 @@ fields = [
 
 # The IMU's calibration: each sensor, `mode` the orientation's ("6axis", "9axis"; null where the board fuses none),
 # `file` where a Linux board keeps it and in what state (null on an MCU), `health` the IMU's after the last change.
+[shape.clock_peer]
+fields = [
+  { name = "node", type = "string" },
+  { name = "at_ns", type = "u64" },
+  { name = "offset_ns", type = "f64" },
+  { name = "sigma_ns", type = "f64" },
+  { name = "drift_ppb", type = "f64" },
+  { name = "drift_sigma_ppb", type = "f64" },
+  { name = "using", type = "?string" },
+  { name = "methods", type = "[clock_method]" },
+]
+
+[shape.clock_method]
+fields = [
+  { name = "method", type = "string" },
+  { name = "accepted", type = "u64" },
+  { name = "refused", type = "u64" },
+]
+
 [shape.imu_calibration]
 fields = [
   { name = "sensors", type = "imu_cal_sensors" },

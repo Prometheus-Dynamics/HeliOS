@@ -3,6 +3,7 @@ mod api;
 #[cfg(test)]
 mod api_check;
 mod calibration;
+mod clock_sync;
 #[cfg(all(test, target_os = "linux"))]
 mod conformance;
 mod describe;

@@ -1469,6 +1469,13 @@ pub const CALLS: &[Call] = &[
         ok: "pipeline_mesh",
     },
     Call {
+        name: "board.clock.peers",
+        module: Module::Hardware,
+        summary: "This board's clock against each peer it hears (docs/two-board-sync.md): at `at_ns` on this board's CLOCK_MONOTONIC, `offset_ns` (this board's clock less the peer's) with its sigma, the drift in ppb with its sigma, the method it leans on (ptp, orion_exchange, gyro, visual; null when none is fresh), and each method's accepted and refused measurements",
+        args: &[],
+        ok: "[clock_peer]",
+    },
+    Call {
         name: "imu.stream.start",
         module: Module::Imu,
         summary: "Starts the IMU's sample stream (topic `imu:*`), or renews it: it stops by itself `lease_ms` after the last start",
@@ -2392,6 +2399,60 @@ pub const SHAPES: &[Shape] = &[
             Field {
                 name: "tag_graph",
                 ty: "?string",
+            },
+        ],
+    },
+    Shape {
+        name: "clock_method",
+        fields: &[
+            Field {
+                name: "method",
+                ty: "string",
+            },
+            Field {
+                name: "accepted",
+                ty: "u64",
+            },
+            Field {
+                name: "refused",
+                ty: "u64",
+            },
+        ],
+    },
+    Shape {
+        name: "clock_peer",
+        fields: &[
+            Field {
+                name: "node",
+                ty: "string",
+            },
+            Field {
+                name: "at_ns",
+                ty: "u64",
+            },
+            Field {
+                name: "offset_ns",
+                ty: "f64",
+            },
+            Field {
+                name: "sigma_ns",
+                ty: "f64",
+            },
+            Field {
+                name: "drift_ppb",
+                ty: "f64",
+            },
+            Field {
+                name: "drift_sigma_ppb",
+                ty: "f64",
+            },
+            Field {
+                name: "using",
+                ty: "?string",
+            },
+            Field {
+                name: "methods",
+                ty: "[clock_method]",
             },
         ],
     },

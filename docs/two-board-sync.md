@@ -15,7 +15,8 @@ an expected figure is a design value until a board run measures it.
 
 ### Offset between the boards' clocks
 
-One sync estimator takes several methods. Each method gives `(offset_ns, sigma_ns, valid, at_ns)`. The
+One sync estimator (`crates/helios-api/src/clock_sync.rs`) takes several methods; `board.clock.peers` answers its
+estimate for each peer. Each method gives `(offset_ns, sigma_ns, valid, at_ns)`. The
 estimator says which method it is using, and its σ.
 
 | Method | Needs | Accuracy | Notes |
