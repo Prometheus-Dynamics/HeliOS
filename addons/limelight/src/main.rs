@@ -41,17 +41,27 @@ impl Config {
 
     /// Every camera and the table robot code reads it under; the first has the library's own default when it is ours.
     pub fn tables(&self) -> Vec<(String, String)> {
+        self.per_camera("default-table", "table")
+    }
+
+    /// Every camera and the network name (`<name>.local`) the board answers for it, as a Limelight's would be; the
+    /// first has a Limelight's own when it is ours.
+    pub fn hosts(&self) -> Vec<(String, String)> {
+        self.per_camera("default-host", "host")
+    }
+
+    fn per_camera(&self, first: &str, each: &str) -> Vec<(String, String)> {
         let claim = |name: &str| self.claims.get(name)?.as_str().map(str::to_owned);
-        let table = |(at, camera): (usize, &String)| {
-            let first = (at == 0).then(|| claim("default-table")).flatten();
-            let table = first.or_else(|| claim(&format!("table@{camera}")))?;
-            Some((camera.clone(), table))
+        let value = |(at, camera): (usize, &String)| {
+            let first = (at == 0).then(|| claim(first)).flatten();
+            let value = first.or_else(|| claim(&format!("{each}@{camera}")))?;
+            Some((camera.clone(), value))
         };
         self.board
             .cameras
             .iter()
             .enumerate()
-            .filter_map(table)
+            .filter_map(value)
             .collect()
     }
 
@@ -134,6 +144,8 @@ mod tests {
             default-table = "limelight"
             "table@cam0" = "limelight-cam0"
             "table@cam1" = "limelight-back"
+            "host@cam0" = "limelight-cam0"
+            "host@cam1" = "limelight-back"
             [settings]
             autofill = false
             [board]
@@ -146,6 +158,14 @@ mod tests {
         assert_eq!(
             config.tables(),
             [pair("cam0", "limelight"), pair("cam1", "limelight-back")]
+        );
+        // No default host (a real Limelight holds it): the first camera's own.
+        assert_eq!(
+            config.hosts(),
+            [
+                pair("cam0", "limelight-cam0"),
+                pair("cam1", "limelight-back")
+            ]
         );
         assert!(!config.autofill());
         assert!(Config::default().autofill() && Config::default().tables().is_empty());

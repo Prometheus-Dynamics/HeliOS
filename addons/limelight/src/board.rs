@@ -29,6 +29,8 @@ pub enum Why {
     Lens(usize),
     /// The NetworkTables names.
     Names,
+    /// Table `.0`'s camera's network name (`camera.publisher.alias`).
+    Alias(usize),
     /// Anything else: a failure is said.
     Do,
 }

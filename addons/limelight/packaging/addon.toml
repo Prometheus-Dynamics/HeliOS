@@ -40,6 +40,23 @@ exact = true
 needed = false
 purpose = "the first camera's table: the one robot code reads when it names none"
 
+[[claim]]
+name = "host"
+kind = "mdns"
+per = "camera"
+prefer = "limelight-${camera}"
+exact = false
+needed = false
+purpose = "the camera's network name, as a Limelight's: dashboards find its stream at http://<name>.local:5800/"
+
+[[claim]]
+name = "default-host"
+kind = "mdns"
+prefer = "limelight"
+exact = true
+needed = false
+purpose = "the first camera's network name, limelight.local, when no Limelight on the network holds it"
+
 [[setting]]
 key = "autofill"
 type = "bool"

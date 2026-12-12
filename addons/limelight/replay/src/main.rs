@@ -683,7 +683,9 @@ fn main() {
     let config = out.join("addon.toml");
     fs::write(
         &config,
-        format!("[claims]\ndefault-table = \"limelight\"\n[board]\ncameras = [\"{CAMERA}\"]\n"),
+        format!(
+            "[claims]\ndefault-table = \"limelight\"\ndefault-host = \"limelight\"\n[board]\ncameras = [\"{CAMERA}\"]\n"
+        ),
     )
     .unwrap();
     // What helios-addond would pass on to the board's NetworkTables gateway (`addon.nt4.set`): there is none here.

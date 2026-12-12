@@ -33,6 +33,21 @@ public class LLJson {
     return c;
   }
 
+  /** The status and content type of GET / with this Host. */
+  static String head(int port, String host) {
+    try (var s = new java.net.Socket("127.0.0.1", port)) {
+      s.setSoTimeout(3000);
+      s.getOutputStream().write(("GET / HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\n\r\n").getBytes());
+      var in = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream()));
+      String status = in.readLine(), type = "";
+      for (String line; (line = in.readLine()) != null && !line.isEmpty(); )
+        if (line.toLowerCase().startsWith("content-type:")) type = line.substring(13).trim();
+      return (status == null ? "none" : status.split(" ")[1]) + " " + type;
+    } catch (Exception e) {
+      return "failed " + e;
+    }
+  }
+
   public static void main(String[] args) throws Exception {
     NetworkTablesJNI.Helper.setExtractOnStaticLoad(false);
     for (String lib : new String[] {"wpiutil", "wpiutiljni", "wpinet", "wpinetjni", "ntcore", "ntcorejni", "wpimath", "wpimathjni"})
@@ -103,6 +118,21 @@ public class LLJson {
       one.close();
       Thread.sleep(3000);
       mark.accept("end");
+
+      // The camera under a Limelight's network name: its CameraPublisher entry, and its stream at the root of the
+      // stream port for that Host (HeliOS's port here is the one its log names).
+      var streams = nt.getStringArrayTopic("/CameraPublisher/limelight/streams").subscribe(new String[0]);
+      long wait = System.currentTimeMillis() + 5000;
+      while (streams.get().length == 0 && System.currentTimeMillis() < wait) Thread.sleep(100);
+      marks.println("alias_streams " + String.join(",", streams.get()));
+      String log = Files.readString(out.resolve("helios-api.err.log"));
+      var m = java.util.regex.Pattern.compile("listening on http://127\\.0\\.0\\.1:(\\d+)").matcher(log);
+      if (m.find()) {
+        int api = Integer.parseInt(m.group(1));
+        marks.println("alias_root " + head(api, "limelight.local:5800"));
+        marks.println("other_root " + head(api, "127.0.0.1:" + api));
+      }
+      marks.flush();
     }
     nt.stopServer();
     System.exit(0);

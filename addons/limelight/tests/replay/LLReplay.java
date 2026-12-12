@@ -45,8 +45,15 @@ public class LLReplay {
     m.put("latency_ms", e.latency);
     m.put("ts", e.timestampSeconds);
     List<Integer> ids = new ArrayList<>();
-    if (e.rawFiducials != null) for (var f : e.rawFiducials) ids.add(f.id);
+    List<Double> ambiguity = new ArrayList<>();
+    if (e.rawFiducials != null)
+      for (var f : e.rawFiducials) {
+        ids.add(f.id);
+        ambiguity.add(f.ambiguity);
+      }
     m.put("ids", ids);
+    // Each tag's ambiguity as rawfiducials gives it: what teams' usual filter reads.
+    m.put("ambiguity", ambiguity);
     return m;
   }
 

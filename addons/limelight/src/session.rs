@@ -61,6 +61,8 @@ struct Camera {
     heading: Heading,
     /// The robot's gyro's deviation, as the page sets it for this table (degrees).
     gyro_error: f64,
+    /// The network name the board answers for this camera, when it has one (`<host>.local`).
+    host: Option<String>,
     /// Whether anything on the robot's network reads the `json` dump (Orion counts the NT4 server's subscribers as
     /// one of the topic's): it is made only then, or while the running slot's switch says always.
     json_read: bool,
@@ -127,6 +129,13 @@ pub fn run(
             .map_err(said)?;
         cameras.push(Camera::new(name, table, keys, dump, taken));
     }
+    let hosts = config.hosts();
+    for camera in &mut cameras {
+        camera.host = hosts
+            .iter()
+            .find(|(c, _)| *c == camera.name)
+            .map(|(_, h)| h.clone());
+    }
     let mut resource = offer
         .publish(ResourceState::Ready)
         .map_err(|why| why.to_string())?;
@@ -145,6 +154,7 @@ pub fn run(
     let mut pipelines: Option<Vec<Pipeline>> = None;
     let mut names = json!({"state": "asked"});
     ask(&asks, "addon.nt4.set", rules(&cameras), Why::Names)?;
+    aliases(&asks, &cameras, &state.join("aliases.json"))?;
     eprintln!(
         "{board}: {}",
         cameras
@@ -240,6 +250,14 @@ pub fn run(
                     }
                     names = now;
                 }
+                (Why::Alias(at), Ok(_)) => {
+                    let host = cameras[at].host.as_deref().unwrap_or_default();
+                    eprintln!("{}: dashboards find it as {host}.local", cameras[at].table);
+                }
+                (Why::Alias(at), Err(why)) => {
+                    eprintln!("{}: no network name: {why}", cameras[at].table);
+                    cameras[at].note = Some(format!("no network name: {why}"));
+                }
                 (Why::Switch(at, slot), Ok(_)) => {
                     cameras[at].note = Some(format!("robot code chose slot {slot}"));
                 }
@@ -300,6 +318,29 @@ pub fn run(
             }
         }
     }
+}
+
+/// Asks HeliOS to publish each camera under its network name, as a Limelight's (`/CameraPublisher/<name>` and its
+/// stream at `http://<name>.local:5800/`), and to drop the names this add-on asked for before and holds no longer. The
+/// names asked are kept in `file`.
+fn aliases(asks: &Sender<Ask>, cameras: &[Camera], file: &Path) -> Result<(), String> {
+    let before: Vec<String> = std::fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let now: Vec<String> = cameras.iter().filter_map(|c| c.host.clone()).collect();
+    for gone in before.iter().filter(|name| !now.contains(name)) {
+        let args = json!({"name": gone, "camera": ""});
+        ask(asks, "camera.publisher.alias", args, Why::Do)?;
+    }
+    for (at, camera) in cameras.iter().enumerate() {
+        if let Some(host) = &camera.host {
+            let args = json!({"name": host, "camera": camera.name});
+            ask(asks, "camera.publisher.alias", args, Why::Alias(at))?;
+        }
+    }
+    std::fs::write(file, serde_json::to_vec(&now).unwrap_or_default())
+        .map_err(|why| format!("{}: {why}", file.display()))
 }
 
 fn said(why: impl std::fmt::Display) -> String {
@@ -466,6 +507,7 @@ impl Camera {
             heading: Heading::default(),
             gyro_error: slots::GYRO_ERROR,
             json_read: false,
+            host: None,
             stream: String::new(),
             graph: String::new(),
             size: [0; 2],
@@ -833,6 +875,7 @@ fn status(camera: &Camera, names: &Value, gyro: f64) -> Value {
         "imu_mode": camera.heading.mode.number(),
         "imu_set": camera.heading.offset.is_some(),
         "json_read": camera.json_read,
+        "host": camera.host.as_deref().map_or("none".to_owned(), |h| format!("{h}.local")),
         "gyro_error": gyro,
     })
 }

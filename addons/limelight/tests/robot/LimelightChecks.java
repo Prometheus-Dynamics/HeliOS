@@ -1,9 +1,11 @@
 package frc.robot;
 
 import java.util.*;
+import org.wpilib.networktables.DoubleArraySubscriber;
 import org.wpilib.networktables.DoubleSubscriber;
 import org.wpilib.networktables.NetworkTable;
 import org.wpilib.networktables.NetworkTableInstance;
+import org.wpilib.networktables.NetworkTablesJNI;
 import org.wpilib.networktables.PubSubOption;
 import org.wpilib.networktables.StringArrayPublisher;
 import org.wpilib.networktables.StringPublisher;
@@ -22,8 +24,10 @@ import org.wpilib.system.Timer;
  * <p>Not checked here, as the robot program sends the robot's turn from its first loop: that MegaTag2 gives no
  * estimate before it has one (the PC test, Robot.java beside this file, checks it).
  *
- * <p>On WPILib 2027 NetworkTables' times are nanoseconds, so LimelightHelpers v1.14's timestampSeconds needs its one
- * division by 1e6 made 1e9 (HeliOS's port-limelighthelpers.sh does that and the imports, nothing else).
+ * <p>Limelight's library as Limelight ships it (v1.14, written for WPILib 2026): on 2027 only its imports are renamed
+ * to compile, until Limelight ships a 2027 version. These checks compare with what that library computes from the
+ * keys, not with what anyone thinks it should: a result's age is measured from NetworkTables' own times, and
+ * timestampSeconds is checked to be what the library makes of the key and its time.
  *
  * <p>WPILib 2027's package names; for 2026, {@code org.wpilib.networktables} is {@code edu.wpi.first.networktables} and {@code
  * PubSubOption.SEND_ALL} is {@code PubSubOption.sendAll(true)}.
@@ -40,6 +44,11 @@ public class LimelightChecks {
   private double stepStart = -1;
   private int beats;
   private final List<Double> ages = new ArrayList<>();
+  private final DoubleArraySubscriber botpose;
+  /** NetworkTables' clock: its reading and System.nanoTime() at the first step, to learn its unit. */
+  private long ntAt = -1, nanoAt;
+  private double ntPerMs;
+  private int stockSame, stockRead;
   private double[] mountBefore;
   private final double[] mountTest = {0.3, 0.1, 0.5, 0, 15, 5};
   private final Set<Integer> seenIds = new TreeSet<>();
@@ -62,9 +71,10 @@ public class LimelightChecks {
     resultOut = nt.getStringTopic("/LimelightChecks/result").publish();
     resultOut.set("running");
     hb = table.getDoubleTopic("hb").subscribe(-1, PubSubOption.SEND_ALL, PubSubOption.pollStorage(4000));
+    botpose = table.getDoubleArrayTopic("botpose_wpiblue").subscribe(new double[0]);
   }
 
-  /** The robot's clock, the one LimelightHelpers' timestampSeconds is on (Timer.getFPGATimestamp() on 2026). */
+  /** The robot's clock, for the steps' own timing. */
   private static double now() {
     return Timer.getTimestamp();
   }
@@ -137,14 +147,35 @@ public class LimelightChecks {
       }
       case 1 -> { // Results for 10 s: their rate, their age at robot code, what they say.
         beats += hb.readQueue().length;
+        if (ntAt < 0) {
+          ntAt = NetworkTablesJNI.now();
+          nanoAt = System.nanoTime();
+        }
         var est = LimelightHelpers.getBotPoseEstimate_wpiBlue(ll);
-        if (est.timestampSeconds > 0) ages.add((now() - est.timestampSeconds) * 1000);
+        var raw = botpose.getAtomic();
+        if (raw.value.length > 6) {
+          // The age from NetworkTables' own times: now less the key's time, in the clock's own unit (learnt against
+          // System.nanoTime: microseconds on 2026, nanoseconds on 2027), plus the latency the key says.
+          if (t > 2) {
+            ntPerMs = (NetworkTablesJNI.now() - ntAt) / ((System.nanoTime() - nanoAt) / 1e6);
+            ages.add((NetworkTablesJNI.now() - raw.timestamp) / ntPerMs + raw.value[6]);
+          }
+          // What the stock library makes of the same sample: its own formula (v1.14), as it is.
+          if (est.timestampSeconds != 0 && Math.abs(est.latency - raw.value[6]) < 1e-9) {
+            stockRead++;
+            double stock = (raw.timestamp / 1000000.0) - (raw.value[6] / 1000.0);
+            if (Math.abs(stock - est.timestampSeconds) < 1e-9) stockSame++;
+          }
+        }
         for (var f : LimelightHelpers.getRawFiducials(ll)) seenIds.add(f.id);
         if (t >= 10) {
           double hz = beats / t;
           check("results a second", hz > 20, String.format("%.1f/s", hz));
           check("a result's age at robot code", !ages.isEmpty() && q(ages, .5) > 0 && q(ages, .5) < 100,
-              String.format("p50 %.1f ms, p99 %.1f ms, of %d reads", q(ages, .5), q(ages, .99), ages.size()));
+              String.format("p50 %.1f ms, p99 %.1f ms, of %d reads (NetworkTables' clock: %.0f a ms)",
+                  q(ages, .5), q(ages, .99), ages.size(), ntPerMs));
+          check("timestampSeconds is what Limelight's library computes from the key", stockRead > 0 && stockSame == stockRead,
+              String.format("%d of %d reads", stockSame, stockRead));
           check("t2d", LimelightHelpers.getT2DArray(ll).length == 17, Arrays.toString(LimelightHelpers.getT2DArray(ll)));
           var mt2 = LimelightHelpers.getBotPoseEstimate_wpiBlue_MegaTag2(ll);
           var mt1 = LimelightHelpers.getBotPoseEstimate_wpiBlue(ll);

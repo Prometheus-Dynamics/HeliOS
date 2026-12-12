@@ -11,6 +11,11 @@ its results from the board's Orion and says them again as the library's keys; no
 - `json` is made only while something on the robot's network reads it (LimelightHelpers' `getLatestResults`, a
   client subscribed to it, or a dashboard showing every topic), or while a slot with its JSON switch on runs: it is a
   few kB a frame.
+- Each camera has a network name as a Limelight's: the first `limelight.local`, any other `limelight-<camera>.local`
+  (the add-on's `mdns` claims). HeliOS publishes it under `/CameraPublisher/<name>`, so dashboards list it as they
+  list a Limelight, and serves its stream at `http://<name>.local:5800/`. The board probes for a name before it
+  answers to it: a real Limelight on the network keeps its own, `<name>.local` then reaches that Limelight, and
+  the CameraPublisher entry still lists this camera's stream by the board's address. The page shows the name.
 
 ## What robot code reads
 
@@ -42,7 +47,8 @@ botpose_targetspace rawfiducials rawdetections tdclass tclass tcclass json`.
 | `imuassistalpha_set` | how fast modes 3 and 4 draw the board's heading (Limelight's default 0.001) |
 
 Nothing is done with the rest: `stream`, `crop`, `keystone_set`, `snapshot`, `throttle_set`,
-`fiducial_downscale_set`, `rewind_enable_set`, `capture_rewind`, `llrobot`. There is no web page on 5801 and no 5807.
+`fiducial_downscale_set`, `rewind_enable_set`, `capture_rewind`, `llrobot`. There is no web page on 5801 and no 5807; 5800's root
+is the stream only for a request to the camera's network name.
 
 ### `stddevs`
 
@@ -136,6 +142,11 @@ IMU says nothing.
 `tests/robot/LimelightChecks.java` is the same checks inside a robot program (WPILib 2027), called from
 robotPeriodic, for a run on a robot controller with a team number.
 
+The add-on feeds the keys exactly as Limelight's library expects them and leaves what the library computes from them
+to the library. On WPILib 2027 the library (v1.14, written for 2026) is used as Limelight ships it, with only its
+imports renamed so it compiles (`edu.wpi.first.*` to `org.wpilib.*`), until Limelight ships a 2027 version; the
+checks compare with what that library computes.
+
 ### Against truth, on a PC
 
 `tests/replay/replay.sh` (its head says how) renders views of the 2026 field from a robot's camera with the truth of
@@ -192,6 +203,10 @@ Checked on this PC (`replay.sh run OUT json`: `LLJson.java` as the robot's Netwo
 | A dashboard subscribed to every topic | 121 ms | 27 ms |
 | A client subscribed to the json topic | 110 ms | 35 ms |
 | A client asking only for topic names | stays off | |
+
+The same run checks that HeliOS keeps the network name the add-on asks for (`limelight` for `cam0`). HeliOS lists it
+under `/CameraPublisher` and serves its stream at the root of 5800 only for a camera Styx lists, which the replay's is
+not: those two are checked on a board.
 
 `getLatestResults` read the tags in 119 of 123 calls (the four first, before the dump came, read none). Not checked:
 the gateway as the NetworkTables server (`nt4.listen`), which does not count subscribers, and a board.
