@@ -403,8 +403,8 @@ config = { brightness = 255, "state.idle" = "breathe #ffffff period=5000 brightn
 # bb693309): gyroscope at 1000 Hz and accelerometer at 800 Hz, about 28 % of this bus between them.
 # mount_pitch_deg = -90: the chip's x is the board's up (gravity 9.3 degrees off the chip's +x on Raze #2's still log),
 # so every sample, `lemnos.imu.values` included, is in the board's axes: z up, x out of the lens (Lemnos 78b0201b).
-# UNVERIFIED: which way the chip's z faces; with the board lying lens-up, x must read +9.8, and if it reads -9.8 this
-# needs mount_yaw_deg = 180 as well (Lemnos testing/board-runs/IMU-MOUNT.md).
+# Which way the chip's z faces, VERIFIED on Raze #1 (2026-12-11, read only): lying lens-up its chip read z -9.72, so
+# the board's x (-chip z) reads +9.72 and no mount_yaw_deg is needed (Lemnos testing/board-runs/IMU-MOUNT.md).
 [[devices]]
 id = "imu"
 driver = "bmi088"

@@ -2303,6 +2303,28 @@ fn pipeline_summary_from(full: &Value) -> Value {
     Value::Object(out)
 }
 
+/// The tag graph's robot pose ambiguity at and above which HeliOS does not call the pose valid. Below 0.2 on drive2
+/// P1 (simulated drives with truth, the front camera through the board's own graph) the pose was within 0.23 m and
+/// 2.3 degrees; from 0.4 to 0.6 its median was 0.31 m and from 0.6 up 2.25 m and 26 degrees: one or two coplanar tags
+/// far off, solved as their mirror. Until Eidos's pose carries its covariance and the mirrored alternative (and a
+/// better P1 score shows it), a pose this ambiguous goes out with `valid` false.
+pub(crate) const AMBIGUITY_REFUSED: f64 = 0.4;
+
+/// `pose` (the tag graph's `robot_pose`), with `valid` false, `refused` "ambiguity" and `why` when its `ambiguity` is
+/// [`AMBIGUITY_REFUSED`] or more. Its numbers stay, so a reader that does its own filtering (the Limelight add-on,
+/// publishing as a Limelight does) still has them.
+pub(crate) fn refuse_ambiguous(mut pose: Value) -> Value {
+    let ambiguity = pose["ambiguity"].as_f64().unwrap_or(0.0);
+    if pose["valid"] == true && ambiguity >= AMBIGUITY_REFUSED {
+        pose["valid"] = json!(false);
+        pose["refused"] = json!("ambiguity");
+        pose["why"] = json!(format!(
+            "ambiguity {ambiguity:.2} is {AMBIGUITY_REFUSED} or more: its tags may be solved as their mirror"
+        ));
+    }
+    pose
+}
+
 /// Unified merged result across all concurrently active pipelines, carrying `apriltag`/`poses`/
 /// `robot_pose`, `map`, `depth`, `ml`, and per-run `runs[]` status + FPS.
 #[allow(clippy::too_many_arguments)]
@@ -2322,7 +2344,7 @@ fn merged_result_json(
         .and_then(|v| v.as_u64())
         .or_else(|| (taken_ns > 0).then_some(taken_ns));
     let rate_hz = rates.get(&trigger.run_id).copied();
-    let robot_pose = field("robot_pose").or_else(|| {
+    let robot_pose = field("robot_pose").map(refuse_ambiguous).or_else(|| {
         map.and_then(|m| m.get("pose"))
             .filter(|v| !v.is_null())
             .cloned()
@@ -4099,6 +4121,25 @@ mod tests {
     }
 
     use super::*;
+
+    /// A pose at or past the ambiguity floor is not valid and says why, with its numbers kept; one below it, or one
+    /// already not valid, is as it came.
+    #[test]
+    fn an_ambiguous_pose_is_not_valid() {
+        let pose = |a: f64| json!({ "valid": true, "ambiguity": a, "translation": [1.0, 2.0, 0.0], "inlier_tags": 1 });
+        let refused = refuse_ambiguous(pose(0.94));
+        assert_eq!(refused["valid"], false);
+        assert_eq!(refused["refused"], "ambiguity");
+        assert!(
+            refused["why"].as_str().unwrap().contains("0.94"),
+            "{refused}"
+        );
+        assert_eq!(refused["translation"], json!([1.0, 2.0, 0.0]));
+        assert_eq!(refuse_ambiguous(pose(AMBIGUITY_REFUSED))["valid"], false);
+        assert_eq!(refuse_ambiguous(pose(0.39)), pose(0.39));
+        let invalid = json!({ "valid": false, "ambiguity": 0.9 });
+        assert_eq!(refuse_ambiguous(invalid.clone()), invalid);
+    }
 
     /// The board's own graphs leave the IMU out even on a host that has it, until imu_fuse takes the IMU's mounting
     /// (see [`FUSE_IMU`]): a fused pose from the chip's own yaw is wrong on a Raze.

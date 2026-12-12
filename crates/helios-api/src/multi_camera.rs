@@ -194,8 +194,9 @@ fn time_of(payload: &Value) -> Option<u64> {
 
 /// A pose that says where the robot is; null for one that does not.
 fn placed(pose: &Value) -> Value {
+    let pose = crate::pipeline_bridge::refuse_ambiguous(pose.clone());
     match pose["valid"].as_bool() {
-        Some(true) => pose.clone(),
+        Some(true) => pose,
         _ => Value::Null,
     }
 }
