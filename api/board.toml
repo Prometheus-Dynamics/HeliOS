@@ -1350,6 +1350,8 @@ fields = [
   { name = "ml", type = "?json" },
   { name = "mesh", type = "?json" },
   { name = "cameras", type = "?[json]" },
+  # Each running pipeline: graph, run_id, camera, cameras, rate_hz, model_path, accelerator, and `fault`: the run's
+  # latest daedalusd fault since its last result ({node, reason, consecutive}, the reason as the node gave it), or null.
   { name = "runs", type = "?[json]" },
 ]
 

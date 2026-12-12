@@ -253,6 +253,8 @@ pub struct PipelineBridge {
     latest: Mutex<Option<Value>>,
     /// Compact ~400 B pipeline summary (without 30k-pt `depth`/`map` blobs) for 60 Hz `board_fast`.
     latest_summary: Mutex<Option<Value>>,
+    /// Each run's latest fault as daedalusd reported it (`runs[].fault`), kept until the run's next result.
+    run_faults: Mutex<BTreeMap<RunId, Value>>,
     sink: Mutex<Option<ResultSink>>,
     /// Where each custom Daedalus host output port event goes (`outputs:<id>` / `<resource>.outputs`).
     output_sink: Mutex<Option<ResultSink>>,
@@ -316,6 +318,7 @@ impl PipelineBridge {
             runs_gen: AtomicU64::new(1),
             latest: Mutex::new(None),
             latest_summary: Mutex::new(None),
+            run_faults: Mutex::new(BTreeMap::new()),
             sink: Mutex::new(None),
             output_sink: Mutex::new(None),
             list_sink: Mutex::new(None),
@@ -372,6 +375,7 @@ impl PipelineBridge {
                 received_ns: u64,
             },
             Ended(RunId),
+            Fault(RunId, Value),
         }
 
         let (tx, rx) = mpsc::sync_channel::<WatchMsg>(256);
@@ -437,8 +441,10 @@ impl PipelineBridge {
                         });
                         for run in &runs {
                             if !watch_stops.contains_key(&run.run_id)
-                                && let Ok(watch) =
-                                    client.watch(WatchTarget::Run(run.run_id), EventKinds::OUTPUT)
+                                && let Ok(watch) = client.watch(
+                                    WatchTarget::Run(run.run_id),
+                                    EventKinds::OUTPUT.with(EventKinds::FAULT),
+                                )
                             {
                                 let stop = Arc::new(AtomicBool::new(false));
                                 let stop_c = Arc::clone(&stop);
@@ -455,7 +461,13 @@ impl PipelineBridge {
                                                 .next_event_timeout(Duration::from_millis(200))
                                             {
                                                 WatchPoll::Event(event) => {
-                                                    if let EventBody::Output(output) = event.body
+                                                    if let EventBody::Fault(fault) = &event.body {
+                                                        let _ = tx_c.try_send(WatchMsg::Fault(
+                                                            rid,
+                                                            fault_json(fault),
+                                                        ));
+                                                    } else if let EventBody::Output(output) =
+                                                        event.body
                                                         && let Ok(value) = output.value
                                                     {
                                                         let received_ns = crate::monotonic_ns();
@@ -626,7 +638,17 @@ impl PipelineBridge {
 
             for msg in batch.drain(..) {
                 match msg {
+                    WatchMsg::Fault(rid, fault) => {
+                        self.run_faults
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(rid, fault);
+                    }
                     WatchMsg::Ended(rid) => {
+                        self.run_faults
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&rid);
                         if let Some(stop) = watch_stops.remove(&rid) {
                             stop.store(true, Ordering::Relaxed);
                         }
@@ -643,6 +665,10 @@ impl PipelineBridge {
                             continue;
                         };
                         last_output.insert(run_id, Instant::now());
+                        self.run_faults
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .remove(&run_id);
                         if let Some(name) = silent.remove(&run_id) {
                             crate::faults::clear(&name);
                         }
@@ -1955,7 +1981,12 @@ impl PipelineBridge {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        Ok(latest
+        let faults = self
+            .run_faults
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut answer = latest
             .filter(|r| {
                 r.get("run_id")
                     .and_then(Value::as_u64)
@@ -1975,7 +2006,33 @@ impl PipelineBridge {
                 );
                 none["at_ms"] = Value::Null;
                 none
-            }))
+            });
+        with_faults(&mut answer, &faults);
+        Ok(answer)
+    }
+}
+
+/// A daedalusd fault as `runs[].fault` gives it: the node at fault (or the nodes its step runs), its reason as the
+/// node gave it, and how many steps in a row failed.
+fn fault_json(fault: &daedalus_client::protocol::FaultEvent) -> Value {
+    json!({
+        "node": fault.node.clone().unwrap_or_else(|| fault.covers.join(", ")),
+        "reason": fault.reason,
+        "consecutive": fault.consecutive,
+    })
+}
+
+/// Sets each of `result`'s `runs[]` its `fault`: the run's latest fault since its last result, or null.
+fn with_faults(result: &mut Value, faults: &BTreeMap<RunId, Value>) {
+    if let Some(runs) = result.get_mut("runs").and_then(Value::as_array_mut) {
+        for run in runs {
+            let fault = run["run_id"]
+                .as_u64()
+                .and_then(|id| faults.get(&id))
+                .cloned()
+                .unwrap_or(Value::Null);
+            run["fault"] = fault;
+        }
     }
 }
 
@@ -4121,6 +4178,32 @@ mod tests {
     }
 
     use super::*;
+
+    /// A run's fault goes out on its `runs[]` entry (node, reason, failures in a row); a run without one says null.
+    #[test]
+    fn a_runs_fault_is_on_its_runs_entry() {
+        let mut result = json!({"runs": [{"run_id": 4}, {"run_id": 5}]});
+        let fault = daedalus_client::protocol::FaultEvent {
+            run: 4,
+            tick: 9769,
+            step: 1,
+            node: None,
+            covers: vec!["AI Image Classifier".to_owned()],
+            consecutive: 25,
+            reason: "the NPU link to lemnosd failed; retrying after a backoff".to_owned(),
+            reason_cut: false,
+            detail: String::new(),
+            detail_cut: false,
+            code: 1,
+            own_code: false,
+        };
+        with_faults(&mut result, &BTreeMap::from([(4, fault_json(&fault))]));
+        assert_eq!(
+            result["runs"][0]["fault"],
+            json!({"node": "AI Image Classifier", "reason": "the NPU link to lemnosd failed; retrying after a backoff", "consecutive": 25})
+        );
+        assert_eq!(result["runs"][1]["fault"], Value::Null);
+    }
 
     /// A pose at or past the ambiguity floor is not valid and says why, with its numbers kept; one below it, or one
     /// already not valid, is as it came.
