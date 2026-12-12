@@ -8,7 +8,7 @@ description = "the bcm2712 flasher's lemnosd (Lemnos da86d0b3, service profile)"
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "fc98c2aa6ceaf9036663a1cd84eab7567b11d378"  # Lemnos dev: the Daedalus nodes' titles and limits (2026-12-11); before: 65f807e3
+ref = "c03b0952e6e7b88f8909036e7f1c6dd515a50aca"  # Lemnos dev: the BMI088 FIFO with each sample stamped on CLOCK_MONOTONIC, the IMU's mount (board axes), lemnos.imu_batch (2026-12-11); before: fc98c2aa
 
 # The Rust release the build uses (Gaia 08e71181): rustc, cargo and each target's std, the official files pinned by the
 # lock. The build machine's rustup is never read. Every board here is aarch64 (static musl).

@@ -26,7 +26,7 @@ mode = "0644"
 # usb-gadget device; scripts/check-lemnos-gadget.py enforces that pairing both ways.
 [sources.lemnos]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "fc98c2aa6ceaf9036663a1cd84eab7567b11d378"  # Lemnos dev: the Daedalus nodes' titles and limits (2026-12-11); before: 65f807e3
+ref = "c03b0952e6e7b88f8909036e7f1c6dd515a50aca"  # Lemnos dev: the BMI088 FIFO with each sample stamped on CLOCK_MONOTONIC, the IMU's mount (board axes), lemnos.imu_batch (2026-12-11); before: fc98c2aa
 
 # The image lemnos-ctl is built in, and the generator runs in (Gaia #100: a [generate] tool is built for the build
 # machine and run in the image its component's `root` source names). The same image lemnos-ctl's own component uses.

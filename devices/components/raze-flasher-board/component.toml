@@ -13,7 +13,7 @@ description = "the Raze's flasher board file (Lemnos bcm2712-flasher.toml with t
 # lemnos-ctl, at the flasher's one Lemnos rev (the other flasher components' rev: flasher-lemnosd).
 [sources.lemnos]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "fc98c2aa6ceaf9036663a1cd84eab7567b11d378"  # Lemnos dev: the Daedalus nodes' titles and limits (2026-12-11); before: 65f807e3
+ref = "c03b0952e6e7b88f8909036e7f1c6dd515a50aca"  # Lemnos dev: the BMI088 FIFO with each sample stamped on CLOCK_MONOTONIC, the IMU's mount (board axes), lemnos.imu_batch (2026-12-11); before: fc98c2aa
 
 # The Rust release the generator tool is built with (Gaia 08e71181): rustc, cargo and std, pinned by the lock. The tool
 # runs on the build machine, and Gaia always gives a build the host's own std, so no further target is named

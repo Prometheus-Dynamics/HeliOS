@@ -399,11 +399,17 @@ config = { brightness = 255, "state.idle" = "breathe #ffffff period=5000 brightn
 
 # The IMU on the PIO block's I2C bus, SDA GPIO8 and SCL GPIO7 at 400 kHz (dev's hardware bus note). Addresses
 # are dev's: the accelerometer at 0x18 and the gyroscope at 0x68, verified on a board by chip-id reads.
+# fifo: every sample kept in the chip and stamped on CLOCK_MONOTONIC, the clock Styx stamps frames on (Lemnos
+# bb693309): gyroscope at 1000 Hz and accelerometer at 800 Hz, about 28 % of this bus between them.
+# mount_pitch_deg = -90: the chip's x is the board's up (gravity 9.3 degrees off the chip's +x on Raze #2's still log),
+# so every sample, `lemnos.imu.values` included, is in the board's axes: z up, x out of the lens (Lemnos 78b0201b).
+# UNVERIFIED: which way the chip's z faces; with the board lying lens-up, x must read +9.8, and if it reads -9.8 this
+# needs mount_yaw_deg = 180 as well (Lemnos testing/board-runs/IMU-MOUNT.md).
 [[devices]]
 id = "imu"
 driver = "bmi088"
 bus = "pio-i2c:sda=8,scl=7,hz=400000"
-config = { accel_address = 0x18, gyro_address = 0x68, accel_rate = 200, gyro_rate = 200, fifo = false }
+config = { accel_address = 0x18, gyro_address = 0x68, accel_rate = 800, gyro_rate = 1000, fifo = true, mount_pitch_deg = -90 }
 
 # VERIFIED on Raze #2 (read by Lemnos, 2026-11-13): a BMM150 answers at 0x10 on i2c-1 with chip ID 0x32. It
 # is NOT on the PIO bus; Lemnos's reference.toml at 6905b681 had that wrong (its PR Q2h corrects it).
@@ -432,7 +438,8 @@ config = { chip = "ina238", address = 0x40, shunt_ohms = 0.010, max_current_a = 
 
 # Orientation fused from the IMU: 6-axis Mahony with automatic stillness gyro-bias tracking
 # (Lemnos b1b3f26e). Avoids indoor +65 uT body-fixed BMM150 hard-iron distortion turning yaw in air
-# until per-board 3D magnetometer calibration is performed.
+# until per-board 3D magnetometer calibration is performed. Its axes are the IMU's (the board's, above); its yaw is
+# the gyro summed from bind, not a heading: the heading about up is Eidos's, from the stamped samples.
 [[devices]]
 id = "orientation"
 driver = "orientation"
