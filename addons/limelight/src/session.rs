@@ -346,8 +346,13 @@ fn topic<'a>(
 
 /// The NetworkTables names of every table: each key goes out as it changes, and what robot code writes comes in.
 fn rules(cameras: &[Camera]) -> Value {
+    nt4_rules(cameras.iter().map(|c| c.table.as_str()))
+}
+
+/// The NetworkTables names of these tables: each key published from its topic, each command taken in.
+pub fn nt4_rules<'a>(tables: impl Iterator<Item = &'a str>) -> Value {
     let (mut publish, mut accept) = (Vec::new(), Vec::new());
-    for Camera { table, .. } in cameras {
+    for table in tables {
         for (key, kind) in KEYS {
             let (topic, ty) = match kind {
                 Kind::Number => ("", "double"),

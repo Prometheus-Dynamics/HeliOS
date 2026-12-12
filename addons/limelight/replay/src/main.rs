@@ -1,0 +1,489 @@
+//! The Limelight add-on against truth, on this PC, as on a board: rendered frames of the field go through a Styx
+//! camera socket into the board's own tag pipeline (helios-api with a Daedalus host carrying Eidos's plugin), the
+//! add-on turns its results into Limelight's keys, the board's Orion carries them to a NetworkTables server over its
+//! own gateway, and robot code with Limelight's library reads them there.
+//!
+//! ```text
+//! limelight-replay --frames DIR --out DIR --nt-port PORT --helios-api BIN --addon BIN --eidos SO -- ROBOT...
+//! ```
+//!
+//! `DIR` holds `frames.gray` and `truth.json` (tests/replay/render_field.py). ROBOT is the robot's side, run last
+//! (tests/replay/LLReplay.java): it starts the NetworkTables server on PORT and picks the frame shown by writing its
+//! number to the file `LL_SHOW` names (none, or anything not a frame: a blank picture). Its exit is this one's.
+//!
+//! Follows helios-api's conformance test (`tag_poses_match_truth`): a test board's Orion with the board's serial, a
+//! Daedalus host on a socket of its own loading what daedalusd loads, a camera stand-in; here helios-api runs as its
+//! own program, as on a board.
+
+use std::fs;
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use daedalus::prelude::*;
+use daedalus_backend::Backend;
+use daedalus_client::protocol::PluginInfo;
+use daedalus_cpu::CpuBackend;
+use daedalus_host::listen::{PluginLoader, ServiceHost, WireCodecs};
+use daedalus_loader::{Loader, PluginSet};
+use orion::actions::{ActionCall, Outcome, Target};
+use orion::provider::ResourceState;
+use orion::topics::{Field, FieldId, FieldType, OnSubscribe, SampleTime, TopicDecl};
+use orion_test_board::{Options, TestBoard};
+use serde_json::{Value, json};
+use styx_format::{FourCc, MediaFormat, Resolution};
+use styx_frame::{FrameEntry, packed_layouts};
+use styx_socket::{Limits, Producer, ProducerConfig};
+
+// Linked only so cargo builds its cdylib beside this program; the host loads that.
+use styx_daedalus_source as _;
+
+/// The camera's name on the board, and its socket's: as a Raze's `isp1` stream.
+const CAMERA: &str = "cam0";
+const SOCKET: &str = "cam0.isp1.sock";
+
+struct Args {
+    frames: PathBuf,
+    out: PathBuf,
+    nt_port: u16,
+    helios_api: PathBuf,
+    addon: PathBuf,
+    eidos: PathBuf,
+    robot: Vec<String>,
+}
+
+fn args() -> Args {
+    let mut a = std::env::args().skip(1);
+    let (mut frames, mut out, mut port, mut api, mut addon, mut eidos) =
+        (None, None, None, None, None, None);
+    let mut robot = Vec::new();
+    while let Some(arg) = a.next() {
+        match arg.as_str() {
+            "--frames" => frames = a.next(),
+            "--out" => out = a.next(),
+            "--nt-port" => port = a.next(),
+            "--helios-api" => api = a.next(),
+            "--addon" => addon = a.next(),
+            "--eidos" => eidos = a.next(),
+            "--" => {
+                robot = a.by_ref().collect();
+            }
+            _ => usage(),
+        }
+    }
+    let need = |v: Option<String>| v.unwrap_or_else(|| usage());
+    Args {
+        frames: need(frames).into(),
+        out: need(out).into(),
+        nt_port: need(port).parse().unwrap_or_else(|_| usage()),
+        helios_api: need(api).into(),
+        addon: need(addon).into(),
+        eidos: need(eidos).into(),
+        robot: if robot.is_empty() { usage() } else { robot },
+    }
+}
+
+fn usage() -> ! {
+    eprintln!(
+        "limelight-replay --frames DIR --out DIR --nt-port PORT --helios-api BIN --addon BIN --eidos SO -- ROBOT..."
+    );
+    std::process::exit(2)
+}
+
+/// The board's clock, as Styx stamps a frame: CLOCK_MONOTONIC in nanoseconds.
+fn monotonic_ns() -> u64 {
+    #[repr(C)]
+    struct TimeSpec {
+        seconds: i64,
+        nanos: i64,
+    }
+    unsafe extern "C" {
+        fn clock_gettime(clock: i32, now: *mut TimeSpec) -> i32;
+    }
+    let mut now = TimeSpec {
+        seconds: 0,
+        nanos: 0,
+    };
+    // SAFETY: `now` is a valid timespec for the call; CLOCK_MONOTONIC is 1 on Linux.
+    unsafe { clock_gettime(1, &raw mut now) };
+    now.seconds as u64 * 1_000_000_000 + now.nanos as u64
+}
+
+/// Loads plugins as daedalusd's loader does (helios-api conformance.rs `Plugins`).
+struct Plugins {
+    loader: Loader,
+    set: PluginSet,
+}
+
+impl PluginLoader for Plugins {
+    fn load(
+        &mut self,
+        path: &str,
+        registry: &mut Registry,
+        backends: &mut Vec<Arc<dyn Backend>>,
+    ) -> Result<PluginInfo, String> {
+        let plugin = self.loader.open(path).map_err(|e| e.to_string())?;
+        let plugin = self.set.add(plugin, registry, backends)?;
+        Ok(PluginInfo {
+            name: plugin.name().to_owned(),
+            generation: u32::try_from(plugin.generation().number()).unwrap_or(u32::MAX),
+            nodes: plugin.nodes().iter().map(|node| node.id.clone()).collect(),
+            backends: plugin
+                .backends()
+                .iter()
+                .map(|backend| backend.id().to_owned())
+                .collect(),
+        })
+    }
+
+    fn plugin_backends(&self, name: &str) -> Option<Vec<String>> {
+        self.set.backends_of(name).map(<[String]>::to_vec)
+    }
+}
+
+/// Where cargo put `lib<name>.so` beside this program: the newest of them.
+fn cdylib(name: &str) -> PathBuf {
+    let file = format!("lib{name}.so");
+    let exe = std::env::current_exe().unwrap();
+    let mut found = Vec::new();
+    for dir in exe.ancestors().skip(1).take(4) {
+        found.push(dir.join(&file));
+        found.push(dir.join("deps").join(&file));
+        // Or a build unit's `out`, where a build script made it.
+        if let Ok(packages) = fs::read_dir(dir.join("build")) {
+            for unit in packages
+                .flatten()
+                .flat_map(|p| fs::read_dir(p.path()).into_iter().flatten().flatten())
+            {
+                found.push(unit.path().join("out").join(&file));
+            }
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|path| Some((path.metadata().ok()?.modified().ok()?, path)))
+        .max_by_key(|(modified, _)| *modified)
+        .map(|(_, path)| path)
+        .unwrap_or_else(|| panic!("cargo built no {file} beside {}", exe.display()))
+}
+
+/// A Daedalus host on `sock`, as daedalusd: Styx's source and Eidos's plugin.
+fn daedalus_host(sock: &Path, eidos: &Path) -> (Arc<ServiceHost>, daedalus_host::listen::Listener) {
+    let host = ServiceHost::builder(Registry::new())
+        .backend(Arc::new(CpuBackend))
+        .plugins(Box::new(Plugins {
+            loader: Loader::new(),
+            set: PluginSet::new(),
+        }))
+        .codecs(WireCodecs::byte_form())
+        .build();
+    for path in [cdylib("styx_daedalus_source"), eidos.to_owned()] {
+        if let Err(err) = host.load_plugin(&path.to_string_lossy()) {
+            panic!("{}: {}", path.display(), err.message);
+        }
+    }
+    let listener = host.listen_unix(sock).unwrap();
+    (host, listener)
+}
+
+/// The camera stand-in: serves the frame `show` names (its number in a file), else a blank one, every 30 ms,
+/// stamped with the board's clock.
+fn camera(
+    socket: PathBuf,
+    size: (u32, u32),
+    frames: Vec<Vec<u8>>,
+    show: PathBuf,
+    stop: Arc<AtomicBool>,
+    served: Arc<Mutex<Vec<(u64, i64)>>>,
+) -> thread::JoinHandle<()> {
+    let (w, h) = size;
+    let blank = vec![110_u8; (w * h) as usize];
+    let listener = UnixListener::bind(&socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    thread::spawn(move || {
+        let mut producer = Producer::new(ProducerConfig {
+            payload: (w * h) as usize,
+            buffers: 8,
+            history: 16,
+        })
+        .unwrap();
+        let format = MediaFormat::with_defaults(FourCc::GREY, Resolution::new(w, h).unwrap());
+        let mut id = 0_u64;
+        while !stop.load(Ordering::Relaxed) {
+            while let Ok((stream, _)) = listener.accept() {
+                let _ = producer.accept(
+                    stream,
+                    Limits {
+                        max_held: 4,
+                        max_hold: None,
+                    },
+                );
+            }
+            let at: i64 = fs::read_to_string(&show)
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(-1);
+            let view = usize::try_from(at)
+                .ok()
+                .and_then(|i| frames.get(i))
+                .unwrap_or(&blank);
+            id += 1;
+            let taken = monotonic_ns();
+            let layouts = packed_layouts(FourCc::GREY, w, h, None, None).unwrap();
+            let entry = FrameEntry::new(id, taken, format, layouts);
+            if let Ok(mut lease) = producer.begin(entry) {
+                lease.write().unwrap().bytes().copy_from_slice(view);
+                if producer.publish(lease).is_ok() {
+                    served.lock().unwrap().push((taken, at));
+                }
+            }
+            thread::sleep(Duration::from_millis(30));
+        }
+    })
+}
+
+/// A call to the board's HeliOS, as the add-on makes one.
+fn call(orion: &orion::Orion, board: &str, name: &str, args: &Value) -> Result<Value, String> {
+    let target = Target::Resource(board.parse().map_err(|e| format!("{board}: {e}"))?);
+    let mut run = orion
+        .run(&ActionCall {
+            name,
+            target,
+            args: args.to_string().as_bytes(),
+            deadline_ms: 20_000,
+            detached: false,
+        })
+        .map_err(|e| format!("{name}: {e}"))?;
+    let done = run
+        .finish(Duration::from_secs(20))
+        .map_err(|e| format!("{name}: {e}"))?;
+    if done.outcome != Outcome::Succeeded {
+        return Err(format!("{name}: {:?}: {}", done.outcome, done.detail));
+    }
+    Ok(serde_json::from_slice(&done.output).unwrap_or(Value::Null))
+}
+
+/// HeliOS's resource on the board, once it is up.
+fn board_of(orion: &orion::Orion, within: Duration) -> String {
+    let end = Instant::now() + within;
+    loop {
+        if let Ok(found) = orion.resources("helios-")
+            && let Some(r) = found.into_iter().find(|r| {
+                r.state == ResourceState::Ready
+                    && r.actions
+                        .iter()
+                        .any(|a| a.ends_with(".board.pipeline.activate"))
+            })
+        {
+            return r.name;
+        }
+        assert!(
+            Instant::now() < end,
+            "helios-api never came up on the board's Orion"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn log(out: &Path, name: &str) -> Stdio {
+    Stdio::from(fs::File::create(out.join(format!("{name}.log"))).unwrap())
+}
+
+fn main() {
+    let a = args();
+    let truth: Value =
+        serde_json::from_slice(&fs::read(a.frames.join("truth.json")).expect("truth.json"))
+            .unwrap();
+    let (w, h) = (
+        truth["width"].as_u64().unwrap() as u32,
+        truth["height"].as_u64().unwrap() as u32,
+    );
+    let raw = fs::read(a.frames.join("frames.gray")).expect("frames.gray");
+    let frames: Vec<Vec<u8>> = raw.chunks((w * h) as usize).map(<[u8]>::to_vec).collect();
+    eprintln!("{} frames of {w}x{h}", frames.len());
+
+    let _ = fs::create_dir_all(&a.out);
+    let out = fs::canonicalize(&a.out).unwrap();
+    let styx = out.join("styx");
+    let _ = fs::remove_dir_all(&styx);
+    fs::create_dir_all(&styx).unwrap();
+    let show = out.join("show");
+    let _ = fs::remove_file(&show);
+
+    let daedalus_sock = out.join("daedalusd.sock");
+    let _ = fs::remove_file(&daedalus_sock);
+    let (_host, _listener) = daedalus_host(&daedalus_sock, &a.eidos);
+
+    let board = TestBoard::start_with(
+        "ll-replay",
+        Options {
+            heartbeat_ms: Some(60_000),
+            conf: format!(
+                "nt4.server = 127.0.0.1:{}\nnt4.name = ll-replay\nnt4.period_ms = 10\n",
+                a.nt_port
+            ),
+            ..Options::default()
+        },
+    );
+    // The board's serial, as lemnos-orion publishes it: helios-api names the board by it.
+    let lemnos = board.connect("lemnos-orion").unwrap();
+    let text = [Field {
+        name: "value",
+        ty: FieldType::Text,
+        unit: "",
+        type_name: "",
+    }];
+    let mut serial = lemnos
+        .declare(&TopicDecl {
+            name: "hello.serial",
+            fields: &text,
+            history: 1,
+            expiry_ms: 0,
+            max_payload: 1024,
+            on_subscribe: OnSubscribe::Latest,
+        })
+        .unwrap();
+    serial
+        .publish(FieldId(0), SampleTime::from_nanos(1), b"11ec0001")
+        .unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let served = Arc::new(Mutex::new(Vec::new()));
+    let socket = styx.join(SOCKET);
+    let camera_thread = camera(
+        socket.clone(),
+        (w, h),
+        frames,
+        show.clone(),
+        Arc::clone(&stop),
+        Arc::clone(&served),
+    );
+
+    let mut children: Vec<(&str, Child)> = Vec::new();
+    let api = Command::new(&a.helios_api)
+        .env("HELIOS_ORION_ADDR", board.address().to_string())
+        .env("DAEDALUS_SOCK", &daedalus_sock)
+        .env("HELIOS_SETTINGS", out.join("settings.json"))
+        .env("HELIOS_CALIBRATIONS", out.join("calibrations"))
+        .env("HELIOS_STYX_DIR", &styx)
+        .env("HELIOS_BIND", "127.0.0.1:0")
+        .stdout(log(&out, "helios-api"))
+        .stderr(log(&out, "helios-api.err"))
+        .spawn()
+        .expect("helios-api");
+    children.push(("helios-api", api));
+
+    let me = board.connect("ll-replay").unwrap();
+    let helios = board_of(&me, Duration::from_secs(60));
+    eprintln!("HeliOS is {helios}");
+    // The calibration the board is told: the true lens, or one off from it as a real calibration is.
+    let lens = if truth["lens_given"].is_object() {
+        &truth["lens_given"]
+    } else {
+        &truth["lens"]
+    };
+    let d = |i: usize| lens["distortion"][i].as_f64().unwrap_or(0.0);
+    let calibration = json!({
+        "lens": "pinhole", "fx": lens["fx"], "fy": lens["fy"], "cx": lens["cx"], "cy": lens["cy"], "skew": 0.0,
+        "k1": d(0), "k2": d(1), "p1": d(2), "p2": d(3), "k3": d(4),
+    });
+    let stream = SOCKET.trim_end_matches(".sock");
+    let put = call(
+        &me,
+        &helios,
+        "calibration.put",
+        &json!({"camera": stream, "width": w, "height": h, "calibration": calibration}),
+    );
+    eprintln!("calibration.put: {put:?}");
+    let on = call(
+        &me,
+        &helios,
+        "board.pipeline.activate",
+        &json!({"socket": socket.to_string_lossy()}),
+    );
+    eprintln!("board.pipeline.activate: {on:?}");
+
+    let state = out.join("addon-state");
+    fs::create_dir_all(&state).unwrap();
+    let config = out.join("addon.toml");
+    fs::write(
+        &config,
+        format!("[claims]\ndefault-table = \"limelight\"\n[board]\ncameras = [\"{CAMERA}\"]\n"),
+    )
+    .unwrap();
+    // What helios-addond would pass on to the board's NetworkTables gateway (`addon.nt4.set`): there is none here.
+    let rules = Command::new(&a.addon)
+        .arg("--config")
+        .arg(&config)
+        .arg("--nt4-rules")
+        .output()
+        .expect("the add-on's rules");
+    let rules: Value = serde_json::from_slice(&rules.stdout).expect("the add-on's rules");
+    let list = |k: &str| -> Vec<String> {
+        rules[k]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (publish, accept) = (list("publish"), list("accept"));
+    let publish: Vec<&str> = publish.iter().map(String::as_str).collect();
+    let accept: Vec<&str> = accept.iter().map(String::as_str).collect();
+    let gateway = me
+        .set_nt4_fragment("limelight", &publish, &accept)
+        .expect("the NetworkTables fragment");
+    eprintln!("NetworkTables fragment: {gateway:?}");
+    let addon = Command::new(&a.addon)
+        .arg("--config")
+        .arg(&config)
+        .arg("--state")
+        .arg(&state)
+        .arg("--socket")
+        .arg(board.socket())
+        .stdout(log(&out, "addon"))
+        .stderr(log(&out, "addon.err"))
+        .spawn()
+        .expect("the add-on");
+    children.push(("addon", addon));
+
+    // What the gateway holds, and the add-on's resource, a while after it starts: for a run that fails.
+    {
+        let addr = board.address();
+        let out = out.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(15));
+            let Ok(o) = orion::Orion::connect(&addr, "ll-replay-look") else {
+                return;
+            };
+            let gateway = format!("{:#?}", o.nt4_config());
+            let found = format!("{:#?}", o.resources("addon-"));
+            let _ = fs::write(out.join("look.txt"), format!("{gateway}\n{found}\n"));
+        });
+    }
+    let mut robot = Command::new(&a.robot[0]);
+    robot
+        .args(&a.robot[1..])
+        .env("LL_SHOW", &show)
+        .env("LL_TRUTH", a.frames.join("truth.json"))
+        .env("LL_OUT", &out)
+        .env("LL_NT_PORT", a.nt_port.to_string());
+    let status = robot.status().expect("the robot's side");
+
+    stop.store(true, Ordering::Relaxed);
+    for (name, mut child) in children {
+        let _ = child.kill();
+        let _ = child.wait();
+        eprintln!("{name} stopped");
+    }
+    let _ = camera_thread.join();
+    let served = served.lock().unwrap();
+    let lines: Vec<String> = served.iter().map(|(t, at)| format!("{t} {at}")).collect();
+    fs::write(out.join("served.txt"), lines.join("\n")).unwrap();
+    drop(board);
+    std::process::exit(status.code().unwrap_or(1));
+}

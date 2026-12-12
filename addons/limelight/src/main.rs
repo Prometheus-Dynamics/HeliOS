@@ -67,18 +67,41 @@ fn main() {
     let mut state = PathBuf::from(".");
     let mut socket = PathBuf::from("/run/orion/orion.sock");
     let mut args = std::env::args().skip(1);
+    let mut print_rules = false;
     while let Some(arg) = args.next() {
         let to = match arg.as_str() {
+            // What it asks the board's NetworkTables gateway for (`addon.nt4.set`), printed: for a run with no
+            // helios-addond to pass it on, such as tests/replay's on a PC.
+            "--nt4-rules" => {
+                print_rules = true;
+                continue;
+            }
             "--config" => &mut config,
             "--state" => &mut state,
             "--socket" => &mut socket,
             _ => {
-                eprintln!("limelight [--config FILE] [--state DIR] [--socket PATH]");
+                eprintln!("limelight [--config FILE] [--state DIR] [--socket PATH] [--nt4-rules]");
                 std::process::exit(2);
             }
         };
         if let Some(value) = args.next() {
             *to = PathBuf::from(value);
+        }
+    }
+    if print_rules {
+        match Config::read(&config) {
+            Ok(config) => {
+                let tables = config.tables();
+                println!(
+                    "{}",
+                    session::nt4_rules(tables.iter().map(|(_, t)| t.as_str()))
+                );
+                return;
+            }
+            Err(why) => {
+                eprintln!("{why}");
+                std::process::exit(1);
+            }
         }
     }
     let address = orion::Address::Local(socket);

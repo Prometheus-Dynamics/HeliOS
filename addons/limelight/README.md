@@ -45,6 +45,39 @@ and `imu` are not said yet. There is no web page on 5801 and no 5807.
 
 `scripts/check.sh addon limelight`. `packaging/pack.sh` makes a package for a bench board.
 `tests/Robot.java` is a robot's side of it, with Limelight's own library, run by hand against a board.
+`tests/robot/LimelightChecks.java` is the same checks inside a robot program (WPILib 2027), called from
+robotPeriodic, for a run on a robot controller with a team number.
+
+### Against truth, on a PC
+
+`tests/replay/replay.sh` (its head says how) renders views of the 2026 field from a robot's camera with the truth of
+each (`render_field.py`), and runs them as a board would: helios-api with a Daedalus host carrying Eidos's plugin, a
+Styx camera stand-in, the add-on, and the board's Orion (`replay/`, a test board) whose own NetworkTables gateway
+carries the keys to a NetworkTables server. That server is the robot: Limelight's library v1.14, unchanged, on WPILib
+2026 (`LLReplay.java`), sets the camera's mount, gives the robot's heading every 20 ms, and reads `botpose_wpiblue`
+(MegaTag1) and `botpose_orb_wpiblue` (MegaTag2) for each frame. `compare.py` puts them against the truth.
+
+Quote these, from 2026-12-11 (Eidos 5a8c06e, add-on 0.1.0 and this tree), 240 views at 1280x800, each held 0.6 s:
+
+| | Estimates | Position p50 | Position p95 | Heading p50 | Heading p95 |
+|---|---|---|---|---|---|
+| Clean renders, MegaTag1 | 239 of 240 | 0.1 cm | 2.8 cm | 0.00° | 0.32° |
+| Clean renders, MegaTag2, true heading | 239 of 240 | 0.0 cm | 0.8 cm | given | given |
+| Hard renders, MegaTag1 | 239 of 240 | 2.7 cm | 8.7 cm | 0.19° | 1.18° |
+| Hard renders, MegaTag2, heading 1° off | 239 of 240 | 9.4 cm | 14.5 cm | 1.00° | 1.00° |
+
+- Clean: a pinhole lens the board is told exactly, light blur and noise, no motion, nothing in front of a tag. This is
+  the gate (MegaTag1 on 95% of frames, median 2 cm, p95 15 cm; MegaTag2 p95 3 cm).
+- Hard: noise 6 and blur 1.2 grey levels and pixels, the board told a calibration 0.5% and 2 px off, the robot's
+  heading 1° off. MegaTag2 is then off by the heading times the distance (about 1.7 cm a metre, from 3 cm at 1–2 m to
+  15 cm past 7 m), as any estimate that takes the robot's heading must be; MegaTag1 is not, and is better here.
+- By distance and by tag count: `report.md` beside each run. With one tag the hard set's MegaTag1 is 8 cm at the
+  median; with three or more, 2.2 cm.
+- The views are renders: the field has no walls or robots in front of tags, so most views hold three or more. The
+  one frame without an estimate is a lone tag at 5 m.
+
+A PC has no helios-addond, so the harness asks the add-on for its NetworkTables names (`limelight --nt4-rules`) and
+gives them to the board's gateway itself.
 
 The icon is Limelight's site icon (https://limelightvision.io, fetched 2026-12-10, sha256
 `6dd8bb7f332091f7385468daa258be57de019f9eca2b15637cfe9a43f897e1e8`), their trademark, used to say what this works with.
