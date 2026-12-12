@@ -35,6 +35,14 @@ use crate::multi_camera::{Port, Together};
 use crate::pipeline_store::{Settings, Store};
 
 pub(crate) const STYX_CAMERA_DIR: &str = "/run/styx/cameras";
+
+/// Where Styx's camera sockets are: [`STYX_CAMERA_DIR`], or what `HELIOS_STYX_DIR` says instead (a PC run).
+pub(crate) fn styx_camera_dir() -> std::path::PathBuf {
+    std::env::var_os("HELIOS_STYX_DIR")
+        .filter(|d| !d.is_empty())
+        .map_or_else(|| STYX_CAMERA_DIR.into(), std::path::PathBuf::from)
+}
+
 pub(crate) const DEFAULT_GRAPH_NAME: &str = "apriltag-live";
 const MAPPING_3D_GRAPH_NAME: &str = "mapping-3d-live";
 const MONO_DEPTH_GRAPH_NAME: &str = "mono-depth-live";
@@ -2367,7 +2375,7 @@ fn merged_result_json(
 }
 
 fn discover_styx_socket() -> Option<String> {
-    let entries = fs::read_dir(STYX_CAMERA_DIR).ok()?;
+    let entries = fs::read_dir(styx_camera_dir()).ok()?;
     let mut isp1 = Vec::new();
     let mut isp0 = Vec::new();
     let mut other = Vec::new();
@@ -2892,7 +2900,7 @@ enum StereoSourceMode {
 }
 
 fn list_styx_camera_sockets() -> Vec<String> {
-    let Ok(entries) = fs::read_dir(STYX_CAMERA_DIR) else {
+    let Ok(entries) = fs::read_dir(styx_camera_dir()) else {
         return Vec::new();
     };
     let mut paths: Vec<String> = entries

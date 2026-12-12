@@ -586,7 +586,7 @@ pub struct Places {
 
 impl Places {
     /// The board's own, or what the environment says instead (`HELIOS_ORION_ADDR`, `DAEDALUS_SOCK`,
-    /// `HELIOS_SETTINGS`, `HELIOS_PEERS`).
+    /// `HELIOS_SETTINGS`, `HELIOS_PEERS`, `HELIOS_STYX_DIR`).
     pub fn from_env() -> Self {
         let orion = match env::var("HELIOS_ORION_ADDR") {
             Ok(raw) if !raw.trim().is_empty() => raw
@@ -612,7 +612,7 @@ impl Places {
         Self {
             orion,
             daedalus_sock,
-            styx_dir: PathBuf::from(crate::pipeline_bridge::STYX_CAMERA_DIR),
+            styx_dir: crate::pipeline_bridge::styx_camera_dir(),
             settings: crate::settings_store::path(),
             calibrations: crate::calibration::dir(),
             peers,
