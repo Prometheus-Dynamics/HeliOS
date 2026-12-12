@@ -1189,7 +1189,7 @@ impl PipelineBridge {
             pyramid_level: settings.pyramid_level,
             tag_size_m: settings.tag_size_m,
             cameras,
-            fuse_sensors: host_has_plugin(client, "lemnos-daedalus-source"),
+            fuse_sensors: fuses_imu(host_has_plugin(client, LEMNOS_SOURCE_PLUGIN)),
         })?;
         Ok(())
     }
@@ -1248,7 +1248,7 @@ impl PipelineBridge {
         let ext_lit = self
             .mount_of(inner, socket)
             .and_then(|transform| crate::calibration::extrinsics_lit(&transform));
-        let fuse_sensors = || host_has_plugin(client, "lemnos-daedalus-source");
+        let fuse_sensors = || fuses_imu(host_has_plugin(client, LEMNOS_SOURCE_PLUGIN));
         let sbs_swap = settings.swap_eyes.unwrap_or(true);
         made.json = match preset {
             MAPPING_3D_GRAPH_NAME => build_mapping_3d_graph_json_with_sensors(
@@ -2704,6 +2704,20 @@ pub(crate) fn default_known_tags_lit(tag_size_m: f64) -> Lit {
 
 const LEMNOS_DAEMON_SOCKET: &str = "/run/lemnos/lemnosd.sock";
 
+/// The plugin that gives a graph the board's IMU (`lemnos.imu`, `lemnos.orientation`).
+const LEMNOS_SOURCE_PLUGIN: &str = "lemnos-daedalus-source";
+
+/// Whether the board's own graphs (tags, multi-camera tags, mapping) fuse the IMU. Off for now, whatever the host
+/// has: `eidos:localization.imu_fuse` as pinned takes the IMU chip's own yaw and orientation with no mounting, and the
+/// chip sits turned on a Raze (its x is up), so a fused pose is wrong on a turning robot and off in roll and pitch
+/// standing still. It comes back on with Eidos's heading about up and the board's `board_from_imu`, in the commit
+/// whose drive2 score shows the fused pose beating tags alone with the IMU mounted as on the board.
+const FUSE_IMU: bool = false;
+
+fn fuses_imu(host_has_imu_source: bool) -> bool {
+    FUSE_IMU && host_has_imu_source
+}
+
 fn host_has_plugin(client: &Client, plugin_name: &str) -> bool {
     let Ok(insp) = client.inspect(InspectTarget::Host) else {
         return false;
@@ -4085,6 +4099,13 @@ mod tests {
     }
 
     use super::*;
+
+    /// The board's own graphs leave the IMU out even on a host that has it, until imu_fuse takes the IMU's mounting
+    /// (see [`FUSE_IMU`]): a fused pose from the chip's own yaw is wrong on a Raze.
+    #[test]
+    fn the_board_graphs_leave_the_imu_out_until_its_mounting_is_used() {
+        assert!(!fuses_imu(true) && !fuses_imu(false));
+    }
 
     /// Two cameras at one rate, the second's result always in hand last: both go out, each at its own pace.
     #[test]
