@@ -10,7 +10,7 @@ commit = "e35aed18fea2e2d25d98352e5a5bd357c170bd4d"
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:f84e6595d2f38d83f7d908f431d10089df8c14b68eceb2426e1df6d86f692c75"
+digest = "sha256:ab735831c8a1bf590c451f794cb45002cacbef61b6a4fe9b1d5dd97bbb76ddbc"
 
 [source."lemnos-ctl.root"]
 kind = "image"
@@ -187,8 +187,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."orion-recovery.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72"
-commit = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72"
+ref = "6abb07b49a8863560b703a83e7791fd3e15c7cf7"
+commit = "6abb07b49a8863560b703a83e7791fd3e15c7cf7"
 
 [source."orion-recovery.toolchain.cargo"]
 kind = "download"
@@ -223,8 +223,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72"
-commit = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72"
+ref = "6abb07b49a8863560b703a83e7791fd3e15c7cf7"
+commit = "6abb07b49a8863560b703a83e7791fd3e15c7cf7"
 
 [source."orion.toolchain.cargo"]
 kind = "download"

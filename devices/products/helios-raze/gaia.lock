@@ -123,7 +123,7 @@ digest = "sha256:02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f9323
 [source."extends.raze-base"]
 kind = "product"
 path = "../raze-base/product.toml"
-digest = "sha256:f84e6595d2f38d83f7d908f431d10089df8c14b68eceb2426e1df6d86f692c75"
+digest = "sha256:ab735831c8a1bf590c451f794cb45002cacbef61b6a4fe9b1d5dd97bbb76ddbc"
 
 [source."helios-addond.root"]
 kind = "image"
@@ -133,7 +133,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-addond.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:8ea58caa2bc4105c66c0afe78e1e89da61f537f9da704997ccd8cfdf87ca1a8d"
+digest = "sha256:c9c44948a61623083fd1e740a6bd2c113aa9fc55db868b74128495196e45c1e1"
 
 [source."helios-addond.toolchain.cargo"]
 kind = "download"
@@ -163,7 +163,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:8ea58caa2bc4105c66c0afe78e1e89da61f537f9da704997ccd8cfdf87ca1a8d"
+digest = "sha256:c9c44948a61623083fd1e740a6bd2c113aa9fc55db868b74128495196e45c1e1"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
@@ -193,7 +193,7 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."helios-fusion-source.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:8ea58caa2bc4105c66c0afe78e1e89da61f537f9da704997ccd8cfdf87ca1a8d"
+digest = "sha256:c9c44948a61623083fd1e740a6bd2c113aa9fc55db868b74128495196e45c1e1"
 
 [source."helios-fusion-source.toolchain.cargo"]
 kind = "download"
@@ -458,8 +458,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."orion-recovery.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72"
-commit = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72"
+ref = "6abb07b49a8863560b703a83e7791fd3e15c7cf7"
+commit = "6abb07b49a8863560b703a83e7791fd3e15c7cf7"
 
 [source."orion-recovery.toolchain.cargo"]
 kind = "download"
@@ -494,8 +494,8 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."orion.src"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Orion.git"
-ref = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72"
-commit = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72"
+ref = "6abb07b49a8863560b703a83e7791fd3e15c7cf7"
+commit = "6abb07b49a8863560b703a83e7791fd3e15c7cf7"
 
 [source."orion.toolchain.cargo"]
 kind = "download"
