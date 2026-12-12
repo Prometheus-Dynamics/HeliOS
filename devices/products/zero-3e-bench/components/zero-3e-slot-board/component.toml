@@ -9,7 +9,7 @@ description = "ZERO 3E slot board: the Lemnos board file (U-Boot record), the ge
 
 [sources.lemnos]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "5caf46b77abe68a3ddeb9e1dbfb4ba755c7bcc09"  # Lemnos dev: idle polls on a job bell (pisp-be, pisp-fe, ov9782, coral-edgetpu), the IMU's die temperature, NPU health kept degraded after a chip failure, a warning per refused client, no polling of a stream with no consumer; with c03b0952's FIFO stamps, mount and imu_batch (2026-12-11); before: c03b0952
+ref = "c9f7bdd7395aaf3fa0da6bbc327d1b42a50daf16"  # Lemnos dev: idle polls on a job bell (pisp-be, pisp-fe, ov9782, coral-edgetpu), the IMU's die temperature, NPU health kept degraded after a chip failure, a warning per refused client, no polling of a stream with no consumer, NPU health kept degraded on rknpu and vip9000, the IMU drained one die per tick; with c03b0952's FIFO stamps, mount and imu_batch (2026-12-11); before: c03b0952
 
 # The image lemnos-ctl is built in, and the generator runs in (the same as lemnos-ctl's own component).
 # The Rust release the generator tool is built with (Gaia 08e71181): rustc, cargo and std, pinned by the lock. The tool
