@@ -1279,6 +1279,7 @@ impl PipelineBridge {
                     settings.model_path.as_deref(),
                     settings.labels_path.as_deref(),
                     classify,
+                    &settings.accelerator,
                 );
                 let json = if classify {
                     build_ml_classify_graph_json(
@@ -3629,12 +3630,14 @@ pub fn build_stereo_mapping_3d_dual_graph_json(
 
 /// Resolves `(model_path, labels_path)` for `ml-detect-live` / `ml-classify-live`: accepts either
 /// explicit full paths or filenames relative to `models_dir`, and auto-discovers the best matching
-/// `.tflite` + labels file in `models_dir` when omitted.
+/// `.tflite` + labels file in `models_dir` when omitted. A model compiled for the Edge TPU (`edgetpu` in its name)
+/// is the one picked for `accelerator` "npu" and never for "cpu"; "auto" takes either.
 fn resolve_ml_paths(
     models_dir: &std::path::Path,
     explicit_model: Option<&str>,
     explicit_labels: Option<&str>,
     prefer_classify: bool,
+    accelerator: &str,
 ) -> (String, String) {
     let normalize = |raw: &str| -> String {
         if raw.starts_with('/') {
@@ -3669,22 +3672,36 @@ fn resolve_ml_paths(
     let model_path = match explicit_model.filter(|s| !s.is_empty()) {
         Some(m) => normalize(m),
         None => {
-            let preferred = tflites.iter().find(|p| {
-                let lower = p
-                    .file_name()
+            let lower_name = |p: &std::path::PathBuf| {
+                p.file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or("")
-                    .to_ascii_lowercase();
-                if prefer_classify {
-                    lower.contains("mobilenet")
-                        || lower.contains("classif")
-                        || lower.contains("efficientnet")
-                        || lower.contains("resnet")
-                } else {
-                    lower.contains("yolo") || lower.contains("det") || lower.contains("ssd")
-                }
+                    .to_ascii_lowercase()
+            };
+            let edgetpu = |lower: &str| lower.contains("edgetpu");
+            let fits_accelerator = |lower: &str| match accelerator.trim() {
+                "npu" => edgetpu(lower),
+                "cpu" => !edgetpu(lower),
+                _ => true,
+            };
+            let detector = |lower: &str| {
+                lower.contains("yolo") || lower.contains("det") || lower.contains("ssd")
+            };
+            let preferred = tflites.iter().find(|p| {
+                let lower = lower_name(p);
+                fits_accelerator(&lower)
+                    && if prefer_classify {
+                        !detector(&lower)
+                            && (lower.contains("mobilenet")
+                                || lower.contains("classif")
+                                || lower.contains("efficientnet")
+                                || lower.contains("resnet"))
+                    } else {
+                        detector(&lower)
+                    }
             });
             preferred
+                .or_else(|| tflites.iter().find(|p| fits_accelerator(&lower_name(p))))
                 .or_else(|| tflites.first())
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default()
@@ -4447,6 +4464,45 @@ mod tests {
     }
 
     #[test]
+    fn ml_model_pick_follows_the_accelerator_and_keeps_detectors_out_of_classify() {
+        let dir = std::env::temp_dir().join(format!("helios-ml-accel-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        for name in [
+            "mobilenet_v1_1.0_224_quant.tflite",
+            "mobilenet_v1_1.0_224_quant_edgetpu.tflite",
+            "ssd_mobilenet_v2_coco_quant_postprocess.tflite",
+            "ssd_mobilenet_v2_coco_quant_postprocess_edgetpu.tflite",
+        ] {
+            fs::write(dir.join(name), b"TFL3").unwrap();
+        }
+        fs::write(dir.join("coco_labels.txt"), b"0  person\n").unwrap();
+        fs::write(dir.join("imagenet_labels.txt"), b"background\n").unwrap();
+        let pick = |classify, accelerator| {
+            let (model, labels) = resolve_ml_paths(&dir, None, None, classify, accelerator);
+            let name = |p: String| p.rsplit('/').next().unwrap().to_owned();
+            (name(model), name(labels))
+        };
+
+        let detect_npu = pick(false, "npu");
+        assert_eq!(
+            detect_npu.0,
+            "ssd_mobilenet_v2_coco_quant_postprocess_edgetpu.tflite"
+        );
+        assert_eq!(detect_npu.1, "coco_labels.txt");
+        assert_eq!(
+            pick(false, "cpu").0,
+            "ssd_mobilenet_v2_coco_quant_postprocess.tflite"
+        );
+        let classify_npu = pick(true, "npu");
+        assert_eq!(classify_npu.0, "mobilenet_v1_1.0_224_quant_edgetpu.tflite");
+        assert_eq!(classify_npu.1, "imagenet_labels.txt");
+        assert_eq!(pick(true, "cpu").0, "mobilenet_v1_1.0_224_quant.tflite");
+        assert_eq!(pick(true, " cpu ").0, "mobilenet_v1_1.0_224_quant.tflite");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn builds_ml_detect_and_classify_graphs_and_resolves_models_dir() {
         let dir = std::env::temp_dir().join(format!("helios-ml-resolve-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -4456,15 +4512,16 @@ mod tests {
         fs::write(dir.join("mobilenet_v1_quant.tflite"), b"TFL3").unwrap();
         fs::write(dir.join("imagenet_labels.txt"), b"background\nkeyboard\n").unwrap();
 
-        let (det_m, det_l) = resolve_ml_paths(&dir, None, None, false);
+        let (det_m, det_l) = resolve_ml_paths(&dir, None, None, false, "auto");
         assert!(det_m.ends_with("yolov8n_int8.tflite"));
         assert!(det_l.ends_with("yolov8n_int8.txt"));
 
-        let (cls_m, cls_l) = resolve_ml_paths(&dir, None, None, true);
+        let (cls_m, cls_l) = resolve_ml_paths(&dir, None, None, true, "auto");
         assert!(cls_m.ends_with("mobilenet_v1_quant.tflite"));
         assert!(cls_l.ends_with("imagenet_labels.txt"));
 
-        let (exp_m, _) = resolve_ml_paths(&dir, Some("mobilenet_v1_quant.tflite"), None, false);
+        let (exp_m, _) =
+            resolve_ml_paths(&dir, Some("mobilenet_v1_quant.tflite"), None, false, "auto");
         assert_eq!(
             exp_m,
             dir.join("mobilenet_v1_quant.tflite").to_string_lossy()
