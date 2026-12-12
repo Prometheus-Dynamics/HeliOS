@@ -2203,6 +2203,10 @@ pub const SHAPES: &[Shape] = &[
                 ty: "json",
             },
             Field {
+                name: "uncertainty_from",
+                ty: "string",
+            },
+            Field {
                 name: "nominal",
                 ty: "bool",
             },

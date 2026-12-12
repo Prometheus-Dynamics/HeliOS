@@ -1080,8 +1080,12 @@ fields = [{ name = "camera", type = "string" }, { name = "path", type = "string"
 # A camera's calibration. `nominal`: no calibration is saved, and this is the board's nominal lens for the camera (its
 # description's, /etc/helios/lenses.json), with `nominal_from` saying how its numbers were come by. A nominal lens
 # is for drawing (a view cone), never for solving a pose: show it as "nominal lens, not calibrated".
+# `uncertainty_from`: where the pipeline's sigma of this calibration comes from, for the poses' own sigmas: `solved`
+# (the solve's own, from its views), `default` (it carries none, imported or saved before solves gave theirs: the
+# stated default of a calibration solved from a target, 0.3 % on the focal length and 1 px on the centre, is used),
+# `given` (another the calibration carries), `none` (the nominal lens: no calibration, the wide uncalibrated prior).
 [shape.calibration_file]
-fields = [{ name = "camera", type = "string" }, { name = "width", type = "u32" }, { name = "height", type = "u32" }, { name = "calibration", type = "json" }, { name = "nominal", type = "bool" }, { name = "nominal_from", type = "?string" }]
+fields = [{ name = "camera", type = "string" }, { name = "width", type = "u32" }, { name = "height", type = "u32" }, { name = "calibration", type = "json" }, { name = "uncertainty_from", type = "string" }, { name = "nominal", type = "bool" }, { name = "nominal_from", type = "?string" }]
 
 # A camera's mount: `transform` as camera.mount.set keeps it (null before one is set); `path` and `tag_graph` (what
 # became of the running tag graph) answer a set.

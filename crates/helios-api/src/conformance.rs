@@ -663,6 +663,26 @@ fn calibrate(bridge: &Bridge, showing: &AtomicUsize, sock: &Path, camera_socket:
         !got.is_null(),
         "the saved calibration is read back: {got}; solved {solved}"
     );
+    // It keeps the solve's own uncertainty (its sigmas from its views), which the tag graph then takes.
+    assert_eq!(got["uncertainty_from"], "solved", "{got}");
+    assert!(
+        got["calibration"]["uncertainty"]["sigma"]["fx"].as_f64() > Some(0.0),
+        "{got}"
+    );
+    // One imported with none is given the stated default of a target-solved calibration, and says so.
+    let mut bare = got["calibration"].clone();
+    bare.as_object_mut().unwrap().remove("uncertainty");
+    answer(
+        bridge,
+        "calibration.put",
+        json!({ "camera": camera, "width": CAMERA.0, "height": CAMERA.1, "calibration": bare }),
+    );
+    let imported = answer(
+        bridge,
+        "calibration.get",
+        json!({ "camera": camera, "width": CAMERA.0, "height": CAMERA.1 }),
+    );
+    assert_eq!(imported["uncertainty_from"], "default", "{imported}");
     // An imported calibration is stored as a saved one is, and read back the same.
     let put = answer(
         bridge,

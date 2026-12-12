@@ -1092,7 +1092,65 @@ fn target_lit(target: &Value) -> Result<Lit, String> {
 
 /// A saved calibration as the tag detector's `camera` constant.
 pub fn calibration_lit(calibration: &Value) -> Option<Lit> {
-    json_lit(calibration).filter(|lit| matches!(lit, Lit::Struct(_)))
+    json_lit(&with_uncertainty(calibration)).filter(|lit| matches!(lit, Lit::Struct(_)))
+}
+
+/// The stated uncertainty of a calibration that carries none (one imported, or saved before solves gave theirs):
+/// that of a calibration solved from a target, not Eidos's default for a camera nobody calibrated (2 % of the focal
+/// length and 40 px on the centre, which makes every pose's sigma about 20 times too large). A focal length to 0.3 %,
+/// the centre to 1 px, each lens coefficient to 0.005 (pinhole's p1 and p2 to 0.0005); `views` 0 says it is this
+/// default and not a fit's own.
+const IMPORTED_FOCAL_SIGMA: f64 = 0.003;
+const IMPORTED_CENTRE_SIGMA_PX: f64 = 1.0;
+
+/// `calibration` as the pipeline takes it: its own `uncertainty` when it has one, else the stated default for a
+/// target-solved calibration ([`IMPORTED_FOCAL_SIGMA`]).
+pub fn with_uncertainty(calibration: &Value) -> Value {
+    let mut out = calibration.clone();
+    let Some(fields) = out.as_object_mut() else {
+        return out;
+    };
+    if fields.get("uncertainty").is_some_and(Value::is_object) {
+        return out;
+    }
+    // To the micro-unit, so the sigma is written and read back as the same number.
+    let f = |key: &str| {
+        let sigma =
+            IMPORTED_FOCAL_SIGMA * fields.get(key).and_then(Value::as_f64).unwrap_or(0.0).abs();
+        (sigma * 1e6).round() / 1e6
+    };
+    let distortion = match fields.get("lens").and_then(Value::as_str) {
+        Some("fisheye") => json!([0.005, 0.005, 0.005, 0.005]),
+        _ => json!([0.005, 0.005, 0.0005, 0.0005, 0.005]),
+    };
+    let uncertainty = json!({
+        "kind": "solved",
+        "rms_px": 0.0,
+        "views": 0,
+        "sigma": {
+            "fx": f("fx"),
+            "fy": f("fy"),
+            "cx": IMPORTED_CENTRE_SIGMA_PX,
+            "cy": IMPORTED_CENTRE_SIGMA_PX,
+            "distortion": distortion,
+        },
+    });
+    fields.insert("uncertainty".to_owned(), uncertainty);
+    out
+}
+
+/// Where the uncertainty the pipeline takes for `calibration` comes from: `solved`, a fit's own (from views);
+/// `default`, the stated default of a calibration that carries none ([`with_uncertainty`]); `given`, any other the
+/// calibration carries.
+pub fn uncertainty_from(calibration: &Value) -> &'static str {
+    let u = &calibration["uncertainty"];
+    if !u.is_object() {
+        "default"
+    } else if u["kind"] == "solved" && u["views"].as_u64().is_some_and(|v| v > 0) {
+        "solved"
+    } else {
+        "given"
+    }
 }
 
 fn edge(from: u32, from_port: &str, to: u32, to_port: &str) -> EdgeDoc {
@@ -1334,6 +1392,7 @@ fn get(root: &Path, styx_dir: &Path, lenses: &Value, args: &Value) -> Result<Val
         "camera": stream,
         "width": calibration["width"],
         "height": calibration["height"],
+        "uncertainty_from": uncertainty_from(&calibration),
         "calibration": calibration,
         "nominal": false,
         "nominal_from": Value::Null,
@@ -1391,6 +1450,7 @@ fn nominal_answer(lens: &Value, stream: &str, width: u64, height: u64) -> Result
         "width": w,
         "height": h,
         "calibration": calibration,
+        "uncertainty_from": "none",
         "nominal": true,
         "nominal_from": lens.get("nominal_from").cloned().unwrap_or(Value::Null),
     }))
@@ -1550,6 +1610,39 @@ fn kept_since(before: &Value, after: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A calibration with no uncertainty goes to the pipeline with the stated default of a target-solved one (not
+    /// Eidos's uncalibrated prior), one with its own keeps it, and each says where its uncertainty comes from.
+    #[test]
+    fn a_calibration_without_uncertainty_gets_a_solved_ones_default() {
+        let bare = json!({ "lens": "fisheye", "fx": 576.6, "fy": 576.6, "cx": 639.5, "cy": 399.5, "width": 1280, "height": 800 });
+        let filled = with_uncertainty(&bare);
+        let u = &filled["uncertainty"];
+        assert_eq!(u["kind"], "solved");
+        assert!((u["sigma"]["fx"].as_f64().unwrap() - 576.6 * IMPORTED_FOCAL_SIGMA).abs() < 1e-9);
+        assert_eq!(u["sigma"]["cx"].as_f64(), Some(IMPORTED_CENTRE_SIGMA_PX));
+        assert_eq!(
+            u["sigma"]["distortion"].as_array().unwrap().len(),
+            4,
+            "fisheye k1 to k4"
+        );
+        let pinhole = with_uncertainty(&json!({ "lens": "pinhole", "fx": 600.0, "fy": 600.0 }));
+        assert_eq!(
+            pinhole["uncertainty"]["sigma"]["distortion"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(uncertainty_from(&bare), "default");
+        let mut solved = bare.clone();
+        solved["uncertainty"] =
+            json!({ "kind": "solved", "rms_px": 0.3, "views": 40, "sigma": { "fx": 0.9 } });
+        assert_eq!(with_uncertainty(&solved), solved, "its own is kept");
+        assert_eq!(uncertainty_from(&solved), "solved");
+        solved["uncertainty"] = json!({ "kind": "known" });
+        assert_eq!(uncertainty_from(&solved), "given");
+    }
 
     #[test]
     fn a_camera_with_no_saved_calibration_answers_its_nominal_lens_marked_nominal() {
