@@ -15,6 +15,8 @@ its results from the board's Orion and says them again as the library's keys; no
 `tv tx ty txnc tync ta tid tl cl hb getpipe getpipetype t2d botpose* botpose_orb* targetpose_* camerapose_*
 botpose_targetspace rawfiducials rawdetections tdclass tclass tcclass json`.
 
+- Robot code's mount is written only when it differs from the one the board keeps, so code that sets it at every
+  start writes nothing new. A mount set later in Atlas counts until robot code sends a different one.
 - The pose's field is 16.541 by 8.069 m. A pose is the robot's when the camera's place on it is known (Calibration in
   Atlas, or `camerapose_robotspace_set`), else as if the camera sat at the robot's middle, facing ahead.
 - `tl` is the time from the frame being taken to the result being ready; `cl` is 0, so the two add up to the same.
@@ -32,7 +34,7 @@ botpose_targetspace rawfiducials rawdetections tdclass tclass tcclass json`.
 | `priorityid` | the tag `tx` and `ty` aim at |
 | `fiducial_id_filters_set` | the only tags that count, for the keys and for the field pose |
 | `fiducial_offset_set` | a point beside the tag to aim at |
-| `camerapose_robotspace_set` | where the camera is on the robot, until the board restarts |
+| `camerapose_robotspace_set` | where the camera is on the robot, kept on the board as Atlas's calibration mount is: it lasts a restart, and whichever of the two was set later counts |
 | `robot_orientation_set` | the robot's turn |
 
 Nothing is done with the rest: `stream`, `crop`, `keystone_set`, `snapshot`, `throttle_set`,

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::Config;
 use crate::board::{self, Ask, Why};
 use crate::inputs::{Inputs, TAKEN};
-use crate::keys::{KEYS, Kind, Lens, Out, Setting, mount_from, values};
+use crate::keys::{KEYS, Kind, Lens, Out, Setting, values};
 use crate::slots::{self, Mark, Pipeline, SLOTS, Table};
 
 pub const RESOURCE: &str = "addon-limelight";
@@ -65,6 +65,8 @@ struct Camera {
     /// What robot code asked for that is done.
     slot_done: Option<usize>,
     mount_done: Option<[f64; 6]>,
+    /// The mount the board keeps, once it has said (`camera.mount.get`): robot code's waits for it.
+    kept: Option<Option<crate::math::Pose>>,
     tags_done: Option<(String, Vec<u32>)>,
     led_done: Option<u8>,
     led_next: Option<Instant>,
@@ -189,8 +191,9 @@ pub fn run(
         while let Ok(answer) = answers.try_recv() {
             match (answer.why, answer.result) {
                 (Why::Mount(at), Ok(value)) => {
-                    cameras[at].setting.mount =
-                        board::mount_of(&value).unwrap_or(Setting::default().mount);
+                    let kept = board::mount_of(&value);
+                    cameras[at].kept = Some(kept);
+                    cameras[at].setting.mount = kept.unwrap_or(Setting::default().mount);
                 }
                 (Why::Lens(at), value) => {
                     cameras[at].setting.lens = value.ok().and_then(|value| lens_of(&value));
@@ -434,6 +437,7 @@ impl Camera {
             sent_all: None,
             slot_done: None,
             mount_done: None,
+            kept: None,
             tags_done: None,
             led_done: None,
             led_next: None,
@@ -572,14 +576,19 @@ impl Camera {
         if self.stream.is_empty() {
             return Ok(());
         }
+        // Kept on the board, as Atlas's calibration mount is: the later of the two counts, and one the board keeps
+        // already is not written again.
         if let Some(six) = self.inputs.mount
             && self.mount_done != Some(six)
+            && let Some(kept) = self.kept
         {
             self.mount_done = Some(six);
-            let mount = mount_from(six);
-            self.setting.mount = mount;
-            let args = board::mount_args(&self.stream, &mount);
-            ask(asks, "camera.mount.set", args, Why::Do)?;
+            if let Some(mount) = board::to_keep(six, kept.as_ref()) {
+                self.setting.mount = mount;
+                self.kept = Some(Some(mount));
+                let args = board::mount_args(&self.stream, &mount);
+                ask(asks, "camera.mount.set", args, Why::Do)?;
+            }
         }
         if let Some(only) = &self.inputs.only
             && !self.graph.is_empty()
@@ -912,7 +921,7 @@ mod tests {
         let mount = next("camera.mount.set");
         assert_eq!(
             (&mount["keep"], &mount["transform"]["translation"]["x"]),
-            (&json!(false), &json!(0.5))
+            (&json!(true), &json!(0.5))
         );
         put("fiducial_id_filters_set", &[4.0, 5.0]);
         let tags = next("board.pipeline.tags");
