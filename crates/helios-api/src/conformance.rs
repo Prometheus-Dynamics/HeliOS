@@ -11,6 +11,7 @@
 //! as on a board: `styx.source` reads the socket and gives `eidos:calibration.camera` each frame as
 //! a `styx:frame`, across the two plugins' boundaries.
 
+use std::collections::BTreeMap;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -1927,6 +1928,291 @@ fn tag_poses_match_truth() {
         !within(turned),
         "tags drawn turned 180 degrees are posed as truth: the test cannot see a turned tag frame"
     );
+}
+
+/// The drive set's frames (drive2: simulated drives of the user's robot with truth), played in lockstep on one
+/// camera stand-in per camera, through `board.pipeline.activate` as a board runs it: each camera with the drive's
+/// fisheye lens (`calibration.put`) and its own mount (`camera.mount.set`, rotation included: the corner cameras sit
+/// upside down). Each result's robot pose, the fused one and each camera's own, is scored against the drive's truth
+/// at its frame. `HELIOS_DRIVE2_PREP`: a folder `prep.py` made (`/mnt/nvme-wd/t/helios/drive2/prep.py`);
+/// `HELIOS_DRIVE2_STEP_MS`: the time between frames (default 120); `HELIOS_DRIVE2_OUT`: where the scores go as JSON.
+/// Needs Eidos's plugin. A figure, not a gate: it asserts only that results came.
+#[test]
+#[ignore = "plays the drive set: run on demand with HELIOS_DRIVE2_PREP"]
+fn drive2_cameras_place_the_robot() {
+    let Some(prep) = std::env::var_os("HELIOS_DRIVE2_PREP").map(PathBuf::from) else {
+        eprintln!("drive2_cameras_place_the_robot: no HELIOS_DRIVE2_PREP: not run");
+        return;
+    };
+    let step = Duration::from_millis(
+        std::env::var("HELIOS_DRIVE2_STEP_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(120),
+    );
+    let drive: Value =
+        serde_json::from_slice(&std::fs::read(prep.join("drive.json")).unwrap()).unwrap();
+    let frames = drive["frames"].as_u64().unwrap() as usize;
+    let (w, h) = (
+        drive["width"].as_u64().unwrap() as u32,
+        drive["height"].as_u64().unwrap() as u32,
+    );
+    let cameras = drive["cameras"].as_array().unwrap().clone();
+    let names: Vec<String> = cameras
+        .iter()
+        .map(|c| c["name"].as_str().unwrap().to_owned())
+        .collect();
+
+    let dir = scratch("drive2");
+    let (_daedalus, _listener, sock, has_eidos) = daedalus_host(&dir);
+    assert!(has_eidos, "no Eidos plugin (HELIOS_EIDOS_PLUGIN)");
+    let board = TestBoard::start_with(
+        "helios-drive2",
+        Options {
+            heartbeat_ms: Some(60_000),
+            ..Options::default()
+        },
+    );
+    let lemnos = board.connect("lemnos-orion").unwrap();
+    let fields = [Field {
+        name: "value",
+        ty: FieldType::Text,
+        unit: "",
+        type_name: "",
+    }];
+    let mut serial = lemnos
+        .declare(&TopicDecl {
+            name: "hello.serial",
+            fields: &fields,
+            history: 1,
+            expiry_ms: 0,
+            max_payload: 1024,
+            on_subscribe: OnSubscribe::Latest,
+        })
+        .unwrap();
+    serial
+        .publish(FieldId(0), SampleTime::from_nanos(1), b"d21e0001")
+        .unwrap();
+    let shutdown = Arc::new(AtomicBool::new(false));
+    let styx_dir = dir.join("styx");
+    std::fs::create_dir_all(&styx_dir).unwrap();
+    let sockets: Vec<PathBuf> = (0..cameras.len())
+        .map(|i| styx_dir.join(format!("cam{i}.isp1.sock")))
+        .collect();
+
+    // One player for every camera: frame k of each is published together, stamped at the drive's true time.
+    const PERIOD_NS: u64 = 16_666_667;
+    let next = Arc::new(AtomicUsize::new(0));
+    let player = {
+        let (sockets, files, stop, next) = (
+            sockets.clone(),
+            cameras
+                .iter()
+                .map(|c| prep.join(c["file"].as_str().unwrap()))
+                .collect::<Vec<_>>(),
+            Arc::clone(&shutdown),
+            Arc::clone(&next),
+        );
+        thread::spawn(move || {
+            use std::io::{Read, Seek, SeekFrom};
+            let size = (w * h) as usize;
+            let mut sides: Vec<_> = sockets
+                .iter()
+                .zip(&files)
+                .map(|(socket, file)| {
+                    let listener = UnixListener::bind(socket).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let producer = Producer::new(ProducerConfig {
+                        payload: size,
+                        buffers: 8,
+                        history: 16,
+                    })
+                    .unwrap();
+                    (listener, producer, std::fs::File::open(file).unwrap())
+                })
+                .collect();
+            let format = MediaFormat::with_defaults(FourCc::GREY, Resolution::new(w, h).unwrap());
+            let mut pixels = vec![0_u8; size];
+            while !stop.load(Ordering::Relaxed) {
+                let k = next.load(Ordering::Relaxed);
+                for (listener, producer, file) in &mut sides {
+                    while let Ok((stream, _)) = listener.accept() {
+                        let _ = producer.accept(
+                            stream,
+                            Limits {
+                                max_held: 4,
+                                max_hold: None,
+                            },
+                        );
+                    }
+                    if k >= frames {
+                        continue;
+                    }
+                    file.seek(SeekFrom::Start((k * size) as u64)).unwrap();
+                    file.read_exact(&mut pixels).unwrap();
+                    let layouts = packed_layouts(FourCc::GREY, w, h, None, None).unwrap();
+                    let entry =
+                        FrameEntry::new(k as u64 + 1, k as u64 * PERIOD_NS, format, layouts);
+                    if let Ok(mut lease) = producer.begin(entry) {
+                        lease.write().unwrap().bytes().copy_from_slice(&pixels);
+                        let _ = producer.publish(lease);
+                    }
+                }
+                thread::sleep(step);
+            }
+        })
+    };
+
+    let bridge = Bridge::start_at(
+        Places {
+            orion: board.address(),
+            daedalus_sock: sock,
+            styx_dir,
+            settings: dir.join("settings.json"),
+            calibrations: dir.join("calibrations"),
+            peers: Vec::new(),
+        },
+        "0.0.0-test",
+        Arc::clone(&shutdown),
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while crate::orion_api::Served::board_id(bridge.as_ref()).is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "the bridge never named the board"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    for (i, camera) in cameras.iter().enumerate() {
+        let stream = format!("cam{i}.isp1");
+        answer(
+            &bridge,
+            "calibration.put",
+            json!({ "camera": stream, "width": w, "height": h, "calibration": drive["lens"] }),
+        );
+        let (t, q) = (&camera["translation"], &camera["quaternion_wxyz"]);
+        answer(
+            &bridge,
+            "camera.mount.set",
+            json!({ "camera": stream, "transform": {
+                "translation": { "x": t[0], "y": t[1], "z": t[2] },
+                "rotation": { "w": q[0], "x": q[1], "y": q[2], "z": q[3] },
+            } }),
+        );
+    }
+    let paths: Vec<String> = sockets
+        .iter()
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
+    let activate = if paths.len() == 1 {
+        json!({ "socket": paths[0] })
+    } else {
+        json!({ "name": "drive2", "cameras": paths })
+    };
+    // Frame 0 is held until the graph runs, then the drive plays.
+    answer(&bridge, "board.pipeline.activate", activate);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while answer(&bridge, "board.pipeline.detections", json!({}))["timestamp_ns"].is_null() {
+        assert!(
+            Instant::now() < deadline,
+            "no result from the drive's first frame"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
+    let started = Instant::now();
+    let mut results: BTreeMap<u64, Value> = BTreeMap::new();
+    while next.load(Ordering::Relaxed) < frames {
+        let k = ((started.elapsed().as_nanos() / step.as_nanos()) as usize).min(frames);
+        next.store(k, Ordering::Relaxed);
+        let got = answer(&bridge, "board.pipeline.detections", json!({}));
+        if let Some(ns) = got["timestamp_ns"].as_u64() {
+            results.entry(ns).or_insert(got);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(step * 3);
+    let got = answer(&bridge, "board.pipeline.detections", json!({}));
+    if let Some(ns) = got["timestamp_ns"].as_u64() {
+        results.entry(ns).or_insert(got);
+    }
+    answer(&bridge, "board.pipeline.stop", json!({}));
+    shutdown.store(true, Ordering::Relaxed);
+    player.join().unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // Scores: position (m, in the floor plane) and heading (deg) against the truth at each result's frame.
+    let truth = drive["truth"].as_array().unwrap();
+    let error = |pose: &Value, k: usize| -> Option<(f64, f64)> {
+        if pose["valid"] != true {
+            return None;
+        }
+        let t = pose["translation"].as_array()?;
+        let q = pose["quat"].as_array()?;
+        let [qw, qx, qy, qz] = [0, 1, 2, 3].map(|i| q[i].as_f64().unwrap_or(0.0));
+        let yaw = (2.0 * (qw * qz + qx * qy)).atan2(1.0 - 2.0 * (qy * qy + qz * qz));
+        let want = &truth[k];
+        let m = (t[0].as_f64()? - want["x"].as_f64()?).hypot(t[1].as_f64()? - want["y"].as_f64()?);
+        let d = (yaw - want["yaw"].as_f64()?)
+            .sin()
+            .atan2((yaw - want["yaw"].as_f64()?).cos());
+        Some((m, d.to_degrees().abs()))
+    };
+    let mut scored: BTreeMap<String, Vec<(f64, f64)>> = BTreeMap::new();
+    for (ns, result) in &results {
+        let k = ((*ns + PERIOD_NS / 2) / PERIOD_NS) as usize;
+        if k >= truth.len() {
+            continue;
+        }
+        scored.entry("fused".into()).or_default();
+        if let Some(e) = error(&result["robot_pose"], k) {
+            scored.get_mut("fused").unwrap().push(e);
+        }
+        for (i, camera) in result["cameras"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+        {
+            let entry = scored.entry(names[i].clone()).or_default();
+            if let Some(e) = error(&camera["robot_pose"], k) {
+                entry.push(e);
+            }
+        }
+    }
+    let stats = |v: &[f64]| -> Value {
+        let mut v = v.to_vec();
+        v.sort_by(f64::total_cmp);
+        let at = |p: f64| {
+            v.get(((v.len() as f64 - 1.0) * p).round() as usize)
+                .copied()
+        };
+        json!({ "median": at(0.5), "p95": at(0.95), "max": v.last() })
+    };
+    let report: Value = scored
+        .iter()
+        .map(|(name, errs)| {
+            let m: Vec<f64> = errs.iter().map(|e| e.0).collect();
+            let d: Vec<f64> = errs.iter().map(|e| e.1).collect();
+            (
+                name.clone(),
+                json!({ "posed": errs.len(), "of": results.len(), "m": stats(&m), "deg": stats(&d) }),
+            )
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    let report = json!({ "frames": frames, "results": results.len(), "cameras": names, "step_ms": step.as_millis() as u64, "scores": report });
+    eprintln!("drive2: {}", serde_json::to_string_pretty(&report).unwrap());
+    if let Some(out) = std::env::var_os("HELIOS_DRIVE2_OUT").map(PathBuf::from) {
+        std::fs::write(&out, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+        // Every result as it came, one per line, for a breakdown by frame (`HELIOS_DRIVE2_OUT` with `.results.jsonl`).
+        let lines: String = results
+            .values()
+            .map(|result| format!("{result}\n"))
+            .collect();
+        std::fs::write(out.with_extension("results.jsonl"), lines).unwrap();
+    }
+    assert!(results.len() > frames / 4, "few results: {}", results.len());
 }
 
 /// What Atlas's Graph view sends when a user adds a node to a running pipeline: the board's own tag graph with a
