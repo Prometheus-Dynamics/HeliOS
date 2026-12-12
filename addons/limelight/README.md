@@ -45,6 +45,14 @@ page on 5801 and no 5807.
 
 ### The board's IMU and `imumode_set`
 
+This is only for robot code written for a Limelight. HeliOS's own pose uses the board's IMU by default (Eidos's
+`localization.imu_fuse` in the default pipeline), with none of these keys. The numbers keep Limelight's meanings so
+robot code reads as it would against a Limelight.
+
+Interim: the heading below is summed in the add-on until HeliOS's own fusion gives a heading about up (ordered
+2026-12-11). Then the modes read that, and the add-on's own filter goes; the modes, the alpha and the limits below
+stay as they are.
+
 The board's own IMU (the Raze's BMI088, Lemnos's `lemnos.imu.values`) stands in for a Limelight 4's. The add-on reads
 it all the time it runs, and sums the gyro's rate about the way up the accelerometer finds: a heading of the board's
 own that needs no word of how the board is mounted (any way up, any turn, as long as the robot drives on a level
