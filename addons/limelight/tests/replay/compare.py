@@ -31,7 +31,12 @@ def wrap(d):
 def main():
     frames, out = sys.argv[1], sys.argv[2]
     truth = json.load(open(os.path.join(frames, "truth.json")))
-    lines = [json.loads(l) for l in open(os.path.join(out, "estimates.jsonl"))]
+    got_lines = {}
+    for l in open(os.path.join(out, "estimates.jsonl")):
+        d = json.loads(l)
+        got_lines[d["frame"]] = d
+    # Every frame of the truth: one with nothing read counts as no estimate.
+    lines = [got_lines.get(k, {"frame": k}) for k in range(len(truth["views"]))]
     where = {t[0]: t[1:4] for t in TAGS}
     rows = []
     for line in lines:
@@ -104,6 +109,10 @@ def main():
                 md.append(f"| {label} | {len(these)} | {seen} | {len(b)} | {cells} |")
                 s["by_stretch"].append({"stretch": label, "n": len(these), "in_view": seen, "estimates": len(b),
                                         "m_p50": q(m, .5), "m_p95": q(m, .95), "deg_p50": q(d, .5), "deg_p95": q(d, .95)})
+        off = [abs(l[name]["frame_off_ms"]) for l in lines if l.get(name) and "frame_off_ms" in l[name]]
+        if off:
+            md += ["", f"Its timestamp against its frame's time: median {q(off, .5):.1f} ms, p95 {q(off, .95):.1f} ms off."]
+            s["timestamp_off_ms_p50"] = q(off, .5)
         rd = [abs(g["reported_dist"] - g["dist"]) for g in got if not math.isnan(g["dist"])]
         md += ["", f"botpose's own average tag distance against the truth's: median off by {100 * q(rd, .5):.1f} cm.", ""]
         summary[name] = s

@@ -19,7 +19,7 @@ use std::fs;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -55,6 +55,9 @@ struct Args {
     eidos: PathBuf,
     /// `--cost SECONDS`: what the `json` dump costs, measured (see [`cost`]).
     cost: Option<u64>,
+    /// `--imu CSV`: the board's IMU readings for a drive (drive2's `imu/<board>_200hz_noisy.csv`, its `_bias.csv`
+    /// beside it), published as Lemnos publishes the board's (see [`imu`]).
+    imu: Option<PathBuf>,
     robot: Vec<String>,
 }
 
@@ -63,6 +66,7 @@ fn args() -> Args {
     let (mut frames, mut out, mut port, mut api, mut addon, mut eidos) =
         (None, None, None, None, None, None);
     let mut cost = None;
+    let mut imu = None;
     let mut robot = Vec::new();
     while let Some(arg) = a.next() {
         match arg.as_str() {
@@ -73,6 +77,7 @@ fn args() -> Args {
             "--addon" => addon = a.next(),
             "--eidos" => eidos = a.next(),
             "--cost" => cost = a.next().and_then(|s| s.parse().ok()),
+            "--imu" => imu = a.next().map(PathBuf::from),
             "--" => {
                 robot = a.by_ref().collect();
             }
@@ -88,13 +93,14 @@ fn args() -> Args {
         addon: need(addon).into(),
         eidos: need(eidos).into(),
         cost,
+        imu,
         robot: if robot.is_empty() { usage() } else { robot },
     }
 }
 
 fn usage() -> ! {
     eprintln!(
-        "limelight-replay --frames DIR --out DIR --nt-port PORT --helios-api BIN --addon BIN --eidos SO -- ROBOT..."
+        "limelight-replay --frames DIR --out DIR --nt-port PORT --helios-api BIN --addon BIN --eidos SO [--cost S] [--imu CSV] -- ROBOT..."
     );
     std::process::exit(2)
 }
@@ -196,14 +202,19 @@ fn daedalus_host(sock: &Path, eidos: &Path) -> (Arc<ServiceHost>, daedalus_host:
 }
 
 /// The camera stand-in: serves the frame `show` names (its number in a file), else a blank one, every 30 ms,
-/// stamped with the board's clock.
+/// stamped with the board's clock. When `show` says `drive`, it plays the frames once at their own times instead
+/// (the truth's `t_board` of each, from a start it writes to `drive_t0` in ns and shares in `start`), as a camera on
+/// a moving robot gives them, then writes `drive_done`.
+#[allow(clippy::too_many_arguments)]
 fn camera(
     socket: PathBuf,
     size: (u32, u32),
     frames: Vec<Vec<u8>>,
+    times: Vec<f64>,
     show: PathBuf,
     stop: Arc<AtomicBool>,
     served: Arc<Mutex<Vec<(u64, i64)>>>,
+    start: Arc<AtomicU64>,
 ) -> thread::JoinHandle<()> {
     let (w, h) = size;
     let blank = vec![110_u8; (w * h) as usize];
@@ -218,6 +229,7 @@ fn camera(
         .unwrap();
         let format = MediaFormat::with_defaults(FourCc::GREY, Resolution::new(w, h).unwrap());
         let mut id = 0_u64;
+        let mut driven = false;
         while !stop.load(Ordering::Relaxed) {
             while let Ok((stream, _)) = listener.accept() {
                 let _ = producer.accept(
@@ -228,10 +240,46 @@ fn camera(
                     },
                 );
             }
-            let at: i64 = fs::read_to_string(&show)
-                .ok()
-                .and_then(|s| s.trim().parse().ok())
-                .unwrap_or(-1);
+            let said = fs::read_to_string(&show).unwrap_or_default();
+            if said.trim() == "drive" && !driven && times.len() == frames.len() {
+                driven = true;
+                let t0 = monotonic_ns() + 200_000_000;
+                let dir = show.parent().unwrap();
+                fs::write(dir.join("drive_t0"), t0.to_string()).unwrap();
+                start.store(t0, Ordering::SeqCst);
+                for (k, (view, t)) in frames.iter().zip(&times).enumerate() {
+                    let taken = t0 + (t * 1e9).round() as u64;
+                    let now = monotonic_ns();
+                    if taken > now {
+                        thread::sleep(Duration::from_nanos(taken - now));
+                    }
+                    while let Ok((stream, _)) = listener.accept() {
+                        let _ = producer.accept(
+                            stream,
+                            Limits {
+                                max_held: 4,
+                                max_hold: None,
+                            },
+                        );
+                    }
+                    id += 1;
+                    let layouts = packed_layouts(FourCc::GREY, w, h, None, None).unwrap();
+                    let entry = FrameEntry::new(id, taken, format, layouts);
+                    if let Ok(mut lease) = producer.begin(entry) {
+                        lease.write().unwrap().bytes().copy_from_slice(view);
+                        if producer.publish(lease).is_ok() {
+                            served.lock().unwrap().push((taken, k as i64));
+                        }
+                    }
+                }
+                fs::write(dir.join("drive_done"), "").unwrap();
+                continue;
+            }
+            let at: i64 = if driven {
+                -1
+            } else {
+                said.trim().parse().unwrap_or(-1)
+            };
             let view = usize::try_from(at)
                 .ok()
                 .and_then(|i| frames.get(i))
@@ -247,6 +295,119 @@ fn camera(
                 }
             }
             thread::sleep(Duration::from_millis(30));
+        }
+    })
+}
+
+/// The board's IMU as Lemnos publishes it (`lemnos.imu.values`: acceleration x, y, z in m/s², angular rate x, y, z
+/// in rad/s, `live`), at 200 Hz: still until the drive starts (the drive's first force, its turn-on bias and the
+/// BMI088's white noise, 0.014 °/s/√Hz), then the drive's own readings at their times from that start.
+fn imu(
+    board: orion::Address,
+    csv: PathBuf,
+    stop: Arc<AtomicBool>,
+    start: Arc<AtomicU64>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let rows = |path: &Path| -> Vec<Vec<f64>> {
+            fs::read_to_string(path)
+                .unwrap()
+                .lines()
+                .skip(1)
+                .map(|l| {
+                    l.split(',')
+                        .map(|v| v.parse().unwrap_or(f64::NAN))
+                        .collect()
+                })
+                .collect()
+        };
+        let readings = rows(&csv);
+        let bias_path = csv.to_string_lossy().replace("_noisy.csv", "_bias.csv");
+        let bias = rows(Path::new(&bias_path))[0].clone();
+        let lemnos = orion::Orion::connect(&board, "lemnos-imu").unwrap();
+        let names = [
+            "acceleration.x",
+            "acceleration.y",
+            "acceleration.z",
+            "angular_rate.x",
+            "angular_rate.y",
+            "angular_rate.z",
+        ];
+        let mut fields: Vec<Field> = names
+            .iter()
+            .map(|name| Field {
+                name,
+                ty: FieldType::Float,
+                unit: "",
+                type_name: "",
+            })
+            .collect();
+        fields.push(Field {
+            name: "live",
+            ty: FieldType::Bool,
+            unit: "",
+            type_name: "",
+        });
+        let mut topic = lemnos
+            .declare(&TopicDecl {
+                name: "lemnos.imu.values",
+                fields: &fields,
+                history: 64,
+                expiry_ms: 0,
+                max_payload: 256,
+                on_subscribe: OnSubscribe::Latest,
+            })
+            .unwrap();
+        let mut send = |at: u64, row: [f64; 6]| {
+            let at = SampleTime::from_nanos(at);
+            for (k, v) in row.iter().enumerate() {
+                let _ = topic.publish(FieldId(k as u16), at, &v.to_le_bytes());
+            }
+            let _ = topic.publish(FieldId(6), at, &[1]);
+        };
+        let sigma = 0.014_f64.to_radians() * 200_f64.sqrt();
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut gauss = move || {
+            let mut u = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                (seed >> 11) as f64 / (1_u64 << 53) as f64
+            };
+            let (a, b) = (u().max(1e-12), u());
+            (-2.0 * a.ln()).sqrt() * (std::f64::consts::TAU * b).cos()
+        };
+        let first = &readings[0];
+        while !stop.load(Ordering::Relaxed) {
+            let t0 = start.load(Ordering::SeqCst);
+            let now = monotonic_ns();
+            if t0 != 0 && now + 5_000_000 >= t0 {
+                break;
+            }
+            send(
+                now,
+                [
+                    first[4],
+                    first[5],
+                    first[6],
+                    bias[1] + sigma * gauss(),
+                    bias[2] + sigma * gauss(),
+                    bias[3] + sigma * gauss(),
+                ],
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        let t0 = start.load(Ordering::SeqCst);
+        for r in &readings {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let at = t0 + (r[0] * 1e9).round() as u64;
+            let now = monotonic_ns();
+            if at > now {
+                thread::sleep(Duration::from_nanos(at - now));
+            }
+            send(at, [r[4], r[5], r[6], r[1], r[2], r[3]]);
         }
     })
 }
@@ -439,14 +600,26 @@ fn main() {
     let stop = Arc::new(AtomicBool::new(false));
     let served = Arc::new(Mutex::new(Vec::new()));
     let socket = styx.join(SOCKET);
+    // Each frame's time on the board's clock, for a drive (drive2_truth.py's `t_board`).
+    let times: Vec<f64> = truth["views"]
+        .as_array()
+        .map(|v| v.iter().filter_map(|v| v["t_board"].as_f64()).collect())
+        .unwrap_or_default();
+    let start = Arc::new(AtomicU64::new(0));
     let camera_thread = camera(
         socket.clone(),
         (w, h),
         frames,
+        times,
         show.clone(),
         Arc::clone(&stop),
         Arc::clone(&served),
+        Arc::clone(&start),
     );
+    let imu_thread = a
+        .imu
+        .clone()
+        .map(|csv| imu(board.address(), csv, Arc::clone(&stop), Arc::clone(&start)));
 
     let mut children: Vec<(&str, Child)> = Vec::new();
     let api = Command::new(&a.helios_api)
@@ -594,6 +767,9 @@ fn main() {
         eprintln!("{name} stopped");
     }
     let _ = camera_thread.join();
+    if let Some(imu_thread) = imu_thread {
+        let _ = imu_thread.join();
+    }
     let served = served.lock().unwrap();
     let lines: Vec<String> = served.iter().map(|(t, at)| format!("{t} {at}")).collect();
     fs::write(out.join("served.txt"), lines.join("\n")).unwrap();

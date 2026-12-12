@@ -95,6 +95,7 @@ def main():
             views.append({
                 "frame_in_drive": k,
                 "t": t,
+                "t_board": float(r["t_mid_board_s"]),
                 "robot": [float(r["robot_x"]), float(r["robot_y"]), 0.0, 0.0, 0.0,
                           (math.degrees(yaw_r) + 180) % 360 - 180],
                 "camera_position": cam,

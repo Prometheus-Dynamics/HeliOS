@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use crate::math::Vec3;
 
 /// The keys taken, their NetworkTables types, in the order the table's `-in` topic has them.
-pub const TAKEN: [(&str, &str); 7] = [
+pub const TAKEN: [(&str, &str); 9] = [
     ("pipeline", "double"),
     ("ledMode", "double"),
     ("priorityid", "double"),
@@ -13,6 +13,8 @@ pub const TAKEN: [(&str, &str); 7] = [
     ("fiducial_offset_set", "double[]"),
     ("camerapose_robotspace_set", "double[]"),
     ("robot_orientation_set", "double[]"),
+    ("imumode_set", "double"),
+    ("imuassistalpha_set", "double"),
 ];
 
 /// How many of the robot's turns are kept, to find the one a frame was taken at.
@@ -26,6 +28,9 @@ pub struct Inputs {
     pub only: Option<Vec<u32>>,
     pub offset: Vec3,
     pub mount: Option<[f64; 6]>,
+    /// MegaTag2's heading source and how fast an assist draws it (`imumode_set`, `imuassistalpha_set`).
+    pub imu_mode: Option<crate::imu::Mode>,
+    pub alpha: Option<f64>,
     turns: VecDeque<(u64, Vec3)>,
     /// The last thing asked, for people.
     pub last: Option<String>,
@@ -59,6 +64,8 @@ impl Inputs {
                 self.only = Some(ids.map(|v| v.round() as u32).collect());
             }
             "fiducial_offset_set" => self.offset = three().unwrap_or(self.offset),
+            "imumode_set" => self.imu_mode = first.and_then(crate::imu::Mode::of).or(self.imu_mode),
+            "imuassistalpha_set" => self.alpha = first.filter(|v| *v >= 0.0).or(self.alpha),
             "camerapose_robotspace_set" => {
                 let six = values.get(..6).and_then(|v| v.try_into().ok());
                 self.mount = six.or(self.mount);
@@ -76,6 +83,11 @@ impl Inputs {
             _ => {}
         }
         self.last = Some(format!("{key} {values:?}"));
+    }
+
+    /// The newest heading the robot said, and when.
+    pub fn newest(&self) -> Option<(u64, f64)> {
+        self.turns.back().map(|(at, turn)| (*at, turn[0]))
     }
 
     /// The robot's yaw, pitch and roll when the frame of `time` (ns) was taken, once it has said them: the last it
@@ -106,6 +118,16 @@ mod tests {
         inputs.take(field("priorityid"), 0, &bytes(&[7.0]));
         inputs.take(field("fiducial_id_filters_set"), 0, &bytes(&[1.0, 2.0]));
         inputs.take(field("camerapose_robotspace_set"), 0, &bytes(&[1.0; 6]));
+        inputs.take(field("imumode_set"), 0, &bytes(&[4.0]));
+        inputs.take(field("imuassistalpha_set"), 0, &bytes(&[0.01]));
+        assert_eq!(inputs.imu_mode, Some(crate::imu::Mode::AssistExternal));
+        assert_eq!(inputs.alpha, Some(0.01));
+        inputs.take(field("imumode_set"), 0, &bytes(&[9.0]));
+        assert_eq!(
+            inputs.imu_mode,
+            Some(crate::imu::Mode::AssistExternal),
+            "no such mode"
+        );
         assert_eq!(
             (inputs.pipeline, inputs.led, inputs.priority),
             (Some(3), Some(2), Some(7))

@@ -107,6 +107,8 @@ pub struct Setting {
     pub slot: i32,
     /// Whether the `json` dump goes out.
     pub json: bool,
+    /// The `imu` key, when the board's IMU is read.
+    pub imu: Option<Vec<f64>>,
 }
 
 impl Default for Setting {
@@ -120,6 +122,7 @@ impl Default for Setting {
             robot: None,
             slot: -1,
             json: false,
+            imu: None,
         }
     }
 }
@@ -498,7 +501,7 @@ pub fn values(result: &Value, set: &Setting, beat: u32) -> Vec<Out> {
             let devs = devs.map(|v| v.max(0.0));
             Numbers(devs.into_iter().chain(devs).collect())
         }),
-        Nothing,
+        set.imu.clone().map_or(Nothing, Numbers),
         dump,
     ]
 }

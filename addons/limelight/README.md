@@ -36,10 +36,52 @@ botpose_targetspace rawfiducials rawdetections tdclass tclass tcclass json`.
 | `fiducial_offset_set` | a point beside the tag to aim at |
 | `camerapose_robotspace_set` | where the camera is on the robot, kept on the board as Atlas's calibration mount is: it lasts a restart, and whichever of the two was set later counts |
 | `robot_orientation_set` | the robot's turn |
+| `imumode_set` | where MegaTag2's heading comes from (below) |
+| `imuassistalpha_set` | how fast modes 3 and 4 draw the board's heading (Limelight's default 0.001) |
 
 Nothing is done with the rest: `stream`, `crop`, `keystone_set`, `snapshot`, `throttle_set`,
-`fiducial_downscale_set`, `imumode_set`, `imuassistalpha_set`, `rewind_enable_set`, `capture_rewind`, `llrobot`. `stddevs`
-and `imu` are not said yet. There is no web page on 5801 and no 5807.
+`fiducial_downscale_set`, `rewind_enable_set`, `capture_rewind`, `llrobot`. `stddevs` is not said yet. There is no web
+page on 5801 and no 5807.
+
+### The board's IMU and `imumode_set`
+
+The board's own IMU (the Raze's BMI088, Lemnos's `lemnos.imu.values`) stands in for a Limelight 4's. The add-on reads
+it all the time it runs, and sums the gyro's rate about the way up the accelerometer finds: a heading of the board's
+own that needs no word of how the board is mounted (any way up, any turn, as long as the robot drives on a level
+floor), with the gyro's bias learnt while the robot stands still. Each frame gets the heading of the instant it was
+taken (the IMU and the camera are on the same clock).
+
+| Mode | MegaTag2's heading |
+|---|---|
+| 0 | the robot's, as Limelight's: the board's IMU is not used for it |
+| 1 | the robot's, and the board's set to it each time the robot says it |
+| 2 | the board's, from where mode 1 (or 3 or 4) last set it; never set, it counts from where the add-on started |
+| 3 | the board's, drawn toward MegaTag1's heading by the alpha at each frame MegaTag1 solved from two tags or more (one tag can be read the wrong way round, so it does not count); set to it outright the first time |
+| 4 | the board's, drawn toward the robot's by the alpha each time the robot says it; set to it outright the first time |
+
+Limelight's advice holds: mode 1 while disabled, 4 (or 3) when enabled. What it cannot do, or does differently:
+
+- The alpha is applied each time a heading to draw toward comes (each `robot_orientation_set`, or each frame for 3),
+  not each IMU reading; Limelight does not say which it uses.
+- Lemnos reads the IMU at 100 Hz today (a 200 Hz chip, its newest reading), not a Limelight 4's rate; a turn between
+  two readings more than 50 ms apart is lost, and counted.
+- A tilted robot (a ramp, a bump) turns about the robot's own up, not the field's: the heading drifts by what the tilt
+  turns it, until the next seed or assist.
+- On the rendered drive (`drive2`, Bosch's typical noise and bias for the BMI088, 200 Hz, 30 s still first), the
+  heading stayed within 0.46° of the truth over 14 s of driving with turns of 480°/s, on each of four boards mounted
+  four ways (`cargo test -- --ignored against_a_drives_truth`, with `LL_IMU_DRIVE` and `LL_IMU_BOARD`). A real chip
+  also has scale and axis errors the drive does not.
+
+What it costs the add-on (`cargo test --release -- --ignored --nocapture what_the_imu_costs`, this PC): 0.12 µs a
+reading (0.0001 of a core at 1 kHz), 0.4 µs a frame to find its heading, against about 300 µs a frame for the rest of
+the add-on. Not measured: Orion carrying the readings to it, and lemnosd reading the IMU all the time the add-on runs
+(Lemnos reads it only while someone subscribes).
+
+`imu` is the ten numbers Limelight's library reads, as a Limelight's: [the heading MegaTag2 used, roll, pitch, the
+board's heading on the field, three rates, three forces], degrees and degrees a second. What differs: roll and pitch
+are the board's own tilt from up and the first two rates are about the chip's own x and y (how the chip sits in the
+board is not written down), the third rate is about up, and the forces are the chip's in m/s². Empty while the board's
+IMU says nothing.
 
 ## Checking it
 
@@ -81,6 +123,12 @@ true pose per frame) go through the same run: `drive2_truth.py DRIVE FRAMES CAME
 takes them, with the camera's mount from their `boards.json`, and marks each frame as a fast turn (over 180°/s) or a
 tag-free stretch so `compare.py` splits the errors by it. Each frame is held still, so a moving robot's latency is
 not in it.
+
+A drive can also be played as it happened (`limelight-replay --imu <drive>/imu/<board>_200hz_noisy.csv` with
+`LLDrive.java`): the frames at their own times at 60 a second, the board's IMU readings at theirs, robot code giving its
+gyro's heading every 20 ms (mode 1 while it waits at the start, then the mode asked) and reading MegaTag1 and MegaTag2
+as a moving robot does; each estimate is matched to its frame by its timestamp. On the 2 s check the timestamps landed
+on their frames' times to under 0.1 ms.
 
 ### What `json` costs
 

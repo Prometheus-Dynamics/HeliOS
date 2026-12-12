@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::Config;
 use crate::board::{self, Ask, Why};
+use crate::imu::{Heading, Imu};
 use crate::inputs::{Inputs, TAKEN};
 use crate::keys::{KEYS, Kind, Lens, Out, Setting, values};
 use crate::slots::{self, Mark, Pipeline, SLOTS, Table};
@@ -37,6 +38,10 @@ const TICK: Duration = Duration::from_millis(20);
 /// How long after its last result a camera sees nothing.
 const QUIET: Duration = Duration::from_millis(500);
 /// How often the mount and the lens are read again, and every key is sent again.
+/// Lemnos's topic of the board's IMU.
+const IMU_TOPIC: &str = "lemnos.imu.values";
+/// Where `botpose_wpiblue` is among the keys.
+const MT1_KEY: usize = 14;
 const AGAIN: Duration = Duration::from_secs(1);
 /// How long the lights hold what was asked, and when it is asked again.
 const LIT: Duration = Duration::from_secs(60);
@@ -50,6 +55,8 @@ struct Camera {
     dump: Publisher,
     taken: Subscriber,
     inputs: Inputs,
+    /// MegaTag2's heading: the robot's or the board's IMU's (`imumode_set`).
+    heading: Heading,
     /// Its name on the board and its newest result's pipeline and size, once one came.
     stream: String,
     graph: String,
@@ -122,6 +129,9 @@ pub fn run(
     let mut listed = orion
         .subscribe(&format!("{board}.pipelines"))
         .map_err(said)?;
+    // The board's IMU (Lemnos's `imu/1`): read while subscribed, so the heading is summed all along.
+    let mut moved = orion.subscribe(IMU_TOPIC).ok();
+    let mut imu = Imu::default();
 
     let slots_file = state.join("slots.json");
     let mut tables = slots::load(&slots_file);
@@ -160,8 +170,20 @@ pub fn run(
             }
         }
         let here = pipelines.as_deref().unwrap_or_default();
+        if let Some(moved) = moved.as_mut() {
+            loop {
+                match moved.next() {
+                    Next::Sample(s) => {
+                        imu.take(usize::from(s.field.0), s.time.as_nanos(), s.payload)
+                    }
+                    Next::Skipped(_) => {}
+                    Next::Empty => break,
+                }
+            }
+            imu.settle();
+        }
         for camera in &mut cameras {
-            camera.take();
+            camera.take(&imu);
         }
         loop {
             match results.next() {
@@ -174,7 +196,7 @@ pub fn run(
                         continue;
                     };
                     let table = tables.get(&camera.name);
-                    camera.say(&result, table, here, sample.time)?;
+                    camera.say(&result, table, here, sample.time, &imu)?;
                 }
                 Next::Skipped(_) => {}
                 Next::Empty => break,
@@ -431,6 +453,7 @@ impl Camera {
             dump,
             taken,
             inputs: Inputs::default(),
+            heading: Heading::default(),
             stream: String::new(),
             graph: String::new(),
             size: [0; 2],
@@ -452,17 +475,26 @@ impl Camera {
     }
 
     /// Takes in what robot code wrote.
-    fn take(&mut self) {
+    fn take(&mut self, imu: &Imu) {
         loop {
             match self.taken.next() {
                 Next::Sample(s) => {
-                    self.inputs
-                        .take(usize::from(s.field.0), s.time.as_nanos(), s.payload)
+                    let (at, time) = (usize::from(s.field.0), s.time.as_nanos());
+                    self.inputs.take(at, time, s.payload);
+                    if TAKEN[at.min(TAKEN.len() - 1)].0 == "robot_orientation_set"
+                        && let Some((said, yaw)) = self.inputs.newest()
+                        && said == time
+                    {
+                        self.heading.mode = self.inputs.imu_mode.unwrap_or_default();
+                        self.heading.robot_said(imu.heading_at(time), yaw);
+                    }
                 }
                 Next::Skipped(_) => {}
                 Next::Empty => break,
             }
         }
+        self.heading.mode = self.inputs.imu_mode.unwrap_or_default();
+        self.heading.alpha = self.inputs.alpha.unwrap_or(Heading::default().alpha);
         self.setting.priority = self.inputs.priority;
         self.setting.offset = self.inputs.offset;
         self.setting.only = self.inputs.only.clone().unwrap_or_default();
@@ -475,6 +507,7 @@ impl Camera {
         table: Option<&Table>,
         pipelines: &[Pipeline],
         heard: SampleTime,
+        imu: &Imu,
     ) -> Result<(), String> {
         let text = |k: &str| result[k].as_str().unwrap_or_default().to_owned();
         let size = |k: &str| result[k].as_u64().unwrap_or(0) as u32;
@@ -495,11 +528,38 @@ impl Camera {
             .zip(table)
             .is_some_and(|(slot, table)| table.rows()[slot].json);
         let taken = result["timestamp_ns"].as_u64().unwrap_or(0);
-        self.setting.robot = self.inputs.turn(taken);
+        let robot = self.inputs.turn(taken);
+        let summed = imu.heading_at(taken);
+        let yaw = self.heading.for_mt2(robot.map(|r| r[0]), summed);
+        let [_, pitch, roll] = robot.unwrap_or_default();
+        self.setting.robot = yaw.map(|yaw| [yaw, pitch, roll]);
+        self.setting.imu = imu.now().map(|(yaw_rate, rate, accel)| {
+            let [tilt_roll, tilt_pitch] = imu.tilt().unwrap_or_default();
+            let internal = self.heading.internal(summed).unwrap_or(0.0);
+            vec![
+                yaw.unwrap_or(0.0),
+                tilt_roll,
+                tilt_pitch,
+                internal,
+                rate[0],
+                rate[1],
+                yaw_rate,
+                accel[0],
+                accel[1],
+                accel[2],
+            ]
+        });
         let at = result["ready_ns"]
             .as_u64()
             .map_or(heard, SampleTime::from_nanos);
-        self.publish(values(result, &self.setting, self.beat), at)
+        let out = values(result, &self.setting, self.beat);
+        // MegaTag1's heading, from two tags or more, for imumode_set 3.
+        if let Some(Out::Numbers(mt1)) = out.get(MT1_KEY)
+            && mt1.get(7).is_some_and(|tags| *tags >= 2.0)
+        {
+            self.heading.mt1_found(summed, mt1[5]);
+        }
+        self.publish(out, at)
     }
 
     /// Says once that nothing is seen, when no result comes any more (or none ever did).
@@ -724,12 +784,20 @@ fn status(camera: &Camera, names: &Value) -> Value {
         "slot": slot,
         "nt": state,
         "last": camera.inputs.last.as_deref().unwrap_or("none"),
+        // MegaTag2's heading: imumode_set, and whether the board's has been set to the field's.
+        "imu_mode": camera.heading.mode.number(),
+        "imu_set": camera.heading.offset.is_some(),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn megatag1_is_where_its_heading_is_read() {
+        assert_eq!(KEYS[MT1_KEY].0, "botpose_wpiblue");
+    }
 
     #[test]
     fn a_stream_is_its_cameras() {

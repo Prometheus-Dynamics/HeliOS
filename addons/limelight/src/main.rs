@@ -3,6 +3,7 @@
 //! keys, and turns what robot code asks for into the board's own calls.
 
 mod board;
+mod imu;
 mod inputs;
 mod keys;
 mod math;
