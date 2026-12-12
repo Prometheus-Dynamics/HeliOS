@@ -7,7 +7,7 @@
 #   RUN_TIMED=1 run.sh helios-addons addons/limelight/tests/replay/replay.sh run OUT [clean|hard]
 #
 # clean: the gate (compare.py --gate). hard: more noise and blur, the board told a calibration 0.5% and 2 px off,
-# the robot's heading 1 degree off; recorded, not gated. Needs python3 with numpy and OpenCV; WPILib 2026's maven
+# the robot's heading off by a draw of N(0, 1 degree) at each view; recorded, not gated. Needs python3 with numpy and OpenCV; WPILib 2026's maven
 # directory (WPILIB_MAVEN, default ~/wpilib/2026/maven); Limelight's LimelightHelpers.java v1.14, unchanged
 # (LIMELIGHT_HELPERS; its hash is checked); the Eidos tree (EIDOS_TREE, default /mnt/nvme-wd/agy/wt/eidos) holding the
 # image's Eidos pin. Needs HELIOS_STYX_DIR in helios-api.
@@ -42,8 +42,8 @@ run() {
   out="${1:?replay.sh run OUT [clean|hard]}"; kind="${2:-clean}"
   frames="$out/frames"
   case "$kind" in
-    clean) python3 "$here/render_field.py" "$frames" --frames 240 2>/dev/null; heading=0 ;;
-    hard) python3 "$here/render_field.py" "$frames" --frames 240 --noise 6 --blur 1.2 --lens-error 0.005,-0.004,2.0,-1.5 2>/dev/null; heading=1.0 ;;
+    clean) python3 "$here/render_field.py" "$frames" --frames 240 2>/dev/null; heading=0; sigma=0 ;;
+    hard) python3 "$here/render_field.py" "$frames" --frames 240 --noise 6 --blur 1.2 --lens-error 0.005,-0.004,2.0,-1.5 2>/dev/null; heading=0; sigma=1.0 ;;
     *) echo "clean or hard" >&2; exit 2 ;;
   esac
   export LD_LIBRARY_PATH="$J/natives"
@@ -52,7 +52,7 @@ run() {
   "$T/limelight-replay/release/limelight-replay" --frames "$frames" --out "$out/run" --nt-port "$port" \
     --helios-api "$T/release/helios-api" --addon "$T/addon-limelight-x86/release/limelight" \
     --eidos "$T/eidos-plugin/release/libeidos_daedalus_plugin.so" -- \
-    java --enable-native-access=ALL-UNNAMED -Dheading_error="$heading" -Djava.library.path="$J/natives" \
+    java --enable-native-access=ALL-UNNAMED -Dheading_error="$heading" -Dheading_sigma="$sigma" -Djava.library.path="$J/natives" \
     -cp "$J/classes:$(cat "$J/cp.txt")" frc.robot.LLReplay 2>&1 | grep -v -E '^(NT:|frame )'
   if [ "$kind" = clean ]; then python3 "$here/compare.py" "$frames" "$out/run" --gate; else python3 "$here/compare.py" "$frames" "$out/run"; fi
 }

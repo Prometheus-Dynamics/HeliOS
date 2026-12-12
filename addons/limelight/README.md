@@ -46,28 +46,37 @@ Nothing is done with the rest: `stream`, `crop`, `keystone_set`, `snapshot`, `th
 
 The twelve deviations (MegaTag1's x, y, z in metres and roll, pitch, yaw in degrees, then MegaTag2's) come from the
 solve's own uncertainty: Eidos's covariance of the pose (`robot_pose.covariance`, from the corners' residuals, the
-calibration's uncertainty and the tag size's), turned into the robot's place and roll, pitch and yaw. MegaTag2's
-place is the place given the heading the robot gave (the covariance conditioned on it); its three turn deviations
-are the solve's own, as MegaTag1's, since MegaTag2 does not measure its turn. Empty when the board gives no
-covariance (Eidos before 14238b6d). 1.5 µs a frame.
+calibration's uncertainty and the tag size's), turned into the robot's place and roll, pitch and yaw. Empty when the
+board gives no covariance (Eidos before 14238b6d). 1.1 µs a frame.
+
+MegaTag2 takes the tags' centre from the solve and puts the robot back from it with the heading it is given, so its
+place's deviations are the solve's at the tags plus the heading's own: the heading's deviation times the distance to
+the tags, across the line to them. Its yaw deviation is the heading's; roll and pitch are the solve's. The heading's
+deviation is:
+
+- with the robot's heading (`imumode_set` 0 and 1): the page's **Robot gyro error** for that camera's table, 1°
+  unless set (0° to 45°, kept with the slots);
+- with the board's (2 to 4): the board's own, from where it was last set or drawn. It grows with time (the gyro's
+  noise, 0.014°/√s, and what is left of its bias, 0.01°/s) and with turning (0.008° per √degree turned, fitted to
+  drive2's P1: on its four boards 82% of errors within one deviation, 96% within two), and comes back as it is drawn
+  toward the robot's (mode 4, by the gyro error above) or MegaTag1's (mode 3, by MegaTag1's yaw deviation). A board
+  heading never set to the field's (mode 2 with no seed) has 180°.
 
 How honest they are (the replay, Eidos 14238b6d built here, 240 views each; `compare.py` scores each error against
-its deviation):
+its deviation; the robot's gyro off by a draw of N(0, 1°) at each view, the page's default):
 
-| | Calibration told | MegaTag1 x within 1σ / 2σ | y | yaw | Median σ x, y, yaw |
-|---|---|---|---|---|---|
-| Clean renders | exact, said known to 0.5 px | 99% / 100% | 100% / 100% | 100% / 100% | 0.58 cm, 0.43 cm, 0.07° |
-| Hard renders | 0.5% and 2 px off, said known to that | 76% / 100% | 65% / 100% | 67% / 100% | 2.28 cm, 1.76 cm, 0.26° |
+| | Calibration told | Within 1σ / 2σ: MegaTag1 x | y | yaw | MegaTag2 x | y |
+|---|---|---|---|---|---|---|
+| Clean renders | exact, said known to 0.5 px | 99% / 100% | 100% / 100% | 100% / 100% | (gyro exact) 100% / 100% | 100% / 100% |
+| Hard renders | 0.5% and 2 px off, said known to that | 75% / 100% | 64% / 100% | 67% / 100% | 67% / 98% | 69% / 97% |
 
-A Gaussian has 68% and 95%: on the hard set they are what they should be, on the clean set cautious. Two things they
-cannot know:
+A Gaussian has 68% and 95%: on the hard set they are what they should be, on the clean set cautious (the clean set's
+gyro is exact, its deviation still 1°). Medians on the hard set: MegaTag1 2.3 cm, 1.8 cm, 0.26°; MegaTag2 3.3 cm,
+7.9 cm. A gyro off by exactly its deviation every time (1° fixed) puts 58% and 27% within 1σ and 100% within 2σ.
 
-- MegaTag2's take the robot's heading as exact. With a gyro 1° off, its place is off by about 1.7 cm a metre to the
-  tags, beyond its deviations (on the hard set 21% of x and 3% of y errors were within 1σ). Add the gyro's own error
-  (distance × its error in radians) if it is not small.
-- A calibration with no uncertainty of its own (one imported without it) is taken by Eidos as a self-calibration's:
-  2% of the focal length and 40 px of the centre. The deviations are then about 20 times too large (12 cm and 2.2°
-  on the clean set). A calibration solved on the board carries its own.
+A calibration with no uncertainty of its own (one imported without it) is taken by Eidos as a self-calibration's: 2%
+of the focal length and 40 px of the centre. The deviations are then about 20 times too large (12 cm and 2.2° on the
+clean set). A calibration solved on the board carries its own.
 
 ### The board's IMU and `imumode_set`
 

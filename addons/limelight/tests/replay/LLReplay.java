@@ -61,6 +61,9 @@ public class LLReplay {
     int port = Integer.parseInt(System.getenv("LL_NT_PORT"));
     double hold = Double.parseDouble(System.getProperty("hold", "0.6"));
     double headingError = Double.parseDouble(System.getProperty("heading_error", "0"));
+    // Or a gyro off by a draw of N(0, -Dheading_sigma) degrees at each view, as gyros are across matches.
+    double headingSigma = Double.parseDouble(System.getProperty("heading_sigma", "0"));
+    var draws = new java.util.Random(9143);
 
     var nt = NetworkTableInstance.getDefault();
     nt.startServer(out.resolve("networktables.json").toString(), "127.0.0.1", 0, port);
@@ -113,7 +116,7 @@ public class LLReplay {
       for (int i = 0; i < views.size(); i++) {
         JsonNode robot = views.get(i).get("robot");
         // The gyro's heading: the truth, or off by -Dheading_error degrees, as a real gyro drifts.
-        double yaw = robot.get(5).asDouble() + headingError;
+        double yaw = robot.get(5).asDouble() + headingError + headingSigma * draws.nextGaussian();
         show(showFile, i);
         double switched = now();
         LimelightHelpers.PoseEstimate mt1 = null, mt2 = null;

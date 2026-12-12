@@ -7,6 +7,8 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 pub const SLOTS: usize = 10;
+/// The robot's gyro's deviation when the user has not said it (degrees).
+pub const GYRO_ERROR: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -39,13 +41,16 @@ pub struct Pipeline {
     pub own: bool,
 }
 
-/// One camera's slots.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// One camera's slots, and its table's settings.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Table {
     rows: [Row; SLOTS],
     /// Pipelines the user took out of their slot: none goes back by itself.
     out: BTreeSet<u32>,
+    /// How far off the robot's gyro may be (degrees, 1 sigma), if the user said: MegaTag2's `stddevs` with the robot's
+    /// heading (`imumode_set` 0 and 1), and how much the board's is drawn by it.
+    gyro_error: Option<f64>,
 }
 
 impl Table {
@@ -129,6 +134,19 @@ impl Table {
 
     pub fn json(&mut self, slot: usize, on: bool) {
         self.rows[slot].json = on;
+    }
+
+    /// The robot's gyro's deviation (degrees): the user's, else 1°.
+    pub fn gyro_error(&self) -> f64 {
+        self.gyro_error.unwrap_or(GYRO_ERROR)
+    }
+
+    pub fn set_gyro_error(&mut self, deg: f64) -> Result<(), String> {
+        if !(0.0..=45.0).contains(&deg) {
+            return Err("the gyro's error is 0° to 45°".into());
+        }
+        self.gyro_error = Some(deg);
+        Ok(())
     }
 }
 

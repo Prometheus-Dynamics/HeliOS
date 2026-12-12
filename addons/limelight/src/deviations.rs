@@ -1,43 +1,32 @@
 //! `stddevs` from the board's own uncertainty: Eidos's covariance of the solved pose (`robot_pose.covariance`, 36
 //! numbers, the 6x6 matrix row by row in the order rotation x, y, z then translation x, y, z, a turn of the field's
-//! axes on the left), as Limelight's twelve: MegaTag1's x, y, z (m), roll, pitch, yaw (degrees), then MegaTag2's.
+//! axes on the left: a point `x` of the pose moves by `w x x + v`), as Limelight's twelve: MegaTag1's x, y, z (m),
+//! roll, pitch, yaw (degrees), then MegaTag2's.
 //!
-//! The rotation and the robot's place are moved together: a turn `w` of the pose about the field's axes moves the
-//! robot by `w x lever` besides the translation's own part, `lever` being the robot's place less the point the
-//! translation is of. MegaTag2 is given its turn by the robot, so its place's deviations are the place's given the
-//! turn (the Gaussian conditioned on it); its turn is not measured, and its three turn deviations are the solve's own,
-//! as MegaTag1's.
+//! MegaTag1 is the solved pose: its place moves by `w x place + v`. MegaTag2 takes the tags' centre from the solve and
+//! puts the robot back from it with the heading it is given, so its place moves by `w x centre + v` (the solve, at
+//! the tags) and by `e z x (place - centre)` for a heading `e` off: the heading's own deviation, times the distance
+//! to the tags, across the line to them. Its yaw deviation is the heading's; its roll and pitch the solve's.
 
 use crate::math::{Mat3, Pose, Vec3};
 
-/// Twelve numbers: MegaTag1's six deviations, then MegaTag2's.
-pub fn stddevs(robot: &Pose, covariance: &[f64; 36], lever: Vec3) -> Option<[f64; 12]> {
+/// What MegaTag2 is made from besides the solve.
+#[derive(Clone, Copy, Debug)]
+pub struct Mt2 {
+    /// The centre of the tags seen, on the field (m).
+    pub centre: Vec3,
+    /// The deviation of the heading it was given (degrees).
+    pub heading: f64,
+}
+
+/// Twelve numbers: MegaTag1's six deviations, then MegaTag2's (MegaTag1's when there is no MegaTag2).
+pub fn stddevs(robot: &Pose, covariance: &[f64; 36], mt2: Option<Mt2>) -> Option<[f64; 12]> {
     if covariance.iter().any(|v| !v.is_finite()) {
         return None;
     }
     let c: [[f64; 6]; 6] = std::array::from_fn(|i| std::array::from_fn(|j| covariance[6 * i + j]));
-    // [w; place] = J [w; t]: J = [[I, 0], [-[lever]x, I]].
-    let s = skew(lever);
-    let mut j = [[0.0; 6]; 6];
-    for i in 0..3 {
-        j[i][i] = 1.0;
-        j[3 + i][3 + i] = 1.0;
-        for k in 0..3 {
-            j[3 + i][k] = -s[i][k];
-        }
-    }
-    let mut jc = [[0.0; 6]; 6];
-    for (i, row) in jc.iter_mut().enumerate() {
-        for (k, cell) in row.iter_mut().enumerate() {
-            *cell = (0..6).map(|m| j[i][m] * c[m][k]).sum();
-        }
-    }
-    let sigma: [[f64; 6]; 6] =
-        std::array::from_fn(|i| std::array::from_fn(|k| (0..6).map(|m| jc[i][m] * j[k][m]).sum()));
-    let block = |r: usize, cl: usize| -> Mat3 {
-        std::array::from_fn(|i| std::array::from_fn(|k| sigma[r + i][cl + k]))
-    };
-    let (ww, pw, pp) = (block(0, 0), block(3, 0), block(3, 3));
+    let ww: Mat3 = std::array::from_fn(|i| std::array::from_fn(|k| c[i][k]));
+    let root = |v: f64| v.max(0.0).sqrt();
 
     // Roll, pitch and yaw against the field's turn, by differences.
     let base = robot.rpy();
@@ -56,31 +45,59 @@ pub fn stddevs(robot: &Pose, covariance: &[f64; 36], lever: Vec3) -> Option<[f64
         }
     }
     let rpy = mul(mul(jr, ww), transpose(jr));
-    let root = |v: f64| v.max(0.0).sqrt();
     let turn = [root(rpy[0][0]), root(rpy[1][1]), root(rpy[2][2])];
 
-    // The place given the turn: pp - pw ww^-1 wp.
-    let given = match inverse(ww) {
-        Some(wi) => {
-            let k = mul(mul(pw, wi), transpose(pw));
-            std::array::from_fn(|i| std::array::from_fn(|m| pp[i][m] - k[i][m]))
+    let mt1 = at(&c, robot.t);
+    let (mt2, mt2_turn) = match mt2 {
+        Some(Mt2 { centre, heading }) => {
+            let mut place = at(&c, centre);
+            let e = heading.to_radians();
+            let u = [-(robot.t[1] - centre[1]), robot.t[0] - centre[0], 0.0];
+            for i in 0..3 {
+                for k in 0..3 {
+                    place[i][k] += e * e * u[i] * u[k];
+                }
+            }
+            (place, [turn[0], turn[1], heading.abs()])
         }
-        None => pp,
+        None => (mt1, turn),
     };
     Some([
-        root(pp[0][0]),
-        root(pp[1][1]),
-        root(pp[2][2]),
+        root(mt1[0][0]),
+        root(mt1[1][1]),
+        root(mt1[2][2]),
         turn[0],
         turn[1],
         turn[2],
-        root(given[0][0]),
-        root(given[1][1]),
-        root(given[2][2]),
-        turn[0],
-        turn[1],
-        turn[2],
+        root(mt2[0][0]),
+        root(mt2[1][1]),
+        root(mt2[2][2]),
+        mt2_turn[0],
+        mt2_turn[1],
+        mt2_turn[2],
     ])
+}
+
+/// The covariance of the solve's point `x` on the field: of `w x x + v`, that is `v - [x]x w`.
+fn at(c: &[[f64; 6]; 6], x: Vec3) -> Mat3 {
+    let s = skew(x);
+    // J = [-[x]x, I] against [w; v].
+    let j: [[f64; 6]; 3] = std::array::from_fn(|i| {
+        std::array::from_fn(|m| {
+            if m < 3 {
+                -s[i][m]
+            } else {
+                f64::from(u8::from(m - 3 == i))
+            }
+        })
+    });
+    std::array::from_fn(|i| {
+        std::array::from_fn(|k| {
+            (0..6)
+                .map(|a| j[i][a] * (0..6).map(|b| c[a][b] * j[k][b]).sum::<f64>())
+                .sum()
+        })
+    })
 }
 
 fn wrap(deg: f64) -> f64 {
@@ -113,24 +130,6 @@ fn rotation(w: Vec3) -> Mat3 {
     })
 }
 
-fn inverse(a: Mat3) -> Option<Mat3> {
-    let det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
-        - a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0])
-        + a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
-    let scale = a.iter().flatten().fold(0.0_f64, |m, v| m.max(v.abs()));
-    if det.is_nan() || det.abs() <= 1e-12 * scale.powi(3) {
-        return None;
-    }
-    let cof =
-        |r0: usize, r1: usize, c0: usize, c1: usize| a[r0][c0] * a[r1][c1] - a[r0][c1] * a[r1][c0];
-    let adj = [
-        [cof(1, 2, 1, 2), -cof(0, 2, 1, 2), cof(0, 1, 1, 2)],
-        [-cof(1, 2, 0, 2), cof(0, 2, 0, 2), -cof(0, 1, 0, 2)],
-        [cof(1, 2, 0, 1), -cof(0, 2, 0, 1), cof(0, 1, 0, 1)],
-    ];
-    Some(adj.map(|row| row.map(|v| v / det)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -156,8 +155,11 @@ mod tests {
         let started = std::time::Instant::now();
         let mut sum = 0.0;
         for i in 0..n {
-            let lever = [3.0 + (i % 7) as f64 * 1e-3, 2.0, 0.0];
-            sum += stddevs(&robot, &c, lever).unwrap()[0];
+            let given = Mt2 {
+                centre: [6.0 + (i % 7) as f64 * 1e-3, 2.0, 1.0],
+                heading: 1.0,
+            };
+            sum += stddevs(&robot, &c, Some(given)).unwrap()[6];
         }
         println!(
             "stddevs: {:.2} µs a frame ({sum:.0})",
@@ -166,40 +168,41 @@ mod tests {
     }
 
     #[test]
-    fn a_pose_with_no_lever_keeps_its_own_deviations() {
-        let robot = Pose::from_six([3.0, 2.0, 0.0, 0.0, 0.0, 30.0]);
-        let d = stddevs(&robot, &diagonal(0.5, 0.02), [0.0; 3]).unwrap();
+    fn megatag1_keeps_the_solves_deviations_and_megatag2_adds_the_headings() {
+        let robot = Pose::from_six([0.0, 0.0, 0.0, 0.0, 0.0, 30.0]);
+        let d = stddevs(&robot, &diagonal(0.5, 0.02), None).unwrap();
         for i in 0..3 {
             assert!((d[i] - 0.02).abs() < 1e-9, "{d:?}");
             assert!((d[6 + i] - 0.02).abs() < 1e-9, "{d:?}");
+            // The field's turn is the robot's roll, pitch and yaw for a robot on the floor, whichever way it faces.
+            assert!((d[3 + i] - 0.5).abs() < 1e-3, "{d:?}");
         }
-        // The field's turn is the robot's roll, pitch and yaw for a robot on the floor, whichever way it faces.
-        for i in 3..6 {
-            assert!((d[i] - 0.5).abs() < 1e-3, "{d:?}");
-        }
+        let given = Mt2 {
+            centre: robot.t,
+            heading: 2.0,
+        };
+        let d = stddevs(&robot, &diagonal(0.5, 0.02), Some(given)).unwrap();
+        assert!(
+            (d[6] - 0.02).abs() < 1e-9 && (d[11] - 2.0).abs() < 1e-12,
+            "{d:?}"
+        );
     }
 
     #[test]
-    fn a_lever_turns_the_turn_into_place_and_the_given_turn_takes_it_back() {
-        // The robot 1 m from the point the translation is of, along x: a yaw of sigma moves it along y.
-        let robot = Pose::from_six([0.0; 6]);
-        let d = stddevs(&robot, &diagonal(1.0, 0.0), [1.0, 0.0, 0.0]).unwrap();
-        let along_y = 1f64.to_radians();
-        assert!(d[0].abs() < 1e-9 && (d[1] - along_y).abs() < 1e-9, "{d:?}");
-        // MegaTag2 is given the turn: nothing of it is left in its place.
-        assert!(d[7].abs() < 1e-9, "{d:?}");
-    }
-
-    #[test]
-    fn a_turn_correlated_with_place_is_taken_out_given_the_turn() {
-        // Yaw and y move together (one tag far ahead): given the yaw, y is known better.
-        let mut c = diagonal(1.0, 0.05);
-        let (w, p) = (1f64.to_radians(), 0.05);
-        c[2 * 6 + 4] = 0.9 * w * p;
-        c[4 * 6 + 2] = 0.9 * w * p;
-        let d = stddevs(&Pose::from_six([0.0; 6]), &c, [0.0; 3]).unwrap();
-        assert!((d[1] - 0.05).abs() < 1e-9);
-        assert!((d[7] - 0.05 * (1.0 - 0.81f64).sqrt()).abs() < 1e-9, "{d:?}");
-        assert!(stddevs(&Pose::from_six([0.0; 6]), &[f64::NAN; 36], [0.0; 3]).is_none());
+    fn a_turn_moves_a_place_away_from_the_field_origin_and_a_heading_one_away_from_the_tags() {
+        // Only the solve's yaw is in doubt, by 1°: a robot 1 m along x moves along y by 1° of 1 m.
+        let robot = Pose::from_six([1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        let rad = 1f64.to_radians();
+        let d = stddevs(&robot, &diagonal(1.0, 0.0), None).unwrap();
+        assert!(d[0].abs() < 1e-9 && (d[1] - rad).abs() < 1e-9, "{d:?}");
+        // MegaTag2 with the tags at 3 m: the solve's 1° at them, and a heading 1° off swings the robot 2 m from them.
+        let given = Mt2 {
+            centre: [3.0, 0.0, 0.0],
+            heading: 1.0,
+        };
+        let d = stddevs(&robot, &diagonal(1.0, 0.0), Some(given)).unwrap();
+        assert!(d[6].abs() < 1e-9, "{d:?}");
+        assert!((d[7] - 13f64.sqrt() * rad).abs() < 1e-9, "{d:?}");
+        assert!(stddevs(&robot, &[f64::NAN; 36], None).is_none());
     }
 }

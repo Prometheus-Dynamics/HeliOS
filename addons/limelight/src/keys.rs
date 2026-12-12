@@ -3,6 +3,7 @@
 
 use serde_json::{Value, json};
 
+use crate::deviations::Mt2;
 use crate::math::{FLU_FROM_OPTICAL, Pose, Vec3, length};
 
 /// What a key is on NetworkTables.
@@ -109,6 +110,8 @@ pub struct Setting {
     pub json: bool,
     /// The `imu` key, when the board's IMU is read.
     pub imu: Option<Vec<f64>>,
+    /// The deviation of MegaTag2's heading (degrees): the robot's gyro's as the page sets it, or the board's.
+    pub heading_sigma: f64,
 }
 
 impl Default for Setting {
@@ -123,6 +126,7 @@ impl Default for Setting {
             slot: -1,
             json: false,
             imu: None,
+            heading_sigma: 1.0,
         }
     }
 }
@@ -318,6 +322,16 @@ fn middle(p: Pose) -> Pose {
 /// the robot's turn settles.
 fn turned(solved: Pose, tags: &[Tag], mount: &Pose, [yaw, pitch, roll]: Vec3) -> Option<Pose> {
     let turn = Pose::from_six([0.0, 0.0, 0.0, roll, pitch, yaw]);
+    let mean = centre(tags, mount)?;
+    let (on_field, from_robot) = (solved.at(mean), turn.at(mean));
+    Some(Pose {
+        r: turn.r,
+        t: std::array::from_fn(|k| on_field[k] - from_robot[k]),
+    })
+}
+
+/// The centre of the tags seen, in the robot's frame.
+fn centre(tags: &[Tag], mount: &Pose) -> Option<Vec3> {
     let at: Vec<Vec3> = tags
         .iter()
         .filter_map(|t| t.pose.map(|p| mount.at(p.t)))
@@ -326,12 +340,9 @@ fn turned(solved: Pose, tags: &[Tag], mount: &Pose, [yaw, pitch, roll]: Vec3) ->
         return None;
     }
     let n = at.len() as f64;
-    let mean: Vec3 = std::array::from_fn(|k| at.iter().map(|p| p[k]).sum::<f64>() / n);
-    let (on_field, from_robot) = (solved.at(mean), turn.at(mean));
-    Some(Pose {
-        r: turn.r,
-        t: std::array::from_fn(|k| on_field[k] - from_robot[k]),
-    })
+    Some(std::array::from_fn(|k| {
+        at.iter().map(|p| p[k]).sum::<f64>() / n
+    }))
 }
 
 /// The values of one result. `beat` counts them.
@@ -496,12 +507,17 @@ pub fn values(result: &Value, set: &Setting, beat: u32) -> Vec<Out> {
         Text(class.clone()),
         Text(class),
         Text(whole.unwrap_or_default().to_owned()),
-        // The solve's own uncertainty, when the board gives it (Eidos's `robot_pose.covariance`, se(3) on the left in
-        // the field's frame: one matrix for the robot and the camera, the place moved by the turn about the field's
-        // origin).
+        // The solve's own uncertainty, when the board gives it (Eidos's `robot_pose.covariance`), and MegaTag2's
+        // heading's.
         solved
             .zip(numbers::<36>(&robot["covariance"]))
-            .and_then(|(pose, c)| crate::deviations::stddevs(&pose, &c, pose.t))
+            .and_then(|(pose, c)| {
+                let mt2 = given.and(centre(&tags, &set.mount)).map(|m| Mt2 {
+                    centre: pose.at(m),
+                    heading: set.heading_sigma,
+                });
+                crate::deviations::stddevs(&pose, &c, mt2)
+            })
             .map_or(Nothing, |d| Numbers(d.to_vec())),
         set.imu.clone().map_or(Nothing, Numbers),
         dump,
@@ -934,6 +950,17 @@ mod tests {
             let want = if i % 6 < 3 { 0.01 } else { 0.0 };
             assert!((d - want).abs() < 1e-9, "{devs:?}");
         }
+        // With the robot's heading, 2° off at most as it is said: MegaTag2 swings about the tags by as much.
+        let [_, _, _, roll, pitch, yaw] = ROBOT;
+        let set = Setting {
+            robot: Some([yaw, pitch, roll]),
+            heading_sigma: 2.0,
+            ..set
+        };
+        let devs = list(&all(&result, &set), "stddevs").to_vec();
+        assert!((devs[11] - 2.0).abs() < 1e-12, "{devs:?}");
+        let across = devs[6].hypot(devs[7]);
+        assert!(across > 0.02 && across < 0.4, "{devs:?}");
     }
 
     #[test]

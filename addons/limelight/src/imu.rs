@@ -26,6 +26,13 @@ const BIAS_STEP: f64 = 0.01;
 const GAP: u64 = 50_000_000;
 /// How much heading is kept, to find a frame's (ns).
 const KEEP: u64 = 2_000_000_000;
+/// How the summed heading strays (1 sigma): the gyro's white noise (a BMI088's 0.014 °/s/√Hz, as degrees per √s),
+/// what is left of its bias after learning it while still (°/s), and what turning adds (degrees per √degree turned:
+/// up found a little off while the robot speeds and turns, a walk rather than a steady scale error). The last is
+/// fitted to drive2's P1 on its four boards (82% of errors within one deviation, 96% within two).
+const NOISE: f64 = 0.014;
+const BIAS_LEFT: f64 = 0.01;
+const TURNING: f64 = 0.008;
 
 /// The board's IMU, as it is read.
 #[derive(Debug, Default)]
@@ -41,9 +48,12 @@ pub struct Imu {
     bias: f64,
     still_since: Option<u64>,
     last: Option<(u64, Vec3)>,
-    /// The summed heading (rad, counter-clockwise seen from above), and its recent history.
+    /// The summed heading (rad, counter-clockwise seen from above), how far it has turned either way (rad), the
+    /// turn lost in gaps (its variance, rad²), and their recent history.
     heading: f64,
-    history: VecDeque<(u64, f64)>,
+    turned: f64,
+    lost: f64,
+    history: VecDeque<Mark>,
     /// Readings more than [`GAP`] apart, the turn between them lost.
     pub gaps: u32,
     pub live: bool,
@@ -129,18 +139,30 @@ impl Imu {
         {
             if time - before > GAP {
                 self.gaps += 1;
+                // As fast as it last turned, for as long as it was not read.
+                let fastest = (dot(rate, up) - self.bias)
+                    .abs()
+                    .max((dot(was, up) - self.bias).abs());
+                self.lost += (fastest * (time - before) as f64 / 1e9).powi(2);
             } else {
                 let dt = (time - before) as f64 / 1e9;
                 let mean: Vec3 = std::array::from_fn(|k| (rate[k] + was[k]) / 2.0);
                 // Up stays where it is on the field: in the chip's axes it turns against the chip.
                 let turned: Vec3 = std::array::from_fn(|k| up[k] - cross(mean, up)[k] * dt);
                 self.up = Some(unitise(turned));
-                self.heading += (dot(mean, up) - self.bias) * dt;
+                let step = (dot(mean, up) - self.bias) * dt;
+                self.heading += step;
+                self.turned += step.abs();
             }
         }
         self.last = Some((time, rate));
-        self.history.push_back((time, self.heading));
-        while self.history.front().is_some_and(|(t, _)| time - t > KEEP) {
+        self.history.push_back(Mark {
+            time,
+            summed: self.heading,
+            turned: self.turned,
+            lost: self.lost,
+        });
+        while self.history.front().is_some_and(|m| time - m.time > KEEP) {
             self.history.pop_front();
         }
     }
@@ -148,22 +170,34 @@ impl Imu {
     /// The summed heading at `time` (ns), degrees, between the readings either side, or the newest when `time` is
     /// after it by no more than [`GAP`].
     pub fn heading_at(&self, time: u64) -> Option<f64> {
-        let after = self.history.iter().position(|(t, _)| *t >= time);
-        let rad = match after {
+        self.at(time).map(|m| m.summed.to_degrees())
+    }
+
+    /// The summed heading at `time` (ns), with what it takes to say how far it strays from there.
+    pub fn at(&self, time: u64) -> Option<Mark> {
+        let after = self.history.iter().position(|m| m.time >= time);
+        let mut mark = match after {
             Some(0) => {
-                let (t, h) = self.history[0];
-                (t - time <= GAP).then_some(h)?
+                let m = self.history[0];
+                (m.time - time <= GAP).then_some(m)?
             }
             Some(i) => {
-                let ((t0, h0), (t1, h1)) = (self.history[i - 1], self.history[i]);
-                h0 + (h1 - h0) * (time - t0) as f64 / (t1 - t0) as f64
+                let (a, b) = (self.history[i - 1], self.history[i]);
+                let f = (time - a.time) as f64 / (b.time - a.time) as f64;
+                Mark {
+                    time,
+                    summed: a.summed + (b.summed - a.summed) * f,
+                    turned: a.turned + (b.turned - a.turned) * f,
+                    lost: b.lost,
+                }
             }
             None => {
-                let (t, h) = *self.history.back()?;
-                (time - t <= GAP).then_some(h)?
+                let m = *self.history.back()?;
+                (time - m.time <= GAP).then_some(m)?
             }
         };
-        Some(rad.to_degrees())
+        mark.time = time;
+        Some(mark)
     }
 
     /// The rate about up (deg/s), with the bias taken out, and the chip's newest readings.
@@ -177,6 +211,26 @@ impl Imu {
     pub fn tilt(&self) -> Option<[f64; 2]> {
         let [x, y, z] = self.up?;
         Some([y.atan2(z).to_degrees(), (-x).atan2(y.hypot(z)).to_degrees()])
+    }
+}
+
+/// The summed heading at a time, and how far it had turned and lost by then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    time: u64,
+    /// Radians.
+    summed: f64,
+    turned: f64,
+    lost: f64,
+}
+
+impl Mark {
+    /// The variance (degrees²) of how far the summed heading strays between `self` and `to`.
+    pub fn strays(&self, to: &Mark) -> f64 {
+        let dt = self.time.abs_diff(to.time) as f64 / 1e9;
+        let turned = (to.turned - self.turned).abs().to_degrees();
+        let lost = (to.lost - self.lost).abs() * 1f64.to_degrees().powi(2);
+        NOISE * NOISE * dt + (BIAS_LEFT * dt).powi(2) + TURNING * TURNING * turned + lost
     }
 }
 
@@ -221,6 +275,9 @@ pub struct Heading {
     pub alpha: f64,
     /// Field heading = summed heading + offset (degrees), once set.
     pub offset: Option<f64>,
+    /// The offset's variance (degrees²) as of when it was last set or drawn, and that time.
+    var: f64,
+    since: Option<Mark>,
 }
 
 impl Default for Heading {
@@ -229,39 +286,69 @@ impl Default for Heading {
             mode: Mode::External,
             alpha: 0.001,
             offset: None,
+            var: 0.0,
+            since: None,
         }
     }
 }
 
 impl Heading {
-    /// The robot said its heading (degrees) as of a time the board's summed heading was `summed`.
-    pub fn robot_said(&mut self, summed: Option<f64>, yaw: f64) {
-        let Some(summed) = summed else {
+    /// The robot said its heading (degrees, its deviation `sigma`) as of a time the board's summed heading was at.
+    pub fn robot_said(&mut self, at: Option<Mark>, yaw: f64, sigma: f64) {
+        let Some(at) = at else {
             return;
         };
         match self.mode {
-            Mode::Seed => self.offset = Some(wrap(yaw - summed)),
-            Mode::AssistExternal => self.draw(summed, yaw),
+            Mode::Seed => {
+                self.offset = Some(wrap(yaw - at.summed.to_degrees()));
+                (self.var, self.since) = (sigma * sigma, Some(at));
+            }
+            Mode::AssistExternal => self.draw(at, yaw, sigma),
             _ => {}
         }
     }
 
-    /// MegaTag1 found the robot's heading (degrees) from two tags or more, in a frame taken at `summed`.
-    pub fn mt1_found(&mut self, summed: Option<f64>, yaw: f64) {
+    /// MegaTag1 found the robot's heading (degrees, its deviation `sigma`) from two tags or more, in a frame taken at.
+    pub fn mt1_found(&mut self, at: Option<Mark>, yaw: f64, sigma: f64) {
         if self.mode == Mode::AssistMt1
-            && let Some(summed) = summed
+            && let Some(at) = at
         {
-            self.draw(summed, yaw);
+            self.draw(at, yaw, sigma);
         }
     }
 
-    /// Drawn toward `yaw` by alpha; set to it if never set.
-    fn draw(&mut self, summed: f64, yaw: f64) {
-        let offset = match self.offset {
-            None => yaw - summed,
-            Some(offset) => offset + self.alpha.clamp(0.0, 1.0) * wrap(yaw - (summed + offset)),
+    /// Drawn toward `yaw` by alpha; set to it if never set. The variance is drawn the same way, which holds however
+    /// alike the errors of what it is drawn to are (a robot's gyro's are much alike from one to the next).
+    fn draw(&mut self, at: Mark, yaw: f64, sigma: f64) {
+        let summed = at.summed.to_degrees();
+        let alpha = self.alpha.clamp(0.0, 1.0);
+        let (offset, var) = match (self.offset, self.since) {
+            (Some(offset), Some(since)) => (
+                offset + alpha * wrap(yaw - (summed + offset)),
+                (1.0 - alpha) * (self.var + since.strays(&at)) + alpha * sigma * sigma,
+            ),
+            _ => (yaw - summed, sigma * sigma),
         };
         self.offset = Some(wrap(offset));
+        (self.var, self.since) = (var, Some(at));
+    }
+
+    /// The deviation (degrees) of the board's heading on the field at a frame's mark, once it has been set.
+    pub fn sigma(&self, at: Option<Mark>) -> Option<f64> {
+        let (since, at) = (self.since?, at?);
+        self.offset?;
+        Some((self.var + since.strays(&at)).sqrt())
+    }
+
+    /// The deviation of the heading MegaTag2 uses, as [`Heading::for_mt2`] chooses it: the robot's gyro's, or the
+    /// board's (all the way round when it was never set to the field's).
+    pub fn sigma_for_mt2(&self, robot: f64, at: Option<Mark>) -> f64 {
+        match self.mode {
+            Mode::External | Mode::Seed => robot,
+            Mode::Internal | Mode::AssistMt1 | Mode::AssistExternal => {
+                self.sigma(at).unwrap_or(180.0)
+            }
+        }
     }
 
     /// The board's heading on the field (degrees), at a frame's `summed`: set or not, as a Limelight's is.
@@ -446,6 +533,8 @@ mod tests {
         let mut worst: f64 = 0.0;
         let mut errs = Vec::new();
         let start = imu.heading_at(ns(t0) - 5 * MS).unwrap();
+        let from = imu.at(ns(t0) - 5 * MS).unwrap();
+        let (mut within, mut within2, mut n) = (0, 0, 0);
         let mut unwrapped = truth[0][4];
         let yaw0 = unwrapped;
         let mut ti = 0;
@@ -460,6 +549,26 @@ mod tests {
             let h = imu.heading_at(t).unwrap() - start;
             let e = wrap(h - (unwrapped - yaw0).to_degrees());
             worst = worst.max(e.abs());
+            // Set exactly at the start: its deviation since is how far it strays.
+            let here = imu.at(t).unwrap();
+            let sigma = from.strays(&here).sqrt();
+            if let Ok(path) = std::env::var("LL_IMU_TRACE") {
+                use std::io::Write;
+                let mut f = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                    .unwrap();
+                writeln!(
+                    f,
+                    "{board},{now},{e},{},{sigma}",
+                    (here.turned - from.turned).to_degrees()
+                )
+                .unwrap();
+            }
+            n += 1;
+            within += usize::from(e.abs() <= sigma);
+            within2 += usize::from(e.abs() <= 2.0 * sigma);
             errs.push((now, e));
         }
         let at = |s: f64| {
@@ -475,6 +584,13 @@ mod tests {
             errs.last().unwrap().1,
             errs.last().unwrap().0,
             imu.gaps
+        );
+        println!(
+            "{board}: within its deviation {:.0}%, two {:.0}%; deviation at the end {:.3}°",
+            100.0 * within as f64 / n as f64,
+            100.0 * within2 as f64 / n as f64,
+            from.strays(&imu.at(ns(imu_rows.last().unwrap()[0])).unwrap())
+                .sqrt()
         );
     }
 
@@ -514,39 +630,84 @@ mod tests {
         );
     }
 
+    /// The summed heading `deg` at `secs`, having turned as far.
+    fn mark(secs: f64, deg: f64) -> Option<Mark> {
+        Some(Mark {
+            time: (secs * 1e9) as u64,
+            summed: deg.to_radians(),
+            turned: deg.abs().to_radians(),
+            lost: 0.0,
+        })
+    }
+
     #[test]
     fn the_modes_choose_and_draw_the_heading() {
         let mut h = Heading::default();
         assert_eq!(h.for_mt2(Some(30.0), Some(5.0)), Some(30.0));
         h.mode = Mode::Seed;
-        h.robot_said(Some(5.0), 30.0);
+        h.robot_said(mark(0.0, 5.0), 30.0, 1.0);
         assert_eq!(h.for_mt2(Some(30.0), Some(5.0)), Some(30.0));
         h.mode = Mode::Internal;
         // The robot's no longer counts; the board's turned 10° since.
-        h.robot_said(Some(15.0), 99.0);
+        h.robot_said(mark(0.0, 15.0), 99.0, 1.0);
         assert_eq!(h.for_mt2(Some(99.0), Some(15.0)), Some(40.0));
         h.mode = Mode::AssistExternal;
         h.alpha = 0.5;
-        h.robot_said(Some(15.0), 50.0);
+        h.robot_said(mark(0.0, 15.0), 50.0, 1.0);
         assert_eq!(h.internal(Some(15.0)), Some(45.0));
         h.mode = Mode::AssistMt1;
-        h.robot_said(Some(15.0), 0.0);
+        h.robot_said(mark(0.0, 15.0), 0.0, 1.0);
         assert_eq!(
             h.internal(Some(15.0)),
             Some(45.0),
             "the robot's does not count in 3"
         );
-        h.mt1_found(Some(15.0), 55.0);
+        h.mt1_found(mark(0.0, 15.0), 55.0, 1.0);
         assert_eq!(h.internal(Some(15.0)), Some(50.0));
         // Across ±180 it is drawn the short way.
         let mut h = Heading {
             mode: Mode::AssistExternal,
             alpha: 0.5,
             offset: Some(170.0),
+            var: 0.0,
+            since: mark(0.0, 0.0),
         };
-        h.robot_said(Some(0.0), -170.0);
+        h.robot_said(mark(0.0, 0.0), -170.0, 1.0);
         assert_eq!(h.internal(Some(0.0)), Some(180.0));
         assert_eq!(Mode::of(4.0), Some(Mode::AssistExternal));
         assert_eq!(Mode::of(5.0), None);
+    }
+
+    #[test]
+    fn the_boards_heading_strays_from_where_it_was_set_and_is_drawn_back() {
+        let mut h = Heading {
+            mode: Mode::Internal,
+            ..Heading::default()
+        };
+        // Never set: it is anywhere.
+        assert_eq!(h.sigma_for_mt2(1.0, mark(1.0, 0.0)), 180.0);
+        h.mode = Mode::Seed;
+        h.robot_said(mark(0.0, 0.0), 0.0, 1.0);
+        assert_eq!(
+            h.sigma_for_mt2(2.5, mark(0.0, 0.0)),
+            2.5,
+            "the robot's, as it is given"
+        );
+        h.mode = Mode::Internal;
+        let set = h.sigma(mark(0.0, 0.0)).unwrap();
+        assert!((set - 1.0).abs() < 1e-12);
+        // 100 s and ten turns later, it is further from the field's.
+        let later = h.sigma(mark(100.0, 3600.0)).unwrap();
+        let strays =
+            NOISE * NOISE * 100.0 + (BIAS_LEFT * 100.0).powi(2) + TURNING * TURNING * 3600.0;
+        assert!((later - (1.0 + strays).sqrt()).abs() < 1e-9, "{later}");
+        // Drawn toward a robot's 0.5° at each of its headings, it comes back toward 0.5°.
+        h.mode = Mode::AssistExternal;
+        h.alpha = 0.01;
+        for i in 0..2000 {
+            h.robot_said(mark(100.0 + i as f64 * 0.02, 3600.0), 0.0, 0.5);
+        }
+        let drawn = h.sigma(mark(140.0, 3600.0)).unwrap();
+        assert!(drawn < 0.55 && drawn > 0.5, "{drawn}");
     }
 }

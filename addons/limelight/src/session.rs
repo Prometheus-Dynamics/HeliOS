@@ -23,7 +23,7 @@ use crate::slots::{self, Mark, Pipeline, SLOTS, Table};
 
 pub const RESOURCE: &str = "addon-limelight";
 /// The page's calls (`page.toml`).
-const CALLS: [&str; 8] = [
+const CALLS: [&str; 9] = [
     "cameras.list",
     "graphs.list",
     "slots.get",
@@ -32,6 +32,7 @@ const CALLS: [&str; 8] = [
     "slot.json",
     "slot.clear",
     "status.get",
+    "gyro.set",
 ];
 /// The most a command or a call of the page waits while no result comes.
 const TICK: Duration = Duration::from_millis(20);
@@ -40,8 +41,9 @@ const QUIET: Duration = Duration::from_millis(500);
 /// How often the mount and the lens are read again, and every key is sent again.
 /// Lemnos's topic of the board's IMU.
 const IMU_TOPIC: &str = "lemnos.imu.values";
-/// Where `botpose_wpiblue` is among the keys.
+/// Where `botpose_wpiblue` and `stddevs` are among the keys.
 const MT1_KEY: usize = 14;
+const STDDEVS_KEY: usize = 29;
 const AGAIN: Duration = Duration::from_secs(1);
 /// How long the lights hold what was asked, and when it is asked again.
 const LIT: Duration = Duration::from_secs(60);
@@ -57,6 +59,8 @@ struct Camera {
     inputs: Inputs,
     /// MegaTag2's heading: the robot's or the board's IMU's (`imumode_set`).
     heading: Heading,
+    /// The robot's gyro's deviation, as the page sets it for this table (degrees).
+    gyro_error: f64,
     /// Its name on the board and its newest result's pipeline and size, once one came.
     stream: String,
     graph: String,
@@ -183,6 +187,9 @@ pub fn run(
             imu.settle();
         }
         for camera in &mut cameras {
+            camera.gyro_error = tables
+                .get(&camera.name)
+                .map_or(slots::GYRO_ERROR, Table::gyro_error);
             camera.take(&imu);
         }
         loop {
@@ -454,6 +461,7 @@ impl Camera {
             taken,
             inputs: Inputs::default(),
             heading: Heading::default(),
+            gyro_error: slots::GYRO_ERROR,
             stream: String::new(),
             graph: String::new(),
             size: [0; 2],
@@ -486,7 +494,7 @@ impl Camera {
                         && said == time
                     {
                         self.heading.mode = self.inputs.imu_mode.unwrap_or_default();
-                        self.heading.robot_said(imu.heading_at(time), yaw);
+                        self.heading.robot_said(imu.at(time), yaw, self.gyro_error);
                     }
                 }
                 Next::Skipped(_) => {}
@@ -529,10 +537,12 @@ impl Camera {
             .is_some_and(|(slot, table)| table.rows()[slot].json);
         let taken = result["timestamp_ns"].as_u64().unwrap_or(0);
         let robot = self.inputs.turn(taken);
+        let mark = imu.at(taken);
         let summed = imu.heading_at(taken);
         let yaw = self.heading.for_mt2(robot.map(|r| r[0]), summed);
         let [_, pitch, roll] = robot.unwrap_or_default();
         self.setting.robot = yaw.map(|yaw| [yaw, pitch, roll]);
+        self.setting.heading_sigma = self.heading.sigma_for_mt2(self.gyro_error, mark);
         self.setting.imu = imu.now().map(|(yaw_rate, rate, accel)| {
             let [tilt_roll, tilt_pitch] = imu.tilt().unwrap_or_default();
             let internal = self.heading.internal(summed).unwrap_or(0.0);
@@ -553,11 +563,16 @@ impl Camera {
             .as_u64()
             .map_or(heard, SampleTime::from_nanos);
         let out = values(result, &self.setting, self.beat);
-        // MegaTag1's heading, from two tags or more, for imumode_set 3.
+        // MegaTag1's heading, from two tags or more, for imumode_set 3, with its deviation (1° when the board says
+        // none).
         if let Some(Out::Numbers(mt1)) = out.get(MT1_KEY)
             && mt1.get(7).is_some_and(|tags| *tags >= 2.0)
         {
-            self.heading.mt1_found(summed, mt1[5]);
+            let sigma = match out.get(STDDEVS_KEY) {
+                Some(Out::Numbers(d)) if d.len() == 12 => d[5],
+                _ => slots::GYRO_ERROR,
+            };
+            self.heading.mt1_found(mark, mt1[5], sigma);
         }
         self.publish(out, at)
     }
@@ -724,7 +739,14 @@ fn page(
         return Ok((rows(table), false));
     }
     if call == "status.get" {
-        return Ok((status(camera, names), false));
+        let gyro = table.gyro_error();
+        return Ok((status(camera, names, gyro), false));
+    }
+    if call == "gyro.set" {
+        let deg = args["deg"].as_f64().ok_or("`deg` is a number")?;
+        table.set_gyro_error(deg)?;
+        let gyro = table.gyro_error();
+        return Ok((status(camera, names, gyro), true));
     }
     let slot = args["slot"].as_u64().and_then(|n| usize::try_from(n).ok());
     let slot = slot.filter(|n| *n < SLOTS).ok_or("a slot is 0 to 9")?;
@@ -766,7 +788,7 @@ fn rows(table: &Table) -> Value {
     table.rows().iter().enumerate().map(one).collect()
 }
 
-fn status(camera: &Camera, names: &Value) -> Value {
+fn status(camera: &Camera, names: &Value, gyro: f64) -> Value {
     let state = names["state"].as_str().unwrap_or("asked");
     let (tone, text) = match (state, camera.quiet) {
         ("active", false) => ("ok", format!("Robot code reads it as {}", camera.table)),
@@ -787,6 +809,7 @@ fn status(camera: &Camera, names: &Value) -> Value {
         // MegaTag2's heading: imumode_set, and whether the board's has been set to the field's.
         "imu_mode": camera.heading.mode.number(),
         "imu_set": camera.heading.offset.is_some(),
+        "gyro_error": gyro,
     })
 }
 
@@ -797,6 +820,7 @@ mod tests {
     #[test]
     fn megatag1_is_where_its_heading_is_read() {
         assert_eq!(KEYS[MT1_KEY].0, "botpose_wpiblue");
+        assert_eq!(KEYS[STDDEVS_KEY].0, "stddevs");
     }
 
     #[test]

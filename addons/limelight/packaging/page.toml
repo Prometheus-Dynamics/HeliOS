@@ -49,6 +49,13 @@ policy = "destructive"
 summary = "Frees a slot"
 
 [[call]]
+name = "gyro.set"
+args = [{ name = "camera", type = "string" }, { name = "deg", type = "f64" }]
+ok = "json"
+policy = "write"
+summary = "Sets how far off the robot's gyro may be"
+
+[[call]]
 name = "status.get"
 args = [{ name = "camera", type = "string" }]
 ok = "json"
@@ -64,6 +71,8 @@ parts = [
     { label = "Robot network", field = "nt" },
     { label = "Last robot command", field = "last" },
   ] },
+  { kind = "number", label = "Robot gyro error", read = "status.get", field = "gyro_error", call = "gyro.set", arg = "deg", min = 0, max = 45, step = 0.1, unit = "°", decimals = 1 },
+  { kind = "help", text = "How far off the robot's own heading may be (1 sigma; 1° unless you set it). MegaTag2's stddevs include it when robot code gives the heading (imumode_set 0 or 1); with the board's IMU (2 to 4) they include the board's own." },
 ]
 
 [[section]]
