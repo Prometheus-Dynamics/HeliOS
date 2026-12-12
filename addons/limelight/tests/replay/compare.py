@@ -38,7 +38,7 @@ def main():
         view = truth["views"][line["frame"]]
         rx, ry, _, _, _, ryaw = view["robot"]
         cam = view["camera_position"]
-        row = {"frame": line["frame"]}
+        row = {"frame": line["frame"], "stretch": view.get("stretch"), "in_view": len(view.get("tag_m", {}))}
         for name in ("mt1", "mt2"):
             e = line.get(name)
             if not e or not e["valid"]:
@@ -57,7 +57,7 @@ def main():
 
     summary = {"frames": len(rows)}
     md = ["# Limelight add-on against truth", "",
-          f"{len(rows)} rendered views of the 2026 field ({truth['width']}x{truth['height']}, {truth['field']}),",
+          f"{len(rows)} rendered views of the 2026 field{' from ' + truth['render']['source'] if 'source' in truth.get('render', {}) else ''} ({truth['width']}x{truth['height']}, {truth['field']}),",
           "read through Limelight's own library. Position error is in x and y on the field; heading error in degrees.", ""]
     for name, title in (("mt1", "MegaTag1 (botpose_wpiblue)"), ("mt2", "MegaTag2 (botpose_orb_wpiblue, true heading given)")):
         got = [r[name] for r in rows if r[name]]
@@ -88,6 +88,22 @@ def main():
             m, d = [g["m"] for g in b], [g["deg"] for g in b]
             md.append(f"| {label} | {len(b)} | {100 * q(m, .5):.1f} cm | {100 * q(m, .95):.1f} cm | {q(d, .5):.2f}° | {q(d, .95):.2f}° |")
             s["by_tags"].append({"tags": label, "n": len(b), "m_p50": q(m, .5), "m_p95": q(m, .95)})
+        if any(r["stretch"] for r in rows):
+            md += ["", "| What the robot was doing | Frames | Tags in view | Estimates | Position p50 | Position p95 | Heading p50 | Heading p95 |",
+                   "|---|---|---|---|---|---|---|---|"]
+            s["by_stretch"] = []
+            for label in ("other", "fast turn", "tag-free"):
+                these = [r for r in rows if r["stretch"] == label]
+                if not these:
+                    continue
+                b = [r[name] for r in these if r[name]]
+                m, d = [g["m"] for g in b], [g["deg"] for g in b]
+                seen = sum(1 for r in these if r["in_view"])
+                cells = (f"{100 * q(m, .5):.1f} cm | {100 * q(m, .95):.1f} cm | {q(d, .5):.2f}° | {q(d, .95):.2f}°"
+                         if b else "– | – | – | –")
+                md.append(f"| {label} | {len(these)} | {seen} | {len(b)} | {cells} |")
+                s["by_stretch"].append({"stretch": label, "n": len(these), "in_view": seen, "estimates": len(b),
+                                        "m_p50": q(m, .5), "m_p95": q(m, .95), "deg_p50": q(d, .5), "deg_p95": q(d, .95)})
         rd = [abs(g["reported_dist"] - g["dist"]) for g in got if not math.isnan(g["dist"])]
         md += ["", f"botpose's own average tag distance against the truth's: median off by {100 * q(rd, .5):.1f} cm.", ""]
         summary[name] = s

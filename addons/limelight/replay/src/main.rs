@@ -472,10 +472,19 @@ fn main() {
         &truth["lens"]
     };
     let d = |i: usize| lens["distortion"][i].as_f64().unwrap_or(0.0);
-    let calibration = json!({
-        "lens": "pinhole", "fx": lens["fx"], "fy": lens["fy"], "cx": lens["cx"], "cy": lens["cy"], "skew": 0.0,
-        "k1": d(0), "k2": d(1), "p1": d(2), "p2": d(3), "k3": d(4),
-    });
+    // An equal-angle fisheye (the drive agent's 150-degree lens) is Kannala-Brandt's k1 to k4; otherwise OpenCV's
+    // pinhole with k1, k2, p1, p2, k3.
+    let calibration = if lens["model"] == "fisheye" {
+        json!({
+            "lens": "fisheye", "fx": lens["fx"], "fy": lens["fy"], "cx": lens["cx"], "cy": lens["cy"], "skew": 0.0,
+            "k1": d(0), "k2": d(1), "k3": d(2), "k4": d(3),
+        })
+    } else {
+        json!({
+            "lens": "pinhole", "fx": lens["fx"], "fy": lens["fy"], "cx": lens["cx"], "cy": lens["cy"], "skew": 0.0,
+            "k1": d(0), "k2": d(1), "p1": d(2), "p2": d(3), "k3": d(4),
+        })
+    };
     let stream = SOCKET.trim_end_matches(".sock");
     let put = call(
         &me,

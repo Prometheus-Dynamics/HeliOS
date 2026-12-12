@@ -76,6 +76,12 @@ Quote these, from 2026-12-11 (Eidos 5a8c06e, add-on 0.1.0 and this tree), 240 vi
 - The views are renders: the field has no walls or robots in front of tags, so most views hold three or more. The
   one frame without an estimate is a lone tag at 5 m.
 
+The drive agent's renders of a robot driving the 2026 field (a 150° equal-angle fisheye, 3 ms of motion blur, the
+true pose per frame) go through the same run: `drive2_truth.py DRIVE FRAMES CAMERA OUT` writes them as the replay
+takes them, with the camera's mount from their `boards.json`, and marks each frame as a fast turn (over 180°/s) or a
+tag-free stretch so `compare.py` splits the errors by it. Each frame is held still, so a moving robot's latency is
+not in it.
+
 ### What `json` costs
 
 Measured on this PC on 2026-12-11 (`limelight-replay --cost 30` with `LLCost.java`): the frame with the most tags in the
