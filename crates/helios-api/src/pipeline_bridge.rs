@@ -173,6 +173,8 @@ struct ActivePipeline {
     accelerator: String,
     /// Where the lens its depth export reads comes from ([`depth_intrinsics`]); none: it exports no depth.
     intrinsics: Option<&'static str>,
+    /// What makes its depth ([`depth_source`]); none: it exports no depth.
+    depth_source: Option<&'static str>,
 }
 
 /// A pipeline that is to run and does not yet: one the board ran before a restart, one whose run daedalusd lost, or
@@ -209,6 +211,8 @@ struct Made {
     labels_path: Option<String>,
     /// [`depth_intrinsics`] of `json`.
     intrinsics: Option<&'static str>,
+    /// [`depth_source`] of `json`.
+    depth_source: Option<&'static str>,
 }
 
 struct Inner {
@@ -735,6 +739,8 @@ impl PipelineBridge {
                                     if let Some(obj) = payload.as_object_mut() {
                                         obj.insert("camera".to_owned(), json!(cam_stream));
                                         obj.insert("intrinsics".to_owned(), json!(run.intrinsics));
+                                        obj.insert("source".to_owned(), json!(run.depth_source));
+                                        obj.insert("run_id".to_owned(), json!(run_id));
                                     }
                                     if let Some(hz) = meter.sample(run_id, received_ns) {
                                         last_rate_hz.insert(run_id, hz);
@@ -1164,6 +1170,7 @@ impl PipelineBridge {
             made.json = with_tags(&made.json, tags)?;
         }
         made.intrinsics = depth_intrinsics(&made.json, &self.calibrations, &made.socket);
+        made.depth_source = depth_source(&made.json);
         Ok(made)
     }
 
@@ -1237,6 +1244,7 @@ impl PipelineBridge {
             model_path: settings.model_path.clone(),
             labels_path: settings.labels_path.clone(),
             intrinsics: None,
+            depth_source: None,
         };
         if let Some(graph) = known.and_then(|p| p.graph.as_ref()) {
             let mut graph = graph.clone();
@@ -1428,6 +1436,7 @@ impl PipelineBridge {
             top_k: settings.top_k,
             accelerator: settings.accelerator.clone(),
             intrinsics: made.intrinsics,
+            depth_source: made.depth_source,
         };
         inner.active_runs.push(active.clone());
         Ok(active)
@@ -1578,6 +1587,7 @@ impl PipelineBridge {
                 active.made_as = run.graph.clone();
                 active.cameras = made.cameras.clone();
                 active.intrinsics = made.intrinsics;
+                active.depth_source = made.depth_source;
             }
         }
         Ok(())
@@ -2133,6 +2143,25 @@ fn depth_intrinsics(json: &str, calibrations: &Path, socket: &str) -> Option<&'s
     } else {
         "graph"
     })
+}
+
+/// What makes a graph's depth, by the node it comes from: "ml" (a model on the frame, `eidos:ml.depth`), "stereo"
+/// (`eidos:depth.stereo`), "mapping" (`eidos:dense.map`, from mono keyframes). None: no depth export, or a source
+/// HeliOS does not know.
+fn depth_source(json: &str) -> Option<&'static str> {
+    let graph: Value = serde_json::from_str(json).ok()?;
+    let nodes = graph.pointer("/graph/nodes")?.as_array()?;
+    let has = |id: &str| nodes.iter().any(|node| node["id"] == id);
+    if !has("eidos:export.depth_json") {
+        return None;
+    }
+    [
+        ("eidos:ml.depth", "ml"),
+        ("eidos:depth.stereo", "stereo"),
+        ("eidos:dense.map", "mapping"),
+    ]
+    .into_iter()
+    .find_map(|(id, source)| has(id).then_some(source))
 }
 
 fn without_layout(json: &str) -> Result<String, String> {
@@ -4118,6 +4147,24 @@ mod tests {
         assert_eq!(merge_map(None, delta.clone()), delta);
     }
 
+    /// A depth export names its maker by the node: ml.depth, depth.stereo, dense.map; no export, no source.
+    #[test]
+    fn depth_source_names_the_node_the_depth_comes_from() {
+        let socket = "/run/styx/cameras/cam0.isp1.sock";
+        let camera = default_camera_lit(socket);
+        let mono = build_mono_depth_graph_json(socket, camera.clone(), None).unwrap();
+        assert_eq!(depth_source(&mono), Some("mapping"));
+        let stereo = build_stereo_depth_graph_json(socket, socket, camera).unwrap();
+        assert_eq!(depth_source(&stereo), Some("stereo"));
+        let ml =
+            r#"{"graph":{"nodes":[{"id":"eidos:ml.depth"},{"id":"eidos:export.depth_json"}]}}"#;
+        assert_eq!(depth_source(ml), Some("ml"));
+        assert_eq!(
+            depth_source(r#"{"graph":{"nodes":[{"id":"eidos:depth.stereo"}]}}"#),
+            None
+        );
+    }
+
     /// A depth sample says where its lens came from: the nominal one until a calibration is saved for the
     /// stream, then that calibration; a graph's own numbers are its own; a graph with no depth export says nothing.
     #[test]
@@ -4607,6 +4654,7 @@ mod tests {
             top_k: 5,
             accelerator: "auto".into(),
             intrinsics: None,
+            depth_source: None,
         };
         let mut latest = BTreeMap::new();
         let first = custom_output_json(&active, "algae_x", &ty_num, val_num, 123, &mut latest);

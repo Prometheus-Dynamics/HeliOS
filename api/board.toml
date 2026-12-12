@@ -1346,6 +1346,9 @@ fields = [
   { name = "poses", type = "[json]" },
   { name = "robot_pose", type = "?json" },
   { name = "map", type = "?json" },
+  # The newest depth sample: Eidos's depth_json (`kind` "metric" or "relative_inverse", `scale`, `shift`, the grid),
+  # plus HeliOS's `camera`, `intrinsics` (calibration|default|graph), `source` (ml|stereo|mapping: the node that made
+  # it, null when HeliOS does not know it) and `run_id` (the run that made it, for its rate in `runs[]`).
   { name = "depth", type = "?json" },
   { name = "ml", type = "?json" },
   { name = "mesh", type = "?json" },
