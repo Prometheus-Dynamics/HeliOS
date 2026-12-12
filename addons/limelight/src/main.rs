@@ -170,4 +170,40 @@ mod tests {
         assert!(!config.autofill());
         assert!(Config::default().autofill() && Config::default().tables().is_empty());
     }
+
+    /// Every camera the board has is a table, Styx's replay cameras as much as its sensors: helios-addond lists them
+    /// all (each socket in Styx's folder) and claims `limelight-<camera>` for each. Raze #2's, as it gives them.
+    #[test]
+    fn every_camera_is_a_table() {
+        let config: Config = toml::from_str(
+            r#"
+            [claims]
+            default-table = "limelight"
+            "table@cam0" = "limelight-cam0"
+            "table@replay-field" = "limelight-replay-field"
+            "table@replay-room" = "limelight-replay-room"
+            "table@usb-046d_0825-video0" = "limelight-usb-046d_0825-video0"
+            "host@replay-field" = "limelight-replay-field"
+            [board]
+            cameras = ["cam0", "replay-field", "replay-room", "usb-046d_0825-video0"]
+            "#,
+        )
+        .unwrap();
+        let tables = config.tables();
+        let names: Vec<&str> = tables.iter().map(|(_, t)| &**t).collect();
+        assert_eq!(
+            names,
+            [
+                "limelight",
+                "limelight-replay-field",
+                "limelight-replay-room",
+                "limelight-usb-046d_0825-video0"
+            ]
+        );
+        assert!(
+            config
+                .hosts()
+                .contains(&("replay-field".into(), "limelight-replay-field".into()))
+        );
+    }
 }

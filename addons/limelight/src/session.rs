@@ -41,6 +41,8 @@ const QUIET: Duration = Duration::from_millis(500);
 /// How often the mount and the lens are read again, and every key is sent again.
 /// Lemnos's topic of the board's IMU.
 const IMU_TOPIC: &str = "lemnos.imu.values";
+/// Styx's list of the board's cameras, each with its sockets (`styx.list`'s entries, as state).
+const STYX_CAMERAS: &str = "styx.cameras";
 /// Where `botpose_wpiblue` and `stddevs` are among the keys.
 const MT1_KEY: usize = 14;
 const STDDEVS_KEY: usize = 29;
@@ -88,6 +90,8 @@ struct Camera {
     led_next: Option<Instant>,
     led_on: bool,
     note: Option<String>,
+    /// Its sockets, as Styx lists them: what a slot's pipeline is started on, so it runs on this camera.
+    sockets: Vec<String>,
 }
 
 /// The session, until the configuration changes (`Ok`) or it breaks.
@@ -147,6 +151,17 @@ pub fn run(
         .map_err(said)?;
     // The board's IMU (Lemnos's `imu/1`): read while subscribed, so the heading is summed all along.
     let mut moved = orion.subscribe(IMU_TOPIC).ok();
+    // Each camera's sockets: a slot's pipeline is started on its own table's camera.
+    let newest = Back {
+        within: Duration::ZERO,
+        count: 1,
+        after: None,
+    };
+    let mut styx = orion
+        .subscribe_back(STYX_CAMERAS, &newest)
+        .or_else(|_| orion.subscribe(STYX_CAMERAS))
+        .ok();
+    let mut styx_said = Vec::new();
     let mut imu = Imu::default();
 
     let slots_file = state.join("slots.json");
@@ -184,6 +199,19 @@ pub fn run(
                 if moved {
                     slots::save(&slots_file, &tables)?;
                 }
+            }
+        }
+        if let Some(sample) = styx.as_mut().and_then(|s| s.latest(FieldId(2)))
+            && sample.payload != &*styx_said
+        {
+            styx_said = sample.payload.to_vec();
+            let listed = sockets_of(&styx_said);
+            for camera in &mut cameras {
+                camera.sockets = listed
+                    .iter()
+                    .find(|sockets| sockets.iter().any(|s| is_of(stream_of(s), &camera.name)))
+                    .cloned()
+                    .unwrap_or_default();
             }
         }
         let here = pipelines.as_deref().unwrap_or_default();
@@ -474,6 +502,44 @@ fn lens_of(answer: &Value) -> Option<Lens> {
     })
 }
 
+/// A socket's stream, as results name it: `/run/styx/cameras/<stream>.sock`.
+fn stream_of(socket: &str) -> &str {
+    let name = socket.rsplit('/').next().unwrap_or(socket);
+    name.strip_suffix(".sock").unwrap_or(name)
+}
+
+/// Of a camera's sockets, the one its results last came from (`stream`), else its processed stream, else its first.
+fn socket_for<'a>(sockets: &'a [String], stream: &str) -> Option<&'a str> {
+    let ends = |end: &'static str| move |s: &&String| s.ends_with(end);
+    let all = || sockets.iter();
+    all()
+        .find(|s| !stream.is_empty() && stream_of(s) == stream)
+        .or_else(|| all().find(ends(".isp1.sock")))
+        .or_else(|| all().find(ends(".isp0.sock")))
+        .or_else(|| all().next())
+        .map(String::as_str)
+}
+
+/// Each camera's sockets in Styx's list (`styx.cameras`' `cameras_json`), its processed ones first.
+fn sockets_of(cameras_json: &[u8]) -> Vec<Vec<String>> {
+    let Ok(Value::Array(cameras)) = serde_json::from_slice::<Value>(cameras_json) else {
+        return Vec::new();
+    };
+    let sockets = |camera: &Value| {
+        ["isp1_socket", "isp0_socket", "socket"]
+            .iter()
+            .filter_map(|key| camera[key].as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    cameras
+        .iter()
+        .map(sockets)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 /// Whether the board's stream `stream` (`lemnos_cam0-sensor-b466….isp1`) is the camera `name`'s (`cam0`).
 fn is_of(stream: &str, name: &str) -> bool {
     let device = stream.split_once('_').map_or(stream, |(_, device)| device);
@@ -525,6 +591,7 @@ impl Camera {
             led_next: None,
             led_on: false,
             note: None,
+            sockets: Vec::new(),
         }
     }
 
@@ -684,6 +751,12 @@ impl Camera {
         Ok(())
     }
 
+    /// The socket a slot's pipeline runs on: the one this camera's results last came from, else the one the board
+    /// starts a pipeline on when it is given none (the processed stream first, as helios-api's `discover_styx_socket`).
+    fn socket(&self) -> Option<&str> {
+        socket_for(&self.sockets, &self.stream)
+    }
+
     /// Runs the pipeline of the slot robot code chose.
     fn switch(
         &mut self,
@@ -696,14 +769,25 @@ impl Camera {
         if let Some(slot) = self.inputs.pipeline
             && self.slot_done != Some(slot)
         {
-            self.slot_done = Some(slot);
             let id = table.and_then(|t| t.rows().get(slot)?.pipeline);
             match id.and_then(|id| pipelines.iter().find(|p| p.id == id)) {
-                None => self.note = Some(format!("robot code chose slot {slot}, which is empty")),
-                Some(p) if p.name == self.graph && !self.quiet => {}
+                None => {
+                    self.slot_done = Some(slot);
+                    self.note = Some(format!("robot code chose slot {slot}, which is empty"));
+                }
+                Some(p) if p.name == self.graph && !self.quiet => self.slot_done = Some(slot),
                 Some(p) => {
+                    // On this table's camera, as a Limelight's slot is: a pipeline last saved on another camera would
+                    // start there otherwise. Until Styx has listed this camera, the switch waits.
+                    let Some(socket) = self.socket().map(str::to_owned) else {
+                        self.note = Some(format!(
+                            "robot code chose slot {slot}: waiting for the camera"
+                        ));
+                        return Ok(());
+                    };
+                    self.slot_done = Some(slot);
                     let old = std::mem::take(&mut self.graph);
-                    let args = json!({"name": p.name, "additive": several});
+                    let args = json!({"name": p.name, "additive": several, "cameras": [socket]});
                     ask(asks, "board.pipeline.activate", args, Why::Switch(at, slot))?;
                     // The other cameras' pipelines run on; this camera's old one ends.
                     if several && !old.is_empty() {
@@ -915,13 +999,55 @@ mod tests {
         assert!(pipelines_of(b"null").is_none());
     }
 
+    #[test]
+    fn a_slot_runs_on_its_own_cameras_socket() {
+        let listed = br#"[
+            {"id":"lemnos:cam0-sensor","socket":"/run/styx/cameras/lemnos_cam0-sensor-1.sock","isp0_socket":null,
+             "isp1_socket":"/run/styx/cameras/lemnos_cam0-sensor-1.isp1.sock"},
+            {"id":"usb:cam1","state":"stopped"},
+            {"id":"replay-field","socket":"/run/styx/cameras/replay-field-2.sock"}
+        ]"#;
+        let cameras = sockets_of(listed);
+        assert_eq!(cameras.len(), 2, "a camera with no socket is left out");
+        let cam0 = &cameras[0];
+        assert_eq!(cam0[0], "/run/styx/cameras/lemnos_cam0-sensor-1.isp1.sock");
+        assert!(
+            is_of(stream_of(&cam0[1]), "cam0") && is_of(stream_of(&cameras[1][0]), "replay-field")
+        );
+        // The one its results come from; with none yet, the processed stream, as the board's own choice.
+        assert_eq!(socket_for(cam0, "lemnos_cam0-sensor-1"), Some(&*cam0[1]));
+        assert_eq!(socket_for(cam0, ""), Some(&*cam0[0]));
+        assert_eq!(
+            socket_for(&cameras[1], ""),
+            Some("/run/styx/cameras/replay-field-2.sock")
+        );
+        assert_eq!(socket_for(&[], "lemnos_cam0-sensor-1.isp1"), None);
+        assert!(sockets_of(b"null").is_empty());
+    }
+
     const HELIOS: &str = "helios-raze-T1";
+    const CAM0: &str = "/run/styx/cameras/lemnos_cam0-sensor-1.isp1.sock";
+    const REPLAY: &str = "/run/styx/cameras/replay-field-2.sock";
     const DETECTIONS: &str = r#"{"camera": "lemnos_cam0-sensor-1.isp1", "graph": "near", "frame_width": 640,
         "frame_height": 400, "detections": [{"id": 4, "corners": [[1, 1], [9, 1], [9, 9], [1, 9]]}], "poses": []}"#;
 
     /// A stand-in for HeliOS on the board `address`: it sends `name` every call made to it, and publishes a result
-    /// of the pipeline `near` over and over.
+    /// of the pipeline `near` over and over. As helios-api, a pipeline runs on the camera it is given, else on the
+    /// one it was last saved with: `far` was last saved on the replay camera. Styx lists cam0 and that one.
     fn helios(address: Address, made: Sender<(String, Value)>) {
+        let styx = orion::Orion::connect(&address, "styx").unwrap();
+        let mut styx_offer = styx.provider().resource("styx", "device").unwrap();
+        let listed = ["generation", "count", "cameras_json"].map(|n| field(n, FieldType::Text));
+        let mut styx_list = styx_offer
+            .topic_with(&topic("cameras", &listed, 4096, 2))
+            .unwrap();
+        let _styx_kept = styx_offer.publish(ResourceState::Ready).unwrap();
+        let cameras = json!([
+            {"id": "lemnos:cam0-sensor", "socket": CAM0.replace(".isp1", ""), "isp1_socket": CAM0},
+            {"id": "replay-field", "socket": REPLAY},
+        ]);
+        let saved = |name: &str| if name == "far" { REPLAY } else { CAM0 };
+        let mut on = CAM0.to_owned();
         let orion = orion::Orion::connect(&address, "helios-api").unwrap();
         let mut offer = orion.provider().resource(HELIOS, "device").unwrap();
         let policy = Policy::new(Admits::LOCAL);
@@ -963,8 +1089,13 @@ mod tests {
         let mut graph = "near".to_owned();
         loop {
             let now = SampleTime::now();
-            let result = DETECTIONS.replace("near", &graph);
+            let result = DETECTIONS
+                .replace("near", &graph)
+                .replace("lemnos_cam0-sensor-1.isp1", stream_of(&on));
             list.publish(FieldId(0), now, pipelines.to_string().as_bytes())
+                .unwrap();
+            styx_list
+                .publish(FieldId(2), now, cameras.to_string().as_bytes())
                 .unwrap();
             results.publish(FieldId(0), now, result.as_bytes()).unwrap();
             let Some(request) = asked.wait(Duration::from_millis(10)).unwrap() else {
@@ -979,6 +1110,10 @@ mod tests {
             let args: Value = serde_json::from_slice(&args).unwrap();
             if name == "board.pipeline.activate" {
                 graph = args["name"].as_str().unwrap().to_owned();
+                on = args["cameras"][0]
+                    .as_str()
+                    .unwrap_or(saved(&graph))
+                    .to_owned();
             }
             let answer = json!({"nt4": {"state": "active"}});
             asked
@@ -1075,7 +1210,12 @@ mod tests {
                 .unwrap();
         };
         put("pipeline", &[2.0]);
-        assert_eq!(next("board.pipeline.activate")["name"], "far");
+        // `far` was last saved on the replay camera: the switch names cam0's socket, and it runs there.
+        let switched = next("board.pipeline.activate");
+        assert_eq!(
+            (&switched["name"], &switched["cameras"]),
+            (&json!("far"), &json!([CAM0]))
+        );
         until("getpipe", 2.0);
         // An empty slot: nothing switches.
         put("pipeline", &[7.0]);
