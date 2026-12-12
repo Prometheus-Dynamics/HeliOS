@@ -58,6 +58,18 @@ def main():
                 "reported_dist": e["avg_dist"],
             }
         row["stddevs"] = line.get("stddevs") or []
+        # Each error against the deviation said for it: MegaTag1 x, y, yaw; MegaTag2 x, y.
+        d = row["stddevs"]
+        z = {}
+        if len(d) == 12:
+            for name, off in (("mt1", 0), ("mt2", 6)):
+                e = line.get(name)
+                if e and e["valid"]:
+                    z[name] = [abs(e["x"] - rx) / d[off] if d[off] > 0 else None,
+                               abs(e["y"] - ry) / d[off + 1] if d[off + 1] > 0 else None]
+                    if name == "mt1":
+                        z[name].append(abs(wrap(e["yaw"] - ryaw)) / d[5] if d[5] > 0 else None)
+        row["z"] = z
         rows.append(row)
 
     summary = {"frames": len(rows)}
@@ -120,7 +132,23 @@ def main():
     md += ["## Worst MegaTag1 frames", "", "| Frame | Error | Heading | Tags | Distance |", "|---|---|---|---|---|"]
     md += [f"| {r['frame']} | {100 * r['mt1']['m']:.1f} cm | {r['mt1']['deg']:.2f}° | {r['mt1']['tags']} | {r['mt1']['dist']:.1f} m |" for r in worst]
     devs = [r["stddevs"] for r in rows if r["stddevs"]]
-    md += ["", f"stddevs: filled on {len(devs)} of {len(rows)} frames." + ("" if devs else " Not said yet: the board's results carry no uncertainty (Eidos's robot_pose covariance is coming).")]
+    md += ["", f"stddevs: filled on {len(devs)} of {len(rows)} frames." + ("" if devs else " Not said: the board's results carried no covariance.")]
+    if devs:
+        md += ["", "How honest they are: the share of errors within one and two deviations (a Gaussian's: 68% and 95%), "
+               "and the median deviation said.", "",
+               "| | Errors | Within 1σ | Within 2σ | Median σ |", "|---|---|---|---|---|"]
+        summary["stddevs"] = {}
+        for name, k, label, unit, scale in (("mt1", 0, "MegaTag1 x", "cm", 100), ("mt1", 1, "MegaTag1 y", "cm", 100),
+                                            ("mt1", 2, "MegaTag1 yaw", "°", 1), ("mt2", 0, "MegaTag2 x", "cm", 100),
+                                            ("mt2", 1, "MegaTag2 y", "cm", 100)):
+            zs = [r["z"][name][k] for r in rows if name in r.get("z", {}) and r["z"][name][k] is not None]
+            if not zs:
+                continue
+            col = {"mt1": [0, 1, 5], "mt2": [6, 7]}[name][k]
+            sig = [r["stddevs"][col] for r in rows if name in r.get("z", {})]
+            one, two = sum(z <= 1 for z in zs) / len(zs), sum(z <= 2 for z in zs) / len(zs)
+            md.append(f"| {label} | {len(zs)} | {100 * one:.0f}% | {100 * two:.0f}% | {scale * q(sig, .5):.2f} {unit} |")
+            summary["stddevs"][label] = {"n": len(zs), "within_1": one, "within_2": two, "median_sigma": q(sig, .5)}
     faults = []
     if "--gate" in sys.argv:
         one, two = summary["mt1"], summary["mt2"]

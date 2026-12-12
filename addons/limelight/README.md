@@ -40,8 +40,34 @@ botpose_targetspace rawfiducials rawdetections tdclass tclass tcclass json`.
 | `imuassistalpha_set` | how fast modes 3 and 4 draw the board's heading (Limelight's default 0.001) |
 
 Nothing is done with the rest: `stream`, `crop`, `keystone_set`, `snapshot`, `throttle_set`,
-`fiducial_downscale_set`, `rewind_enable_set`, `capture_rewind`, `llrobot`. `stddevs` is not said yet. There is no web
-page on 5801 and no 5807.
+`fiducial_downscale_set`, `rewind_enable_set`, `capture_rewind`, `llrobot`. There is no web page on 5801 and no 5807.
+
+### `stddevs`
+
+The twelve deviations (MegaTag1's x, y, z in metres and roll, pitch, yaw in degrees, then MegaTag2's) come from the
+solve's own uncertainty: Eidos's covariance of the pose (`robot_pose.covariance`, from the corners' residuals, the
+calibration's uncertainty and the tag size's), turned into the robot's place and roll, pitch and yaw. MegaTag2's
+place is the place given the heading the robot gave (the covariance conditioned on it); its three turn deviations
+are the solve's own, as MegaTag1's, since MegaTag2 does not measure its turn. Empty when the board gives no
+covariance (Eidos before 14238b6d). 1.5 µs a frame.
+
+How honest they are (the replay, Eidos 14238b6d built here, 240 views each; `compare.py` scores each error against
+its deviation):
+
+| | Calibration told | MegaTag1 x within 1σ / 2σ | y | yaw | Median σ x, y, yaw |
+|---|---|---|---|---|---|
+| Clean renders | exact, said known to 0.5 px | 99% / 100% | 100% / 100% | 100% / 100% | 0.58 cm, 0.43 cm, 0.07° |
+| Hard renders | 0.5% and 2 px off, said known to that | 76% / 100% | 65% / 100% | 67% / 100% | 2.28 cm, 1.76 cm, 0.26° |
+
+A Gaussian has 68% and 95%: on the hard set they are what they should be, on the clean set cautious. Two things they
+cannot know:
+
+- MegaTag2's take the robot's heading as exact. With a gyro 1° off, its place is off by about 1.7 cm a metre to the
+  tags, beyond its deviations (on the hard set 21% of x and 3% of y errors were within 1σ). Add the gyro's own error
+  (distance × its error in radians) if it is not small.
+- A calibration with no uncertainty of its own (one imported without it) is taken by Eidos as a self-calibration's:
+  2% of the focal length and 40 px of the centre. The deviations are then about 20 times too large (12 cm and 2.2°
+  on the clean set). A calibration solved on the board carries its own.
 
 ### The board's IMU and `imumode_set`
 

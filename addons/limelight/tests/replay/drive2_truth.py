@@ -113,6 +113,7 @@ def main():
         "lens": {"model": "fisheye", "fx": 576.6, "fy": 576.6, "cx": 639.5, "cy": 399.5,
                  "distortion": [0, 0, 0, 0], "pixel_centres": "whole", "as_given": lens},
         "render": {"source": os.path.abspath(a.frames), "drive": os.path.abspath(a.drive), "camera": a.camera},
+        "lens_sigma": {"fx": 0.5, "fy": 0.5, "cx": 0.5, "cy": 0.5},
         "mount": mount,
         "mount_is": "LimelightHelpers.setCameraPose_RobotSpace: forward, right, up (m), roll, pitch up, yaw left (deg)",
         "robot_is": "botpose_wpiblue's six: x, y, z (m), roll, pitch, yaw (deg), blue origin; the body frame on the floor",

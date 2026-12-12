@@ -207,9 +207,14 @@ def main():
         "field": "2026 REBUILT welded, tag36h11 0.1651 m (helios-api DEFAULT_FIELD_TAGS)",
         "views": views,
     }
+    # How well the board is told its calibration is known, 1 sigma in pixels: a good solve's half pixel, or the
+    # error put in, so the deviations said can be scored against the errors made.
+    truth["lens_sigma"] = {"fx": 0.5, "fy": 0.5, "cx": 0.5, "cy": 0.5}
     if a.lens_error:
         dfx, dfy, dcx, dcy = map(float, a.lens_error.split(","))
         truth["lens_given"] = dict(truth["lens"], fx=FX * (1 + dfx), fy=FY * (1 + dfy), cx=CX + dcx, cy=CY + dcy)
+        truth["lens_sigma"] = {"fx": max(0.5, abs(FX * dfx)), "fy": max(0.5, abs(FY * dfy)),
+                               "cx": max(0.5, abs(dcx)), "cy": max(0.5, abs(dcy))}
     with open(os.path.join(a.out, "truth.json"), "w") as f:
         json.dump(truth, f, indent=1)
 

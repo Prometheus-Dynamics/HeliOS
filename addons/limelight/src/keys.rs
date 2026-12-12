@@ -496,11 +496,13 @@ pub fn values(result: &Value, set: &Setting, beat: u32) -> Vec<Out> {
         Text(class.clone()),
         Text(class),
         Text(whole.unwrap_or_default().to_owned()),
-        // Eidos's deviations of the pose, when the board gives them: x, y, z, roll, pitch, yaw.
-        numbers::<6>(&robot["std_devs"]).map_or(Nothing, |devs| {
-            let devs = devs.map(|v| v.max(0.0));
-            Numbers(devs.into_iter().chain(devs).collect())
-        }),
+        // The solve's own uncertainty, when the board gives it (Eidos's `robot_pose.covariance`, se(3) on the left in
+        // the field's frame: one matrix for the robot and the camera, the place moved by the turn about the field's
+        // origin).
+        solved
+            .zip(numbers::<36>(&robot["covariance"]))
+            .and_then(|(pose, c)| crate::deviations::stddevs(&pose, &c, pose.t))
+            .map_or(Nothing, |d| Numbers(d.to_vec())),
         set.imu.clone().map_or(Nothing, Numbers),
         dump,
     ]
@@ -911,6 +913,27 @@ mod tests {
             &[320.0, 100.0, 420.0, 100.0, 420.0, 200.0, 320.0, 200.0]
         );
         assert_eq!(list(&out, "t2d")[10], 3.0);
+    }
+
+    #[test]
+    fn stddevs_come_from_the_solves_covariance() {
+        let (mut result, set) = scene();
+        assert_eq!(
+            *get(&all(&result, &set), "stddevs"),
+            Out::None,
+            "none said, none made up"
+        );
+        let mut c = [0.0; 36];
+        for i in 3..6 {
+            c[7 * i] = 0.01 * 0.01;
+        }
+        result["robot_pose"]["covariance"] = json!(c.to_vec());
+        let devs = list(&all(&result, &set), "stddevs").to_vec();
+        assert_eq!(devs.len(), 12);
+        for (i, d) in devs.iter().enumerate() {
+            let want = if i % 6 < 3 { 0.01 } else { 0.0 };
+            assert!((d - want).abs() < 1e-9, "{devs:?}");
+        }
     }
 
     #[test]

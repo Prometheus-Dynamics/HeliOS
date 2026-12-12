@@ -658,6 +658,16 @@ fn main() {
             "k1": d(0), "k2": d(1), "p1": d(2), "p2": d(3), "k3": d(4),
         })
     };
+    // How well the calibration is known, as a solve says it (`lens_sigma`, pixels): without it Eidos assumes a
+    // self-calibration's spread (2% of the focal length, 40 px of the centre) and the deviations say so.
+    let mut calibration = calibration;
+    if let Some(sigma) = truth["lens_sigma"].as_object() {
+        let distortion = vec![0.0; if lens["model"] == "fisheye" { 4 } else { 5 }];
+        calibration["uncertainty"] = json!({
+            "kind": "solved", "rms_px": 0.3, "views": 40,
+            "sigma": {"fx": sigma["fx"], "fy": sigma["fy"], "cx": sigma["cx"], "cy": sigma["cy"], "distortion": distortion},
+        });
+    }
     let stream = SOCKET.trim_end_matches(".sock");
     let put = call(
         &me,
