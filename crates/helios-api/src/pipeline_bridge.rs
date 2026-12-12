@@ -2014,9 +2014,16 @@ impl PipelineBridge {
 
 /// A daedalusd fault as `runs[].fault` gives it: the node at fault (or the nodes its step runs), its reason as the
 /// node gave it, and how many steps in a row failed.
+/// `node` is the name the user knows: the label of the one node the faulting step covers. A step that runs a
+/// plugin's node names its host as `fault.node` ("host#0", on Raze #2 2026-12-12) and the node only in `covers`.
 fn fault_json(fault: &daedalus_client::protocol::FaultEvent) -> Value {
+    let node = match (fault.covers.as_slice(), &fault.node) {
+        ([one], _) => one.clone(),
+        (_, Some(node)) => node.clone(),
+        (many, None) => many.join(", "),
+    };
     json!({
-        "node": fault.node.clone().unwrap_or_else(|| fault.covers.join(", ")),
+        "node": node,
         "reason": fault.reason,
         "consecutive": fault.consecutive,
     })
@@ -4187,7 +4194,7 @@ mod tests {
             run: 4,
             tick: 9769,
             step: 1,
-            node: None,
+            node: Some("host#0".to_owned()),
             covers: vec!["AI Image Classifier".to_owned()],
             consecutive: 25,
             reason: "the NPU link to lemnosd failed; retrying after a backoff".to_owned(),
