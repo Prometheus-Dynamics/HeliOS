@@ -76,6 +76,23 @@ Quote these, from 2026-12-11 (Eidos 5a8c06e, add-on 0.1.0 and this tree), 240 vi
 - The views are renders: the field has no walls or robots in front of tags, so most views hold three or more. The
   one frame without an estimate is a lone tag at 5 m.
 
+### What `json` costs
+
+Measured on this PC on 2026-12-11 (`limelight-replay --cost 30` with `LLCost.java`): the frame with the most tags in the
+clean set (15), the camera at 33 a second, 30 s with the dump off and then 30 s on. Robot code read the poses and
+`getLatestResults` every 20 ms.
+
+| | Off | On |
+|---|---|---|
+| The add-on | 0.010 core | 0.016 core: +0.18 ms a frame |
+| Orion and its gateway, with the pipeline | 0.105 core | 0.106 core |
+| The robot (ntcore and the library) | 0.018 core | 0.060 core |
+| The dump | | 8.75 kB a result, about 580 bytes a tag |
+| `getLatestResults` | 0.006 ms | 0.58 ms median, 2.4 ms p99, on this PC |
+
+At 120 results a second and 15 tags that is about 1 MB a second to the robot, whether robot code reads it or not.
+Not measured: a Raze or a robot controller.
+
 A PC has no helios-addond, so the harness asks the add-on for its NetworkTables names (`limelight --nt4-rules`) and
 gives them to the board's gateway itself.
 

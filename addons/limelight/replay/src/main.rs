@@ -53,6 +53,8 @@ struct Args {
     helios_api: PathBuf,
     addon: PathBuf,
     eidos: PathBuf,
+    /// `--cost SECONDS`: what the `json` dump costs, measured (see [`cost`]).
+    cost: Option<u64>,
     robot: Vec<String>,
 }
 
@@ -60,6 +62,7 @@ fn args() -> Args {
     let mut a = std::env::args().skip(1);
     let (mut frames, mut out, mut port, mut api, mut addon, mut eidos) =
         (None, None, None, None, None, None);
+    let mut cost = None;
     let mut robot = Vec::new();
     while let Some(arg) = a.next() {
         match arg.as_str() {
@@ -69,6 +72,7 @@ fn args() -> Args {
             "--helios-api" => api = a.next(),
             "--addon" => addon = a.next(),
             "--eidos" => eidos = a.next(),
+            "--cost" => cost = a.next().and_then(|s| s.parse().ok()),
             "--" => {
                 robot = a.by_ref().collect();
             }
@@ -83,6 +87,7 @@ fn args() -> Args {
         helios_api: need(api).into(),
         addon: need(addon).into(),
         eidos: need(eidos).into(),
+        cost,
         robot: if robot.is_empty() { usage() } else { robot },
     }
 }
@@ -246,7 +251,7 @@ fn camera(
     })
 }
 
-/// A call to the board's HeliOS, as the add-on makes one.
+/// A call to a resource's action (HeliOS's, as the add-on makes one, or the add-on's own page's).
 fn call(orion: &orion::Orion, board: &str, name: &str, args: &Value) -> Result<Value, String> {
     let target = Target::Resource(board.parse().map_err(|e| format!("{board}: {e}"))?);
     let mut run = orion
@@ -287,6 +292,86 @@ fn board_of(orion: &orion::Orion, within: Duration) -> String {
         );
         thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// A process's CPU time so far, in seconds (`/proc/PID/stat`'s utime and stime, at 100 ticks a second).
+fn cpu_s(pid: u32) -> f64 {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    let after = stat.rsplit_once(')').map_or("", |(_, rest)| rest);
+    let f: Vec<&str> = after.split_whitespace().collect();
+    let tick = |i: usize| f.get(i).and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+    // After the name: state is field 3, so utime (14) and stime (15) are at 11 and 12 here.
+    (tick(11) + tick(12)) / 100.0
+}
+
+/// The `json` dump's cost: once the robot's side has shown a frame, `secs` with the dump off, then `secs` with it on
+/// for the slot that runs (the page's `slot.json`). Each process's CPU over each, and the frames served, go to
+/// `cost.json`; then the file `done` tells the robot's side to stop.
+#[allow(clippy::too_many_arguments)]
+fn cost(
+    secs: u64,
+    out: PathBuf,
+    show: PathBuf,
+    served: Arc<Mutex<Vec<(u64, i64)>>>,
+    board: orion::Address,
+    pids: Vec<(&'static str, u32)>,
+    robot: Arc<Mutex<Option<u32>>>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        while !show.exists() {
+            thread::sleep(Duration::from_millis(100));
+        }
+        thread::sleep(Duration::from_secs(3));
+        let own = std::process::id();
+        let sample = || {
+            let mut all: Vec<(String, f64)> = pids
+                .iter()
+                .map(|(n, p)| ((*n).to_owned(), cpu_s(*p)))
+                .collect();
+            all.push((
+                "harness (pipeline, Orion and its gateway)".into(),
+                cpu_s(own),
+            ));
+            if let Some(p) = *robot.lock().unwrap() {
+                all.push(("robot (ntcore server, LimelightHelpers)".into(), cpu_s(p)));
+            }
+            (monotonic_ns(), all)
+        };
+        let phase = |name: &str| {
+            let (t0, a) = sample();
+            thread::sleep(Duration::from_secs(secs));
+            let (t1, b) = sample();
+            let frames = served
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(t, _)| *t >= t0 && *t < t1)
+                .count();
+            let seconds = (t1 - t0) as f64 / 1e9;
+            let cpu: serde_json::Map<String, Value> = a
+                .iter()
+                .zip(&b)
+                .map(|((n, x), (_, y))| (n.clone(), json!({"cores": (y - x) / seconds, "us_per_frame": 1e6 * (y - x) / frames.max(1) as f64})))
+                .collect();
+            json!({"phase": name, "seconds": seconds, "frames": frames, "cpu": cpu})
+        };
+        let off = phase("json off");
+        let me = orion::Orion::connect(&board, "ll-replay-cost").unwrap();
+        let set = call(
+            &me,
+            "addon-limelight",
+            "addon-limelight.slot.json",
+            &json!({"camera": CAMERA, "slot": 0, "on": true}),
+        );
+        thread::sleep(Duration::from_secs(2));
+        let on = phase("json on");
+        let report = json!({"slot_json": format!("{set:?}"), "phases": [off, on]});
+        let _ = fs::write(
+            out.join("cost.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        );
+        let _ = fs::write(out.join("done"), "");
+    })
 }
 
 fn log(out: &Path, name: &str) -> Stdio {
@@ -472,7 +557,26 @@ fn main() {
         .env("LL_TRUTH", a.frames.join("truth.json"))
         .env("LL_OUT", &out)
         .env("LL_NT_PORT", a.nt_port.to_string());
-    let status = robot.status().expect("the robot's side");
+    let robot_pid = Arc::new(Mutex::new(None));
+    let costing = a.cost.map(|secs| {
+        let pids = children.iter().map(|(n, c)| (*n, c.id())).collect();
+        let me = board.address();
+        cost(
+            secs,
+            out.clone(),
+            show.clone(),
+            Arc::clone(&served),
+            me,
+            pids,
+            Arc::clone(&robot_pid),
+        )
+    });
+    let mut robot = robot.spawn().expect("the robot's side");
+    *robot_pid.lock().unwrap() = Some(robot.id());
+    let status = robot.wait().expect("the robot's side");
+    if let Some(costing) = costing {
+        let _ = costing.join();
+    }
 
     stop.store(true, Ordering::Relaxed);
     for (name, mut child) in children {
