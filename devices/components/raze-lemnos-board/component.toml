@@ -26,7 +26,7 @@ mode = "0644"
 # usb-gadget device; scripts/check-lemnos-gadget.py enforces that pairing both ways.
 [sources.lemnos]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "c9f7bdd7395aaf3fa0da6bbc327d1b42a50daf16"  # Lemnos dev: idle polls on a job bell (pisp-be, pisp-fe, ov9782, coral-edgetpu), the IMU's die temperature, NPU health kept degraded after a chip failure, a warning per refused client, no polling of a stream with no consumer, NPU health kept degraded on rknpu and vip9000, the IMU drained one die per tick; with c03b0952's FIFO stamps, mount and imu_batch (2026-12-11); before: c03b0952
+ref = "3b392afd3b26a36fd56cc58fcb1b9d0cf9602279"  # Lemnos dev: idle polls on a job bell (pisp-be, pisp-fe, ov9782, coral-edgetpu), the IMU's die temperature, NPU health kept degraded after a chip failure, a warning per refused client, no polling of a stream with no consumer, NPU health kept degraded on rknpu and vip9000, the IMU drained one die per tick, npu/1 programs loaded in parts; with c03b0952's FIFO stamps, mount and imu_batch (2026-12-11); before: c03b0952
 
 # The image lemnos-ctl is built in, and the generator runs in (Gaia #100: a [generate] tool is built for the build
 # machine and run in the image its component's `root` source names). The same image lemnos-ctl's own component uses.
