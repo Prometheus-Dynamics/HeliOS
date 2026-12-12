@@ -13,8 +13,9 @@ import java.util.*;
 
 /**
  * The robot's side of the `json` dump's cost (limelight-replay --cost): shows the frame with the most tags, then reads
- * as robot code does every 20 ms, the poses and getLatestResults, until the harness writes LL_OUT/done. For each read
- * of the dump it keeps its size and how long the library took to parse it, split by whether it was on.
+ * as robot code does every 20 ms, the poses and, once the harness writes LL_OUT/read_json, getLatestResults, until it
+ * writes LL_OUT/done. For each read of the dump it keeps its size, how long the library took to parse it, and whether
+ * the parse failed.
  */
 public class LLCost {
   public static void main(String[] args) throws Exception {
@@ -38,12 +39,17 @@ public class LLCost {
     System.out.println("showing frame " + best + " with " + views.get(best).get("tag_m").size() + " tags");
     List<Integer> sizes = new ArrayList<>();
     List<Double> parseOn = new ArrayList<>(), parseOff = new ArrayList<>();
-    int reads = 0, empty = 0;
+    int reads = 0, empty = 0, failed = 0, tags = 0;
     String last = "";
     while (!Files.exists(out.resolve("done"))) {
       LimelightHelpers.SetRobotOrientation("", yaw, 0, 0, 0, 0, 0);
       LimelightHelpers.getBotPoseEstimate_wpiBlue("");
       LimelightHelpers.getBotPoseEstimate_wpiBlue_MegaTag2("");
+      // The dump is made only while something reads it: robot code starts reading when the harness says.
+      if (!Files.exists(out.resolve("read_json"))) {
+        Thread.sleep(20);
+        continue;
+      }
       String dump = LimelightHelpers.getJSONDump("");
       long t = System.nanoTime();
       var results = LimelightHelpers.getLatestResults("");
@@ -55,6 +61,9 @@ public class LLCost {
       } else {
         sizes.add(dump.length());
         parseOn.add(ms);
+        // A parse that fails is cheaper than one that works: count both, so a number is never of the wrong one.
+        if (results.error != null && !results.error.isEmpty()) failed++;
+        else if (results.targets_Fiducials != null) tags += results.targets_Fiducials.length;
         last = dump;
       }
       Thread.sleep(20);
@@ -66,6 +75,8 @@ public class LLCost {
     r.put("frame", best);
     r.put("reads", reads);
     r.put("reads_without_json", empty);
+    r.put("parses_failed", failed);
+    r.put("tags_parsed", tags);
     r.put("json_bytes_p50", sizes.isEmpty() ? 0 : sizes.get(sizes.size() / 2));
     r.put("json_bytes_max", sizes.isEmpty() ? 0 : sizes.get(sizes.size() - 1));
     r.put("getLatestResults_ms_p50_on", parseOn.isEmpty() ? 0 : parseOn.get(parseOn.size() / 2));

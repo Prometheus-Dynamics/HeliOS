@@ -8,7 +8,7 @@ publish = false
 [workspace]
 
 [dependencies]
-orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72", features = ["provider", "topics", "records", "actions"] }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eeb5331c9cde53e1f63075414bdcf0600321027b", features = ["provider", "topics", "records", "actions"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
@@ -20,4 +20,4 @@ panic = "abort"
 strip = true
 
 [dev-dependencies]
-orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "a27c2ef65c6f202928f6b242b3ed1d5f946e2c72" }
+orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eeb5331c9cde53e1f63075414bdcf0600321027b" }

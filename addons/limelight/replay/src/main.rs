@@ -465,16 +465,16 @@ fn cpu_s(pid: u32) -> f64 {
     (tick(11) + tick(12)) / 100.0
 }
 
-/// The `json` dump's cost: once the robot's side has shown a frame, `secs` with the dump off, then `secs` with it on
-/// for the slot that runs (the page's `slot.json`). Each process's CPU over each, and the frames served, go to
-/// `cost.json`; then the file `done` tells the robot's side to stop.
+/// The `json` dump's cost: once the robot's side has shown a frame, `secs` with nothing reading the dump (so it is not
+/// made), then `secs` with robot code reading it (the file `read_json` tells the robot's side to start). Each
+/// process's CPU over each, and the frames served, go to `cost.json`; then the file `done` tells the robot's side to
+/// stop.
 #[allow(clippy::too_many_arguments)]
 fn cost(
     secs: u64,
     out: PathBuf,
     show: PathBuf,
     served: Arc<Mutex<Vec<(u64, i64)>>>,
-    board: orion::Address,
     pids: Vec<(&'static str, u32)>,
     robot: Arc<Mutex<Option<u32>>>,
 ) -> thread::JoinHandle<()> {
@@ -516,17 +516,11 @@ fn cost(
                 .collect();
             json!({"phase": name, "seconds": seconds, "frames": frames, "cpu": cpu})
         };
-        let off = phase("json off");
-        let me = orion::Orion::connect(&board, "ll-replay-cost").unwrap();
-        let set = call(
-            &me,
-            "addon-limelight",
-            "addon-limelight.slot.json",
-            &json!({"camera": CAMERA, "slot": 0, "on": true}),
-        );
+        let off = phase("json not read");
+        let _ = fs::write(out.join("read_json"), "");
         thread::sleep(Duration::from_secs(2));
-        let on = phase("json on");
-        let report = json!({"slot_json": format!("{set:?}"), "phases": [off, on]});
+        let on = phase("json read");
+        let report = json!({"phases": [off, on]});
         let _ = fs::write(
             out.join("cost.json"),
             serde_json::to_vec_pretty(&report).unwrap(),
@@ -752,13 +746,11 @@ fn main() {
     let robot_pid = Arc::new(Mutex::new(None));
     let costing = a.cost.map(|secs| {
         let pids = children.iter().map(|(n, c)| (*n, c.id())).collect();
-        let me = board.address();
         cost(
             secs,
             out.clone(),
             show.clone(),
             Arc::clone(&served),
-            me,
             pids,
             Arc::clone(&robot_pid),
         )

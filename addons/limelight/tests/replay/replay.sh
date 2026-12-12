@@ -4,8 +4,9 @@
 # run.sh; build first, then run timed (RUN_TIMED=1: each frame is held a set time):
 #
 #   run.sh helios-addons addons/limelight/tests/replay/replay.sh build
-#   RUN_TIMED=1 run.sh helios-addons addons/limelight/tests/replay/replay.sh run OUT [clean|hard]
+#   RUN_TIMED=1 run.sh helios-addons addons/limelight/tests/replay/replay.sh run OUT [clean|hard|json]
 #
+# json: whether `json` follows who reads it (LLJson.java, checked by json_check.py), on a few clean views.
 # clean: the gate (compare.py --gate). hard: more noise and blur, the board told a calibration 0.5% and 2 px off,
 # the robot's heading off by a draw of N(0, 1 degree) at each view; recorded, not gated. Needs python3 with numpy and OpenCV; WPILib 2026's maven
 # directory (WPILIB_MAVEN, default ~/wpilib/2026/maven); Limelight's LimelightHelpers.java v1.14, unchanged
@@ -34,17 +35,19 @@ build() {
     unzip -o -q -j "$maven/edu/wpi/first/$z/2026.1.1/$(basename $z)-2026.1.1-linuxx86-64.zip" "linux/x86-64/shared/*.so" -d "$J/natives"
   done
   find "$maven" -name "*.jar" | grep -E "/(ntcore-java|wpimath-java|wpiutil-java|wpinet-java|wpiunits-java|jackson-(core|databind|annotations)|ejml-[a-z]+|quickbuf-runtime)-[0-9.]+\.jar$" | tr '\n' : > "$J/cp.txt"
-  javac -nowarn -d "$J/classes" -cp "$(cat "$J/cp.txt")" "$helpers" "$here/LLReplay.java" 2>&1 | grep -v '^Note' || true
+  javac -nowarn -d "$J/classes" -cp "$(cat "$J/cp.txt")" "$helpers" "$here/LLReplay.java" "$here/LLJson.java" 2>&1 | grep -v '^Note' || true
   echo "built"
 }
 
 run() {
-  out="${1:?replay.sh run OUT [clean|hard]}"; kind="${2:-clean}"
+  out="${1:?replay.sh run OUT [clean|hard|json]}"; kind="${2:-clean}"
   frames="$out/frames"
+  robot=LLReplay
   case "$kind" in
+    json) python3 "$here/render_field.py" "$frames" --frames 4 2>/dev/null; heading=0; sigma=0; robot=LLJson ;;
     clean) python3 "$here/render_field.py" "$frames" --frames 240 2>/dev/null; heading=0; sigma=0 ;;
     hard) python3 "$here/render_field.py" "$frames" --frames 240 --noise 6 --blur 1.2 --lens-error 0.005,-0.004,2.0,-1.5 2>/dev/null; heading=0; sigma=1.0 ;;
-    *) echo "clean or hard" >&2; exit 2 ;;
+    *) echo "clean, hard or json" >&2; exit 2 ;;
   esac
   export LD_LIBRARY_PATH="$J/natives"
   # A port of the run's own, so two runs or a robot program on 5810 do not meet.
@@ -53,8 +56,12 @@ run() {
     --helios-api "$T/release/helios-api" --addon "$T/addon-limelight-x86/release/limelight" \
     --eidos "$T/eidos-plugin/release/libeidos_daedalus_plugin.so" -- \
     java --enable-native-access=ALL-UNNAMED -Dheading_error="$heading" -Dheading_sigma="$sigma" -Djava.library.path="$J/natives" \
-    -cp "$J/classes:$(cat "$J/cp.txt")" frc.robot.LLReplay 2>&1 | grep -v -E '^(NT:|frame )'
-  if [ "$kind" = clean ]; then python3 "$here/compare.py" "$frames" "$out/run" --gate; else python3 "$here/compare.py" "$frames" "$out/run"; fi
+    -cp "$J/classes:$(cat "$J/cp.txt")" "frc.robot.$robot" 2>&1 | grep -v -E '^(NT:|frame )'
+  case "$kind" in
+    clean) python3 "$here/compare.py" "$frames" "$out/run" --gate ;;
+    hard) python3 "$here/compare.py" "$frames" "$out/run" ;;
+    json) python3 "$here/json_check.py" "$out/run" ;;
+  esac
 }
 
 case "${1:-}" in

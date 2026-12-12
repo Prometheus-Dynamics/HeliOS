@@ -8,7 +8,9 @@ its results from the board's Orion and says them again as the library's keys; no
   `limelight-<camera>`. The names are the add-on's claims, set in Atlas.
 - `pipeline` picks one of ten slots, set on the add-on's page. Your own new pipelines take the lowest free slot. A slot
   never changes by itself otherwise, and one that is empty switches nothing.
-- `json` goes out only while a slot with its JSON switch on runs: it is a few kB a frame.
+- `json` is made only while something on the robot's network reads it (LimelightHelpers' `getLatestResults`, a
+  client subscribed to it, or a dashboard showing every topic), or while a slot with its JSON switch on runs: it is a
+  few kB a frame.
 
 ## What robot code reads
 
@@ -117,8 +119,9 @@ Limelight's advice holds: mode 1 while disabled, 4 (or 3) when enabled. What it 
 
 What it costs the add-on (`cargo test --release -- --ignored --nocapture what_the_imu_costs`, this PC): 0.12 µs a
 reading (0.0001 of a core at 1 kHz), 0.4 µs a frame to find its heading, against about 300 µs a frame for the rest of
-the add-on. Not measured: Orion carrying the readings to it, and lemnosd reading the IMU all the time the add-on runs
-(Lemnos reads it only while someone subscribes).
+the add-on. Lemnos measured lemnosd reading the IMU all the time the add-on runs (it reads it only while someone
+subscribes) on Raze #2: about 115 µs a read, 2.3% of a core at 200 reads a second, and 4.5% of the IMU's bus. Not
+measured: Orion carrying the readings to the add-on.
 
 `imu` is the ten numbers Limelight's library reads, as a Limelight's: [the heading MegaTag2 used, roll, pitch, the
 board's heading on the field, three rates, three forces], degrees and degrees a second. What differs: roll and pitch
@@ -173,22 +176,43 @@ gyro's heading every 20 ms (mode 1 while it waits at the start, then the mode as
 as a moving robot does; each estimate is matched to its frame by its timestamp. On the 2 s check the timestamps landed
 on their frames' times to under 0.1 ms.
 
+### `json` follows who reads it
+
+The board's gateway counts the robot's NetworkTables subscribers to `json` as one of the add-on's (Orion eeb5331c): a
+subscription to the topic or to any prefix of it counts, one that asks only for topic names does not, and losing the
+server counts as none. The add-on makes the dump while that count is above zero, and logs each change with the time.
+The JSON switch on a slot sends it always, as before.
+
+Checked on this PC (`replay.sh run OUT json`: `LLJson.java` as the robot's NetworkTables server, `json_check.py`):
+
+| Reader | On after it comes | Off after it goes |
+|---|---|---|
+| None | stays off | |
+| Robot code's `getLatestResults` (stock LimelightHelpers, on the server's own side as on a robot), then its entry let go | 285 ms | 89 ms |
+| A dashboard subscribed to every topic | 121 ms | 27 ms |
+| A client subscribed to the json topic | 110 ms | 35 ms |
+| A client asking only for topic names | stays off | |
+
+`getLatestResults` read the tags in 119 of 123 calls (the four first, before the dump came, read none). Not checked:
+the gateway as the NetworkTables server (`nt4.listen`), which does not count subscribers, and a board.
+
 ### What `json` costs
 
 Measured on this PC on 2026-12-11 (`limelight-replay --cost 30` with `LLCost.java`): the frame with the most tags in the
-clean set (15), the camera at 33 a second, 30 s with the dump off and then 30 s on. Robot code read the poses and
-`getLatestResults` every 20 ms.
+clean set, the camera at 33 a second, 30 s with nothing reading the dump and then 30 s with robot code calling
+`getLatestResults` every 20 ms, with the poses.
 
-| | Off | On |
+| | Not read | Read |
 |---|---|---|
-| The add-on | 0.010 core | 0.016 core: +0.18 ms a frame |
-| Orion and its gateway, with the pipeline | 0.105 core | 0.106 core |
-| The robot (ntcore and the library) | 0.018 core | 0.060 core |
-| The dump | | 8.75 kB a result, about 580 bytes a tag |
-| `getLatestResults` | 0.006 ms | 0.58 ms median, 2.4 ms p99, on this PC |
+| The add-on | 0.010 core | 0.016 core: +0.18 ms a frame (an earlier run; this PC's load, about 33, hid it in this one) |
+| The robot (ntcore and the library) | 0.035 core | 0.066 core |
+| The dump | not made | 8.0 kB a result with 9 tags found, about 0.9 kB a tag |
+| `getLatestResults` | not called | 0.50 ms median, 4.7 ms p99, on this PC; none of 1,498 parses failed |
 
-At 120 results a second and 15 tags that is about 1 MB a second to the robot, whether robot code reads it or not.
-Not measured: a Raze or a robot controller.
+At 120 results a second and 9 tags that is about 1 MB a second to the robot while robot code reads it. Not
+measured: a Raze or a robot controller. Until 2026-12-11 the dump wrote `v` as 1.0, which LimelightHelpers cannot
+read as a boolean: every `getLatestResults` failed, and the parse times first given here (0.58 ms, 2.4 ms) were of
+that failure.
 
 A PC has no helios-addond, so the harness asks the add-on for its NetworkTables names (`limelight --nt4-rules`) and
 gives them to the board's gateway itself.

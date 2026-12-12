@@ -595,7 +595,10 @@ fn dump(d: &Dump) -> String {
         .collect();
     let us = d.result["ready_ns"].as_u64().unwrap_or(0) / 1000;
     json!({
-        "pID": d.set.slot, "pTYPE": kind_of(d.result), "v": d.t2d[0],
+        "pID": d.set.slot, "pTYPE": kind_of(d.result),
+        // A whole number, as a Limelight writes it: LimelightHelpers reads `v` as a boolean, which Jackson takes from 1
+        // and 0 but not from 1.0.
+        "v": u8::from(d.t2d[0] > 0.5),
         "tl": d.t2d[2], "cl": d.t2d[3],
         "ts": us as f64 / 1000.0, "ts_us": us,
         "tx": d.t2d[4], "ty": d.t2d[5], "txnc": d.t2d[6], "tync": d.t2d[7], "ta": d.t2d[8] / 100.0,
@@ -975,6 +978,8 @@ mod tests {
         assert_eq!(dump["Fiducial"].as_array().unwrap().len(), 2);
         assert_eq!(dump["Fiducial"][1]["fID"], 10);
         assert_eq!(dump["pID"], 2);
+        // LimelightHelpers reads `v` as a boolean: Jackson takes it from a whole number only.
+        assert_eq!(dump["v"], 1);
         assert!(near(
             &numbers::<6>(&dump["botpose_wpiblue"]).unwrap(),
             &ROBOT,

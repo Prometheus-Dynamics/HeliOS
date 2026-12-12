@@ -61,6 +61,9 @@ struct Camera {
     heading: Heading,
     /// The robot's gyro's deviation, as the page sets it for this table (degrees).
     gyro_error: f64,
+    /// Whether anything on the robot's network reads the `json` dump (Orion counts the NT4 server's subscribers as
+    /// one of the topic's): it is made only then, or while the running slot's switch says always.
+    json_read: bool,
     /// Its name on the board and its newest result's pipeline and size, once one came.
     stream: String,
     graph: String,
@@ -462,6 +465,7 @@ impl Camera {
             inputs: Inputs::default(),
             heading: Heading::default(),
             gyro_error: slots::GYRO_ERROR,
+            json_read: false,
             stream: String::new(),
             graph: String::new(),
             size: [0; 2],
@@ -532,9 +536,10 @@ impl Camera {
             .map(|p| p.id);
         let slot = id.zip(table).and_then(|(id, table)| table.slot_of(id));
         self.setting.slot = slot.map_or(-1, |slot| slot as i32);
-        self.setting.json = slot
-            .zip(table)
-            .is_some_and(|(slot, table)| table.rows()[slot].json);
+        self.setting.json = self.json_read()
+            || slot
+                .zip(table)
+                .is_some_and(|(slot, table)| table.rows()[slot].json);
         let taken = result["timestamp_ns"].as_u64().unwrap_or(0);
         let robot = self.inputs.turn(taken);
         let mark = imu.at(taken);
@@ -575,6 +580,24 @@ impl Camera {
             self.heading.mt1_found(mark, mt1[5], sigma);
         }
         self.publish(out, at)
+    }
+
+    /// Whether anything reads the `json` dump now; a change is logged, with the time, to the millisecond.
+    fn json_read(&mut self) -> bool {
+        let read = self.dump.subscribers() > 0;
+        if read != self.json_read {
+            self.json_read = read;
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis());
+            let how = if read {
+                "read: sent"
+            } else {
+                "not read: not made"
+            };
+            eprintln!("{}: json {how} (at {ms} ms)", self.table);
+        }
+        read
     }
 
     /// Says once that nothing is seen, when no result comes any more (or none ever did).
@@ -809,6 +832,7 @@ fn status(camera: &Camera, names: &Value, gyro: f64) -> Value {
         // MegaTag2's heading: imumode_set, and whether the board's has been set to the field's.
         "imu_mode": camera.heading.mode.number(),
         "imu_set": camera.heading.offset.is_some(),
+        "json_read": camera.json_read,
         "gyro_error": gyro,
     })
 }

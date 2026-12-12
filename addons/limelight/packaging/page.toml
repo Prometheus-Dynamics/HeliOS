@@ -87,4 +87,5 @@ parts = [
     { kind = "button", label = "Clear", call = "slot.clear", confirm = "Free this slot? The other slots keep their numbers." },
   ] },
   { kind = "help", text = "Robot code picks a pipeline by its slot. A slot robot code asks for that is empty changes nothing." },
+  { kind = "help", text = "JSON goes out by itself while anything on the robot's network reads it (LimelightHelpers' getLatestResults, or a dashboard showing every topic); the switch sends it always." },
 ]
