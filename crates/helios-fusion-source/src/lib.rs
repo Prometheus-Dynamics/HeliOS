@@ -18,6 +18,9 @@ use daedalus_registry::NodeRecord;
 use crate::feeds::{Nt4PoseFeed, Nt4VisionKind, OrionImuFeed, OrionPoseFeed};
 pub use crate::types::{ExternalPose, ImuSample, OrientationSample, Se3};
 
+/// What the pose nodes put out: Eidos's own `eidos:multi_tag_pose`, so its shape is always the Eidos plugin's.
+pub type CameraPose = eidos_daedalus::types::MultiTagPose;
+
 /// Configuration for [`NT4_LIMELIGHT_NODE`] (`helios.nt4_limelight_source`).
 #[derive(Clone, Debug, PartialEq, Eq, NodeConfig, Type)]
 #[type_key("helios:nt4_limelight_config")]
@@ -73,10 +76,10 @@ impl std::fmt::Debug for Nt4PoseState {
 fn nt4_limelight_source(
     config: &Nt4LimelightConfig,
     state: &mut Nt4PoseState,
-) -> (ExternalPose, bool, u32) {
+) -> (CameraPose, bool, u32) {
     if config.server.trim().is_empty() || config.table.trim().is_empty() {
         state.feed = None;
-        return (ExternalPose::default(), false, 0);
+        return (CameraPose::default(), false, 0);
     }
     let needs_spawn = !state.feed.as_ref().is_some_and(|f| {
         f.matches(
@@ -104,7 +107,7 @@ fn nt4_limelight_source(
     } else {
         0
     };
-    (snap.pose, snap.connected, tags)
+    (snap.pose.to_eidos(), snap.connected, tags)
 }
 
 /// Configuration for [`NT4_PHOTONVISION_NODE`] (`helios.nt4_photonvision_source`).
@@ -149,10 +152,10 @@ impl Default for Nt4PhotonVisionConfig {
 fn nt4_photonvision_source(
     config: &Nt4PhotonVisionConfig,
     state: &mut Nt4PoseState,
-) -> (ExternalPose, bool, u32) {
+) -> (CameraPose, bool, u32) {
     if config.server.trim().is_empty() || config.camera.trim().is_empty() {
         state.feed = None;
-        return (ExternalPose::default(), false, 0);
+        return (CameraPose::default(), false, 0);
     }
     let needs_spawn = !state.feed.as_ref().is_some_and(|f| {
         f.matches(
@@ -180,7 +183,7 @@ fn nt4_photonvision_source(
     } else {
         0
     };
-    (snap.pose, snap.connected, tags)
+    (snap.pose.to_eidos(), snap.connected, tags)
 }
 
 /// Configuration for [`ORION_POSE_NODE`] (`helios.orion_pose_source`).
@@ -232,10 +235,10 @@ impl std::fmt::Debug for OrionPoseState {
 fn orion_pose_source(
     config: &OrionPoseConfig,
     state: &mut OrionPoseState,
-) -> (ExternalPose, bool, u32) {
+) -> (CameraPose, bool, u32) {
     if config.topic.trim().is_empty() {
         state.feed = None;
-        return (ExternalPose::default(), false, 0);
+        return (CameraPose::default(), false, 0);
     }
     let needs_spawn = !state
         .feed
@@ -257,7 +260,7 @@ fn orion_pose_source(
     } else {
         0
     };
-    (snap.pose, snap.connected, tags)
+    (snap.pose.to_eidos(), snap.connected, tags)
 }
 
 /// Configuration for [`ORION_IMU_NODE`] (`helios.orion_imu_source`).
@@ -356,8 +359,6 @@ daedalus_cpu_plugin::export_nodes!("helios-fusion-source", NODES);
 mod tests {
     use std::time::{Duration, Instant};
 
-    use daedalus_types::WireForm;
-
     use super::*;
     use crate::feeds::{
         Nt4PoseFeed, Nt4VisionKind, OrionImuFeed, OrionPoseFeed, parse_nt4_endpoint,
@@ -367,23 +368,43 @@ mod tests {
         parse_wpilib_struct_pose3d,
     };
 
+    /// An outside pose goes out as Eidos's own `eidos:multi_tag_pose` (key, type expression and wire form are
+    /// Eidos's, so they are the Eidos plugin's at the same rev) and keeps its numbers through that wire form.
     #[test]
-    fn external_pose_wire_form_roundtrips_and_matches_fixed_size() {
+    fn an_outside_pose_goes_out_as_eidos_multi_tag_pose() {
+        use daedalus_types::{Typed, WireForm};
+        assert_eq!(CameraPose::KEY.as_str(), "eidos:multi_tag_pose");
+        let rig = Se3::from_euler_rad_translation(0.05, -0.1, 1.2, [3.5, 2.25, 0.4]);
         let pose = ExternalPose {
             timestamp_ns: 987_654_321,
             sequence: 42,
             valid: true,
-            reference_from_rig: Se3::from_euler_rad_translation(0.05, -0.1, 1.2, [3.5, 2.25, 0.4]),
+            reference_from_rig: rig,
             rms_px: 0.35,
             inlier_tags: 3,
             ambiguity: 0.02,
-        };
+        }
+        .to_eidos();
         let mut buf = vec![0_u8; pose.wire_len()];
         let n = pose.write_wire(&mut buf);
-        assert_eq!(n, pose.wire_len());
-        let (decoded, consumed) = ExternalPose::read_wire(&buf).expect("read_wire");
-        assert_eq!(consumed, n);
-        assert_eq!(decoded, pose);
+        let (back, used) = CameraPose::read_wire(&buf[..n]).expect("Eidos reads its own wire form");
+        assert_eq!(used, n);
+        assert_eq!(back, pose);
+        assert_eq!(
+            (back.stamp.timestamp_ns, back.stamp.sequence),
+            (987_654_321, 42)
+        );
+        assert!(back.pose.valid);
+        assert_eq!(
+            back.pose.reference_from_rig.map(|r| r.rotation.m),
+            Some(rig.rotation)
+        );
+        assert_eq!(back.pose.reference_from_camera.translation.x, 3.5);
+        assert_eq!(
+            (back.pose.inlier_tags, back.pose.rms_px, back.pose.ambiguity),
+            (3, 0.35, 0.02)
+        );
+        assert!(!ExternalPose::default().to_eidos().pose.valid);
     }
 
     #[test]

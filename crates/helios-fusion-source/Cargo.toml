@@ -17,6 +17,11 @@ daedalus-derive = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git",
 daedalus-macros = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae" }
 daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae" }
 daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "e2c0a8fb3d1bab732a5aa1e15314b2f7db738fae" }
+# Eidos's own `eidos:multi_tag_pose` (Rust type, type expression and wire form), at the image's Eidos plugin rev
+# (devices/products/helios-raze/components/eidos-plugin): a copy of it went stale when Eidos added `corners`
+# and daedalusd refused this plugin (dev.1368, 2026-12-12).
+eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "a7d2bba0a6125d826ca2c5ec00bf3a444b593c89" }
+eidos-daedalus = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "a7d2bba0a6125d826ca2c5ec00bf3a444b593c89" }
 orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6abb07b49a8863560b703a83e7791fd3e15c7cf7", features = ["topics"] }
 orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6abb07b49a8863560b703a83e7791fd3e15c7cf7" }
 orion-nt4 = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "6abb07b49a8863560b703a83e7791fd3e15c7cf7", features = ["client"] }

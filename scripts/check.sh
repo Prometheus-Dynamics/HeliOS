@@ -102,7 +102,7 @@ DEVICES_RULES=(check-board-ids check-lemnos-gadget check-usb-ifname check-orion-
   check-hog-names)
 DEVICES_RULES_SELF_TEST=(check-health-sources check-runtime-hostname check-data-owners check-slots-files
   check-wired-ethernet check-console-gate check-script-commands check-journal-readers check-lemnos-source-rev
-  check-vendorable-locks check-lemnos-wire)
+  check-vendorable-locks check-lemnos-wire check-plugin-revs)
 
 lane_devices() {
   local rule

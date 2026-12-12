@@ -133,7 +133,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-addond.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:5499798c28e4fa0b76bd0035ddf3e15e0065c5ed28d1d54e2e3922304fa47368"
+digest = "sha256:fcd9268841fbaf2a34c30e52f6b64f011fe699e7148609574c866a63590d6611"
 
 [source."helios-addond.toolchain.cargo"]
 kind = "download"
@@ -163,7 +163,7 @@ digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d
 [source."helios-api.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:5499798c28e4fa0b76bd0035ddf3e15e0065c5ed28d1d54e2e3922304fa47368"
+digest = "sha256:fcd9268841fbaf2a34c30e52f6b64f011fe699e7148609574c866a63590d6611"
 
 [source."helios-api.toolchain.cargo"]
 kind = "download"
@@ -193,7 +193,7 @@ digest = "sha256:22772e9231a85698edabd840bbc4b2aa59503178c1446ba777593c2a5beb9dd
 [source."helios-fusion-source.src"]
 kind = "tree"
 path = "../../../crates"
-digest = "sha256:5499798c28e4fa0b76bd0035ddf3e15e0065c5ed28d1d54e2e3922304fa47368"
+digest = "sha256:fcd9268841fbaf2a34c30e52f6b64f011fe699e7148609574c866a63590d6611"
 
 [source."helios-fusion-source.toolchain.cargo"]
 kind = "download"
