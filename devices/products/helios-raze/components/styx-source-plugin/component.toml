@@ -8,7 +8,7 @@ description = "Styx native Daedalus source plugin (libstyx_daedalus_source.so, g
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "fa0845072848dea5645a71112ea7ef8ee2d7c4d9"  # Styx dev: the Daedalus nodes' titles and slider steps (2026-12-11); before: 7ec7f21d
+ref = "e50e995500f6f31a31bbd5d494b7aa0601011a88"  # Styx dev: Daedalus e2c0a8fb, phase lock (off unless a camera asks), the exposure middle stamp, frame wire v3, the ISP's job-bell check (2026-12-11); before: fa084507
 
 [sources.toolchain]
 rust = "1.100.1"

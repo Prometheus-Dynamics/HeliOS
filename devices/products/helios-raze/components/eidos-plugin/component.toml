@@ -7,7 +7,7 @@ description = "Eidos native Daedalus plugin (libeidos_daedalus_plugin.so, NEON, 
 
 [sources.src]
 git = "https://github.com/Prometheus-Dynamics/Eidos.git"
-ref = "5a8c06e2ccb981236e2a8d2cdb740954ee528593"  # Eidos dev: tag frame is the doc's (corner 0 printed top-left, AprilTag library frame) (2026-12-10); before: 2135873f
+ref = "a7d2bba0a6125d826ca2c5ec00bf3a444b593c89"  # Eidos dev: Lemnos client 71efcfbe (the core hash lemnosd speaks; 79ad3f3c failed every Coral call since 2026-12-10), Styx e50e9955, Daedalus e2c0a8fb; with be76728d (pose nodes read refined corners off detections) (2026-12-11); before: 5a8c06e2
 
 [sources.toolchain]
 rust = "1.100.1"

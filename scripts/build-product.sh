@@ -133,6 +133,9 @@ if grep -rqs 'input = "pc-key"' "$(dirname "$product")"; then
 elif [[ -n $pckey ]]; then
   die "$pname names no pc-key input, so --pc-key has nothing to go into"
 fi
+# Every Lemnos client the image ships speaks its lemnosd's wire (a stale one fails every call while the board shows
+# its devices Ready: the Coral, 2026-12-10 to 12-11).
+(cd "$repo" && python3 -I scripts/check-lemnos-wire.py "$pname") || die "$pname ships a Lemnos client lemnosd refuses (see above)"
 args+=(${tools[@]+"${tools[@]}"})
 # --jobs and --until are `gaia build` flags only: `gaia plan` refuses them ("unknown flag"), and the plan below runs
 # with args (D1 build 7, 2026-11-19: a finished build exited 2 there with no word, the plan's stderr being dropped).

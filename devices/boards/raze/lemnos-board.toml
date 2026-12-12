@@ -455,13 +455,8 @@ driver = "ov9782"
 bus = "i2c-10"
 link = "cam0-receiver"
 config = { continuous_clock = true }
-
-# The sensor's values: jobs of one encoded FrameValues each (testing/boards/reference.toml, the same numbers).
-# 2 of 64 bytes, jobs of 64 bytes. COMPUTED, NOT RUN: ov9782::JOB_BYTES is the reference's size; nothing read on a board.
-[devices.streams.values]
-buffers = 2
-buffer_bytes = 64
-job_bytes = 64
+# No `values` stream: nothing on the Raze opens it (Styx posts the sensor's values by call), and declared it kept
+# ov9782 polling every 1 ms, about 6.5 % of a core (Lemnos IDLE-POLLS, 2026-12-11).
 
 # The receiver is the kernel module's: the module owns its node, and this device is its driver's. The sensor sends
 # no embedded data lines (the reference's chip::EMBEDDED_DATA is None), so there is NO `embedded` stream here and no

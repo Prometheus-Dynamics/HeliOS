@@ -20,7 +20,7 @@ daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git
 orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eeb5331c9cde53e1f63075414bdcf0600321027b", features = ["provider", "topics", "records", "actions", "board-config"] }
 orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "eeb5331c9cde53e1f63075414bdcf0600321027b" }
 serde_json = "1"
-styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "fa0845072848dea5645a71112ea7ef8ee2d7c4d9", features = ["daedalus"] }
-styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "fa0845072848dea5645a71112ea7ef8ee2d7c4d9" }
-styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "fa0845072848dea5645a71112ea7ef8ee2d7c4d9" }
-styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "fa0845072848dea5645a71112ea7ef8ee2d7c4d9" }
+styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e50e995500f6f31a31bbd5d494b7aa0601011a88", features = ["daedalus"] }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e50e995500f6f31a31bbd5d494b7aa0601011a88" }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e50e995500f6f31a31bbd5d494b7aa0601011a88" }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "e50e995500f6f31a31bbd5d494b7aa0601011a88" }

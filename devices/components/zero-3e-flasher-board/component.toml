@@ -7,7 +7,7 @@ description = "the RK35xx (Radxa ZERO 3E) flasher board file, its key list, and 
 
 [sources.lemnos]
 git = "https://github.com/Prometheus-Dynamics/Lemnos"
-ref = "c03b0952e6e7b88f8909036e7f1c6dd515a50aca"  # Lemnos dev: the BMI088 FIFO with each sample stamped on CLOCK_MONOTONIC, the IMU's mount (board axes), lemnos.imu_batch (2026-12-11); before: fc98c2aa
+ref = "5caf46b77abe68a3ddeb9e1dbfb4ba755c7bcc09"  # Lemnos dev: idle polls on a job bell (pisp-be, pisp-fe, ov9782, coral-edgetpu), the IMU's die temperature, NPU health kept degraded after a chip failure, a warning per refused client, no polling of a stream with no consumer; with c03b0952's FIFO stamps, mount and imu_batch (2026-12-11); before: c03b0952
 
 [sources.toolchain]
 rust = "1.100.1"
