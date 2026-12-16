@@ -4,7 +4,7 @@ version = 1
 [source."photonvision.adapter"]
 kind = "tree"
 path = "../../../addons/photonvision/adapter"
-digest = "sha256:1e09f3b1151ac30bd2fdf481651866a376955375ee75acec0823a441f1100cd6"
+digest = "sha256:09890332c9579022965e120d37c0f66d6f4041415a0d367df89e87e4ab6df679"
 
 [source."photonvision.cargo"]
 kind = "download"
@@ -14,8 +14,8 @@ digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d63
 [source."photonvision.eidos"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Eidos.git"
-ref = "347dbbff20f7dc4af2fc0b28053d50dc90450766"
-commit = "347dbbff20f7dc4af2fc0b28053d50dc90450766"
+ref = "590c1bf98c25fe424b66c2a01256126beb8880ea"
+commit = "590c1bf98c25fe424b66c2a01256126beb8880ea"
 
 [source."photonvision.jdk"]
 kind = "download"
@@ -30,8 +30,8 @@ digest = "sha256:c6161dcfb365024fbfbcda265343d562d6f821c78dd8e7aeaeaf294893f6ff8
 [source."photonvision.lemnos"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Lemnos.git"
-ref = "71efcfbe5d10c758637cf7bc299c05830d40e28f"
-commit = "71efcfbe5d10c758637cf7bc299c05830d40e28f"
+ref = "abcf8070f403a0b7e1bf459f432043cfea5c9844"
+commit = "abcf8070f403a0b7e1bf459f432043cfea5c9844"
 
 [source."photonvision.make"]
 kind = "tree"
@@ -41,12 +41,12 @@ digest = "sha256:78fad2d028caa3526a0227511960edff4b804d6e9d7c25d6a6990653b900426
 [source."photonvision.packaging"]
 kind = "tree"
 path = "../../../addons/photonvision/packaging"
-digest = "sha256:714299f37d9632b259994aa3f7e8ac540dfecbc35cac2c3e9f877b645ff7e966"
+digest = "sha256:84fd846b0a634bb8bd91e07cc85005cf9862812f05711d2b0891d0ca9fa2ad12"
 
 [source."photonvision.prefetch"]
 kind = "fixed"
-inputs = "sha256:6c714ec847378f6e3e95645ef428ed679f5f6f77b07444cdbf0142c1ca72a01f"
-digest = "sha256:d5d0f2412b7d475708280a3bbf6c3aeed45659decf1ea0afeca3b4cf8ef3a8fd"
+inputs = "sha256:abb11ced25d879c60ec3805f7533cf6c86cb374c446f76ab794e6afb4459410c"
+digest = "sha256:aea3f7d43686fae15bd2a8b25a29ef1bc2ddfd4f97acc90a74c80099ef36c6ce"
 
 [source."photonvision.root"]
 kind = "image"
@@ -76,8 +76,8 @@ digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc
 [source."photonvision.styx"]
 kind = "git"
 url = "https://github.com/Prometheus-Dynamics/Styx.git"
-ref = "04f824a17ae9629fc1a471573ec15361d7015408"
-commit = "04f824a17ae9629fc1a471573ec15361d7015408"
+ref = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"
+commit = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"
 
 [source."photonvision.zig"]
 kind = "download"
