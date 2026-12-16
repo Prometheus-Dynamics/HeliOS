@@ -1,0 +1,30 @@
+version = 1
+name = "orion"
+description = "Orion comm core and node logic for x86_64 virtual cameras"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Orion.git"
+ref = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["x86_64-unknown-linux-gnu"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "orion-bin"
+profile = "service"
+triple = "x86_64-unknown-linux-gnu"
+env = "ORION_REV=b1a557bcfec8df6e3cb6b657954a44a1a88ace06"
+
+[[install]]
+from = "bin/orion"
+to = "/bin/orion"
+mode = "0755"

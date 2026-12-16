@@ -1,0 +1,52 @@
+# Orion node logic for SystemCore (from Orion d409789e packaging/systemd/orion-node.service).
+[Unit]
+Description=Orion node logic
+Wants=orion-comm.service
+After=orion-comm.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/orion node
+TimeoutStopSec=30s
+Restart=always
+RestartSec=1s
+RestartSteps=5
+RestartMaxDelaySec=30s
+
+User=orion
+Group=orion
+SupplementaryGroups=dialout
+StateDirectory=orion/node
+StateDirectoryMode=0750
+Environment=ORION_STATE_DIR=/var/lib/orion/node
+Environment=ORION_KEYS_DIR=/var/lib/orion
+Environment=MALLOC_ARENA_MAX=1 MALLOC_TRIM_THRESHOLD_=65536
+UMask=0007
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectClock=yes
+ProtectProc=invisible
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ReadWritePaths=/run/orion
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,35 @@
+version = 1
+name = "helios-sim"
+description = "Simulated HeliOS camera supervisor, CPU projector, Styx IPC producer, and Orion hardware provider"
+
+[sources.src]
+path = "../../../../../crates"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["x86_64-unknown-linux-gnu"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+env = { HELIOS_VERSION = "@setting:version@" }
+
+[build.settings]
+package = "helios-sim"
+profile = "release"
+triple = "x86_64-unknown-linux-gnu"
+
+[package]
+version = "@setting:version@"
+architecture = "x86_64"
+maintainer = "Prometheus Dynamics <noreply@prometheus-dynamics.invalid>"
+members = ["sim-bundle.toml"]
+
+[[install]]
+from = "bin/helios-sim"
+to = "/bin/helios-sim"
+mode = "0755"

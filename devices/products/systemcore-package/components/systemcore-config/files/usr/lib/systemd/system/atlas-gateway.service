@@ -1,0 +1,24 @@
+# Atlas USB gateway on SystemCore: publishes USB boot/maskrom boards plugged into
+# the controller as Orion resources and runs detached flashes from its bounded cache.
+[Unit]
+Description=Atlas USB gateway
+After=orion-node.service
+Wants=orion-node.service
+ConditionPathExists=/usr/bin/atlas-gateway
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/atlas-gateway --socket /run/orion/orion.sock --cache /var/cache/atlas-gateway
+Restart=always
+RestartSec=2s
+User=orion
+Group=orion
+CacheDirectory=atlas-gateway
+CacheDirectoryMode=0750
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

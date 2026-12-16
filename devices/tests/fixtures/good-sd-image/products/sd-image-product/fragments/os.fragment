@@ -1,0 +1,10 @@
+# EXAMPLE fragment.
+# A real option naming @here@ (the fragment's own directory), which the plan shows as an input tree. The fixture is
+# locked against real Buildroot (Gaia F9), which drops options it does not know.
+BR2_ROOTFS_OVERLAY="@here@"
+
+# Host tools the slot is made with (the build's own mkfs.erofs and veritysetup; Gaia refuses a slot image without them).
+BR2_PACKAGE_HOST_EROFS_UTILS=y
+BR2_PACKAGE_HOST_CRYPTSETUP=y
+# The toolchain, named (check-devices named-toolchain rule): Buildroot's internal one, its default.
+BR2_TOOLCHAIN_BUILDROOT=y

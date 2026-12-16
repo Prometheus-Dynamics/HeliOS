@@ -1,0 +1,52 @@
+# Its own workspace: not a member of HeliOS's (crates/Cargo.toml), so HeliOS's builds and gate
+# don't compile it, and its own lane doesn't compile HeliOS.
+[workspace]
+
+[package]
+name = "photonvision-adapter"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+description = "The native libraries under upstream PhotonVision's unmodified Java, over Eidos and Styx"
+publish = false
+
+[lib]
+# The overlay jar lists this library to PhotonVision's loader in place of opencv_java4130,
+# apriltagjni, cscorejni and photontargetingJNI (packaging/payload.py overlay).
+name = "pvadapter"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Eidos dev 6cf06839 (AprilTag families in the AprilTag library's orientation), and the Styx it pins:
+# one rev of each in Cargo.lock.
+eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "590c1bf98c25fe424b66c2a01256126beb8880ea", default-features = false }
+eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "590c1bf98c25fe424b66c2a01256126beb8880ea", default-features = false }
+eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "590c1bf98c25fe424b66c2a01256126beb8880ea", default-features = false, features = ["std"] }
+# neon (the board), simd and x86 (a PC): without them every loop of the tag search is its plain Rust, five times slower.
+eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "590c1bf98c25fe424b66c2a01256126beb8880ea", features = ["neon", "simd", "x86"] }
+eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "590c1bf98c25fe424b66c2a01256126beb8880ea", default-features = false, features = ["std"] }
+eidos-geometry = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "590c1bf98c25fe424b66c2a01256126beb8880ea" }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9", default-features = false }
+# Styx's camera sockets and control socket, its colour rows and its JPEG encoder, at the rev Eidos
+# pins (tests/styx_wire.rs holds it to the image's Styx on the wire).
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-control-client = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-jpeg = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-service = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-select = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-controls = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+# A USB camera's JPEG frames, decoded: the decoder Styx uses, at its version.
+zune-jpeg = "0.5.15"
+# An imported calibration's pictures.
+png = "0.18.1"
+libc = "0.2"
+jni = "0.21"
+
+[profile.release]
+debug = false
+
+[dev-dependencies]
+# The truth test reads truth.jsonl.
+serde_json = "1"

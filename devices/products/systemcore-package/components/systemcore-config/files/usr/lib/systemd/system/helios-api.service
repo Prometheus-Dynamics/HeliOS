@@ -1,0 +1,30 @@
+[Unit]
+Description=HeliOS Atlas On-Board Web UI & Orion Bridge (SystemCore)
+After=network.target orion-comm.service lemnosd.service lemnos-orion.service
+Wants=orion-comm.service lemnosd.service lemnos-orion.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=helios
+Group=helios
+# systemd-journal: board.journal and board.logs.fetch read the journal, where the stack's units log.
+SupplementaryGroups=orion systemd-journal
+Environment=HELIOS_BIND=0.0.0.0:5808
+Environment=HELIOS_WEB_DIR=/usr/share/helios-ui
+# The UI settings, kept across a restart in the service's state directory.
+StateDirectory=helios-api
+StateDirectoryMode=0750
+Environment=HELIOS_SETTINGS=/var/lib/helios-api/settings.json
+ExecStart=/usr/bin/helios-api
+Restart=always
+RestartSec=1
+KillSignal=SIGTERM
+TimeoutStopSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

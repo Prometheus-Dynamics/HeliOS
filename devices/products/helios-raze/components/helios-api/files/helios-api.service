@@ -1,0 +1,51 @@
+# HeliOS next HTTP control API unit on :5800.
+# No start limit: never gives up; depends loosely (Wants=) on core board services.
+[Unit]
+Description=HeliOS HTTP control API
+After=network.target lemnosd.service orion-comm.service styx-service.service daedalusd.socket
+RequiresMountsFor=/data
+Wants=lemnosd.service orion-comm.service styx-service.service daedalusd.socket
+StartLimitIntervalSec=0
+# One of the board's applications: "restart software" restarts it (raze-apps.target, raze-base-files).
+PartOf=raze-apps.target
+
+[Service]
+Type=simple
+User=helios
+Group=helios
+SupplementaryGroups=appdata orion styx daedalusd systemd-journal apprestart diagcapture
+Environment=HELIOS_BIND=0.0.0.0:5800
+# The UI settings are kept in /data/helios/settings.json (made by tmpfiles, 00-helios-api.conf).
+ReadWritePaths=-/data/helios
+# Uploaded AI models (.tflite / .onnx / labels) read by daedalusd / eidos-ml (00-helios-api.conf).
+ReadWritePaths=-/data/models
+# Saved camera calibrations (calibration.save), root:appdata 2770 (raze-base-files).
+ReadWritePaths=-/data/calibrations
+# The Files page's `app` root (board.files.*), root:appdata 2770 (raze-base-files).
+ReadWritePaths=-/data/app
+# board.software.restart writes /run/raze-apps/restart (raze-apps-restart.path).
+ReadWritePaths=-/run/raze-apps
+# board.diagnostics.capture asks the root helper for the services' threads in /run/board-diagnostics
+# (raze-base-files: board-diagnostics-threads.path) and keeps its captures in /data/helios/diagnostics.
+ReadWritePaths=-/run/board-diagnostics
+ExecStart=/usr/bin/helios-api
+Restart=always
+RestartSec=1
+KillSignal=SIGTERM
+TimeoutStopSec=10
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

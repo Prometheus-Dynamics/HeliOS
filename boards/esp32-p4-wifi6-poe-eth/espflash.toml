@@ -1,0 +1,7 @@
+# Waveshare ESP32-P4-WIFI6-POE-ETH (32 MB Quad-SPI NOR Flash, rev v3.2).
+# QIO @ 80 MHz gives 4x faster Flash XIP bandwidth than espflash's DIO 40 MHz default
+# (verified live on silicon: det 10.8 -> 5.3 ms, i 2.20 -> 0.78 ms, CPU 61% -> 31.4%).
+[flash]
+mode = "qio"
+size = "32MB"
+frequency = "80MHz"

@@ -1,0 +1,67 @@
+# The bcm2712 flasher's Buildroot options: the `os` of flasher-bcm2712. From B9 (b2efaf42), which this supersedes. A RAM-only root: a BusyBox init
+# and no systemd, because an initramfs is not a board's OS (systemd as an initramfs init is heavy and needs
+# a real root; decision in the B9 PR text). Gaia starts from Buildroot's allnoconfig, so EVERYTHING here
+# is on because a line says so. The kernel is the board's (boards/raze/kernel), not this file's.
+# F8?: the option names are Buildroot's; Gaia's coming "every requested line survives" check is the test.
+
+# -- The toolchain ------------------------------------------------------------------------------------
+# Named, never left to a default (check-devices). raze-base's choice (products/raze-base/os/raze.fragment): Bootlin's
+# aarch64 glibc BLEEDING-EDGE, the version Buildroot 2026.08 (d5180309) pins. The Lemnos and Orion programs here are
+# the same Rust builds as raze-base's, which run on build10 against that libc; one toolchain for both images.
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN_AARCH64_GLIBC_BLEEDING_EDGE=y
+
+# -- Init ----------------------------------------------------------------------------------------------
+# BusyBox init, not systemd: Gaia's skeleton rcS runs the init scripts in order: Orion's S40orion-comm and
+# S41orion-node, then Lemnos's S49lemnos-restart, S50lemnosd and S51lemnos-orion. The same privilege path and watchdog rule as the units (Lemnos
+# packaging/README.md "Without systemd").
+BR2_INIT_BUSYBOX=y
+# The default skeleton: /etc/inittab and /etc/init.d/rcS, which runs the S* scripts at boot. Without it no
+# Lemnos script runs.
+BR2_ROOTFS_SKELETON_DEFAULT=y
+# mdev runs at boot (mdev -s) and on hotplug: the device nodes lemnosd opens. Its rules are Lemnos's
+# mdev.conf fragment and the board's generated rules, before Buildroot's own file: the product's assembled
+# /etc/mdev.conf (Gaia F12).
+BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_MDEV=y
+# The applets: os/busybox.fragment, beside this file, with the reason for each.
+BR2_PACKAGE_BUSYBOX=y
+BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="@here@/busybox.fragment"
+
+# -- The console and the way in ------------------------------------------------------------------------
+# A getty on the USB gadget's ACM port, ttyGS0: the one serial console (Orion's gadget decision 5; Lemnos
+# builds the ACM function from the board file). It is the person's last way in, as on the base OS.
+BR2_TARGET_GENERIC_GETTY=y
+BR2_TARGET_GENERIC_GETTY_PORT="ttyGS0"
+# The console login follows the board's security setting, the same policy as the base OS (raze.fragment):
+# security OFF (the FRC default) logs root in with no password. Security ON: OPEN (the mechanism that
+# switches it is not defined yet; the default here is the off behaviour).
+BR2_TARGET_ENABLE_ROOT_LOGIN=y
+BR2_TARGET_GENERIC_ROOT_PASSWD=""
+# No SSH server: Atlas reaches the flasher through Orion and a person through this console (flasher-orion's
+# orion.conf sets no SSH either).
+
+# -- Root filesystem -----------------------------------------------------------------------------------
+# Read-only: the initramfs is the root and is not written. The flasher writes the board's storage through
+# lemnosd, never through the root. Left unset: BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW (off, Gaia's default).
+
+# -- Kernel modules ------------------------------------------------------------------------------------
+# No kernel module is loaded: everything the flasher needs is built into the board's kernel (boards/raze/kernel on
+# next sets USB_CONFIGFS, USB_CONFIGFS_F_FS, USB_CONFIGFS_NCM, USB_CONFIGFS_ACM, I2C_CHARDEV, I2C_DESIGNWARE_PLATFORM,
+# RP1_PIO and BCM2835_WDT =y), so the Raze's kernel options do not move for the flasher.
+# BR2_LINUX_KERNEL_INSTALL_TARGET is not set
+
+# -- Network -------------------------------------------------------------------------------------------
+# The PC's way in is orion+tcp on the gadget's NCM function (lemnos0, Lemnos's default composition), at the board's
+# serial-hash-v1 address, with udhcpd giving the PC the rest of the /29 (flasher-lemnos0's S39flasher-net). The
+# FunctionFS link is a device link only. No ifupdown: the one interface is set by S39flasher-net.
+
+# -- Stripping ----------------------------------------------------------------------------------------
+# Nothing here: Gaia's base config strips the OS root (Gaia a0fd2cb1, row 42). The pair this fragment carried for one
+# move (BR2_BINFMT_ELF, BR2_STRIP_strip) is gone with it.
+
+# -- Host tools ---------------------------------------------------------------------------------------
+# dtc and fdtoverlay for the host, built by this image's Buildroot: Gaia's gaia.devicetree.overlay compiles the
+# generated board overlay with dtc -@ and checks it with fdtoverlay (rpi-ramdisk-boot-generated), and takes both from
+# the image's own host tools, never the PC's. raze-base sets the same line for the same step.
+BR2_PACKAGE_HOST_DTC=y

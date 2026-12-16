@@ -1,0 +1,54 @@
+[package]
+name = "helios-api"
+description = "HeliOS next HTTP control API and on-board Atlas Web Mode bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "helios-api"
+path = "src/main.rs"
+
+[dependencies]
+daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8", features = ["json"] }
+daedalus-graph = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8", default-features = false, features = ["alloc"] }
+daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06", features = ["provider", "topics", "records", "actions", "files", "board-config"] }
+orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06" }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06" }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = { version = "0.4", features = ["sys_rng"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"] }
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rustls-pki-types = "1"
+rustls-rustcrypto = "0.1.0-pre.0"
+# The LED manager draws its looks with Lemnos's own pattern code (pure, no I/O); at the image's Lemnos.
+lemnos-driver-indicator = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "abcf8070f403a0b7e1bf459f432043cfea5c9844", default-features = false }
+# board.diagnostics.capture and .fetch (docs/diagnostics.md); Atlas's simulated board links the same crate.
+helios-diagnostics = { path = "../helios-diagnostics" }
+
+# The Orion side's test runs a whole board in the test's process (Linux).
+[dev-dependencies]
+# The calibration test runs the graph's `drop_views` input on a Daedalus host, with a stand-in node
+# written with `#[node]` (which names the registry and the CPU backend's authoring crate).
+daedalus = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8", features = ["std"] }
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+# The conformance test serves a Daedalus host on a socket of its own, as daedalusd does.
+daedalus-host = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8", features = ["listen"] }
+# ... loading what daedalusd loads on a board: Styx's `styx.source` cdylib (public), plus
+# Eidos's cdylib when `HELIOS_EIDOS_PLUGIN` is supplied locally (Eidos is a private repo, so
+# keeping it out of public `crates/Cargo.lock` lets GitHub Actions `Next` CI run cleanly).
+daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9", features = ["daedalus"] }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06" }

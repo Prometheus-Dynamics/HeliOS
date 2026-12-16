@@ -1,0 +1,228 @@
+# Written by `gaia lock`. Do not edit.
+version = 1
+
+[source."daedalus-ctl.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."daedalus-ctl.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Daedalus.git"
+ref = "14ee61dfa46991e512530e35203a4d33e635b3e8"
+commit = "14ee61dfa46991e512530e35203a4d33e635b3e8"
+
+[source."daedalus-ctl.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."daedalus-ctl.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."daedalus-ctl.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."daedalusd.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."daedalusd.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Daedalus.git"
+ref = "14ee61dfa46991e512530e35203a4d33e635b3e8"
+commit = "14ee61dfa46991e512530e35203a4d33e635b3e8"
+
+[source."daedalusd.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."daedalusd.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."daedalusd.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."eidos-plugin.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."eidos-plugin.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Eidos.git"
+ref = "590c1bf98c25fe424b66c2a01256126beb8880ea"
+commit = "590c1bf98c25fe424b66c2a01256126beb8880ea"
+
+[source."eidos-plugin.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."eidos-plugin.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."eidos-plugin.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."helios-api.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."helios-api.src"]
+kind = "tree"
+path = "../../../crates"
+digest = "sha256:701e3648285c002be653b46854bf0bbe2a6de481fef1d4acc446477b3cd503f5"
+
+[source."helios-api.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."helios-api.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."helios-api.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."helios-fusion-source.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."helios-fusion-source.src"]
+kind = "tree"
+path = "../../../crates/helios-fusion-source"
+digest = "sha256:49f9acb759e7a87647a93eeebeb0fffdd59601a44acb21f12f40da3a35598ac0"
+
+[source."helios-fusion-source.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."helios-fusion-source.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."helios-fusion-source.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."helios-sim.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."helios-sim.src"]
+kind = "tree"
+path = "../../../crates"
+digest = "sha256:701e3648285c002be653b46854bf0bbe2a6de481fef1d4acc446477b3cd503f5"
+
+[source."helios-sim.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."helios-sim.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."helios-sim.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."helios-ui.atlas"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
+ref = "f086d2a5fee190cadda24a3f1df62d13616faf2c"
+commit = "f086d2a5fee190cadda24a3f1df62d13616faf2c"
+
+[source."helios-ui.make"]
+kind = "tree"
+path = "../../components/helios-ui/make"
+digest = "sha256:db9d4930a59703efd0e83be4333d698790ee00a2c08587e29f0ed611ccbc5daf"
+
+[source."helios-ui.prefetch"]
+kind = "fixed"
+inputs = "sha256:00fadc3e87960845f8d0fcafc5d80d9d4eaadb6e3cba9ebde362a46ab2d344a6"
+digest = "sha256:3ab134eab5cf4d7c4faa3e53085f5ef3b3639a89deed7ed082ff2c7906ec8af5"
+
+[source."helios-ui.root"]
+kind = "dockerfile"
+path = "../../components/helios-ui/docker/Dockerfile"
+digest = "sha256:10597004fafb0849c01793216ae17e54ea4e3e4f6de82b01fedfb3b534869dc6"
+
+[source."orion.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."orion.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Orion.git"
+ref = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06"
+commit = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06"
+
+[source."orion.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."orion.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."orion.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"
+
+[source."styx-source-plugin.root"]
+kind = "image"
+reference = "docker.io/library/rust:1.99-slim"
+digest = "sha256:f6c4a35d21dbb3c89d7a8d056c193e94fc09037f2b58dd858b09c39a47dd02d7"
+
+[source."styx-source-plugin.src"]
+kind = "git"
+url = "https://github.com/Prometheus-Dynamics/Styx.git"
+ref = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"
+commit = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"
+
+[source."styx-source-plugin.toolchain.cargo"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638"
+
+[source."styx-source-plugin.toolchain.rustc"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e"
+
+[source."styx-source-plugin.toolchain.std.x86_64-unknown-linux-gnu"]
+kind = "download"
+url = "https://static.rust-lang.org/dist/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+digest = "sha256:27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1"

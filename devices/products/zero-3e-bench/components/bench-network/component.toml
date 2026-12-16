@@ -1,0 +1,30 @@
+# The bench's network: the USB gadget only (a user ruling: no Ethernet), addressed exactly as a Raze is.
+#   lemnos0 addressing (scheme serial-hash-v1): NOT here. The lemnos0-addressing component (devices/components/lemnos0-addressing)
+#     is the one copy, shared with the Raze. The gadget itself is Lemnos's usb-gadget driver (bench-board), whose NCM interface is lemnos<N>.
+#   10-bench-ethernet.network: the Ethernet port (second path, present but NOT tested on the bench: the bench tests go over USB
+#     only). Matched by type, DHCP, mDNS; excludes the gadget interfaces (usb0, lemnos0).
+#   20-bench-mdns.network: mDNS on lemnos0 (systemd-resolved, os.fragment).
+#   The hostname from the serial: NOT here, the shared component devices/components/bench-hostname (its prefix is in
+#     bench-hostname-prefix). The serial is the same source the gadget's identity uses.
+# Untested on board.
+version = 1
+name = "bench-network"
+description = "The bench's network: USB gadget addressed as a Raze's (serial-hash-v1 on lemnos0) and Ethernet DHCP, mDNS on both."
+
+[[install]]
+from = { file = "files/10-bench-ethernet.network" }
+to = "/etc/systemd/network/10-bench-ethernet.network"
+mode = "0644"
+
+[[install]]
+from = { file = "files/20-bench-mdns.network" }
+to = "/etc/systemd/network/20-bench-mdns.network"
+mode = "0644"
+
+# The interim sysctl (moved here from lemnos0-addressing in move 13, unchanged): this product's comm core still binds the
+# board's own USB address (components/orion's orion-comm-peer.conf reads /run/lemnos0/orion-peer.env), which may come
+# before the address exists (the file's comment). It goes when this product takes Orion's interface lists.
+[[install]]
+from = { file = "files/60-raze-lemnos0.conf" }
+to = "/etc/sysctl.d/60-raze-lemnos0.conf"
+mode = "0644"

@@ -1,0 +1,37 @@
+[package]
+name = "esp32-c3-lcd-147"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "esp32-c3-lcd-147"
+path = "src/main.rs"
+test = false
+bench = false
+
+[features]
+# Bench builds only: `support.panic` (helios-mcu); never in a shipping image (scripts/build-product.sh).
+bench-panic = ["helios-mcu/bench-panic"]
+
+[dependencies]
+daedalus-cpu = { workspace = true, features = ["chip"] }
+eidos-aruco = { workspace = true }
+eidos-core = { workspace = true, features = ["portable-atomic"] }
+eidos-detectors = { workspace = true }
+embedded-hal = "1.0.0"
+embedded-hal-bus = "0.3.0"
+esp-alloc = { version = "0.11.0", features = ["esp32c3"] }
+esp-backtrace = { version = "0.20.0", default-features = false, features = ["esp32c3", "println"] }  # the backtrace for helios-mcu's panic handler (esp::panic)
+esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32c3"] }
+esp-hal = { version = "1.2.3", features = ["esp32c3", "unstable"] }
+esp-println = { version = "0.18.0", default-features = false, features = ["esp32c3", "jtag-serial", "colors", "critical-section"] }
+# The modules this board has on (helios-mcu's `screen` and `vision`); the rest are its drivers.
+helios-mcu = { path = "../helios-mcu", features = ["screen", "vision", "portable-atomic", "esp-clock", "esp-spi-dma", "esp-usb-serial-jtag", "esp-system", "esp-flash", "esp-panic", "esp-memory"] }
+lemnos-contract-display = { workspace = true }
+lemnos-driver-orientation = { workspace = true }
+lemnos-driver-qmi8658 = { workspace = true }
+lemnos-driver-st7789 = { workspace = true }
+lemnos-hal = { workspace = true }

@@ -1,0 +1,267 @@
+name: Setup Gaia & HeliOS Release Environment
+description: Installs host tools, Rust toolchain, pinned Gaia binary/cache, and signing keys.
+
+inputs:
+  publish:
+    description: "Whether artifacts will be published (requires real signing secret)"
+    required: false
+    default: "false"
+  clean_disk:
+    description: "Free large preinstalled SDKs on GitHub runners before building images"
+    required: false
+    default: "false"
+  install_gaia:
+    description: "Ensure the pinned Gaia binary from devices/gaia.lock is built/cached"
+    required: false
+    default: "true"
+  sign_seed:
+    description: "Ed25519 signing seed (64 hex chars or base64 of 32 bytes)"
+    required: false
+    default: ""
+  sign_pubkey:
+    description: "Optional Ed25519 public key (64 hex chars or base64 of 32 bytes) to cross-check seed"
+    required: false
+    default: ""
+
+outputs:
+  key_id:
+    description: "SHA-256 hex digest of the 32-byte Ed25519 public key used"
+    value: ${{ steps.signing.outputs.key_id }}
+  using_ephemeral_key:
+    description: "true when an ephemeral dry-run signing keypair was generated"
+    value: ${{ steps.signing.outputs.using_ephemeral_key }}
+
+runs:
+  using: composite
+  steps:
+    - name: Free runner disk space
+      if: inputs.clean_disk == 'true'
+      shell: bash
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+        df -h .
+
+    - name: Install host build and container tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential bubblewrap cryptsetup-bin erofs-utils e2fsprogs dosfstools mtools gdisk \
+          device-tree-compiler fakeroot zstd xz-utils cpio unzip rsync bc bison flex \
+          clang lld llvm libelf-dev libssl-dev gcc-aarch64-linux-gnu \
+          podman uidmap slirp4netns fuse-overlayfs patchelf binutils
+
+    - name: Enable unprivileged user namespaces, podman runroot wrapper, and verify sandbox tools
+      shell: bash
+      run: |
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+        mkdir -p "${RUNNER_TEMP}/bin" /tmp/pr
+        cat <<'WRAP' > "${RUNNER_TEMP}/bin/podman"
+        #!/usr/bin/env bash
+        set -euo pipefail
+        real_podman=/usr/bin/podman
+        short_runroot() {
+          local h
+          h=$(printf '%s' "$1" | sha256sum | cut -c1-12)
+          printf '/tmp/pr/%s\n' "$h"
+        }
+        if [[ "${1:-}" == "unshare" ]]; then
+          extra=()
+          for a in "$@"; do
+            if [[ "$a" == */podman-run ]]; then
+              sr=$(short_runroot "$a")
+              [[ -e "$sr" ]] && extra+=("$sr")
+            fi
+          done
+          exec "$real_podman" "$@" "${extra[@]}"
+        fi
+        args=()
+        while [[ $# -gt 0 ]]; do
+          case "$1" in
+            --runroot)
+              rr="${2:-}"
+              if [[ ${#rr} -gt 45 ]]; then
+                rr=$(short_runroot "$rr")
+                mkdir -p "$rr"
+              fi
+              args+=(--runroot "$rr")
+              shift 2
+              ;;
+            --runroot=*)
+              rr="${1#--runroot=}"
+              if [[ ${#rr} -gt 45 ]]; then
+                rr=$(short_runroot "$rr")
+                mkdir -p "$rr"
+              fi
+              args+=(--runroot="$rr")
+              shift
+              ;;
+            *)
+              args+=("$1")
+              shift
+              ;;
+          esac
+        done
+        exec "$real_podman" "${args[@]}"
+        WRAP
+        chmod +x "${RUNNER_TEMP}/bin/podman"
+        echo "${RUNNER_TEMP}/bin" >> "$GITHUB_PATH"
+        PATH="${RUNNER_TEMP}/bin:${PATH}"
+        [[ "$(command -v podman)" == "${RUNNER_TEMP}/bin/podman" ]]
+        bwrap --ro-bind / / true
+        podman --version
+
+    - name: Install Rust toolchain from rust-toolchain.toml
+      shell: bash
+      run: |
+        pin=$(sed -n 's/^channel = "\(.*\)"\r*$/\1/p' rust-toolchain.toml)
+        rustup show active-toolchain || rustup toolchain install "${pin:-stable}"
+        rustup target add aarch64-unknown-linux-musl
+
+    - name: Configure Gaia cache paths
+      shell: bash
+      run: |
+        mkdir -p "${RUNNER_TEMP}/gaia-cache" "/tmp/g/s"
+        {
+          echo "ATLAS_GAIA_CACHE=${RUNNER_TEMP}/gaia-cache"
+          echo "GAIA_STORE=/tmp/g/s"
+        } >> "$GITHUB_ENV"
+
+    - name: Cache pinned Gaia binary
+      if: inputs.install_gaia == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/gaia-cache
+        key: gaia-pin-${{ runner.os }}-${{ hashFiles('devices/gaia.lock') }}
+
+    - name: Build pinned Gaia binary if not cached
+      if: inputs.install_gaia == 'true'
+      shell: bash
+      run: |
+        commit=$(sed -n 's/^commit = "\(.*\)"$/\1/p' devices/gaia.lock)
+        if [[ ! -x "${ATLAS_GAIA_CACHE}/${commit}/bin/gaia" ]]; then
+          scripts/check-devices.sh --gaia-only
+        fi
+        "${ATLAS_GAIA_CACHE}/${commit}/bin/gaia" --version
+
+    - name: Configure Ed25519 signing key
+      id: signing
+      shell: bash
+      env:
+        INPUT_PUBLISH: ${{ inputs.publish }}
+        SIGN_SEED: ${{ inputs.sign_seed }}
+        SIGN_PUBKEY: ${{ inputs.sign_pubkey }}
+      run: |
+        python3 - <<'PY'
+        import base64, hashlib, os, pathlib, re, subprocess, sys, tempfile
+
+        publish = os.environ.get("INPUT_PUBLISH", "false") == "true"
+        seed_raw = os.environ.get("SIGN_SEED", "").strip()
+        pub_raw = os.environ.get("SIGN_PUBKEY", "").strip()
+        keys_dir = pathlib.Path(os.environ["RUNNER_TEMP"]) / "keys"
+        keys_dir.mkdir(parents=True, exist_ok=True)
+        seed_path = keys_dir / "sign.seed"
+        pub_path = keys_dir / "sign.pub"
+
+        def decode_key(val: str, label: str) -> bytes:
+            if re.fullmatch(r"[0-9a-fA-F]{64}", val):
+                return bytes.fromhex(val)
+            b = val.encode("utf-8")
+            if len(b) == 32:
+                return b
+            try:
+                dec = base64.b64decode(val, validate=True)
+                if len(dec) == 32:
+                    return dec
+            except Exception:
+                pass
+            raise SystemExit(f"setup-gaia-env: {label} must be 64 hex chars, base64(32 bytes), or 32 raw bytes")
+
+        BENCH_KEY_ID = "9af003d92992f9c2211a1f5b8d33a08f610c5bae45c61f9f9f6c3a10442fdd64"
+        using_ephemeral = False
+
+        if not seed_raw:
+            if publish:
+                raise SystemExit("setup-gaia-env: HELIOS_SIGN_SEED secret is required when publish=true")
+            using_ephemeral = True
+            with tempfile.TemporaryDirectory() as td:
+                priv_der = os.path.join(td, "priv.der")
+                pub_der = os.path.join(td, "pub.der")
+                subprocess.check_call(["openssl", "genpkey", "-algorithm", "ed25519", "-outform", "DER", "-out", priv_der])
+                subprocess.check_call(["openssl", "pkey", "-inform", "DER", "-in", priv_der, "-pubout", "-outform", "DER", "-out", pub_der])
+                pb = pathlib.Path(priv_der).read_bytes()
+                pub_b = pathlib.Path(pub_der).read_bytes()
+                assert len(pb) == 48 and pb[:16] == bytes.fromhex("302e020100300506032b657004220420")
+                assert len(pub_b) == 44 and pub_b[:12] == bytes.fromhex("302a300506032b6570032100")
+                seed_bytes = pb[16:]
+                pub_bytes = pub_b[12:]
+        else:
+            seed_bytes = decode_key(seed_raw, "HELIOS_SIGN_SEED")
+            with tempfile.TemporaryDirectory() as td:
+                priv_der = os.path.join(td, "priv.der")
+                pub_der = os.path.join(td, "pub.der")
+                pathlib.Path(priv_der).write_bytes(bytes.fromhex("302e020100300506032b657004220420") + seed_bytes)
+                subprocess.check_call(["openssl", "pkey", "-inform", "DER", "-in", priv_der, "-pubout", "-outform", "DER", "-out", pub_der])
+                pub_b = pathlib.Path(pub_der).read_bytes()
+                assert len(pub_b) == 44 and pub_b[:12] == bytes.fromhex("302a300506032b6570032100")
+                pub_bytes = pub_b[12:]
+            if pub_raw:
+                expected_pub = decode_key(pub_raw, "HELIOS_SIGN_PUBKEY")
+                if expected_pub != pub_bytes:
+                    raise SystemExit("setup-gaia-env: HELIOS_SIGN_PUBKEY does not match HELIOS_SIGN_SEED")
+
+        seed_path.write_bytes(seed_bytes)
+        os.chmod(seed_path, 0o600)
+        pub_path.write_bytes(pub_bytes)
+        key_id = hashlib.sha256(pub_bytes).hexdigest()
+
+        raze_base = pathlib.Path("devices/products/raze-base/product.toml").read_text()
+        m = re.search(r'^sign_key_id\s*=\s*"([0-9a-f]{64})"', raze_base, re.M)
+        committed_key_id = m.group(1) if m else BENCH_KEY_ID
+
+        if publish and key_id != committed_key_id:
+            raise SystemExit(
+                f"setup-gaia-env: signing secret key_id {key_id} differs from committed sign_key_id {committed_key_id}"
+            )
+
+        if key_id != committed_key_id:
+            targets = [
+                "devices/products/raze-base/product.toml",
+                "devices/addons/photonvision/product.toml",
+                "devices/products/helios-sim/product.toml",
+                "devices/products/zero-3e-bench/product.toml",
+                "devices/products/raze-app-example/merged-by-hand.toml",
+            ]
+            for rel in targets:
+                p = pathlib.Path(rel)
+                if p.exists():
+                    text = p.read_text()
+                    if committed_key_id in text:
+                        p.write_text(text.replace(committed_key_id, key_id))
+            slot_key_files = [
+                "devices/components/raze-lemnos-board/files/slot-keys",
+                "devices/components/raze-flasher-board/files/slot-keys",
+                "devices/products/zero-3e-bench/components/zero-3e-slot-board/files/slot-keys",
+                "devices/components/zero-3e-flasher-board/files/slot-keys",
+            ]
+            pub_line = f"{pub_bytes.hex()} ci ephemeral dry-run key\n"
+            for rel in slot_key_files:
+                p = pathlib.Path(rel)
+                if p.exists():
+                    p.write_text(pub_line)
+
+        if using_ephemeral:
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as fh:
+                fh.write(
+                    f"> [!WARNING]\n"
+                    f"> Dev dry-run (`publish=false`) without `HELIOS_SIGN_SEED`: signed outputs with ephemeral Ed25519 key `{key_id}`.\n\n"
+                )
+
+        with open(os.environ["GITHUB_ENV"], "a") as fh:
+            fh.write(f"ATLAS_BENCH_SEED_FILE={seed_path}\n")
+            fh.write(f"ATLAS_BENCH_PUBKEY_FILE={pub_path}\n")
+
+        with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+            fh.write(f"key_id={key_id}\n")
+            fh.write(f"using_ephemeral_key={'true' if using_ephemeral else 'false'}\n")
+        PY

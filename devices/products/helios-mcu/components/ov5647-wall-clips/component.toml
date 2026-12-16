@@ -1,0 +1,8 @@
+# Recorded OV5647 wall-tag clips (BTC4 frames from the P4 board's camera), kept in boards/fixtures/clips.
+# The P4 CV bench replays them; scripts/capture-ov5647-clip.py in boards/ records a new one.
+version = 1
+name = "ov5647-wall-clips"
+description = "Recorded OV5647 wall-tag clips for the P4 board's CV bench"
+
+[sources.clips]
+path = "../../../../../boards/fixtures/clips"

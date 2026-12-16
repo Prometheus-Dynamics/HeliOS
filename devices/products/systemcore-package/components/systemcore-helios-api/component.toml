@@ -1,0 +1,36 @@
+# HeliOS HTTP control API & on-board Atlas Web Mode bridge packaged as an aarch64 opkg .ipk for SystemCore. Built from
+# crates/ of this checkout (a path source), as products/helios-raze builds it.
+version = 1
+name = "systemcore-helios-api"
+description = "HeliOS Orion Web Bridge (/usr/bin/helios-api) serving Atlas Web UI on SystemCore :5800."
+
+[sources.src]
+path = "../../../../../crates"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+# The build's version (the image's `version`, scripts/version-rule.sh) is what helios-api says it is.
+env = { HELIOS_VERSION = "@setting:version@" }
+
+[build.settings]
+package = "helios-api"
+profile = "release"
+
+[package]
+name = "systemcore-helios-api"
+version = "@setting:version@"
+architecture = "aarch64"
+maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
+description = """
+HeliOS Orion Web Bridge for SystemCore
+Static aarch64 binary (/usr/bin/helios-api) serving Atlas Web UI on :5800.
+"""

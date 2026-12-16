@@ -1,0 +1,39 @@
+# Lemnos native Daedalus sensor plugin (liblemnos_daedalus_source.so) for helios-raze.
+# Exposes non-blocking Lemnos sensors (lemnos.imu, lemnos.orientation, lemnos.magnetometer,
+# lemnos.power, lemnos.thermal) and change-only lemnos.lights sink so stock daedalusd can
+# dlopen() it alongside libstyx_daedalus_source.so and libeidos_daedalus_plugin.so.
+version = 1
+name = "lemnos-source-plugin"
+description = "Lemnos native Daedalus sensor plugin (liblemnos_daedalus_source.so, glibc cdylib)"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "abcf8070f403a0b7e1bf459f432043cfea5c9844"  # Lemnos dev: idle polls on a job bell (pisp-be, pisp-fe, ov9782, coral-edgetpu), the IMU's die temperature, NPU health kept degraded after a chip failure, a warning per refused client, no polling of a stream with no consumer, NPU health kept degraded on rknpu and vip9000, the IMU drained one die per tick, npu/1 programs loaded in parts; with c03b0952's FIFO stamps, mount and imu_batch (2026-12-11); before: c03b0952
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-gnu"]
+
+[sources.root]
+image = { dockerfile = "docker/Dockerfile", context = "docker" }
+platform = "host"
+
+[sources.tools]
+download = "https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz"
+
+[build]
+builder = "rust"
+source = "src"
+env = { LEMNOS_SOURCE_REV = "@source-rev:src@", LEMNOS_REQUIRE_SOURCE_REV = "1" }
+
+[build.settings]
+package = "lemnos-daedalus-source"
+profile = "service"
+triple = "aarch64-unknown-linux-gnu"
+linker = "/usr/local/bin/zigcc-aarch64-gnu"
+env = "ZIG_TARGET=aarch64-linux-gnu.2.36\nZIG_GLOBAL_CACHE_DIR=/build/zig-cache\nZIG_LOCAL_CACHE_DIR=/build/zig-cache"
+
+[[install]]
+from = "lib/liblemnos_daedalus_source.so"
+to = "/usr/lib/daedalusd/plugins/liblemnos_daedalus_source.so"
+mode = "0755"

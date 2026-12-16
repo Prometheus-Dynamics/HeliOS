@@ -1,0 +1,184 @@
+# Radxa ROCK 4D base OS: Buildroot 2026.02.3 (679b9ead, the commit in gaia.lock)
+# with systemd 258.7. Gaia starts this OS from Buildroot's `allnoconfig`, so
+# every choice is written out here: a line is set because the base needs it, or
+# a line says why it is off. Each option name was checked in Buildroot's
+# Config.in at that tag, with its depends-on and default, and the list is in the
+# PR text. The base's only way in is the serial console (the login section): no
+# SSH server. Orion is the way in over the network on a managed board; the
+# bring-up product adds the SSH server for the bench.
+
+# ---- Toolchain
+# Bootlin's aarch64 glibc toolchain. BR2_INIT_SYSTEMD needs glibc, SSP, threads,
+# headers >= 5.4 and gcc >= 8, and this one has them.
+BR2_TOOLCHAIN_EXTERNAL=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN=y
+BR2_TOOLCHAIN_EXTERNAL_BOOTLIN_AARCH64_GLIBC_STABLE=y
+
+# ---- Init: systemd (the one init on the RK35xx boards)
+BR2_INIT_SYSTEMD=y
+BR2_PACKAGE_SYSTEMD=y
+# Watchdog: no Buildroot option sets RuntimeWatchdogSec or ShutdownWatchdogSec, so none does. This product has no
+# Lemnos (no lemnosd in its components), so nothing here feeds the hardware watchdog from Lemnos. The bring-up's one
+# owner is systemd: components/bringup-alive arms RuntimeWatchdogSec=16s (the bring-up products only). The rule is
+# scripts/check-watchdog-owner.sh (PR WDOG-OWNER).
+
+# systemd's own defaults switch these on (Config.in: default y), so each one
+# that is off is written out, with its reason.
+BR2_PACKAGE_SYSTEMD_NETWORKD=y
+# BR2_PACKAGE_SYSTEMD_RESOLVED is not set
+# No DNS daemon: the base resolves no name (the PC and Orion reach the board by
+# address). networkd does not need resolved. Revisit when a name is needed.
+# BR2_PACKAGE_SYSTEMD_TIMESYNCD is not set
+# The clock comes from the PC over Orion, not from an NTP server the board would
+# reach on its own. Two clock sources would fight over the time.
+# BR2_PACKAGE_SYSTEMD_TIMEDATED is not set
+# The D-Bus time and zone service. Nothing sets the time or the zone on the board.
+# BR2_PACKAGE_SYSTEMD_HOSTNAMED is not set
+# The D-Bus hostname service. The hostname is set once, in /etc/hostname (below).
+# BR2_PACKAGE_SYSTEMD_VCONSOLE is not set
+# Console keymap and font setup. No keyboard is used on the board.
+# BR2_PACKAGE_SYSTEMD_HWDB is not set
+# udev's hardware database, for the properties of input devices. This OS has none.
+# BR2_PACKAGE_SYSTEMD_PSTORE is not set
+# Archives pstore crash records. The RK35xx kernel fragment sets no pstore
+# backend, so there is nothing to archive. (ramoops is a Raze overlay, not ours here.)
+# BR2_PACKAGE_SYSTEMD_MYHOSTNAME is not set
+# The NSS plugin that resolves the board's own name. Nothing looks the name up.
+
+# ---- Network: systemd-networkd, eth0 by DHCP
+# Buildroot writes /etc/systemd/network/eth0.network (DHCP=ipv4). The Gigabit port
+# is the only network on the base. No USB network here: the board's device tree
+# enables no device-mode port (both DRD controllers are dr_mode = host), so the
+# bring-up has none either.
+# BR2_SYSTEM_DHCP is a string option: the bring-up product leaves it "" (its network is components/bringup-network).
+# ifupdown's scripts belong to BusyBox init. networkd does the network here.
+# BR2_PACKAGE_IFUPDOWN_SCRIPTS: not set (hidden under systemd, so Kconfig writes no line for it)
+
+# ---- Name and shell
+BR2_TARGET_GENERIC_HOSTNAME="zero3e"
+# /bin/sh for the units' ExecStart lines. Without BusyBox, Buildroot's default
+# shell is bash. Its applet set is Buildroot's default; trimming it is a size
+# item for later, not part of this audit.
+BR2_PACKAGE_BUSYBOX=y
+BR2_SYSTEM_BIN_SH_BUSYBOX=y
+
+# ---- Login: the serial console follows the board's security setting
+# The console is the person's last way in when the network or Orion is not
+# reachable. Its login policy follows the board's one security switch. The default
+# is security OFF (the FRC default): root logs in on the serial console with no
+# password, because on a bench or robot board physical access is already total.
+# This fragment gives that default. With security ON the console login must be
+# off, or need the board's credential; the simpler secure choice is "off". The
+# mechanism that switches a running board to security ON, and changes this login
+# policy with it, is NOT defined yet (open). This file cannot read the switch.
+# Root's shadow entry is empty (no password): Buildroot's skeleton writes "root::"
+# when root login is enabled and no root password is given.
+BR2_TARGET_ENABLE_ROOT_LOGIN=y
+BR2_TARGET_GENERIC_ROOT_PASSWD=""
+# No SSH server in a base product. Orion serves SSH on a managed board.
+# No dropbear here (the bring-up products add it; a line here that they change would be an override).
+# BR2_PACKAGE_OPENSSH is not set
+# Kernel console decision (B13): the kernel command line's console=ttyS0,1500000 (components/radxa-rock-4d-extlinux/extlinux.conf, line 8) is
+# this same tty. systemd-getty-generator adds serial-getty@ttyS0.service for that console, which is the unit
+# the getty lines below enable (package/systemd/systemd.mk: a GETTY_PORT that is not a tty name is enabled as
+# serial-getty@<port>). One unit, so nothing is masked.
+# The one serial getty, on the debug UART the device tree names as the console (the
+# extlinux.conf console= too). Not ttyGS0: the USB gadget does not exist in the base
+# (Lemnos's USB driver will own it). With a real tty as port, Buildroot's systemd
+# step enables serial-getty@ttyS0 and leaves getty@tty1 off (systemd's preset would
+# otherwise enable a login on a keyboard console). The baud rate is the kernel's.
+# TERM and OPTIONS are not read under systemd (their Config.in says so), so unset.
+BR2_TARGET_GENERIC_GETTY=y
+BR2_TARGET_GENERIC_GETTY_PORT="ttyS0"
+BR2_TARGET_GENERIC_GETTY_BAUDRATE_KEEP=y
+
+# ---- Root filesystem: read-only
+# The slot root is read-only EROFS, and the data partition is the writable place.
+# Buildroot's default is read-write, so this line changes it. Its fstab line is
+# "/dev/root / auto ro".
+# BR2_TARGET_GENERIC_REMOUNT_ROOTFS_RW is not set
+# With a read-only root Buildroot needs a /var choice. The factory one fills a
+# tmpfs /var from the factory at boot, and needs no kernel overlayfs. So /var is
+# in RAM, and journald's journal is too: it is lost at reboot. No Buildroot option
+# sets journald's storage, so systemd's default (auto) applies.
+BR2_INIT_SYSTEMD_VAR_FACTORY=y
+
+# ---- Host tools for the kernel and U-Boot (built on the host, not the board)
+# The arm64 defconfig builds CONFIG_DRM_MSM=m, which Buildroot's help names as the
+# case that needs host python3.
+BR2_LINUX_KERNEL_NEEDS_HOST_PYTHON3=y
+
+# Kernel image and device trees under /boot in the root partition (B22, Gaia F11): the kernel is its own build
+# now, and Gaia puts its image and device trees under /boot only when this fragment line is set (as Gaia's
+# zero-3e-demo does). Without it the bootable root has modules and no /boot/Image for extlinux to load.
+BR2_LINUX_KERNEL_INSTALL_TARGET=y
+# (BR2_LINUX_KERNEL_NEEDS_HOST_OPENSSL is not set: it is for extract-cert, which
+# only CONFIG_SYSTEM_TRUSTED_KEYRING or module signing needs. The arm64 defconfig
+# enables neither, and no fragment here does.)
+# U-Boot builds with dtc (BR2_TARGET_UBOOT_NEEDS_DTC selects the host dtc).
+BR2_TARGET_UBOOT_NEEDS_DTC=y
+# U-Boot's binman packs the image with pylibfdt and pyelftools. The next four are
+# carried from Buildroot's own rock5b_defconfig (the same SoC family). Which U-Boot
+# make target needs each one was not traced here; they stay until a build shows
+# otherwise.
+BR2_TARGET_UBOOT_NEEDS_PYLIBFDT=y
+BR2_TARGET_UBOOT_NEEDS_PYELFTOOLS=y
+BR2_TARGET_UBOOT_NEEDS_OPENSSL=y
+BR2_TARGET_UBOOT_NEEDS_GNUTLS=y
+BR2_TARGET_UBOOT_NEEDS_UTIL_LINUX=y
+
+# TF-A's BL31 as an ELF, which U-Boot's binman packs into u-boot-rockchip.bin with
+# the DDR init (the raw area's content). rock5b_defconfig carries the same two lines.
+BR2_TARGET_ARM_TRUSTED_FIRMWARE_IMAGES="bl31/bl31.elf"
+BR2_TARGET_UBOOT_NEEDS_ATF_BL31_ELF=y
+BR2_TARGET_UBOOT_FORMAT_CUSTOM=y
+BR2_TARGET_UBOOT_FORMAT_CUSTOM_NAME="u-boot-rockchip.bin"
+
+# ---- Stripping. Nothing here: Gaia's base config strips the OS root (Gaia a0fd2cb1, row 42; a product that wants
+# it unstripped says `# BR2_STRIP_strip is not set`). Gaia gives that setting to the root's build only, never the
+# kernel's: the kernel modules ship as the kernel build makes them, not stripped at install.
+
+# ---- Kernel in the root tree (PR B16). The bring-up form boots by extlinux from the rootfs partition, whose
+# kernel line is /boot/Image (components/*-extlinux/extlinux.conf). Buildroot puts /boot/Image in the target only
+# with this option, which is off by default and off in allnoconfig; Gaia's own zero-3e-demo sets it the same way
+# (examples/products/zero-3e-demo/os.fragment, Gaia 4abf626). Without it the bring-up product has no kernel to boot.
+# The same tree is also the root slot's EROFS file, so the copy also sits in the slot: see docs/prs/B16.md.
+BR2_LINUX_KERNEL_INSTALL_TARGET=y
+
+# ---- Device tree overlay symbols (PR B16). The dtbs are built with symbols (dtc -@, Buildroot's DTC_FLAGS=-@),
+# so an overlay (Lemnos's generated overlay, merged by Gaia with fdtoverlay) can name the board's nodes. Off in
+# allnoconfig; set here. Measured: the ZERO 3E gadget dtb 55,678 -> 115,100 bytes with symbols (host dtc 1.8.1).
+BR2_LINUX_KERNEL_DTB_OVERLAY_SUPPORT=y
+
+# Host tools the slot is made with (L2d; the build's own mkfs.erofs and veritysetup: Gaia refuses a slot image without them).
+BR2_PACKAGE_HOST_EROFS_UTILS=y
+BR2_PACKAGE_HOST_CRYPTSETUP=y
+
+# ---- The DEV-ONLY bring-up lines (ROCK 4D bring-up only) ----------------------------------------------------
+# SSH server for the bench key: the way in until Orion serves SSH on the board.
+# dropbear.service is enabled by dev-bench-ssh-key's [[services]] entry.
+BR2_PACKAGE_DROPBEAR=y
+BR2_PACKAGE_DROPBEAR_SMALL=y
+# The board serves only; it needs no ssh client.
+# BR2_PACKAGE_DROPBEAR_CLIENT is not set
+# The base has no DNS (resolved is off), and dropbear's reverse-DNS lookup on
+# connect stalls until the lookup times out (Buildroot's help for this option).
+BR2_PACKAGE_DROPBEAR_DISABLE_REVERSEDNS=y
+
+# Serial console: a login on the debug UART, bring-up only. The ROCK 4D's
+# extlinux.conf names console=ttyS0,1500000 (UART0, the board's stdout-path).
+BR2_TARGET_GENERIC_GETTY=y
+BR2_TARGET_GENERIC_GETTY_PORT="ttyS0"
+BR2_TARGET_GENERIC_GETTY_BAUDRATE_KEEP=y
+
+# SSH root is key only: dev-bench-ssh-key sets dropbear's -s (no password logins).
+# The base's console login is its own policy (see the base).
+# Root is read-only, as in the base, so the bring-up proves the same root.
+# SSH host key (B13): on the data partition, not in /run. components/dev-bringup-hostkey mounts /data and
+# gives dropbear -r /data/dropbear/dropbear_ed25519_host_key, so the key survives a reflash and a slot change.
+# (B11 left this open: Buildroot's dropbear kept the key under /var/run, new at each boot.)
+# Kernel console (B13): the same tty as the getty above (the base's decision applies: the extlinux console=
+# is that tty, and systemd's getty generator adds the same unit). Nothing masked.
+
+# B31: Buildroot's name-based eth0.network is off (it matches Name=eth0; the GMAC is normally end0). The bring-up network is components/bringup-network (Type=ether, usb0 excluded). This line comes after the base fragment, so it wins.
+BR2_SYSTEM_DHCP=""

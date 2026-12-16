@@ -1,0 +1,40 @@
+# One process of an add-on: helios-addon@<name>_<instance>.service. helios-addond writes each instance's drop-in
+# (/run/systemd/system/helios-addon@<name>_<instance>.service.d/50-addon.conf: its account, command, environment,
+# the add-on's state directory) from the add-on's manifest; this template is the sandbox every one runs in, which a
+# manifest cannot loosen. Add-ons yield to the board's own work.
+[Unit]
+Description=HeliOS add-on %i
+After=helios-addond.service network.target
+PartOf=helios-addons.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Set by the drop-in; an instance without one does not start.
+ExecStart=/bin/false
+RestartSec=2
+Nice=10
+CPUWeight=20
+IOWeight=20
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+RestrictAddressFamilies=AF_UNIX

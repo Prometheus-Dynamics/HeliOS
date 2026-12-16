@@ -1,0 +1,42 @@
+# The only native libraries of the upstream release jar the add-on ships, per jar. Every other
+# native library (any .so/.dll/.dylib/.jnilib name or ELF file) and every bundled model is removed
+# by packaging/payload.py strip, and payload.py scan fails the build on any native file in the
+# payload that is neither listed here nor ours (the adapter). Groups:
+#   wpilib   WPILib's runtime: NetworkTables (ntcore, the same library the robot runs) and what it
+#            and PhotonVision's Java load with it (wpiutil, wpinet, datalog, wpimath, HAL). Not
+#            PhotonVision's vision or camera stack; the adapter does not replace it.
+#   sqlite   sqlite-jdbc's native, for PhotonVision's settings database (SqlConfigProvider).
+#   jna      JNA's dispatch library, which oshi uses for the metrics on every Linux board
+#            (SystemMonitor).
+# Not kept: diozero's native (reached only when the hardware config names LED pins, which no
+# HeliOS board does), and every other OS's and architecture's copy of anything.
+#
+# jar          path in the jar                                    group
+linuxx86-64    linux/x86-64/shared/libwpiutil.so                  wpilib
+linuxx86-64    linux/x86-64/shared/libwpiutiljni.so               wpilib
+linuxx86-64    linux/x86-64/shared/libwpinet.so                   wpilib
+linuxx86-64    linux/x86-64/shared/libwpinetjni.so                wpilib
+linuxx86-64    linux/x86-64/shared/libdatalog.so                  wpilib
+linuxx86-64    linux/x86-64/shared/libdatalogjni.so               wpilib
+linuxx86-64    linux/x86-64/shared/libntcore.so                   wpilib
+linuxx86-64    linux/x86-64/shared/libntcorejni.so                wpilib
+linuxx86-64    linux/x86-64/shared/libwpimath.so                  wpilib
+linuxx86-64    linux/x86-64/shared/libwpimathjni.so               wpilib
+linuxx86-64    linux/x86-64/shared/libwpiHal.so                   wpilib
+linuxx86-64    linux/x86-64/shared/libwpiHaljni.so                wpilib
+linuxx86-64    org/sqlite/native/Linux/x86_64/libsqlitejdbc.so    sqlite
+linuxx86-64    com/sun/jna/linux-x86-64/libjnidispatch.so         jna
+linuxarm64     linux/arm64/shared/libwpiutil.so                   wpilib
+linuxarm64     linux/arm64/shared/libwpiutiljni.so                wpilib
+linuxarm64     linux/arm64/shared/libwpinet.so                    wpilib
+linuxarm64     linux/arm64/shared/libwpinetjni.so                 wpilib
+linuxarm64     linux/arm64/shared/libdatalog.so                   wpilib
+linuxarm64     linux/arm64/shared/libdatalogjni.so                wpilib
+linuxarm64     linux/arm64/shared/libntcore.so                    wpilib
+linuxarm64     linux/arm64/shared/libntcorejni.so                 wpilib
+linuxarm64     linux/arm64/shared/libwpimath.so                   wpilib
+linuxarm64     linux/arm64/shared/libwpimathjni.so                wpilib
+linuxarm64     linux/arm64/shared/libwpiHal.so                    wpilib
+linuxarm64     linux/arm64/shared/libwpiHaljni.so                 wpilib
+linuxarm64     org/sqlite/native/Linux/aarch64/libsqlitejdbc.so   sqlite
+linuxarm64     com/sun/jna/linux-aarch64/libjnidispatch.so        jna

@@ -1,0 +1,21 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "pv-styx-ui",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "NODE_ENV=local-network-development",
+        "pnpm",
+        "--dir",
+        "/run/media/sozo/bd1d96d9-fa81-4fac-b25e-193cfcac2dcb/Github/pv-wt-bump-styx-eidos/photon-client",
+        "exec",
+        "vite",
+        "--port",
+        "3011",
+        "--strictPort"
+      ],
+      "port": 3011
+    }
+  ]
+}

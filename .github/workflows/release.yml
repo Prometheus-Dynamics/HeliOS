@@ -1,0 +1,328 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - 'ci/release-dryrun'
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Explicit release version for OS & SystemCore (defaults to tag name or dev version scheme)"
+        required: false
+        type: string
+        default: ""
+      publish:
+        description: "Create a GitHub Release (requires HELIOS_SIGN_SEED secret; keep false for dry-runs)"
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: "Mark GitHub Release as a prerelease"
+        required: false
+        type: boolean
+        default: true
+      build_os:
+        description: "Build helios-raze (.flash)"
+        required: false
+        type: boolean
+        default: true
+      build_systemcore:
+        description: "Build systemcore-package (.ipk bundles)"
+        required: false
+        type: boolean
+        default: true
+      build_addons:
+        description: "Build photonvision & limelight add-ons (.addon)"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      publish: ${{ steps.meta.outputs.publish }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      build_os: ${{ steps.meta.outputs.build_os }}
+      build_systemcore: ${{ steps.meta.outputs.build_systemcore }}
+      build_addons: ${{ steps.meta.outputs.build_addons }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Resolve release version and flags
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_BUILD_OS: ${{ inputs.build_os }}
+          INPUT_BUILD_SYSTEMCORE: ${{ inputs.build_systemcore }}
+          INPUT_BUILD_ADDONS: ${{ inputs.build_addons }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+            publish="true"
+            build_os="true"
+            build_systemcore="true"
+            build_addons="true"
+            if [[ "$ver" == *-* ]]; then prerelease="true"; else prerelease="false"; fi
+          else
+            publish="${INPUT_PUBLISH:-false}"
+            build_os="${INPUT_BUILD_OS:-true}"
+            build_systemcore="${INPUT_BUILD_SYSTEMCORE:-true}"
+            build_addons="${INPUT_BUILD_ADDONS:-true}"
+            if [[ -n "$INPUT_VERSION" ]]; then
+              ver="$INPUT_VERSION"
+            else
+              source scripts/version-rule.sh
+              ver=$(atlas_version "$PWD")
+            fi
+            if [[ "$ver" == *-* ]]; then
+              prerelease="true"
+            else
+              prerelease="${INPUT_PRERELEASE:-true}"
+            fi
+          fi
+          {
+            echo "version=$ver"
+            echo "publish=$publish"
+            echo "prerelease=$prerelease"
+            echo "build_os=$build_os"
+            echo "build_systemcore=$build_systemcore"
+            echo "build_addons=$build_addons"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: $ver (publish=$publish, prerelease=$prerelease)"
+
+  addon-limelight:
+    needs: prepare
+    if: needs.prepare.outputs.build_addons == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup-gaia-env
+        with:
+          publish: ${{ needs.prepare.outputs.publish }}
+          clean_disk: "false"
+          install_gaia: "false"
+          sign_seed: ${{ secrets.HELIOS_SIGN_SEED }}
+          sign_pubkey: ${{ secrets.HELIOS_SIGN_PUBKEY }}
+
+      - name: Run Limelight unit tests
+        run: cargo test --locked --manifest-path addons/limelight/Cargo.toml
+
+      - name: Pack Limelight add-on
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          set -euo pipefail
+          addons/limelight/packaging/pack.sh "${RUNNER_TEMP}/limelight-raw"
+          mkdir -p "${RUNNER_TEMP}/limelight-dist"
+          cp -v "${RUNNER_TEMP}/limelight-raw"/*.addon "${RUNNER_TEMP}/limelight-dist/"
+          (cd "${RUNNER_TEMP}/limelight-dist" && sha256sum *.addon > SHA256SUMS.txt)
+          cat "${RUNNER_TEMP}/limelight-dist/SHA256SUMS.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addon-limelight
+          path: ${{ runner.temp }}/limelight-dist/*
+          if-no-files-found: error
+
+  addon-photonvision:
+    needs: prepare
+    if: needs.prepare.outputs.build_addons == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: ./.github/actions/setup-gaia-env
+        with:
+          publish: ${{ needs.prepare.outputs.publish }}
+          clean_disk: "true"
+          install_gaia: "true"
+          sign_seed: ${{ secrets.HELIOS_SIGN_SEED }}
+          sign_pubkey: ${{ secrets.HELIOS_SIGN_PUBKEY }}
+
+      - name: Validate PhotonVision packaging
+        run: |
+          python3 -I addons/photonvision/packaging/check_product.py addons/photonvision devices/addons/photonvision
+          python3 -m unittest discover -s addons/photonvision/packaging -p 'test_*.py'
+
+      - name: Build PhotonVision add-on
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/photonvision-dist"
+          addons/photonvision/packaging/build.sh build "${RUNNER_TEMP}/photonvision-dist"
+          (cd "${RUNNER_TEMP}/photonvision-dist" && sha256sum *.addon > SHA256SUMS.txt)
+          cat "${RUNNER_TEMP}/photonvision-dist/SHA256SUMS.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addon-photonvision
+          path: ${{ runner.temp }}/photonvision-dist/*
+          if-no-files-found: error
+
+  systemcore-package:
+    needs: prepare
+    if: needs.prepare.outputs.build_systemcore == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-gaia-env
+        with:
+          publish: ${{ needs.prepare.outputs.publish }}
+          clean_disk: "true"
+          install_gaia: "true"
+          sign_seed: ${{ secrets.HELIOS_SIGN_SEED }}
+          sign_pubkey: ${{ secrets.HELIOS_SIGN_PUBKEY }}
+
+      - name: Build systemcore-package
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/systemcore-dist"
+          scripts/build-product.sh systemcore-package \
+            --version "${{ needs.prepare.outputs.version }}" \
+            --out "${RUNNER_TEMP}/systemcore-dist"
+          (cd "${RUNNER_TEMP}/systemcore-dist" && sha256sum * > SHA256SUMS.txt)
+          cat "${RUNNER_TEMP}/systemcore-dist/SHA256SUMS.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: systemcore-package
+          path: ${{ runner.temp }}/systemcore-dist/*
+          if-no-files-found: error
+
+  helios-raze:
+    needs: prepare
+    if: needs.prepare.outputs.build_os == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: ./.github/actions/setup-gaia-env
+        with:
+          publish: ${{ needs.prepare.outputs.publish }}
+          clean_disk: "true"
+          install_gaia: "true"
+          sign_seed: ${{ secrets.HELIOS_SIGN_SEED }}
+          sign_pubkey: ${{ secrets.HELIOS_SIGN_PUBKEY }}
+
+      - name: Build helios-raze image
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/raze-dist"
+          ver="${{ needs.prepare.outputs.version }}"
+          scripts/build-product.sh helios-raze \
+            --version "$ver" \
+            --out "${RUNNER_TEMP}/raze-dist"
+          if [[ -f "${RUNNER_TEMP}/raze-dist/raze-base.flash" ]]; then
+            mv -v "${RUNNER_TEMP}/raze-dist/raze-base.flash" "${RUNNER_TEMP}/raze-dist/helios-raze-${ver}.flash"
+          fi
+          if [[ -f "${RUNNER_TEMP}/raze-dist/raze-base.bundle" ]]; then
+            mv -v "${RUNNER_TEMP}/raze-dist/raze-base.bundle" "${RUNNER_TEMP}/raze-dist/helios-raze-${ver}.bundle"
+          fi
+          (cd "${RUNNER_TEMP}/raze-dist" && sha256sum * > SHA256SUMS.txt)
+          cat "${RUNNER_TEMP}/raze-dist/SHA256SUMS.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: helios-raze
+          path: ${{ runner.temp }}/raze-dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, addon-limelight, addon-photonvision, systemcore-package, helios-raze]
+    if: always() && needs.prepare.outputs.publish == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: false
+
+      - name: Flatten release assets and write combined checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/release-flat"
+          find "${RUNNER_TEMP}/release-assets" -type f ! -name 'SHA256SUMS.txt' -exec cp -v {} "${RUNNER_TEMP}/release-flat/" \;
+          (cd "${RUNNER_TEMP}/release-flat" && sha256sum * > SHA256SUMS.txt)
+          ls -lh "${RUNNER_TEMP}/release-flat"
+          cat "${RUNNER_TEMP}/release-flat/SHA256SUMS.txt"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.prepare.outputs.version }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          cat > "${RUNNER_TEMP}/release-notes.md" <<EOF
+          # HeliOS ${VERSION}
+
+          - **Documentation:** https://docs.prometheus-dynamics.ca/
+          - **Atlas Hardware Manager (Linux / Windows MSI / macOS):** https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager/releases/tag/${TAG}
+          - **PDLib 2027 (Robot Code SDK):** https://github.com/Prometheus-Dynamics/PDLib/releases/tag/v2027.0.0
+
+          ---
+
+          ## How to Flash HeliOS Raze
+
+          ### Option A — First-Time USB Boot Flash (New or Recovery Raze)
+          1. Download and install **Atlas Hardware Manager** from the [Atlas ${VERSION} release](https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager/releases/tag/${TAG}) (includes the built-in Windows WinUSB driver installer and release-signed Raze USB boot flasher).
+          2. Hold **BOOT** on the Raze while plugging USB-C into your computer, then open the **Flash** page in Atlas.
+          3. Choose \`helios-raze-${VERSION}.flash\` (download from this release or select directly from Atlas's **Releases** picker).
+          4. Select the detected Raze USB bootloader device and click **Flash**. Atlas boots the signed RAM flasher over USB and writes both partitions.
+
+          ### Option B — Live Over-the-Air A/B Slot Update (Running Raze)
+          1. Connect over USB or Ethernet and open **Atlas Hardware Manager** (or the board web UI at \`http://<hostname>.local:5800/\`).
+          2. Open **Updates / Slots**, pick **HeliOS ${VERSION}** (or drop \`helios-raze-${VERSION}.flash\`), and click **Flash Inactive Slot**.
+          3. The board stages the verified EROFS + dm-verity slot, reboots into it, and commits health automatically (with watchdog rollback on boot failure).
+
+          ## Add-ons & SystemCore Packages
+          - **PhotonVision & Limelight Compatibility (\`.addon\`):** Install via Atlas → **Add-ons** → **Install** (remote catalog or drag-and-drop the \`.addon\` assets below).
+          - **WPILib SystemCore (\`.ipk\` bundles):** Install onto SystemCore via Atlas → **SystemCore**.
+          - **PDLib 2027 WPILib Online VendorDep URL:**
+            \`\`\`text
+            https://raw.githubusercontent.com/Prometheus-Dynamics/PDLib/refs/heads/main/vendordeps/PDLib-2027.json
+            \`\`\`
+
+          ## Checksums
+          Verify all downloaded artifacts against \`SHA256SUMS.txt\`.
+          EOF
+          flags=()
+          [[ "$PRERELEASE" == "true" ]] && flags+=(--prerelease)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${RUNNER_TEMP}/release-flat/"* --clobber
+            gh release edit "$TAG" --title "HeliOS ${VERSION}" --notes-file "${RUNNER_TEMP}/release-notes.md"
+          else
+            gh release create "$TAG" "${RUNNER_TEMP}/release-flat/"* \
+              --title "HeliOS ${VERSION}" \
+              --notes-file "${RUNNER_TEMP}/release-notes.md" \
+              "${flags[@]}"
+          fi

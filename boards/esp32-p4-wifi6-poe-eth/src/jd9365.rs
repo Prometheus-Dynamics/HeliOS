@@ -1,0 +1,301 @@
+//! Verbatim Fitipower JD9365DA initialization sequence and DPI timings for
+//! Waveshare `10.1-DSI-TOUCH-A` (800x1280 portrait, 2-lane MIPI-DSI).
+//!
+//! Sources:
+//! - Espressif Component Registry: `waveshare/esp_lcd_jd9365_10_1` v2.0.0
+//!   (`esp_lcd_jd9365_10_1.c` `vendor_specific_init_default` — 200 commands,
+//!   byte-for-byte identical to `waveshare/esp_lcd_jd9365` v2.0.0 `#else` branch)
+//! - `waveshare/esp32_p4_platform` v2.0.1 (`include/bsp/display.h`:
+//!   `CONFIG_BSP_LCD_TYPE_800_1280_10_1_INCH_A`, 2 lanes, RGB order, `0x45` reg `0x96` BL)
+
+use embedded_hal::delay::DelayNs;
+use esp_hal::mipi_dsi::{
+    dbi::DsiDbi,
+    dpi::{ColorFormat, DpiClockSource, DpiConfig, FrameTiming},
+};
+
+pub const LCD_WIDTH: usize = 800;
+pub const LCD_HEIGHT: usize = 1280;
+pub const FRAME_BYTES: usize = LCD_WIDTH * LCD_HEIGHT * 2; // 2,048,000 B (exact 2 MB, 64B aligned)
+
+/// 2-lane MIPI-DSI D-PHY lane bit rate in Mbps (40 MHz XTAL * 30 / 1 = 1200 Mbps exact).
+pub const DSI_LANE_BIT_RATE_MBPS: f32 = 1200.0;
+
+/// DPI pixel clock in MHz (`PllF240m / 3 = 80.0 MHz` -> `68.66 Hz` = `14.56 ms` on `880x1324`
+/// total with Waveshare's verbatim `vfp = 30`, cleanly above `65.3 Hz` OV5647 capture while
+/// staying at 53% of the 1200 Mbps 2-lane MIPI-DSI link and well above JD9365DA's GIP refresh floor).
+pub const DPI_PIXEL_CLOCK_MHZ: f32 = 80.0;
+
+pub const fn dpi_config_rgb565() -> DpiConfig {
+    DpiConfig {
+        virtual_channel: 0,
+        pixel_clock_mhz: DPI_PIXEL_CLOCK_MHZ,
+        dpi_clk_src: DpiClockSource::PllF240m,
+        in_color_format: ColorFormat::Rgb565,
+        out_color_format: ColorFormat::Rgb565,
+        timing: FrameTiming {
+            h_active: LCD_WIDTH as u32,
+            hsw: 20,
+            hbp: 20,
+            hfp: 40,
+            v_active: LCD_HEIGHT as u32,
+            vsw: 4,
+            vbp: 10,
+            vfp: 30,
+        },
+    }
+}
+
+/// `(cmd, param, delay_ms)` entries from `waveshare/esp_lcd_jd9365_10_1` v2.0.0.
+const INIT_CMDS: [(u8, u8, u32); 200] = [
+    (0xE0, 0x00, 0),
+    (0xE1, 0x93, 0),
+    (0xE2, 0x65, 0),
+    (0xE3, 0xF8, 0),
+    (0x80, 0x01, 0),
+    (0xE0, 0x01, 0),
+    (0x00, 0x00, 0),
+    (0x01, 0x38, 0),
+    (0x03, 0x10, 0),
+    (0x04, 0x38, 0),
+    (0x0C, 0x74, 0),
+    (0x17, 0x00, 0),
+    (0x18, 0xAF, 0),
+    (0x19, 0x00, 0),
+    (0x1A, 0x00, 0),
+    (0x1B, 0xAF, 0),
+    (0x1C, 0x00, 0),
+    (0x35, 0x26, 0),
+    (0x37, 0x09, 0),
+    (0x38, 0x04, 0),
+    (0x39, 0x00, 0),
+    (0x3A, 0x01, 0),
+    (0x3C, 0x78, 0),
+    (0x3D, 0xFF, 0),
+    (0x3E, 0xFF, 0),
+    (0x3F, 0x7F, 0),
+    (0x40, 0x06, 0),
+    (0x41, 0xA0, 0),
+    (0x42, 0x81, 0),
+    (0x43, 0x1E, 0),
+    (0x44, 0x0D, 0),
+    (0x45, 0x28, 0),
+    (0x55, 0x02, 0),
+    (0x57, 0x69, 0),
+    (0x59, 0x0A, 0),
+    (0x5A, 0x2A, 0),
+    (0x5B, 0x17, 0),
+    (0x5D, 0x7F, 0),
+    (0x5E, 0x6A, 0),
+    (0x5F, 0x5B, 0),
+    (0x60, 0x4F, 0),
+    (0x61, 0x4A, 0),
+    (0x62, 0x3D, 0),
+    (0x63, 0x41, 0),
+    (0x64, 0x2A, 0),
+    (0x65, 0x44, 0),
+    (0x66, 0x43, 0),
+    (0x67, 0x44, 0),
+    (0x68, 0x62, 0),
+    (0x69, 0x52, 0),
+    (0x6A, 0x59, 0),
+    (0x6B, 0x4C, 0),
+    (0x6C, 0x48, 0),
+    (0x6D, 0x3A, 0),
+    (0x6E, 0x26, 0),
+    (0x6F, 0x00, 0),
+    (0x70, 0x7F, 0),
+    (0x71, 0x6A, 0),
+    (0x72, 0x5B, 0),
+    (0x73, 0x4F, 0),
+    (0x74, 0x4A, 0),
+    (0x75, 0x3D, 0),
+    (0x76, 0x41, 0),
+    (0x77, 0x2A, 0),
+    (0x78, 0x44, 0),
+    (0x79, 0x43, 0),
+    (0x7A, 0x44, 0),
+    (0x7B, 0x62, 0),
+    (0x7C, 0x52, 0),
+    (0x7D, 0x59, 0),
+    (0x7E, 0x4C, 0),
+    (0x7F, 0x48, 0),
+    (0x80, 0x3A, 0),
+    (0x81, 0x26, 0),
+    (0x82, 0x00, 0),
+    (0xE0, 0x02, 0),
+    (0x00, 0x42, 0),
+    (0x01, 0x42, 0),
+    (0x02, 0x40, 0),
+    (0x03, 0x40, 0),
+    (0x04, 0x5E, 0),
+    (0x05, 0x5E, 0),
+    (0x06, 0x5F, 0),
+    (0x07, 0x5F, 0),
+    (0x08, 0x5F, 0),
+    (0x09, 0x57, 0),
+    (0x0A, 0x57, 0),
+    (0x0B, 0x77, 0),
+    (0x0C, 0x77, 0),
+    (0x0D, 0x47, 0),
+    (0x0E, 0x47, 0),
+    (0x0F, 0x45, 0),
+    (0x10, 0x45, 0),
+    (0x11, 0x4B, 0),
+    (0x12, 0x4B, 0),
+    (0x13, 0x49, 0),
+    (0x14, 0x49, 0),
+    (0x15, 0x5F, 0),
+    (0x16, 0x41, 0),
+    (0x17, 0x41, 0),
+    (0x18, 0x40, 0),
+    (0x19, 0x40, 0),
+    (0x1A, 0x5E, 0),
+    (0x1B, 0x5E, 0),
+    (0x1C, 0x5F, 0),
+    (0x1D, 0x5F, 0),
+    (0x1E, 0x5F, 0),
+    (0x1F, 0x57, 0),
+    (0x20, 0x57, 0),
+    (0x21, 0x77, 0),
+    (0x22, 0x77, 0),
+    (0x23, 0x46, 0),
+    (0x24, 0x46, 0),
+    (0x25, 0x44, 0),
+    (0x26, 0x44, 0),
+    (0x27, 0x4A, 0),
+    (0x28, 0x4A, 0),
+    (0x29, 0x48, 0),
+    (0x2A, 0x48, 0),
+    (0x2B, 0x5F, 0),
+    (0x2C, 0x01, 0),
+    (0x2D, 0x01, 0),
+    (0x2E, 0x00, 0),
+    (0x2F, 0x00, 0),
+    (0x30, 0x1F, 0),
+    (0x31, 0x1F, 0),
+    (0x32, 0x1E, 0),
+    (0x33, 0x1E, 0),
+    (0x34, 0x1F, 0),
+    (0x35, 0x17, 0),
+    (0x36, 0x17, 0),
+    (0x37, 0x37, 0),
+    (0x38, 0x37, 0),
+    (0x39, 0x08, 0),
+    (0x3A, 0x08, 0),
+    (0x3B, 0x0A, 0),
+    (0x3C, 0x0A, 0),
+    (0x3D, 0x04, 0),
+    (0x3E, 0x04, 0),
+    (0x3F, 0x06, 0),
+    (0x40, 0x06, 0),
+    (0x41, 0x1F, 0),
+    (0x42, 0x02, 0),
+    (0x43, 0x02, 0),
+    (0x44, 0x00, 0),
+    (0x45, 0x00, 0),
+    (0x46, 0x1F, 0),
+    (0x47, 0x1F, 0),
+    (0x48, 0x1E, 0),
+    (0x49, 0x1E, 0),
+    (0x4A, 0x1F, 0),
+    (0x4B, 0x17, 0),
+    (0x4C, 0x17, 0),
+    (0x4D, 0x37, 0),
+    (0x4E, 0x37, 0),
+    (0x4F, 0x09, 0),
+    (0x50, 0x09, 0),
+    (0x51, 0x0B, 0),
+    (0x52, 0x0B, 0),
+    (0x53, 0x05, 0),
+    (0x54, 0x05, 0),
+    (0x55, 0x07, 0),
+    (0x56, 0x07, 0),
+    (0x57, 0x1F, 0),
+    (0x58, 0x40, 0),
+    (0x5B, 0x30, 0),
+    (0x5C, 0x00, 0),
+    (0x5D, 0x34, 0),
+    (0x5E, 0x05, 0),
+    (0x5F, 0x02, 0),
+    (0x63, 0x00, 0),
+    (0x64, 0x6A, 0),
+    (0x67, 0x73, 0),
+    (0x68, 0x07, 0),
+    (0x69, 0x08, 0),
+    (0x6A, 0x6A, 0),
+    (0x6B, 0x08, 0),
+    (0x6C, 0x00, 0),
+    (0x6D, 0x00, 0),
+    (0x6E, 0x00, 0),
+    (0x6F, 0x88, 0),
+    (0x75, 0xFF, 0),
+    (0x77, 0xDD, 0),
+    (0x78, 0x2C, 0),
+    (0x79, 0x15, 0),
+    (0x7A, 0x17, 0),
+    (0x7D, 0x14, 0),
+    (0x7E, 0x82, 0),
+    (0xE0, 0x04, 0),
+    (0x00, 0x0E, 0),
+    (0x02, 0xB3, 0),
+    (0x09, 0x61, 0),
+    (0x0E, 0x48, 0),
+    (0x37, 0x58, 0),
+    (0x2B, 0x0F, 0),
+    (0xE0, 0x00, 0),
+    (0xE6, 0x02, 0),
+    (0xE7, 0x0C, 0),
+    (0x11, 0x00, 120),
+    (0x29, 0x00, 20),
+];
+
+/// Runs the Waveshare `esp_lcd_jd9365_10_1` v2.0.0 pre-init (`MADCTL=RGB`, `COLMOD=RGB565`,
+/// 2-lane `0x80=0x01`) followed by all 200 glass-specific `10.1-DSI-TOUCH-A` DCS commands,
+/// invoking `on_stage` after SWRESET, after `0x11` SLPOUT (+120 ms), and after `0x29` DISPON (+20 ms).
+pub fn init_10_1_dsi_touch_a_traced(
+    dbi: &mut DsiDbi<'_, '_>,
+    delay: &mut impl DelayNs,
+    mut on_stage: impl FnMut(&str),
+) {
+    // 1. Software reset (matching `panel_jd9365_reset` when `reset_gpio_num == -1`).
+    dbi.write_cmd(0x01, &[]).expect("JD9365 SWRESET");
+    delay.delay_ms(120);
+    on_stage("post-SWRESET");
+
+    // 2. Match `panel_jd9365_init` prelude before `vendor_specific_init_default`.
+    dbi.write_cmd(0xE0, &[0x00]).expect("JD9365 page 0");
+    dbi.write_cmd(0x36, &[0x00]).expect("JD9365 MADCTL RGB");
+    dbi.write_cmd(0x3A, &[0x55]).expect("JD9365 COLMOD RGB565");
+    dbi.write_cmd(0x80, &[0x01]).expect("JD9365 2-lane DSI");
+
+    // 3. Verbatim 200-command `10.1-DSI-TOUCH-A` sequence.
+    //    CRITICAL: only the final Page 0 SLPOUT `(0x11, 0x00, 120)` and DISPON `(0x29, 0x00, 20)`
+    //    have `delay_ms > 0` and take 0-param DCS short writes! Page 2 GIP timing registers
+    //    `(0x11, 0x4B, 0)` and `(0x29, 0x48, 0)` MUST transmit their 1-byte parameter!
+    //    Re-assert Page 0 `MADCTL=0x00` and `COLMOD=0x55` right before `0x11` SLPOUT in case
+    //    vendor init touched them.
+    for &(cmd, param, delay_ms) in &INIT_CMDS {
+        if delay_ms > 0 && cmd == 0x11 {
+            dbi.write_cmd(0x36, &[0x00]).expect("JD9365 MADCTL RGB");
+            dbi.write_cmd(0x3A, &[0x55]).expect("JD9365 COLMOD RGB565");
+        }
+        if delay_ms > 0 && (cmd == 0x11 || cmd == 0x29) {
+            dbi.write_cmd(cmd, &[]).expect("JD9365 SLPOUT/DISPON");
+        } else {
+            dbi.write_cmd(cmd, &[param]).expect("JD9365 init cmd");
+        }
+        if delay_ms > 0 {
+            delay.delay_ms(delay_ms);
+            if cmd == 0x11 {
+                on_stage("post-SLPOUT(0x11)");
+            } else if cmd == 0x29 {
+                on_stage("post-DISPON(0x29)");
+            }
+        }
+    }
+    // Confirm DISPON (`panel_jd9365_disp_on_off(true)`).
+    dbi.write_cmd(0x29, &[]).expect("JD9365 DISPON");
+    delay.delay_ms(20);
+    on_stage("post-DISPON-confirm");
+}

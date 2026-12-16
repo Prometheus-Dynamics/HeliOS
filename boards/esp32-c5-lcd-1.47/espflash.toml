@@ -1,0 +1,6 @@
+# Waveshare ESP32-C5-LCD-1.47 (ESP32-C5FH4, 4 MB embedded Quad-SPI NOR Flash).
+# QIO @ 80 MHz gives 4x faster Flash XIP bandwidth than espflash's DIO 40 MHz default.
+[flash]
+mode = "qio"
+size = "4MB"
+frequency = "80MHz"

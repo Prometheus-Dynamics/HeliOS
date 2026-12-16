@@ -1,0 +1,30 @@
+version = 1
+name = "eidos-plugin"
+description = "Eidos native Daedalus plugin for x86_64 virtual cameras (SIMD + Rayon)"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Eidos.git"
+ref = "590c1bf98c25fe424b66c2a01256126beb8880ea"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["x86_64-unknown-linux-gnu"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "eidos-daedalus-plugin"
+features = "simd,x86,rayon"
+profile = "release"
+triple = "x86_64-unknown-linux-gnu"
+
+[[install]]
+from = "lib/libeidos_daedalus_plugin.so"
+to = "/lib/daedalusd/plugins/libeidos_daedalus_plugin.so"
+mode = "0755"

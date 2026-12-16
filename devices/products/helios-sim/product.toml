@@ -1,0 +1,44 @@
+# Gaia-bundled simulated HeliOS camera device (`helios-sim-<version>-x86_64.simbundle`):
+# carries host x86_64 builds of helios-sim, orion, daedalusd, daedalus-ctl, styx-source-plugin,
+# eidos-plugin (SIMD x86 + Rayon), helios-fusion-source, helios-api, and helios-ui, signed with the
+# bench key via Gaia's signed-archive recipe so Atlas installs and updates the simulator in one
+# pinned archive alongside real Raze builds.
+version = 1
+name = "helios-sim"
+description = "HeliOS Virtual Camera Simulator bundle (x86_64, Styx/Orion/Daedalus/Eidos/UI)"
+
+[components]
+helios-sim = "components/helios-sim/component.toml"
+orion = "components/orion/component.toml"
+daedalusd = "components/daedalusd/component.toml"
+daedalus-ctl = "components/daedalus-ctl/component.toml"
+styx-source-plugin = "components/styx-source-plugin/component.toml"
+eidos-plugin = "components/eidos-plugin/component.toml"
+helios-fusion-source = "components/helios-fusion-source/component.toml"
+helios-api = "components/helios-api/component.toml"
+helios-ui = "../../components/helios-ui/component.toml"
+
+[[images]]
+name = "helios-sim"
+board = "../../boards/host-x86_64/board.toml"
+components = [
+  "helios-sim",
+  "orion",
+  "daedalusd",
+  "daedalus-ctl",
+  "styx-source-plugin",
+  "eidos-plugin",
+  "helios-fusion-source",
+  "helios-api",
+  "helios-ui",
+]
+recipe = "signed-archive"
+
+[images.settings]
+version = "2026.1.0"
+domain = "helios-sim"
+signature = "sim.sig"
+extension = "simbundle"
+key_env = "ATLAS_BENCH_SEED_FILE"
+trusted_env = "ATLAS_BENCH_PUBKEY_FILE"
+key_id = "3ff6e4d25d3a165f9cf36495892591b6f17effbc1311db8bdc05fc9d7be06b0e"

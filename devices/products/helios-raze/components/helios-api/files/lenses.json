@@ -1,0 +1,22 @@
+{
+  "cameras": [
+    {
+      "camera": "lemnos:cam0-sensor",
+      "width": 1280,
+      "height": 800,
+      "calibration": {
+        "lens": "fisheye",
+        "fx": 576.6,
+        "fy": 576.6,
+        "cx": 639.5,
+        "cy": 399.5,
+        "skew": 0.0,
+        "k1": 0.0,
+        "k2": 0.0,
+        "k3": 0.0,
+        "k4": 0.0
+      },
+      "nominal_from": "Nominal, not calibrated: the Raze camera's stated 150 degree diagonal field of view as an equal-angle fisheye. f = 754.7 px (half the 1280x800 diagonal) / 75 degrees in radians = 576.6 px, the principal point at the centre, no distortion terms: H 127.2, V 79.5, D 150.0 degrees. The one real solve of a Raze OV9782 lens (Eidos's test recording) gave about 153 degrees diagonal."
+    }
+  ]
+}

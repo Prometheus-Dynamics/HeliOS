@@ -1,0 +1,36 @@
+# Styx's Orion control bridge: mirrors the Styx service's cameras, modes, 3A/ISP controls and recording onto Orion.
+# Started by styx-orion-bridge.path when the Styx service's control socket appears; not enabled on its own.
+[Unit]
+Description=Styx Orion control bridge
+After=styx-service.service orion-comm.service
+Wants=orion-comm.service
+StartLimitIntervalSec=0
+# One of the board's applications: "restart software" restarts it (raze-apps.target, raze-base-files).
+PartOf=raze-apps.target
+
+[Service]
+Type=simple
+User=styx
+Group=styx
+SupplementaryGroups=orion
+ExecStart=/usr/bin/styx-orion-bridge --control-socket /run/styx/control.sock --orion /run/orion/orion.sock --poll-ms 250 --recordings-dir /data/recordings
+Restart=always
+RestartSec=1
+KillSignal=SIGTERM
+TimeoutStopSec=10
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectSystem=strict
+# The one place it writes: recordings (styx.record.start) go to /data/recordings, made by tmpfiles
+# (00-styx-recordings.conf) and listed by helios-api's Files view as the `recordings` root.
+ReadWritePaths=-/data/recordings
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=

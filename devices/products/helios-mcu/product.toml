@@ -1,0 +1,234 @@
+# HeliOS for microcontrollers: the firmware of every MCU board HeliOS runs on, built by Gaia from boards/ of this
+# checkout (the helios-mcu core and one thin crate per board). One image per board, `helios-<board>`: the ELF checked
+# for its target, float ABI, forbidden symbols, section and flash/RAM budgets, packed by espflash into one merged .bin
+# flashed at offset 0 and checked again, and packaged as a chunked, checked OTA bundle. `fleet` gathers the images
+# into a release tree with a fleet manifest, a flash manifest and SHA256SUMS. The two clip images are the recorded
+# camera clips the vision bench (boards/bench) replays, each a checked clip bundle.
+#
+# The boards: the C5, the C3 and the P4 (RISC-V, the pinned Rust release) and the two ESP32-S3 boards (Xtensa,
+# Espressif's Rust; their components say how).
+#
+# The version is HeliOS's version rule (scripts/version-rule.sh): scripts/build-product.sh gives every firmware image
+# its `firmware_version`, which the OTA manifest and the fleet release carry.
+#
+# Budgets are HeliOS's own: each is the size Gaia measured at HeliOS b7840137 plus 10%, rounded up to 4 KiB, and a
+# RAM budget is capped at the chip's RAM. Static RAM is what Gaia counts: .data and every writable section with no
+# file bytes. The Xtensa linker scripts add two such sections that hold no data of ours, the stack and a placeholder
+# for the flash-mapped code (.rotext_dummy), so the two S3 images leave them out (`ram_exclude`); .rwdata_dummy stays
+# in, since its bytes are the code loaded into RAM. The RISC-V images leave out their stack too: lld gives the empty
+# `.stack` the flags of the section before it, and since the panic record (`.rtc_fast.persistent`) is writable,
+# Gaia counts the stack as static RAM (it did not at 9854579b). Every image leaves out `.rtc_fast.persistent`, the
+# panic record's 1 KiB: it is in the chip's RTC memory, not the RAM these budgets cap. The fleet totals are the sums
+# of the per-board budgets.
+# Re-measured since: the P4's .rodata at HeliOS b2cdc90a (95,040 B, with the Orion device's call table and topics).
+# Re-measured at HeliOS 35d30579, when the RISC-V boards (C5, C3, P4) took frame pointers for their panic backtraces
+# (boards/.cargo/config.toml): their .text, flash and image budgets. C5: .text 513,564 B, flash 616,364, image 682,000;
+# C3: 528,366, 626,302, 725,056; P4: 655,106, 859,146, 924,784. The fleet's flash total follows.
+#
+# The partition table (MCU step 6) is boards/partitions-ab.csv, the same for every board: two firmware slots, a and b,
+# for board.slots.install (Gaia's OTA bundle, the merged image, written into the slot not running). It puts the app at
+# 0x20000 where espflash's default table had it at 0x10000, so each merged image is 64 KiB longer: every image's
+# max_bytes rose by 65,536 B with it. The slots' code (the install's SHA-256 above all, 13 KB unrolled on Xtensa) took the
+# two ESP32-S3s' .text over their caps: re-measured, each .text cap is the new size plus 10%, rounded up to 4 KiB (the
+# 3.16: 610,037 B, 656K; the 1.47b: 669,545 B, 720K). The other ELF budgets are unchanged.
+#
+# The IMU calibration (the API's `imu` module: lemnos-axis-cal, the stream's batches and the <sensor>_cal_* settings
+# kept with the user's) took the C3's .text over its cap: the keys are written shortest and read back as the same f32,
+# so the id is the same on the board, in Atlas and across a restart, and that brings core's float formatting and
+# parsing (about 13 KB on a chip with no FPU). Re-measured at the change, each the size plus 10% rounded up to 4 KiB:
+# C3 .text 626,244 B, cap 676K, and flash 753,500 B, max_flash_bytes 831,488; C5 (no IMU, but the module answers
+# that) .text 607,756 B, cap 656K, flash 740,032 B, max_flash_bytes 815,104,
+# and its merged image 871,216 B, max_bytes 958,464. The S3s and the P4 stay inside theirs (.text 725,601, 648,249, 667,750 B).
+#
+# The firmware depends on Eidos, a private repository: a real build gives Gaia a clone of it,
+#   scripts/build-product.sh helios-mcu --jobs 6 --git-local https://github.com/Prometheus-Dynamics/Eidos.git=<clone>
+# (or [git.local] in Gaia's user config). The clone must hold the commit boards/Cargo.lock names.
+#
+# A change under boards/ changes what this product's lock holds: scripts/check-devices.sh --write-locks.
+version = 1
+name = "helios-mcu"
+description = "HeliOS for microcontrollers: the firmware of each MCU board (C5, C3, the two S3, P4), built from boards/, its OTA bundle and the fleet release"
+
+[components]
+esp32-c5-lcd-147 = "components/esp32-c5-lcd-147/component.toml"
+esp32-c3-lcd-147 = "components/esp32-c3-lcd-147/component.toml"
+esp32-s3-lcd-147b = "components/esp32-s3-lcd-147b/component.toml"
+esp32-s3-lcd-316 = "components/esp32-s3-lcd-316/component.toml"
+esp32-p4-wifi6-poe-eth = "components/esp32-p4-wifi6-poe-eth/component.toml"
+ov5647-wall-clips = "components/ov5647-wall-clips/component.toml"
+
+[[images]]
+name = "helios-esp32-c5-lcd-147"
+board = "../../boards/esp32-c5-lcd-1.47/board.toml"
+components = ["esp32-c5-lcd-147"]
+recipe = "esp-flash-ota"
+
+[images.settings]
+board = "esp32-c5-lcd-1.47"
+chunk_size = 4096
+chip = "esp32c5"
+target_triple = "riscv32imac-unknown-none-elf"
+expected_float_abi = "soft"
+flash_size = "4mb"
+flash_mode = "qio"
+flash_freq = "80mhz"
+xtal_freq = "48mhz"
+skip_padding = true
+partition_table_file = { source = "esp32-c5-lcd-147.src", path = "partitions-ab.csv" }
+max_bytes = 958464
+max_flash_bytes = 815104
+ram_exclude = ".stack,.rtc_fast.persistent"
+max_ram_bytes = 360448
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=656K,.rodata=112K,.data=4K,.bss=280K,.dram2_uninit=72K"
+forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
+
+[[images]]
+name = "helios-esp32-c3-lcd-147"
+board = "../../boards/esp32-c3-lcd-1.47/board.toml"
+components = ["esp32-c3-lcd-147"]
+recipe = "esp-flash-ota"
+
+[images.settings]
+board = "esp32-c3-lcd-1.47"
+chunk_size = 4096
+chip = "esp32c3"
+target_triple = "riscv32imc-unknown-none-elf"
+expected_float_abi = "soft"
+flash_size = "4mb"
+flash_mode = "qio"
+flash_freq = "80mhz"
+xtal_freq = "40mhz"
+skip_padding = true
+partition_table_file = { source = "esp32-c3-lcd-147.src", path = "partitions-ab.csv" }
+max_bytes = 913408
+max_flash_bytes = 831488
+ram_exclude = ".stack,.rtc_fast.persistent"
+max_ram_bytes = 368640
+section_caps = ".trap=4K,.rwtext=4K,.flash.appdesc=4K,.text=676K,.rodata=116K,.data=4K,.bss=288K,.dram2_uninit=72K"
+forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
+
+[[images]]
+name = "helios-esp32-s3-lcd-147b"
+board = "../../boards/esp32-s3-lcd-1.47b/board.toml"
+components = ["esp32-s3-lcd-147b"]
+recipe = "esp-flash-ota"
+
+[images.settings]
+board = "esp32-s3-lcd-1.47b"
+chunk_size = 4096
+chip = "esp32s3"
+target_triple = "xtensa-esp32s3-none-elf"
+flash_size = "16mb"
+flash_mode = "qio"
+flash_freq = "80mhz"
+xtal_freq = "40mhz"
+skip_padding = true
+partition_table_file = { source = "esp32-s3-lcd-147b.src", path = "partitions-ab.csv" }
+max_bytes = 1048576
+max_flash_bytes = 860160
+ram_exclude = ".stack,.rotext_dummy,.rtc_fast.persistent"
+max_ram_bytes = 327680
+section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=752K,.rodata=120K,.data=12K,.bss=232K,.dram2_uninit=72K,.stack=120K"
+forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
+
+[[images]]
+name = "helios-esp32-s3-lcd-316"
+board = "../../boards/esp32-s3-lcd-3.16/board.toml"
+components = ["esp32-s3-lcd-316"]
+recipe = "esp-flash-ota"
+
+[images.settings]
+board = "esp32-s3-lcd-3.16"
+chunk_size = 4096
+chip = "esp32s3"
+target_triple = "xtensa-esp32s3-none-elf"
+flash_size = "16mb"
+flash_mode = "qio"
+flash_freq = "80mhz"
+xtal_freq = "40mhz"
+skip_padding = true
+partition_table_file = { source = "esp32-s3-lcd-316.src", path = "partitions-ab.csv" }
+max_bytes = 1048576
+max_flash_bytes = 884736
+ram_exclude = ".stack,.rotext_dummy,.rtc_fast.persistent"
+max_ram_bytes = 405504
+section_caps = ".vectors=4K,.rwtext=12K,.flash.appdesc=4K,.text=752K,.rodata=120K,.data=12K,.bss=224K,.stack=48K"
+forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,malloc,printf,std::"
+
+[[images]]
+name = "helios-esp32-p4-wifi6-poe-eth"
+board = "../../boards/esp32-p4-wifi6-poe-eth/board.toml"
+components = ["esp32-p4-wifi6-poe-eth"]
+recipe = "esp-flash-ota"
+
+[images.settings]
+board = "esp32-p4-wifi6-poe-eth"
+chunk_size = 4096
+chip = "esp32p4"
+target_triple = "riscv32imafc-unknown-none-elf"
+expected_float_abi = "single"
+flash_size = "32mb"
+flash_mode = "qio"
+flash_freq = "80mhz"
+xtal_freq = "40mhz"
+skip_padding = true
+partition_table_file = { source = "esp32-p4-wifi6-poe-eth.src", path = "partitions-ab.csv" }
+max_bytes = 1134592
+max_flash_bytes = 995328
+ram_exclude = ".stack,.rtc_fast.persistent"
+max_ram_bytes = 360448
+section_caps = ".trap=4K,.rwtext=8K,.flash.appdesc=4K,.text=736K,.rodata=136K,.data=12K,.bss=276K"
+forbid_symbols = "__adddf3,__subdf3,__muldf3,__divdf3,__addsf3,__subsf3,__mulsf3,__divsf3,malloc,printf,std::"
+
+# The fleet: every image above that gives a manifest and an image, in this order. The hints say how a
+# flasher finds each board on USB (Espressif's USB-Serial-JTAG; the P4 board's CH343 bridge).
+[[images]]
+name = "fleet"
+board = "../../boards/esp32-c5-lcd-1.47/board.toml"
+recipe = "firmware-fleet"
+
+[images.settings]
+max_total_flash_bytes = 4194304
+max_total_ram_bytes = 1753088
+flash_hints = '''
+{
+  "*": {
+    "usb_match": [{ "vid": "0x303a", "pid": "0x1001" }]
+  },
+  "helios-esp32-p4-wifi6-poe-eth": {
+    "baud": 460800,
+    "usb_match": [{ "vid": "0x1a86", "pid": "0x55d3" }]
+  }
+}
+'''
+
+# The recorded clips (boards/fixtures/clips) the vision bench replays, each as a clip bundle with its manifest and check.
+[[images]]
+name = "clip-ov5647-wall-qvga-btc4"
+board = "../../boards/esp32-p4-wifi6-poe-eth/board.toml"
+components = ["ov5647-wall-clips"]
+recipe = "clip-bundle"
+
+[images.settings]
+clip_path = "ov5647_wall_qvga_btc4/frames.bin"
+clip_name = "ov5647-wall-qvga-btc4"
+clip_width = 320
+clip_height = 240
+clip_fourcc = "BTC4X4"
+clip_frame_count = 8
+clip_fps_x10 = 600
+
+[[images]]
+name = "clip-ov5647-wall-480p-btc4"
+board = "../../boards/esp32-p4-wifi6-poe-eth/board.toml"
+components = ["ov5647-wall-clips"]
+recipe = "clip-bundle"
+
+[images.settings]
+clip_path = "ov5647_wall_480p_btc4/frames.bin"
+clip_name = "ov5647-wall-480p-btc4"
+clip_width = 640
+clip_height = 480
+clip_fourcc = "BTC4X4"
+clip_frame_count = 4
+clip_fps_x10 = 600

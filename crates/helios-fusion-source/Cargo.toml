@@ -1,0 +1,39 @@
+[workspace]
+
+[package]
+name = "helios-fusion-source"
+description = "Daedalus cdylib plugin ingesting remote NT4 (Limelight, PhotonVision) and Orion (peer HeliOS/Raze/SystemCore) poses and IMU streams for multi-camera sensor fusion"
+version = "0.1.0-next"
+edition = "2024"
+license = "GPL-2.0-or-later"
+repository = "https://github.com/Prometheus-Dynamics/HeliOS"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-cpu-author = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-cpu-plugin = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-derive = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-macros = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-types = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+# Eidos's own `eidos:multi_tag_pose` (Rust type, type expression and wire form), at the image's Eidos plugin rev
+# (devices/products/helios-raze/components/eidos-plugin): a copy of it went stale when Eidos added `corners`
+# and daedalusd refused this plugin (dev.1368, 2026-12-12).
+eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "590c1bf98c25fe424b66c2a01256126beb8880ea" }
+eidos-daedalus = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "590c1bf98c25fe424b66c2a01256126beb8880ea" }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06", features = ["topics"] }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06" }
+orion-nt4 = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06", features = ["client", "team"] }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06" }
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["rt", "time", "net", "macros"] }
+
+[dev-dependencies]
+orion-nt4 = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06", features = ["client", "server"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06" }

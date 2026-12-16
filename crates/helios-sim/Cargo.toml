@@ -1,0 +1,26 @@
+[package]
+name = "helios-sim"
+description = "Gaia-bundled simulated HeliOS camera device (Styx memfd streams, Orion resources/IMU/LEDs, and AprilTag/ChArUco/Macbeth 3D projector)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "helios-sim"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06", features = ["provider", "topics", "records", "actions", "board-config"] }
+orion-msg-records = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06" }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06" }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-jpeg = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+zune-jpeg = "0.5"

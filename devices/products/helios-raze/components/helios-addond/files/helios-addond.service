@@ -1,0 +1,26 @@
+# The add-on helper (docs/addons.md section 8): root, because it unpacks root-owned trees and writes systemd
+# drop-ins; it serves only helios-api, over /run/helios-addond/sock (0660 root:helios). At start it brings up
+# every enabled add-on (helios-addons.target holds them). No add-on installed: it starts, finds none, and waits.
+[Unit]
+Description=HeliOS add-on helper
+# After Orion: it owns /run/orion, and its start gives everything already there to orion-comm, which would make an
+# add-on's mDNS record a file Orion does not read (it reads root's only).
+After=local-fs.target orion-comm.service lemnosd.service
+RequiresMountsFor=/data
+Before=helios-api.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/helios-addond --group helios
+# A clean stop, the board's own shutdown included, does not count as a restart the add-ons caused.
+ExecStop=/usr/bin/helios-addond --stopping
+RuntimeDirectory=helios-addond helios-addons
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+Restart=always
+RestartSec=1
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+# Tags stock PhotonVision finds on the replay's frames that the adapter does not, through the Eidos
+# the adapter pins (which tags are found is Eidos's; the adapter passes PhotonVision's detector
+# config through). compare.py fails on a gap not listed here, on a tag only the adapter finds, and
+# on a listed gap that is no longer one, so this list stays what the replay shows.
+#
+# frame          tag  what
+GeneralField1    15   ~95 px, at the left edge: missed at full resolution (decimate 1, PhotonVision's default), found at half; not the image border (missed with the frame padded)
+GeneralField4    6    ~55 px: missed at full and half resolution; not the image border

@@ -1,0 +1,26 @@
+[package]
+name = "limelight-replay"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "The Limelight add-on against truth on this PC: rendered frames through a board's own pipeline, the add-on, Orion's NetworkTables gateway, and Limelight's own library"
+
+[workspace]
+
+[dependencies]
+# At helios-api's revisions (crates/helios-api/Cargo.toml), whose conformance test this follows.
+daedalus = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8", features = ["std"] }
+daedalus-backend = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-client = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8", features = ["json"] }
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-host = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8", features = ["listen"] }
+daedalus-loader = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+daedalus-registry = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "14ee61dfa46991e512530e35203a4d33e635b3e8" }
+orion = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06", features = ["provider", "topics", "records", "actions", "board-config"] }
+orion-test-board = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "b1a557bcfec8df6e3cb6b657954a44a1a88ace06" }
+serde_json = "1"
+styx-daedalus-source = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9", features = ["daedalus"] }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }
+styx-socket = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9" }

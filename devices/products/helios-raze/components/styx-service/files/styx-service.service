@@ -1,0 +1,43 @@
+# Styx camera service unit for helios-raze.
+# No start limit: never gives up; lemnosd and orion-comm are wanted so missing sensors or peers
+# never prevent the service from starting and retrying.
+[Unit]
+Description=Styx camera service
+After=lemnosd.service orion-comm.service
+Wants=lemnosd.service orion-comm.service
+StartLimitIntervalSec=0
+# One of the board's applications: "restart software" restarts it (raze-apps.target, raze-base-files).
+PartOf=raze-apps.target
+
+[Service]
+Type=simple
+User=styx
+Group=styx
+SupplementaryGroups=lemnos orion
+ExecStart=/usr/bin/styx-service /etc/styx/service.toml
+Restart=always
+RestartSec=1
+KillSignal=SIGTERM
+TimeoutStopSec=10
+RuntimeDirectory=styx
+RuntimeDirectoryMode=0750
+NoNewPrivileges=yes
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=char-video4linux rw
+ProtectSystem=strict
+# The `-`: a missing folder (50-styx-diagnostics.conf makes it) never keeps the cameras down.
+ReadWritePaths=-/data/diagnostics/styx
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

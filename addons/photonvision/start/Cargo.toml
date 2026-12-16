@@ -1,0 +1,26 @@
+# Its own workspace, as adapter/.
+[workspace]
+
+[package]
+name = "photonvision-start"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+description = "Starts upstream PhotonVision as a HeliOS add-on: its page on the port HeliOS assigns, its settings within the add-on rules"
+publish = false
+
+[lib]
+# Preloaded into PhotonVision's Java by `start`; changes one bind (src/lib.rs).
+name = "pvport"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "start"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+
+[profile.release]
+panic = "abort"
+strip = true

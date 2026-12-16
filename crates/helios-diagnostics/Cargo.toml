@@ -1,0 +1,11 @@
+[package]
+name = "helios-diagnostics"
+description = "A HeliOS board's diagnostics capture (docs/diagnostics.md): board.diagnostics.capture and .fetch, the bounded archive, the switch rule; helios-api serves it and Atlas's simulated board links it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.11"

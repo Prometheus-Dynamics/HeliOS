@@ -1,0 +1,32 @@
+[package]
+name = "esp32-p4-cv-bench"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "esp32-p4-cv-bench"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+eidos-aruco = { workspace = true }
+eidos-calibration = { workspace = true }
+eidos-core = { workspace = true }
+eidos-depth = { workspace = true }
+eidos-detectors = { workspace = true }
+eidos-features = { workspace = true }
+eidos-frame = { workspace = true }
+eidos-motion = { workspace = true }
+eidos-reconstruction = { workspace = true }
+esp32p4 = "0.5.0"
+esp-alloc = { version = "0.11.0", features = ["esp32p4"] }
+esp-backtrace = { version = "0.20.0", features = ["esp32p4", "panic-handler", "println"] }
+esp-bootloader-esp-idf = { version = "0.6.0", features = ["esp32p4"] }
+esp-hal = { version = "1.2.3", features = ["esp32p4", "unstable"] }
+esp-println = { version = "0.18.0", default-features = false, features = ["esp32p4", "uart", "colors"] }
+helios-mcu = { path = "../../helios-mcu", features = ["esp-clock"] }
+styx-format = { workspace = true }

@@ -1,0 +1,11 @@
+# The partition table of every HeliOS MCU board: two firmware slots, `a` (ota_0) and `b` (ota_1), with `otadata`
+# saying which one boots (boards/helios-mcu/src/slots.rs). One table for all five boards: it ends at 0x3E0000, inside
+# the smallest flash (4 MB, the C3 and the C5). Each slot is 1.875 MiB, 64 KiB aligned; the largest merged image today
+# is the P4's, under 0.9 MB. `nvs` stays where espflash's default table put it (0x9000), so the settings a board kept
+# (the first two sectors of `nvs`) survive the change to this table. A change to this file changes every board's table,
+# and a board refuses a slot install whose table is not its own: a new table goes over USB, through Atlas.
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x6000,
+otadata,  data, ota,     0xf000,   0x2000,
+ota_0,    app,  ota_0,   0x20000,  0x1E0000,
+ota_1,    app,  ota_1,   0x200000, 0x1E0000,

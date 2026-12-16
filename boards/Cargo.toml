@@ -1,0 +1,78 @@
+[workspace]
+resolver = "3"
+members = [
+    "helios-mcu",
+    "esp32-c3-lcd-1.47",
+    "esp32-c5-lcd-1.47",
+    "esp32-p4-wifi6-poe-eth",
+    "esp32-s3-lcd-1.47b",
+    "esp32-s3-lcd-3.16",
+    "bench/esp32-p4-cv-bench",
+]
+# A patched crates.io crate, not a member (patches/README.md).
+exclude = ["patches/xtensa-lx-rt"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+rust-version = "1.100"
+
+# The stack's crates, each pinned to a commit on its repo's `dev`. One place: a re-pin changes the rev here.
+# Styx and Eidos move as a pair: Eidos names its own Styx rev, and the build must hold one Styx, since its types
+# cross into Eidos. Eidos 6cf06839 pins Styx 035996da.
+[workspace.dependencies]
+daedalus-cpu = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "fa587a999bbbb509e2b7765d09bb08e59df120c9", default-features = false }
+eidos-aruco = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "347dbbff20f7dc4af2fc0b28053d50dc90450766", default-features = false }
+eidos-calibration = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "347dbbff20f7dc4af2fc0b28053d50dc90450766", default-features = false }
+eidos-core = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "347dbbff20f7dc4af2fc0b28053d50dc90450766", default-features = false }
+eidos-depth = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "347dbbff20f7dc4af2fc0b28053d50dc90450766", default-features = false }
+eidos-detectors = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "347dbbff20f7dc4af2fc0b28053d50dc90450766", default-features = false }
+eidos-features = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "347dbbff20f7dc4af2fc0b28053d50dc90450766", default-features = false }
+eidos-frame = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "347dbbff20f7dc4af2fc0b28053d50dc90450766", default-features = false }
+eidos-motion = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "347dbbff20f7dc4af2fc0b28053d50dc90450766", default-features = false }
+eidos-reconstruction = { git = "https://github.com/Prometheus-Dynamics/Eidos.git", rev = "347dbbff20f7dc4af2fc0b28053d50dc90450766", default-features = false }
+lemnos-axis-cal = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "71efcfbe5d10c758637cf7bc299c05830d40e28f" }
+lemnos-contract-display = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "71efcfbe5d10c758637cf7bc299c05830d40e28f", default-features = false }
+lemnos-driver-orientation = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "71efcfbe5d10c758637cf7bc299c05830d40e28f", default-features = false }
+lemnos-driver-ov5647 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "71efcfbe5d10c758637cf7bc299c05830d40e28f", default-features = false }
+lemnos-driver-pcf85063 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "71efcfbe5d10c758637cf7bc299c05830d40e28f", default-features = false }
+lemnos-driver-qmi8658 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "71efcfbe5d10c758637cf7bc299c05830d40e28f", default-features = false }
+lemnos-driver-st7789 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "71efcfbe5d10c758637cf7bc299c05830d40e28f", default-features = false }
+lemnos-driver-ws2812 = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "71efcfbe5d10c758637cf7bc299c05830d40e28f", default-features = false }
+lemnos-hal = { git = "https://github.com/Prometheus-Dynamics/Lemnos.git", rev = "71efcfbe5d10c758637cf7bc299c05830d40e28f", default-features = false }
+orion-device-actions = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "60608f42907dd9885c3388615f861314bee36f2b", default-features = false }
+orion-device-core = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "60608f42907dd9885c3388615f861314bee36f2b", default-features = false, features = ["stream-fast", "crc-slice4"] }
+orion-device-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "60608f42907dd9885c3388615f861314bee36f2b", default-features = false }
+# helios-mcu's tests: a host played by the test, on the wire.
+orion-device-host = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "60608f42907dd9885c3388615f861314bee36f2b" }
+orion-msg-actions = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "60608f42907dd9885c3388615f861314bee36f2b" }
+orion-msg-session = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "60608f42907dd9885c3388615f861314bee36f2b" }
+orion-msg-topics = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "60608f42907dd9885c3388615f861314bee36f2b" }
+orion-wire = { git = "https://github.com/Prometheus-Dynamics/Orion.git", rev = "60608f42907dd9885c3388615f861314bee36f2b" }
+styx-format = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "04f824a17ae9629fc1a471573ec15361d7015408", default-features = false }
+styx-frame = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "04f824a17ae9629fc1a471573ec15361d7015408", default-features = false }
+styx-simd = { git = "https://github.com/Prometheus-Dynamics/Styx.git", rev = "04f824a17ae9629fc1a471573ec15361d7015408", default-features = false }
+
+[profile.dev]
+# Rust debug builds on bare-metal MCUs can exceed flash/RAM or run too slowly;
+# esp-hal recommends optimizing for size even in dev profile.
+opt-level = "s"
+
+[profile.release]
+codegen-units = 1
+debug = 2
+debug-assertions = false
+incremental = false
+lto = "fat"
+opt-level = "s"
+overflow-checks = false
+
+# The S3 LCD 1.47B runs the display and dual-core vision together. Keep its flash usage within budget.
+[profile.release.package.esp32-s3-lcd-147b]
+opt-level = "z"
+
+# xtensa-lx-rt 0.23.0 with `Reset` as one `global_asm!` item, so the S3s reach `main` under the 1.100 Xtensa
+# toolchain (patches/README.md). Drop it when esp-hal moves to 1.3 (xtensa-lx-rt 0.24, which has the fix).
+[patch.crates-io]
+xtensa-lx-rt = { path = "patches/xtensa-lx-rt" }

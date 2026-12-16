@@ -1,0 +1,66 @@
+# Styx's Orion control bridge (styx-orion-bridge), in every Raze image (raze-base): it mirrors the cameras of the Styx
+# service onto Orion (their status, 3A/ISP and sensor controls, modes, recording), so every image shows its cameras
+# the same way, whichever product brings the Styx service.
+#
+# It starts when a Styx service's control socket appears (styx-orion-bridge.path, /run/styx/control.sock), not at
+# boot, so an image with no Styx service never runs it. It owns the `styx` user and group, which the Styx service
+# runs as too: one owner for the account in every image.
+version = 1
+name = "styx-orion-bridge"
+description = "Styx Orion control bridge (styx-orion-bridge) exposing styx.* resources, topics, and actions"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Styx.git"
+ref = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"  # Styx: Round 2 planar JPEG/NEON preview & zero-alloc socket wake + Daedalus 5ea88bfc alignment (2026-12-15)
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "styx-orion"
+features = "control"
+profile = "release"
+
+[[install]]
+from = "bin/styx-orion-bridge"
+to = "/usr/bin/styx-orion-bridge"
+mode = "0755"
+
+[[install]]
+from = { file = "files/styx-orion-bridge.service" }
+to = "/usr/lib/systemd/system/styx-orion-bridge.service"
+mode = "0644"
+
+[[install]]
+from = { file = "files/00-styx-recordings.conf" }
+to = "/usr/lib/tmpfiles.d/00-styx-recordings.conf"
+mode = "0644"
+
+[[install]]
+from = { file = "files/styx-orion-bridge.path" }
+to = "/usr/lib/systemd/system/styx-orion-bridge.path"
+mode = "0644"
+
+[[groups]]
+name = "styx"
+gid = 905
+
+[[users]]
+name = "styx"
+uid = 905
+group = "styx"
+groups = ["lemnos", "orion"]
+home = "/"
+
+[[services]]
+unit = "styx-orion-bridge.path"
+enable = true

@@ -1,0 +1,8 @@
+# The board's applications, restarted together by "restart software" (raze-apps-restart.path). Every application
+# service joins it with PartOf=raze-apps.target (in its unit, or a drop-in for a unit that comes from upstream), so a
+# restart of this target restarts them; Orion, Lemnos and the OS are never part of it and stay up.
+[Unit]
+Description=The board's applications (restarted together)
+
+[Install]
+WantedBy=multi-user.target

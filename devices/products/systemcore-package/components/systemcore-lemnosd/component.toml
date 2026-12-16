@@ -1,0 +1,38 @@
+# Lemnos hardware daemon (lemnosd) packaged as an aarch64 opkg .ipk for WPILib's SystemCore.
+# Runs pure-userspace (owner = "host", zero lemnos.ko) against SystemCore's vendor Linux kernel.
+version = 1
+name = "systemcore-lemnosd"
+description = "Lemnos pure-userspace hardware daemon (/usr/bin/lemnosd) for SystemCore."
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Lemnos"
+ref = "abcf8070f403a0b7e1bf459f432043cfea5c9844"  # Lemnos dev: idle polls on a job bell (pisp-be, pisp-fe, ov9782, coral-edgetpu), the IMU's die temperature, NPU health kept degraded after a chip failure, a warning per refused client, no polling of a stream with no consumer, NPU health kept degraded on rknpu and vip9000, the IMU drained one die per tick, npu/1 programs loaded in parts; with c03b0952's FIFO stamps, mount and imu_batch (2026-12-11); before: c03b0952
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+# The Lemnos commit the program says it is (`<program> <version> (<commit>)`, Lemnos docs/building.md): the lock's
+# commit of `src`; with LEMNOS_REQUIRE_SOURCE_REV a build that has none fails instead of shipping "(unknown)".
+env = { LEMNOS_SOURCE_REV = "@source-rev:src@", LEMNOS_REQUIRE_SOURCE_REV = "1" }
+
+[build.settings]
+package = "lemnosd"
+profile = "service"
+
+[package]
+name = "systemcore-lemnosd"
+version = "@setting:version@"
+architecture = "aarch64"
+maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
+description = """
+Lemnos pure-userspace hardware telemetry daemon for SystemCore
+Static aarch64 binary (/usr/bin/lemnosd) built from Lemnos; `lemnosd --version` says the commit.
+"""

@@ -1,0 +1,66 @@
+# Styx camera service for helios-raze: static aarch64 musl binary built with the `preview` feature, and `replay` and
+# `replay-png` for a recording or a folder of images served as a camera,
+# OV9782 and generic tuning tables from Styx, default native-camera config, and hardened systemd unit.
+version = 1
+name = "styx-service"
+description = "Styx camera service (styx-service with its preview and replay features), tuning tables, config and unit (it runs as the styx user of raze-base's styx-orion-bridge)"
+
+[sources.src]
+git = "https://github.com/Prometheus-Dynamics/Styx.git"
+ref = "1a518b0e648af2b84983aeeb1a3ebdffc65a9fc9"  # Styx: Round 2 planar JPEG/NEON preview & zero-alloc socket wake + Daedalus 5ea88bfc alignment (2026-12-15)
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+
+[build.settings]
+package = "styx-service"
+features = "preview,replay,replay-png"
+profile = "release"
+
+[[install]]
+from = "bin/styx-service"
+to = "/usr/bin/styx-service"
+mode = "0755"
+
+[[install]]
+from = { source = "src", path = "data/tuning/ov9782.toml" }
+to = "/etc/styx/tuning/ov9782.toml"
+mode = "0644"
+
+[[install]]
+from = { source = "src", path = "data/tuning/generic.toml" }
+to = "/etc/styx/tuning/generic.toml"
+mode = "0644"
+
+[[install]]
+from = { file = "files/service.toml" }
+to = "/etc/styx/service.toml"
+mode = "0644"
+
+[[install]]
+from = { file = "files/styx-service.service" }
+to = "/usr/lib/systemd/system/styx-service.service"
+mode = "0644"
+
+[[install]]
+from = { file = "files/50-styx-diagnostics.conf" }
+to = "/usr/lib/tmpfiles.d/50-styx-diagnostics.conf"
+mode = "0644"
+
+[[install]]
+from = { file = "files/72-styx-uvc.rules" }
+to = "/usr/lib/udev/rules.d/72-styx-uvc.rules"
+mode = "0644"
+
+[[services]]
+unit = "styx-service.service"
+enable = true

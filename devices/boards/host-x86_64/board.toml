@@ -1,0 +1,10 @@
+# Host Linux x86_64 simulator target for Gaia-bundled helios-sim virtual camera devices.
+# Built as a signed archive (`helios-sim-<version>-x86_64.simbundle`) with native x86_64 glibc
+# binaries and Daedalus plugins, carrying no OS or kernel of its own.
+version = 1
+name = "host-x86_64"
+description = "Host Linux x86_64 simulator target (helios-sim)"
+
+[target]
+arch = "x86_64"
+os = "linux"

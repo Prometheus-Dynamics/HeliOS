@@ -1,0 +1,3 @@
+# Grant the styx camera service group access strictly to USB Video Class (bInterfaceClass 0e)
+# devices such as USB stereo UVC cameras, without touching Lemnos-owned native CSI/ISP nodes.
+SUBSYSTEM=="video4linux", ATTRS{bInterfaceClass}=="0e", GROUP="styx", MODE="0660"

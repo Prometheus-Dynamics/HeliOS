@@ -1,0 +1,10 @@
+# USB gadget framework for the ZERO 3E's OTG port (USB 2.0 Type-C, also the
+# power input). Each line says why it is here (standing rule).
+# CONFIG_USB_GADGET: the gadget framework; nothing on the port works without it.
+# CONFIG_USB_DWC3_DUAL_ROLE: the DWC3 controller can take either role; the
+#   gadget DTS (assets/dts) pins it to peripheral.
+# No legacy network gadget (CONFIG_USB_ETH, g_ether) here any more (PR B24): the bring-up's USB network is
+#   the Gaia component made through configfs (CDC NCM, rk35xx family fragment), whose addresses are set
+#   before the controller binds. A built-in g_ether binds first and takes the controller.
+CONFIG_USB_GADGET=y
+CONFIG_USB_DWC3_DUAL_ROLE=y

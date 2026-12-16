@@ -1,0 +1,93 @@
+# HeliOS next HTTP control API shell (helios-api), static aarch64 musl binary listening on :5800. Built from crates/
+# of this checkout (a path source: the workspace and its lock), so a change to helios-api is in the image with the
+# commit that makes it, and changes what this product's lock holds (scripts/check-devices.sh --write-locks).
+version = 1
+name = "helios-api"
+description = "HeliOS next HTTP control API (helios-api) listening on :5800, its unit, and its user"
+
+[sources.src]
+path = "../../../../../crates"
+
+[sources.toolchain]
+rust = "1.100.1"
+targets = ["aarch64-unknown-linux-musl"]
+
+[sources.root]
+image = "docker.io/library/rust:1.99-slim"
+platform = "host"
+
+[build]
+builder = "rust"
+source = "src"
+# The build's version (the image's `version`, scripts/version-rule.sh) is what helios-api says it is.
+env = { HELIOS_VERSION = "@setting:version@" }
+
+[build.settings]
+package = "helios-api"
+profile = "release"
+
+[[install]]
+from = "bin/helios-api"
+to = "/usr/bin/helios-api"
+mode = "0755"
+
+[[install]]
+from = { file = "files/helios-api.service" }
+to = "/usr/lib/systemd/system/helios-api.service"
+mode = "0644"
+
+[[install]]
+from = { file = "files/00-helios-api.conf" }
+to = "/usr/lib/tmpfiles.d/00-helios-api.conf"
+mode = "0644"
+
+# The Raze camera's nominal lens (calibration.get answers it, `nominal: true`, for a camera with no saved
+# calibration; no graph solves with it). The board's stated 150 degree diagonal as an equal-angle fisheye at
+# 1280x800: f = 754.7 px (half the diagonal) / 75 degrees in radians = 576.6 px, the principal point at the centre,
+# no distortion terms; H 127.2, V 79.5, D 150.0 degrees. The derivation is also in the file's `nominal_from`.
+[[install]]
+from = { file = "files/lenses.json" }
+to = "/etc/helios/lenses.json"
+mode = "0644"
+
+# board.diagnostics.capture's root part (docs/diagnostics.md): helios-api (group diagcapture) writes a token to
+# /run/board-diagnostics/ask, and board-diagnostics-threads.path runs this same binary as root
+# (`helios-api diagnostics-threads`), which reads the services' threads (wchan, kernel stack) and fds, which only
+# root can, and answers in that folder. A fixed id, as every declared group's is (os/data-owners).
+[[install]]
+from = { file = "files/board-diagnostics-threads.path" }
+to = "/usr/lib/systemd/system/board-diagnostics-threads.path"
+mode = "0644"
+
+[[install]]
+from = { file = "files/board-diagnostics-threads.service" }
+to = "/usr/lib/systemd/system/board-diagnostics-threads.service"
+mode = "0644"
+
+[[install]]
+from = { file = "files/00-board-diagnostics.conf" }
+to = "/usr/lib/tmpfiles.d/00-board-diagnostics.conf"
+mode = "0644"
+
+[[groups]]
+name = "diagcapture"
+gid = 910
+
+[[services]]
+unit = "board-diagnostics-threads.path"
+enable = true
+
+[[groups]]
+name = "helios"
+gid = 907
+
+[[users]]
+name = "helios"
+uid = 907
+group = "helios"
+groups = ["appdata", "orion", "styx", "daedalusd", "apprestart", "diagcapture"]
+home = "/data/app"
+
+[[services]]
+unit = "helios-api.service"
+enable = true

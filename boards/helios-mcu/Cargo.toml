@@ -1,0 +1,89 @@
+[package]
+name = "helios-mcu"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[features]
+default = []
+# The optional modules a board crate turns on (src/run.rs): the dashboard on the board's screen, the vision
+# pipeline, and the camera the pipeline then runs on (src/camera.rs). The link, the stats, the IMU, the LED and
+# the telemetry are always on.
+screen = []
+vision = []
+camera = ["vision"]
+# Enable on no-CAS targets whose HAL supplies the portable-atomic backend
+# (e.g. ESP32-C3 via esp-hal's `unsafe-assume-single-core`).
+portable-atomic = [
+    "eidos-core/portable-atomic",
+    "dep:styx-frame",
+    "styx-frame/portable-atomic",
+]
+# Enable on no-CAS targets that use `critical-section` as the portable-atomic backend.
+critical-section = [
+    "portable-atomic",
+    "eidos-core/critical-section",
+    "styx-frame/critical-section",
+]
+# Optional ESP-HAL board adapters (disabled by default so host/x86_64 builds stay HAL-free).
+esp-clock = ["dep:esp-hal"]
+esp-spi-dma = ["dep:esp-hal"]
+# Enable on ESP chips whose `esp_hal::dma::Preparation` carries the `accesses_psram` field (e.g. C5/S3/P4).
+esp-spi-dma-psram = ["esp-spi-dma"]
+esp-ws2812 = ["dep:esp-hal", "dep:lemnos-driver-ws2812"]
+# The USB serial/JTAG port polled through its registers (C3, C5, S3, P4).
+esp-usb-serial-jtag = ["dep:esp-hal"]
+# The chip's id (its factory MAC) and restart.
+esp-system = ["dep:esp-hal"]
+# The panic handler: the panic's text kept across the restart in RTC fast memory (`esp::panic`), printed on the
+# port, then a restart. The board crate's esp-backtrace and esp-println dependencies name the chip and the port.
+esp-panic = ["esp-system", "dep:esp-backtrace", "dep:esp-println"]
+# The heaps' free bytes and largest free block, for the journal (`esp::memory`). The board crate's esp-alloc
+# dependency names the chip.
+esp-memory = ["dep:esp-alloc"]
+# A screen backlight dimmed by the LEDC's PWM (`esp::PwmBacklight`), on chips whose esp-hal has the LEDC.
+esp-ledc = ["dep:esp-hal"]
+# The settings a user chose, kept in the image's `nvs` partition (`esp::settings_store`). The board crate's
+# esp-bootloader-esp-idf dependency names the chip.
+esp-flash = ["dep:esp-hal", "dep:esp-storage", "dep:esp-bootloader-esp-idf"]
+st7789-tuning = ["dep:lemnos-contract-display", "dep:lemnos-driver-st7789", "dep:lemnos-hal"]
+# Bench builds only: the call `support.panic`, which answers and then panics, for the panic path's proof.
+# A shipping image never has it: scripts/build-product.sh fails a firmware image that holds the call.
+bench-panic = []
+
+[dependencies]
+critical-section = "1.2.0"
+daedalus-cpu = { workspace = true, features = ["chip"] }
+eidos-aruco = { workspace = true }
+eidos-core = { workspace = true }
+eidos-detectors = { workspace = true }
+eidos-frame = { workspace = true }
+esp-alloc = { version = "0.11.0", optional = true }
+esp-backtrace = { version = "0.20.0", optional = true, default-features = false }
+esp-bootloader-esp-idf = { version = "0.6.0", optional = true }
+esp-hal = { version = "1.2.3", optional = true, features = ["unstable"] }
+esp-println = { version = "0.18.0", optional = true, default-features = false }
+esp-storage = { version = "0.10.0", optional = true }
+lemnos-axis-cal = { workspace = true }
+lemnos-contract-display = { workspace = true, optional = true }
+lemnos-driver-st7789 = { workspace = true, optional = true }
+lemnos-driver-ws2812 = { workspace = true, optional = true }
+lemnos-hal = { workspace = true, optional = true }
+orion-device-actions = { workspace = true }
+orion-device-core = { workspace = true }
+orion-device-topics = { workspace = true }
+# The install's check of a bundle image (src/slots.rs).
+sha2 = { version = "0.11.3", default-features = false }
+styx-format = { workspace = true }
+styx-frame = { workspace = true, optional = true }
+styx-simd = { workspace = true }
+
+[dev-dependencies]
+critical-section = { version = "1.2.0", features = ["std"] }
+orion-device-host = { workspace = true }
+orion-msg-actions = { workspace = true }
+orion-msg-session = { workspace = true }
+orion-msg-topics = { workspace = true }
+orion-wire = { workspace = true }

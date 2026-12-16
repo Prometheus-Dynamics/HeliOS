@@ -1,0 +1,6 @@
+format = "helios-sim"
+name = "helios-sim"
+version = "2026.1.0"
+arch = "x86_64"
+summary = "Gaia-bundled simulated HeliOS camera device with full Orion, Styx, Daedalus, Eidos, and Web UI runtime"
+binary = "bin/helios-sim"

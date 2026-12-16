@@ -1,0 +1,45 @@
+# Styx camera service config for helios-raze.
+# Empty `cameras` serves every native Lemnos CSI camera AND hot-plugged USB UVC camera
+# (e.g. side-by-side stereo UVC cameras), with explicit Raze OV9782 CSI defaults.
+socket_dir = "/run/styx"
+socket_group = "styx"
+socket_mode = "660"
+# Who may change cameras, besides root: helios-api, and the Orion bridge (which runs as styx). Everyone in the group
+# reads. An add-on changes the cameras helios-addond claims for it (docs/addons.md), and no others.
+control_users = ["helios", "styx"]
+lemnos_socket = "/run/lemnos/lemnosd.sock"
+backends = ["native", "v4l2"]
+scan_ms = 2000
+# A camera nobody reads (no socket or ISP reader, no preview viewer, no recording) closes after 5 s: sensor, ISP and
+# replay decode stop, and it lists `idle`, still available. One reader opens it again (Styx 7ec7f21d).
+close_unread_after_ms = 5000
+cameras = []
+tuning_dirs = ["/etc/styx/tuning"]
+# A record of each camera that went silent, kept before it is opened again; board.diagnostics.capture collects it.
+diagnostics_dir = "/data/diagnostics/styx"
+
+[default_preview]
+fps_milli = 15000
+max_width = 640
+quality = 60
+max_bytes = 98304
+
+[camera."lemnos:cam0-sensor"]
+force = "native"
+width = 1280
+height = 800
+fps_milli = 120000
+exposure_us = 7500
+gain_milli = 1000
+isp = "pisp"
+isp_format = "NV12"
+isp_second = "NV12:640x0"
+aaa = true
+tuning = "ov9782.toml"
+
+[camera."lemnos:cam0-sensor".preview]
+fps_milli = 120000
+max_width = 640
+quality = 65
+output = 1
+

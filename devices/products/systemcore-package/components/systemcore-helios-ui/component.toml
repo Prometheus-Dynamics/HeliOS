@@ -1,0 +1,44 @@
+# Atlas's web UI as an opkg .ipk for a SystemCore: the same build as devices/components/helios-ui (its Makefile
+# and build root, the same Atlas commit), packed under /usr so the files land in /usr/share/helios-ui.
+version = 1
+name = "systemcore-helios-ui"
+description = "Atlas's web UI (/usr/share/helios-ui), built from a pinned Atlas commit, served by helios-api on a SystemCore"
+
+[sources.make]
+path = "../../../../components/helios-ui/make"
+
+[sources.atlas]
+git = "https://github.com/Prometheus-Dynamics/Atlas-Hardware-Manager.git"
+ref = "f086d2a5fee190cadda24a3f1df62d13616faf2c"
+subdir = "apps/desktop"
+
+[sources.root]
+image = { dockerfile = "../../../../components/helios-ui/docker/Dockerfile", context = "../../../../components/helios-ui/docker" }
+platform = "host"
+
+[prefetch]
+builder = "make"
+source = "make"
+network = true
+outputs = ["node_modules"]
+
+[prefetch.settings]
+targets = "fetch"
+
+[build]
+builder = "make"
+source = "make"
+outputs = ["share/helios-ui"]
+
+[build.settings]
+targets = "build"
+
+[package]
+name = "systemcore-helios-ui"
+version = "@setting:version@"
+architecture = "aarch64"
+maintainer = "Prometheus Dynamics <engineering@prometheusdynamics.com>"
+description = """
+Atlas On-Board Web UI for SystemCore
+Installs /usr/share/helios-ui static SPA assets served on http://<systemcore>:5808.
+"""
